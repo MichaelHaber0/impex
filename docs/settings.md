@@ -7,7 +7,7 @@ Generated from src/config/registry.ts by `npm run settings:docs`: change the tab
 Settings go in `.env` beside `package.json` on the PC or the server (a value already in the real environment wins); free
 provider keys can also be pasted on the Models page. Never commit a `.env`, and never paste a secret into a chat or a document.
 
-313 settings in use, 19 retired. 151 are read once at start by `src/config/` (Loader: yes):
+315 settings in use, 19 retired. 151 are read once at start by `src/config/` (Loader: yes):
 a wrong value there stops the start with a message that names the setting. The others are read where they are used, so a
 typo is not reported; new settings go through the loader (the test lets the others only shrink).
 
@@ -371,6 +371,8 @@ IMPEX never shows, logs or sends.
 | `IMPEX_BROKER_ZAI_API_KEY` (secret) |  | an API key | broker | no | The broker's own Z.ai key for public AI (ADR-0100); the owner agent's key is never used there. |
 | `IMPEX_BROKER_MEGANOVA_API_KEY` (secret) |  | an API key | broker | no | The broker's own MegaNova key for public AI (ADR-0100); the owner agent's key is never used there. |
 | `IMPEX_BROKER_REQUESTY_API_KEY` (secret) |  | an API key | broker | no | The broker's own Requesty key for public AI (ADR-0100); the owner agent's key is never used there. |
+| `IMPEX_BROKER_VAAYA_API_KEY` (secret) |  | an API key | broker | no | The broker's own Vaaya key for public AI (ADR-0100); the owner agent's key is never used there. |
+| `IMPEX_BROKER_ORCAROUTER_API_KEY` (secret) |  | an API key | broker | no | The broker's own OrcaRouter key for public AI (ADR-0100); the owner agent's key is never used there. |
 
 ## Set by IMPEX itself
 

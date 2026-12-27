@@ -241,6 +241,13 @@ $("forget").onclick = () => send({ t: "forget" });
 $("live").onclick = () => choose("live");
 $("private").onclick = () => choose("private");
 function choose(mode) { $("choose").hidden = true; show("connecting"); send({ t: "settings", change: { mode } }); }
+/** Another program can hold the keys: said here, because a notification is easily missed. */
+function keysWork(keys) {
+  status.keys = keys;
+  $("keys-why").hidden = !keys || keys.ok;
+  $("keys-why").textContent = keys && !keys.ok ? KEYS_TAKEN(keys) : "";
+}
+const KEYS_TAKEN = (keys) => `Another program uses ${words_(keys.shortcut)}, so they do not open me. Choose other keys in the settings.`;
 function know(s) {
   status = s;
   hears = s.hears || s.settings.mode === "live";
@@ -248,6 +255,7 @@ function know(s) {
   $("live").disabled = !s.live;
   $("live-why").hidden = s.live;
   $("live-why").textContent = s.live ? "" : `Not possible yet: ${s.liveWhy}.`;
+  keysWork(s.keys);
   $("notes").hidden = !s.notes.length;
   $("notes").firstElementChild.textContent = `I remember: ${s.notes.join("; ").slice(0, 240)}`;
   if (!s.settings.mode) { $("choose").hidden = false; box.placeholder = "Choose first who looks"; }
@@ -295,6 +303,7 @@ window.dive.on((m) => {
       words("note", "");
       if (m.settings.mic && !ears) void micOn();
       if (!m.hands) note(`I can see and explain, but not click or type: ${m.why}.`);
+      else if (status.keys && !status.keys.ok) note(KEYS_TAKEN(status.keys));
       break;
     case "mode": hears = m.mode === "live" || status.hears !== false; if (settings.mic && hears && !ears) void micOn(); if (!hears && ears) micOff(); break;
     case "state": show(m.state); break;
@@ -302,6 +311,7 @@ window.dive.on((m) => {
     case "said": said(m); break;
     case "voice": speak(m.d); break;
     case "hush": hush(); break;
+    case "keys": keysWork(m); break;
     case "note": note(m.text); break;
     case "look": if (m.anew && source) void watchScreen({ ...source, look: m.look }); else picture(m.look); break;
     case "watch": void watchScreen(m); break;

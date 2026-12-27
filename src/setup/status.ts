@@ -12,6 +12,7 @@
 import type { Config } from "../config/index.ts";
 import { showUsd } from "../config/paid.ts";
 import type { Finding } from "../cli/doctor.ts";
+import type { DiveStatus } from "../dive/dive.ts";
 import type { Chore } from "./chores.ts";
 import type { ClaudeStatus } from "../models/paid/claude.ts";
 import type { PrivateRoutesReport } from "../models/private-routes.ts";
@@ -65,6 +66,8 @@ export interface StatusInput {
   /** The effective level (the window's setting wins over .env). */
   autonomy: "ask" | "auto" | "full";
   pcControl: boolean;
+  /** IMPEX Dive (ADR-0393): what it can do here, and whether the window got its keys. */
+  dive?: DiveStatus;
   gmail: boolean;
   voice: { transcribe: boolean; speech: string | null; problem: string | null };
   /** Names of the channels that can reach the owner's phone or desktop (notifier.channels()). */
@@ -135,6 +138,25 @@ function privateData(r: PrivateRoutesReport): Item {
     ...(first ? { fix: { text: first, ...(fixBox?.keyProvider && first === fixBox.add ? { provider: fixBox.keyProvider, ...(fixBox.url ? { url: fixBox.url } : {}) } : {}) } } : {}) };
 }
 
+/** Can the user press the keys and talk (ADR-0393)? If not, what is missing. */
+function dive(d: DiveStatus, i: StatusInput): Item | undefined {
+  if (i.platform !== "win32" && !d.keys) return undefined; // a server has no screen to work on
+  const row = { id: "dive", group: "This computer", optional: true } as const;
+  const words = (d.keys?.shortcut ?? d.settings.shortcut).replaceAll("Control", "Ctrl").replaceAll("Super", "Windows");
+  const gemini = i.providers.find((p) => p.id === "gemini");
+  const noLive = !d.live && d.settings.mode !== "private", noHands = !d.hands && i.platform === "win32";
+  const lacks = [
+    noLive ? "Live, where it sees and hears you, needs a free Gemini key; Private works without one, but slower and without pictures." : "",
+    noHands ? "It can look and explain, but not click or type: computer control is off (IMPEX_PC_CONTROL=on in the file called .env, then restart IMPEX)." : "",
+  ].filter(Boolean);
+  const fix: { fix?: Fix } = noLive && gemini ? { fix: { text: "Get a free Gemini key and paste it here. Leave billing off at Google, then it stays free.", url: href(gemini.keyUrl), provider: gemini.id } } : {};
+  if (d.keys && !d.keys.ok) return { ...row, title: `Dive: another program uses ${words}`, state: "broken", ...fix,
+    detail: ["Those keys do not open it now. Right-click the IMPEX icon by the clock, choose Open Dive, and set other keys in its settings; or close the other program, and IMPEX takes the keys by itself.", ...lacks].join(" ") };
+  if (!d.keys) return { ...row, title: "Dive waits for the IMPEX window", state: "off", detail: ["No IMPEX desktop window has reported in the last minutes. Open it once; it can stay by the clock.", ...lacks].join(" "), ...fix };
+  if (lacks.length) return { ...row, title: `Dive opens with ${words}, but something is missing`, state: "missing", detail: lacks.join(" "), ...fix };
+  return { ...row, title: `Dive is ready: press ${words}`, state: "assumed", detail: `${d.settings.mode ? `It is set to ${d.settings.mode === "live" ? "Live" : "Private"}.` : "The first time it asks who may see your screen."} The first real talk proves it.` };
+}
+
 export function buildStatus(i: StatusInput): StatusReport {
   const probes = new Map((i.probes ?? []).filter((f) => f.id).map((f) => [f.id!, f]));
   const items: Item[] = [brain(i), ...(i.privateRoutes ? [privateData(i.privateRoutes)] : [])];
@@ -167,6 +189,9 @@ export function buildStatus(i: StatusInput): StatusReport {
   else items.push(i.pcControl
     ? { id: "pc", group: "This computer", title: "Computer control is on", state: "fact", optional: true, detail: "IMPEX can run commands, open apps, read and operate windows. It follows the autonomy level below." }
     : { id: "pc", group: "This computer", title: "Computer control is off", state: "off", optional: true, detail: "Switch it on when you want IMPEX to work in your apps.", fix: { text: "Add the line IMPEX_PC_CONTROL=on to the file called .env, then restart IMPEX.", command: "npm run setup:desktop" } });
+
+  const d = i.dive && dive(i.dive, i);
+  if (d) items.push(d);
 
   const levels = { ask: "asks before anything that sends, deletes, pays or changes something outside", auto: "acts without asking, and asks again once a task has read outside text (web, email) that could be trying to steer it", full: "does not ask; the few dangerous actions your own words did not ask for are still refused" } as const;
   items.push({ id: "autonomy", group: "Safety", title: `Autonomy: ${i.autonomy}`, state: "fact", optional: true, detail: `IMPEX ${levels[i.autonomy]}. ${i.config.ownerName ? "Change it under Settings." : i.autonomy === "full" ? "The chat window keeps this level on purpose each time it opens." : "Set with IMPEX_AUTONOMY in the .env file; the chat window raises it to full access each time it opens."}` });

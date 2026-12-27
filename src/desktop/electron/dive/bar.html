@@ -16,11 +16,13 @@
     <h1>Dive settings</h1>
     <label>Who looks <select data-key="mode"><option value="live">Live (Google's free Gemini)</option><option value="private">Private (no Google, no pictures)</option></select></label>
     <label>Keys to open and close <button type="button" id="keys"></button></label>
+    <p id="keys-why" hidden></p>
     <label>Mouse speed <select data-key="mouseSpeed"><option value="deliberate">Deliberate</option><option value="balanced">Balanced</option><option value="fast">Fast</option></select></label>
     <label>Thinking <select data-key="modelSpeed"><option value="fast">Fast</option><option value="careful">Careful (slower)</option></select></label>
     <label>Keep typing in Dive <select data-key="keepFocus"><option value="automatic">Automatic</option><option value="on">Always</option><option value="off">Never</option></select></label>
     <div class="row">Color of my words <span id="colors" role="radiogroup" aria-label="Color of my words"></span></div>
     <label>Say answers aloud <input type="checkbox" data-key="speak"></label>
+    <label>Ask me before risky steps <input type="checkbox" data-key="asks"></label>
     <label>Remember what I ask you to <input type="checkbox" data-key="memory"></label>
     <div id="notes" class="row" hidden><span></span><button type="button" id="forget">Forget it all</button></div>
     <label class="wide">Your wishes for how I work <textarea data-key="instructions" maxlength="2000" rows="3" placeholder="For example: use Firefox, answer in Spanish"></textarea></label>

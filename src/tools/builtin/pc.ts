@@ -255,6 +255,9 @@ export function mustBeFolder(dir: string, o: { marked?: boolean } = {}): void {
 export function mustBeFile(file: string, o: { marked?: boolean } = {}): void {
   if (isFolder(file)) throw new NotAttempted(`${file} is a folder, not a file.`);
   if (!fs.existsSync(file)) throw notThere(file, o);
+  // Such a one has no beginning and no end; read as a file it looks empty (GitHub 238).
+  const is = fs.statSync(file);
+  if (is.isFIFO() || is.isSocket() || is.isCharacterDevice() || is.isBlockDevice()) throw new NotAttempted(`${file} is ${is.isFIFO() ? "a named pipe" : is.isSocket() ? "a socket" : "a device"}, not a file, so it was not read.`);
 }
 
 /** The apps in the Start menu, one a line: the name, a tab, and the id Windows opens it by. */

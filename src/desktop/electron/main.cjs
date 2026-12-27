@@ -101,6 +101,7 @@ const appOpen = () => !dead && atImpex(win.webContents.getURL());
 /** What the keeper found: open the app once IMPEX answers, and say on the waiting page what is going on until then. */
 function showState(state) {
   said = state;
+  if (state.state === "up" && !quitting) dive.up();
   if (quitting || !win || win.isDestroyed() || opening) return;
   if (appOpen()) {
     if (said.state === "up") void address.signedOut().then((out) => { if (out && !opening && appOpen()) openApp(true); }); // IMPEX has a new sign-in code

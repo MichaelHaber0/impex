@@ -65,22 +65,33 @@ export function* xmlPieces(xml: string): Generator<[text: string, tag: string], 
   }
 }
 
-/** The text of a Word, Excel or PowerPoint file, read the way the PowerShell script on the PC reads it. `max`: the most all its text parts may unpack to; `chars`: the most text given back (every reader shows far less). */
+/**
+ * Stands below the first heading of a Word file in which changes are tracked. What somebody took out stays in the file beside what they put in its
+ * place: read as one text it says "$1,000$1,900", and a clause they struck is still there. It is read as it reads with their changes made (ADR-0436).
+ */
+export const TRACKED = "== tracked changes: what they take out is left out here";
+
+/** The text of a Word, Excel or PowerPoint file, read the way the PowerShell script on the PC reads it, with footnotes and endnotes too. `max`: the most all its text parts may unpack to; `chars`: the most text given back (every reader shows far less). */
 export function officeText(buf: Buffer, max = 64_000_000, chars = 200_000): string {
   let left = max;
-  const order = (name: string) => Number(`${/\d+/.exec(name)?.[0] ?? ""}0`);
+  const order = (name: string) => (/notes\.xml$/.test(name) ? 5 : Number(`${/\d+/.exec(name)?.[0] ?? ""}0`)); // the text, its notes, then headers and footers
   const files = [...zipEntries(buf, max)]
-    .filter(([name]) => /^(word\/document|word\/header\d*|word\/footer\d*|ppt\/slides\/slide\d+|xl\/sharedStrings|xl\/worksheets\/sheet\d+)\.xml$/.test(name))
+    .filter(([name]) => /^(word\/document|word\/footnotes|word\/endnotes|word\/header\d*|word\/footer\d*|ppt\/slides\/slide\d+|xl\/sharedStrings|xl\/worksheets\/sheet\d+)\.xml$/.test(name))
     .sort(([a], [b]) => order(a) - order(b));
   const out: string[] = [];
+  let tracked = false;
+  const done = () => { if (tracked) out.splice(1, 0, `${TRACKED}\n`); return out.join(""); };
   for (const [name, read] of files) {
     const bytes = read();
     if ((left -= bytes.length) < 0) throw new Error("The document unpacks to more than I can read.");
+    const from = out.length;
     out.push(`${out.length ? "\n" : ""}== ${name}\n`);
     // A table's row is one line, " | " between its cells. `cells` counts those of the row that is open, `inCell` how deep a cell lies in others.
-    let cells = 0, inCell = 0, between = "";
+    let cells = 0, inCell = 0, between = "", gone = 0; // `gone`: inside what a tracked change takes out
     for (const [text, tag] of xmlPieces(bytes.toString("utf8"))) {
-      let piece = text && decodeXml(text, chars);
+      let piece = text && !gone ? decodeXml(text, chars) : "";
+      const change = /^(\/?)w:(?:ins|moveTo|(del|moveFrom))(?=[\s/]|$)/.exec(tag);
+      if (change) { tracked = true; if (change[2] && !tag.endsWith("/")) gone = Math.max(0, gone + (change[1] ? -1 : 1)); }
       if (piece && between) { piece = between + piece; between = ""; }
       const kind = /^\/?[wa]:(?:p|tr|tc|br|cr|tab)(?=[\s/]|$)/.exec(tag)?.[0].replace(/[wa]:/, "") ?? tag;
       if (kind === "tr" && inCell === 0) cells = 0;
@@ -92,10 +103,11 @@ export function officeText(buf: Buffer, max = 64_000_000, chars = 200_000): stri
       else if (tag === "w:tab/" || tag === "/c") piece += " ";
       if (!piece) continue;
       out.push(piece);
-      if ((chars -= piece.length) <= 0) return out.join("");
+      if ((chars -= piece.length) <= 0) return done();
     }
+    if (/notes\.xml$/.test(name) && !out.slice(from + 1).join("").trim()) out.length = from; // only the lines Word draws above notes
   }
-  return out.join("");
+  return done();
 }
 
 /**

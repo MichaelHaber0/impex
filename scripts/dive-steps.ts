@@ -1,6 +1,7 @@
 // The steps of `npm run check:window` for IMPEX Dive (ADR-0393): the real bar and glass pane in the real desktop window, a real IMPEX,
 // and a pretend Google Live API on this computer (fake-live.ts) that answers from a script. On Windows the real helper moves the real
 // mouse in a real Notepad. Nothing here asks a model or leaves the computer.
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import type { FakeLive, LiveTalk } from "./fake-live.ts";
@@ -44,7 +45,7 @@ export function diveSteps(h: Harness): Step[] {
   const type = (text: string) => inside("bar", `const t = document.getElementById("text"); t.value = ${JSON.stringify(text)}; document.getElementById("pill").requestSubmit(); return 1;`);
   const talk = () => h.live.talks.at(-1)!;
   const answered = (n: number) => talk().got.filter((m) => m.toolResponse).length >= n;
-  const answers = () => talk().got.filter((m) => m.toolResponse).map((m) => JSON.stringify(m.toolResponse.functionResponses[0].response));
+  const answers = () => h.live.talks.flatMap((t) => t.got).filter((m) => m.toolResponse).map((m) => JSON.stringify(m.toolResponse.functionResponses[0].response));
   /** A wish the pretend model answers with one tool call; what IMPEX answered it. */
   const call = async (wish: string, name: string, args: object, meanwhile?: () => Promise<unknown>): Promise<string> => {
     const before = answers().length;
@@ -153,6 +154,22 @@ export function diveSteps(h: Harness): Step[] {
       h.expect(dark < total * 0.9, `the picture is black (${dark} of ${total} dots)`);
       return "words in the bar, the drawings on the pane, and neither in the picture it looks at";
     }],
+    ["a goal: the model stops, is asked to go on with a new picture, and the end is said in the bar", async () => {
+      const asked = () => talk().got.filter((m) => String(m.realtimeInput?.text ?? "").includes("From IMPEX")).length, pictures = talk().pictures;
+      scripts.set("sort all my pictures", (t) => t.say({ serverContent: { outputTranscription: { text: "I began." }, turnComplete: true } }));
+      await type("/goal sort all my pictures");
+      await h.until("it is asked to go on twice", 30, () => asked() >= 2);
+      h.expect(talk().pictures > pictures, "no new picture came with it");
+      const first = await call("done?", "goal", { state: "reached", why: "all in folders" });
+      h.expect(/Look at the screen/.test(first), first);
+      const second = await call("really?", "goal", { state: "reached", why: "all in folders" });
+      h.expect(/Tell the user/.test(second), second);
+      await h.until("the bar says it", 5, async () => /^Done \(/.test(String(await inside("bar", 'return document.getElementById("note").textContent;'))));
+      const n = asked();
+      await sleep(6000);
+      h.expect(asked() === n, "it is still asked after the goal was reached");
+      return `asked ${n} times, reached after a second look`;
+    }],
     ["the settings change at once and are kept", async () => {
       await inside("bar", 'document.getElementById("gear").click(); return 1;');
       await sleep(300);
@@ -163,7 +180,35 @@ export function diveSteps(h: Harness): Step[] {
       h.expect(file().mode === "live", "the choice of the first time was not kept");
       const taken = await h.ask('return electron.globalShortcut.isRegistered("Control+Shift+Space");');
       h.expect(Boolean(taken), "the shortcut is not registered");
-      return "kept; Ctrl+Shift+Space is Dive's";
+      // Off and on by hand; left on for the questions further down.
+      const tick = (on: boolean) => inside("bar", `const a = document.querySelector("[data-key=asks]"); if (a.checked === ${on}) a.click(); a.click(); return a.checked;`);
+      for (const on of [false, true]) {
+        h.expect(await tick(on) === on, `the tick for questions is not ${on}`);
+        await h.until(`questions ${on ? "on" : "off"}`, 10, () => (file() as Record<string, unknown>).asks === on);
+        await sleep(300);
+        h.expect(await inside("bar", 'return document.querySelector("[data-key=asks]").checked;') === on, "the tick went back by itself");
+      }
+      return "kept; Ctrl+Shift+Space is Dive's; questions off and on again";
+    }],
+    ["keys that another program holds: the bar and IMPEX's log say so, and Dive takes them once they are free", async () => {
+      // On Windows a real second program holds them; elsewhere Electron's answer is a pretend one.
+      const other = WINDOWS ? spawn("powershell.exe", ["-NoProfile", "-Command", `Add-Type -Namespace H -Name K -MemberDefinition '[DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr h, int id, uint mods, uint key);'; [H.K]::RegisterHotKey([IntPtr]::Zero, 1, 6, 0x78); Start-Sleep 120`], { windowsHide: true }) : undefined;
+      const press = (key: string) => inside("bar", `const k = document.getElementById("keys"); k.click(); k.dispatchEvent(new KeyboardEvent("keydown", { key: "${key}", code: "${key}", ctrlKey: true, shiftKey: true, bubbles: true })); return 1;`);
+      const why = () => inside("bar", 'const w = document.getElementById("keys-why"); return w.hidden ? "" : w.textContent;');
+      const logged = () => fs.readFileSync(path.join(h.data, "log.jsonl"), "utf8").split("\n").filter((l) => l.includes('"dive_keys"')).map((l) => JSON.parse(l) as { shortcut: string; ok: boolean }).at(-1);
+      try {
+        if (other) { let up = ""; other.stdout.on("data", (d) => (up += d)); await h.until("the other program has the keys", 40, () => up.includes("True")); }
+        else await h.ask("globalThis.realRegister = electron.globalShortcut.register; electron.globalShortcut.register = () => false; return 1;");
+        await press("F9");
+        await h.until("the bar says it", 10, async () => /Another program uses Ctrl \+ Shift \+ F9/.test(String(await why())));
+        await h.until("IMPEX's log says it", 10, () => logged()?.ok === false && logged()?.shortcut === "Control+Shift+F9");
+        if (other) other.kill(); else await h.ask("electron.globalShortcut.register = realRegister; return 1;");
+        const s = await h.until("Dive has the keys", 30, () => logged()?.ok === true);
+        h.expect(await why() === "" && Boolean(await h.ask('return electron.globalShortcut.isRegistered("Control+Shift+F9");')), "the bar still says that they are taken");
+        await press("Space");
+        await h.until("the old keys are back", 10, () => logged()?.shortcut === "Control+Shift+Space" && logged()?.ok === true);
+        return `held by ${other ? "another program" : "a pretend one"}; taken ${s} s after they were free`;
+      } finally { other?.kill(); if (!other) await h.ask("if (globalThis.realRegister) electron.globalShortcut.register = realRegister; return 1;"); }
     }],
     ...(WINDOWS ? windowsSteps() : []),
     ["IMPEX is killed while Dive is open, and Dive finds it again", async () => {
@@ -230,7 +275,23 @@ export function diveSteps(h: Harness): Step[] {
         h.expect(/said no/.test(no), no);
         const yes = await call("yes, throw it away", "act", { steps: [{ do: "click", control: Number(number), target: "Don't save" }] }, async () => { await asked(); await inside("bar", 'document.getElementById("yes").click(); return 1;'); });
         h.expect(/done/.test(yes), yes);
-        return "asked, refused with a no, done with a yes";
+        // The same without questions: nobody presses yes, and it goes on by itself.
+        const tick = async () => { // a new talk begins with it
+          const n = h.live.talks.length;
+          await inside("bar", 'document.querySelector("[data-key=asks]").click(); return 1;');
+          await h.until("a new talk", 20, () => h.live.talks.length > n);
+        };
+        await tick();
+        await call("open it again", "act", { steps: [{ do: "open", text: "notepad" }] });
+        await sleep(1500);
+        await call("write", "act", { steps: [{ do: "type", text: "gone soon" }, { do: "keys", keys: "alt+f4" }] });
+        await sleep(1500);
+        const free = /(\d+)\. Button \\"Don.t save\\"/i.exec(await call("what does it ask now", "controls", { find: "save" }))?.[1];
+        h.expect(Boolean(free), "Notepad did not ask the second time");
+        const alone = await call("throw that away too", "act", { steps: [{ do: "click", control: Number(free), target: "Don't save" }] });
+        await tick();
+        h.expect(/done/.test(alone), alone);
+        return "asked, refused with a no, done with a yes; without questions done with nobody pressing yes";
       }],
     ];
   }

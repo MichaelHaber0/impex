@@ -1806,6 +1806,7 @@
    "paths": [
     "src/dive/dive.ts",
     "src/dive/session.ts",
+    "src/dive/goal.ts",
     "src/dive/policy.ts",
     "src/dive/names.ts",
     "src/dive/words.ts",
@@ -1819,6 +1820,7 @@
    "checks": {
     "units": [
      "test/unit/dive-policy.test.ts",
+     "test/unit/dive-goal.test.ts",
      "test/unit/dive-store.test.ts",
      "test/unit/dive-live.test.ts",
      "test/unit/dive-private.test.ts",
@@ -1939,6 +1941,70 @@
     ]
    },
    "gaps": "Scripted models only. Titles of saved pages are not fetched, no import from a bank, no undo on the public number."
+  },
+  {
+   "id": "compare-documents",
+   "area": "operations",
+   "name": "What changed between two documents, on both lines (ADR-0436)",
+   "status": "partially-verified",
+   "paths": [
+    "src/shared/compare-text.ts",
+    "src/tools/builtin/compare.ts",
+    "src/public/compare.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/compare-documents.test.ts"
+    ]
+   },
+   "gaps": "Scripted models only. Layout, pictures and scans without text are not compared."
+  },
+  {
+   "id": "flashcards",
+   "area": "operations",
+   "name": "Flashcards and a quiz marked by code, on both lines (ADR-0437)",
+   "status": "partially-verified",
+   "paths": [
+    "src/study/cards.ts",
+    "src/study/tools.ts",
+    "src/public/study.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/flashcards.test.ts"
+    ]
+   },
+   "gaps": "Scripted models only; what a free model makes of a chapter was not measured."
+  },
+  {
+   "id": "rehearsal",
+   "area": "operations",
+   "name": "Shows every change and message first, then does exactly that list on \"go ahead\" (ADR-0438)",
+   "status": "partially-verified",
+   "paths": [
+    "src/brain/rehearsal.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/rehearsal.test.ts"
+    ]
+   },
+   "gaps": "Scripted models only. What a command would do cannot be shown; scheduled runs and the public number do not rehearse."
+  },
+  {
+   "id": "folder-watch",
+   "area": "operations",
+   "name": "Does something when a file arrives in a folder he named (ADR-0431)",
+   "status": "partially-verified",
+   "paths": [
+    "src/scheduler/folder-watch.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/folder-trigger.test.ts"
+    ]
+   },
+   "gaps": "Scripted models only; not tried by hand on Windows. Not inside subfolders, and not on the public number."
   },
   {
    "id": "data-backup",

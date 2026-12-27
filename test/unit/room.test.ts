@@ -74,6 +74,14 @@ test("E-2244: a small service begins again once with the memory settings, as the
   assert.deepEqual(JSON.parse(out), { pid: child.pid, kept: "yes", heap: true, flags: 1, last: "word", ...MEMORY_SETTINGS });
 });
 
+test("E-2094: the public service loads nothing of its own before it may begin again", () => {
+  const read = (f: string) => readFileSync(join(import.meta.dirname, "../../src", f), "utf8");
+  const early = (f: string) => [...read(f).matchAll(/^(?:import|export)\b[^;]*?["']([^"']+)["'];/gm)].map((m) => m[1]!);
+  assert.deepEqual(early("public/index.ts"), ["../shared/room.ts"], "imported here, it is loaded twice on a small server");
+  assert.deepEqual(early("shared/room.ts").filter((f) => !f.startsWith("node:")), []);
+  assert.match(read("public/index.ts"), /withMemorySettings\([\s\S]*await import\("\.\/service\.ts"\);\n$/);
+});
+
 test("E-2244: in a small service the largest word patterns take no memory for a moment that ends the line", () => {
   const promises = pathToFileURL(join(import.meta.dirname, "../../src/public/promises.ts")).href;
   const code = `const m = await import(${JSON.stringify(promises)}); const { getHeapStatistics } = await import("node:v8"); const before = getHeapStatistics().peak_malloced_memory;

@@ -184,7 +184,7 @@ const LEAVES = /\b(?:except\w*|exclud\w+|but|besides|apart|aside|without|not|don
 /** "Yes" to "Do you want me to delete all of your spending?" says that: the question counts with the answer, which may go on ("yes, but not the rent"). */
 const YES = /^\W*(?:y|ye[aps]+h*|yup|sure|ok(?:ay)?|correct|right|exactly|absolutely|definitely|i['’]?m sure|please do|do it|go ahead|delete (?:it|them))(?!\p{L})|^\W*👍/iu;
 const ASKED = /^\W*(?:(?:just )?to (?:confirm|be (?:sure|clear))\W+|so,? |ok(?:ay)?,? )*(?:do you (?:really |still )?(?:want|mean)(?: me)?(?: to)?|did you mean|(?:are you|you're) sure(?: that)?(?: you)?(?: want(?: me)?)?(?: to)?|(?:would you like|you want|want) me to|(?:should|shall|can|may) i)\b/iu;
-function agreed(said: string, asked: string | undefined): string {
+export function agreed(said: string, asked: string | undefined): string {
   const lines = said.split("\n"), q = asked?.slice(-600).match(/[^.!?\n]*\?/g)?.at(-1); // the last one: what a page asks may stand further up
   return q?.toLowerCase().split(/[^\p{L}]+/u).some((w) => ENDS.has(w) || EVERY.test(w)) && YES.test(lines.at(-1)!) ? [...lines.slice(0, -1), q.replace(ASKED, ""), lines.at(-1)!].join("\n") : said;
 }

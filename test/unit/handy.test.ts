@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { resolveCommand } from "../../src/mcp/spawn.ts";
-import { calculate, evaluate, formatNumber } from "../../src/tools/builtin/calculate.ts";
+import { calculate, evaluate, formatNumber, sumAsked } from "../../src/tools/builtin/calculate.ts";
 import { getWeather } from "../../src/tools/builtin/weather.ts";
 import { processLine, sessionMarkdown, statusReport, startupLine, type CliState } from "../../src/cli/commands.ts";
 import { serveMcp } from "../../src/mcp/server.ts";
@@ -115,6 +115,17 @@ test("E-1736: a mod b is understood as models write it, and a clock turned back 
   ];
   for (const [src, want] of cases) assert.equal(evaluate(src), want, src);
   for (const bad of ["5 mod", "mod 5", "5 mod 0", "5 mod mod 3"]) assert.throws(() => evaluate(bad), Error, bad);
+});
+
+test("sumAsked: the result of the one sum that is all he asks for, and nothing where he wants more or may mean something else (GitHub 221)", () => {
+  for (const [said, result] of [
+    ["What is 17*23? Reply with just the number.", "391"], ["whats 15% of 80", "12"], ["calculate 12.50 + 3.99 + 7", "23.49"], ["How much is 1,700 x 23?", "39100"], ["17*23=?", "391"], ["(2 + 3) * 4 = ", "20"],
+    ["Hey, can you work out 1200 divided by 12 for me please?", "100"], ["what's -5 plus 3", "-2"], ["what's the sum of 3 + 4", "7"], ["What’s 12 ÷ 5?", "2.4"], ["what is 2^10", "1024"], ["15 percent of 80?", "12"],
+  ] as const) assert.equal(sumAsked(said), result, said);
+  for (const said of [
+    "17*23", "What is 17*23? Then note it.", "What is 17*23 and 5*6?", "what is 17*23 in euros", "What is 17*23? And why?", "Don't work out 17*23?", "Is 17*23 = 381?", "17*23, explained?", "17*23 = 381?",
+    "what's 20% off 50", "what is 100 - 15%", "what is 9/11?", "what does 24/7 make?", "what is 555-1234?", "what is 12/25/2026?", "what is 2027-01-12 - 2026-12-24?", "what is 10:30 - 9:15?", "what is 5?", "what is 1/0?", "what is 1,5 * 3?", "What is it?", "",
+  ]) assert.equal(sumAsked(said), undefined, said);
 });
 
 test("get_weather: geocodes the place, then reports current conditions and the forecast from numbers only, today and tomorrow by name (E-1593)", async () => {

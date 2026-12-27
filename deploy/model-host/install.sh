@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Sets up IMPEX's own model server on a fresh Ubuntu 24.04 machine (ADR-0416). create.sh hands it to the new Oracle server,
 # which runs it once by itself; it can be run again without harm. Needs: MODEL_HOST_KEY (the password), and optionally
-# MODEL_HOST_NAME (its name; by default made from its public address) and MODEL_HOST_FROM (where these files are).
+# MODEL_HOST_NAME (its name; by default made from its public address) and MODEL_HOST_FROM (where these files are);
+# MODEL_HOST_BIND (one address to listen on) is for the test on GitHub's machine.
 set -euo pipefail
 FROM="${MODEL_HOST_FROM:-https://raw.githubusercontent.com/MichaelHaber0/impex/main/deploy/model-host}"
 [ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }
@@ -64,7 +65,8 @@ WantedBy=multi-user.target
 UNIT
 
 cat > /etc/caddy/Caddyfile <<CADDY
-$MODEL_HOST_NAME {
+$MODEL_HOST_NAME {${MODEL_HOST_BIND:+
+	bind $MODEL_HOST_BIND}
 	reverse_proxy 127.0.0.1:8080 {
 		flush_interval -1
 	}

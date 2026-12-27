@@ -35,7 +35,15 @@ function headline(spec: SiteSpec, page: Page): string {
   return spec.tagline && first?.type === "hero" && first.text !== spec.tagline ? spec.tagline : spec.name;
 }
 
-interface Ctx { spec: SiteSpec; page: Page; tokens: Tokens; alt: { n: number }; sample: string[]; pageIndex: number }
+interface Ctx { spec: SiteSpec; page: Page; tokens: Tokens; alt: { n: number }; sample: string[]; pageIndex: number; /** The page has said what a sample note means. */ noted?: boolean }
+
+/** Every sample section says so; what it means stands with the first one of a page (E-2207). */
+function sectionNote(s: Section, c: Ctx): string {
+  if (!s.sample) return "";
+  const first = !c.noted;
+  c.noted = true;
+  return `<p class="notice${first ? "" : " notice-short"}" role="note"><strong>Sample content.</strong>${first ? " Replace this with real information before publishing." : ""}</p>`;
+}
 
 function head(s: Section, id: string): string {
   const intro = "intro" in s && s.intro ? says(s.intro, ' class="lead"') : "";
@@ -47,8 +55,7 @@ function renderSection(s: Section, idx: number, c: Ctx): string {
   const id = sectionId(s, idx);
   const alt = c.alt.n++ % 2 === 1;
   const wrap = (inner: string, o: { cls?: string; plain?: boolean } = {}) => {
-    const sample = s.sample ? `<p class="notice" role="note"><strong>Sample content.</strong> Replace this with real information before publishing.</p>` : "";
-    return `<section class="${o.plain ? "" : "section"}${alt && !o.plain ? " section-alt" : ""}${o.cls ? ` ${o.cls}` : ""}" id="${id}"${s.sample ? " data-impex-sample" : ""}${s.title ? ` aria-labelledby="${id}-title"` : ""}>\n<div class="wrap">${sample}\n${inner}${"actions" in s ? btns(s.actions) : ""}\n</div>\n</section>`;
+    return `<section class="${o.plain ? "" : "section"}${alt && !o.plain ? " section-alt" : ""}${o.cls ? ` ${o.cls}` : ""}" id="${id}"${s.sample ? " data-impex-sample" : ""}${s.title ? ` aria-labelledby="${id}-title"` : ""}>\n<div class="wrap">${sectionNote(s, c)}\n${inner}${"actions" in s ? btns(s.actions) : ""}\n</div>\n</section>`;
   };
   const h = () => head(s, id), sub = (inner: string) => small(s.title !== undefined, inner);
   switch (s.type) {
@@ -58,7 +65,7 @@ function renderSection(s: Section, idx: number, c: Ctx): string {
       const split = (s.layout ?? "split") === "split";
       const media = split ? `<div class="hero-media">${image ? img(image, { eager: true }) : `<img src="assets/hero.svg" alt="" width="600" height="420" fetchpriority="high">`}</div>` : "";
       const actions = btns(s.actions);
-      return `<section class="hero ${split ? "hero-split" : "center"}" id="${id}"${s.sample ? " data-impex-sample" : ""} aria-labelledby="${id}-title">\n<div class="wrap">${s.sample ? `<p class="notice" role="note"><strong>Sample content.</strong> Replace this with real information before publishing.</p>` : ""}<div class="hero-grid"><div>${s.eyebrow ? `<span class="eyebrow">${esc(s.eyebrow)}</span>` : ""}<h1 id="${id}-title">${esc(s.title ?? headline(c.spec, c.page))}</h1>${s.text ? says(s.text, ' class="lead"') : ""}${actions}</div>${media}</div></div>\n</section>`;
+      return `<section class="hero ${split ? "hero-split" : "center"}" id="${id}"${s.sample ? " data-impex-sample" : ""} aria-labelledby="${id}-title">\n<div class="wrap">${sectionNote(s, c)}<div class="hero-grid"><div>${s.eyebrow ? `<span class="eyebrow">${esc(s.eyebrow)}</span>` : ""}<h1 id="${id}-title">${esc(s.title ?? headline(c.spec, c.page))}</h1>${s.text ? says(s.text, ' class="lead"') : ""}${actions}</div>${media}</div></div>\n</section>`;
     }
     case "features":
       return wrap(`${h()}<div class="grid">${s.items.map((it) => `<article class="card">${it.icon ? `<div class="icon" aria-hidden="true">${esc(it.icon)}</div>` : ""}${sub(esc(it.title))}${it.text ? says(it.text) : ""}</article>`).join("")}</div>`);
@@ -76,7 +83,7 @@ function renderSection(s: Section, idx: number, c: Ctx): string {
       return wrap(`${h()}<div class="gallery">${s.images.map((g) => `<figure>${img(g)}${g.caption ? `<figcaption>${esc(g.caption)}</figcaption>` : ""}</figure>`).join("")}</div>`);
     case "cta":
       c.alt.n--;
-      return `<section class="section" id="${id}"${s.sample ? " data-impex-sample" : ""}${s.title ? ` aria-labelledby="${id}-title"` : ""}>\n<div class="wrap"><div class="cta-band">${s.sample ? `<p class="notice" role="note"><strong>Sample content.</strong> Replace this with real information before publishing.</p>` : ""}${s.title ? `<h2 id="${id}-title">${esc(s.title)}</h2>` : ""}${s.text ? says(s.text) : ""}${btns([s.action, ...(s.actions ?? [])])}</div></div>\n</section>`;
+      return `<section class="section" id="${id}"${s.sample ? " data-impex-sample" : ""}${s.title ? ` aria-labelledby="${id}-title"` : ""}>\n<div class="wrap"><div class="cta-band">${sectionNote(s, c)}${s.title ? `<h2 id="${id}-title">${esc(s.title)}</h2>` : ""}${s.text ? says(s.text) : ""}${btns([s.action, ...(s.actions ?? [])])}</div></div>\n</section>`;
     case "contact": return wrap(`${h()}${contactBlock(s, c, id)}`);
     case "text": {
       const words = `${h()}<div class="prose">${markdownLite(s.body, s.title !== undefined)}</div>`;

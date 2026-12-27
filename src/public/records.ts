@@ -20,6 +20,7 @@ export function keptIn(read: () => Book | undefined): string[] {
 
 /** Only looking: what such a call did is no proof that something was written down. */
 export function onlyLooks(name: string, input: unknown): boolean {
+  if (name === "flashcards") return ["decks", "cards", "export"].includes(String((input as { action?: unknown } | undefined)?.action));
   if (!(RECORD_TOOLS as readonly string[]).includes(name) && name !== "important_dates" && name !== "keep_in_touch" && name !== "meeting_notes") return false;
   const i = (input ?? {}) as { action?: unknown; amount?: unknown };
   return i.action === "show" || i.action === "now" || (i.action === "budget" && i.amount === undefined);

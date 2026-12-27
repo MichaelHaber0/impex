@@ -14,7 +14,7 @@ import type { Records } from "../undo/changes.ts";
 import { dayAt, emptyBook, nudgesDue, nudgeText, readBook, sayDay, sayGoal, sayMoney, siteOf, type Book, type Budget, type Entry, type Habit } from "./book.ts";
 import { recordTools, type Keeper } from "./tools.ts";
 
-export const RECORDS_GROUP = "records", RECORDS_DESCRIPTION = "money owed, spending, habits, hours, saved links, journal";
+export const RECORDS_GROUP = "records", RECORDS_DESCRIPTION = "money owed, spending, habits, hours, links, journal";
 
 /** That a habit was asked about is no change of his, and neither is the time of a change. */
 const sameRow = (a: unknown, b: unknown): boolean => { const bare = (x: unknown) => ({ ...(x as object), told: undefined, changed: undefined }); return isDeepStrictEqual(bare(a), bare(b)); };
