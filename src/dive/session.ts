@@ -160,7 +160,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   /** Their words while a goal is on: they end it, lift a no, or go along with it. */
   function onGoal(text: string): void {
     if (!goal.on || isSound(text)) return;
-    if (takesBack(text) || saysNo(text)) { goal.clear(); say({ t: "note", text: "I dropped the goal." }); return; }
+    if (takesBack(text)) { goal.clear(); say({ t: "note", text: "I dropped the goal." }); return; }
     if (/\b(?:yes|ok(?:ay)?|go ahead|buy|pay|order|send|delete|allow|install|do it)\b/i.test(text)) refused.clear();
     goal.heard(text);
   }

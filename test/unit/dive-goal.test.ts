@@ -10,8 +10,8 @@ test("words that ask for more than one round of steps, and words that do not", (
 });
 
 test("words that take a goal back, and words that only steer it", () => {
-  for (const w of ["never mind", "never mind, forget about the game", "forget it", "leave it", "that's enough now", "stop playing", "I don't want it any more", "you can stop the game now", "give up", "changed my mind"]) assert.equal(takesBack(w), true, w);
-  for (const w of ["don't give up", "never give up", "forget about the tutorial", "leave it open", "go left", "no more than two moves", "don't stop", "never mind the noise", "I don't want you to die", "is that enough money", "keep going until you quit the menu"]) assert.equal(takesBack(w), false, w);
+  for (const w of ["never mind", "never mind, forget about the game", "forget it", "leave it", "that's enough now", "stop playing", "I don't want it any more", "you can stop the game now", "give up", "changed my mind", "that will do", "let's stop here", "I don't want to play anymore", "abandon the goal"]) assert.equal(takesBack(w), true, w);
+  for (const w of ["I don't want to play as white", "that will do damage", "don't give up", "never give up", "forget about the tutorial", "leave it open", "go left", "no more than two moves", "don't stop", "never mind the noise", "I don't want you to die", "is that enough money", "keep going until you quit the menu"]) assert.equal(takesBack(w), false, w);
 });
 
 test("what the user says meanwhile goes along when the model is asked to go on", () => {

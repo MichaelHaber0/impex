@@ -18,4 +18,5 @@ The owner, 2026-12-27 18:26Z: "alllow it to interact with private things anywher
 - A passphrase of plain words that a manager shows in a list looks like any other name and would go to the model.
 - A password that stands readable in another program (a note, a mail) is in the picture. Windows called "passwords.txt" and the like are covered; others are not.
 - The clipboard is only known as far as Dive filled it itself. If the user copied a password and asks for a paste into a search field, it is pasted.
+- KeePass's "Auto-Type" and "Type password" write into whichever window was in front before; that can be an open field.
 - Checked with made-up windows; with no real password manager.

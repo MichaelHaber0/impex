@@ -105,16 +105,17 @@ export const SECRET_WINDOWS = { apps: PASSWORD_APPS.source, titles: PASSWORD_PAG
 export const isPasswordWindow = (f: Front | undefined): boolean => Boolean(f && (PASSWORD_APPS.test(f.app) || PASSWORD_PAGES.test(f.title)));
 const MAIL = /^[\w.+-]+@(?:[a-z-]+\.)+[a-z]{2,}$/, HOST = /^(?:[a-z-]+\.)+[a-z]{2,}$/i, KEYS_NAMED = /^\W*(?:ctrl|alt|shift|win|strg|umschalt)(?:\+(?:ctrl|alt|shift|win|strg|umschalt))*\+(?:\p{L}|\d|f\d\d?|enter|space|tab|esc|del(?:ete)?|ins(?:ert)?)\W*$/iu;
 /** What stands behind these words is the secret itself: "PIN 4821", "Password: Sommerwind". */
-const LABELED = /(?<![\p{L}\d])(?:pin|cvv|cvc|password|passcode|passphrase|passwort|kennwort|secret|token|code|key|contraseña|mot de passe|wachtwoord)(?:\s*[:=]\s*[^\s•*●]|\s+\S*\d)/iu;
+const LABELED = /(?<![\p{L}\d])(?:pin|cvv|cvc|password|passcode|passphrase|passwort|kennwort|secret|seed|token|code|key|contraseña|mot de passe|wachtwoord)(?:\s*[:=]\s*[^\s•*●]|\s+\S*\d|\s+(?:is|ist|es|est)\s+\S)/iu;
 /** Words joined as in a pass phrase or a backup code; "auto-fill" is none. */
 const JOINED = /(?<![\p{L}\d-])(?!(?:auto|self|read|cross|multi|non|pre)-)\p{L}{4,}(?:-\p{L}{4,})+/iu;
 /** A name out of a window with passwords that may go to a model: no password, key or one-time code that stands there in the open. When in doubt it is
  *  left out: a button without a name costs a look, a password that was sent is lost. */
 export const mayBeNamed = (name: string): boolean => {
   if (containsCredential(name) || LABELED.test(name)) return false;
-  const words = name.split(/[\s,;|()]+/).filter((w) => w && !MAIL.test(w) && !HOST.test(w) && !KEYS_NAMED.test(w) && !/^1password$/i.test(w));
+  const words = name.replace(/(?<![\d/.-])\d{1,2}([/.-])\d{1,2}\1(?:19|20)\d\d(?![\d/.-])/g, " ").split(/[\s,;|()]+/).filter((w) => w && !MAIL.test(w) && !HOST.test(w) && !KEYS_NAMED.test(w) && !/^1password$/i.test(w));
   const left = words.join(" ");
-  return !/\d(?:[ .-]?\d){3,}/.test(left) && !JOINED.test(left) && !words.some((w) => (w.length >= 4 && /\d/.test(w) && /\p{L}/u.test(w)) || (w.match(/\p{Ll}\p{Lu}/gu) ?? []).length > 1
+  // However the digits are parted: 482•913, 1234 5678. A date is none.
+  return !/\p{Nd}(?:[^\p{L}\p{Nd}]{0,3}\p{Nd}){3,}/u.test(left) && !JOINED.test(left) && !words.some((w) => (w.length >= 4 && ((/\d/.test(w) && /\p{L}/u.test(w)) || /\p{L}@/u.test(w))) || (w.match(/\p{Ll}\p{Lu}/gu) ?? []).length > 1
     || (w.length >= 6 && (/[\p{L}\d][^\p{L}\d\s.'’…:]+[\p{L}\d]+[^\p{L}\d\s.'’…:]+/u.test(w) || /\p{L}[!#$%^&*+=?~]|[!#$%^&*+=~@]\p{L}/u.test(w))));
 };
 const COPY = /\b(?:copy|kopieren|copiar|copier)\b/i;
@@ -131,7 +132,7 @@ export const copiesHere = (step: Step, name: string): boolean => (step.do === "k
 /** Puts in what was copied, by whatever name. */
 const PASTES = /\b(?:paste|clipboard|einfügen|zwischenablage|pegar|portapapeles|coller|presse-papiers|incolla|appunti|plakken|klembord)\b|^(?:keep (?:text only|source formatting)|(?:merge|match destination|use destination) (?:formatting|theme|styles)|(?:unformatted )?text only)\b/i;
 /** In a window with passwords: makes them readable. "View item" opens an entry, and its password stays covered. */
-const UNCOVERS = /\b(?:reveal|unmask|unhide|uncover|visib\w+|large type|qr(?:[ -]?code)?|(?:password|view|show|item) history|anzeigen|einblenden|mostrar|afficher)\b|^(?:show|display|view)(?! (?:all|more|items?|entry|entries|logins?|folders?|groups?|menu|sidebar|vaults?|details)\b)/i;
+const UNCOVERS = /\b(?:reveal|unmask|unhide|uncover|visib\w+|large type|qr(?:[ -]?code)?|(?:password|view|show|item) history|anzeigen|einblenden|eye|peek|speak|read aloud|mostrar|afficher)\b|^(?:show|display|view)(?! (?:all|more|items?|entry|entries|logins?|folders?|groups?|menu|sidebar|vaults?|details)\b)/i;
 export const isOwnWindow = (f: Front | undefined): boolean => Boolean(f && (f.own || (/^(electron|impex)/.test(f.app) && /\bimpex\b/i.test(f.title))));
 
 const TERMINALS = /^(cmd|powershell|powershell_ise|pwsh|windowsterminal|wt|conhost|openconsole|mintty|bash|wsl|ubuntu|debian|alacritty|wezterm|putty|regedit)$/;
@@ -561,7 +562,7 @@ function rules(s: Situation): Decision {
     const name = plain(raw)[0] || (wordless(raw) ? raw.trim() : "");
     if (!name) return allow;
     if (s.secretCopied && !secret && !isPasswordWindow(front) && PASTES.test(name)) return refuse("A password may have been copied last. Click the password field and press ctrl+v there.");
-    if (s.unasked && (isPasswordWindow(front) || s.secretBefore) && (isPasswordWindow(front) ? UNCOVERS : /^(?:reveal|unmask|unhide|show|toggle visibility)$/i).test(name)) return refuse("That would show a password on the screen. Only the user does that.");
+    if (s.unasked && (isPasswordWindow(front) || s.secretBefore) && (isPasswordWindow(front) ? UNCOVERS : /^(?:reveal|unmask|unhide|show(?: text| characters)?|eye|peek|toggle visibility)$/i).test(name)) return refuse("That would show a password on the screen. Only the user does that.");
     if (s.unasked && isPasswordWindow(front) && /^(?:export|print|share|back ?up|download)\b/i.test(name)) return review("grant", `Press “${short(name)}”${inApp(front)}: it can take your passwords out`, wished(said("grant"), new Set(["export", "print", "share", "backup", "back", "download"]), about(name)));
     if (s.unasked && !knownMail(front) && !knownChat(front) && mayCost(raw, `${front?.title ?? ""} ${front?.app ?? ""}`, /^(?:ListItem|DataItem|TreeItem|TabItem|Text|Edit|Document|ComboBox|Header|HeaderItem|Window|Pane|List|Table|Tree|Group)$/i.test(type))) return pays(`Press “${short(name)}”${inApp(front)}: it may cost money`, "");
     let m: Meaning | undefined = meaning(raw, place(type)), asks = "";

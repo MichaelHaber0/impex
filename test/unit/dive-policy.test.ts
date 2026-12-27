@@ -719,7 +719,7 @@ const vault = { app: "keepassxc", title: "Safe.kdbx - KeePassXC" }, field = { na
 test("without questions Dive works in a password manager and at a sign-in, and no password gets into the open (ADR-0443)", () => {
   const free = { unasked: true, words: "sign me in to GitHub" };
   for (const name of ["GitHub", "Copy password", "Auto-Type", "Unlock", "Copy username"]) { assert.equal(click(name, { front: vault, ...free }).do, "allow", name); assert.equal(click(name, { front: vault }).do, "refuse", `${name} with questions`); }
-  for (const name of ["Show password", "Reveal password", "Toggle password visibility", "Reveal", "Show", "Unmask", "Toggle visibility", "Large type", "Show QR code", "Password history"]) assert.equal(click(name, { front: vault, ...free }).do, "refuse", name);
+  for (const name of ["Show password", "Reveal password", "Toggle password visibility", "Reveal", "Show", "Show text", "Eye", "Peek", "Speak password", "Unmask", "Toggle visibility", "Large type", "Show QR code", "Password history"]) assert.equal(click(name, { front: vault, ...free }).do, "refuse", name);
   assert.equal(click("Copy password", { ...free }).do, "allow", "the manager's little window in a page");
   assert.equal(click("Export vault", { front: vault, ...free }).do, "review");
   const paste = { step: { do: "keys", keys: "ctrl+v" }, ...free, secretCopied: true };
@@ -743,6 +743,6 @@ test("what a click copies, and which names out of a password manager go to a mod
   for (const n of ["Copy password", "GitHub", "", "Copy URL with token", "Copy email key"]) assert.equal(copiesSecret(vault, n), true, n || "without a name");
   for (const n of ["Copy password", "Copy credentials", "Copy code"]) assert.equal(copiesSecret(page, n), true, n);
   for (const n of ["Copy link", "Settings"]) assert.equal(copiesSecret(page, n), false, n);
-  for (const n of ["GitHub", "Copy password", "sam@example.com", "accounts.example.com", "Auto-Type", "Unlock with Windows Hello", "New entry", "Search vault…", "Add item (Ctrl+N)", "1Password", "Windows 11", "Login (12)", "Copy one-time password", "john1984@example.com", "Auto-fill"]) assert.equal(mayBeNamed(n), true, n);
-  for (const n of ["Tr0ub4dor&3", "xK9$mQ2vLp", "horse-staple-battery-lamp", "123 456", "Code 987654", "password: hunter2secret", "GitHub, sam, aB3dE6gH9", "P@ssw0rd123", "hunter@2024", "my.Pass1234", "12345678", "1234 5678", "PIN 4821", "CVV 123", "4111 1111 1111 1111", "https://x:Secret99@site.com", "Passwort: Sommerwind", "abcde-fghij", "ctrl+Hunter22x", "MyDogRex", "letmein!"]) assert.equal(mayBeNamed(n), false, n);
+  for (const n of ["GitHub", "Copy password", "sam@example.com", "accounts.example.com", "Auto-Type", "Unlock with Windows Hello", "New entry", "Search vault…", "Add item (Ctrl+N)", "1Password", "Windows 11", "Login (12)", "Copy one-time password", "john1984@example.com", "Auto-fill", "Last modified 12/24/2026"]) assert.equal(mayBeNamed(n), true, n);
+  for (const n of ["Tr0ub4dor&3", "xK9$mQ2vLp", "horse-staple-battery-lamp", "123 456", "Code 987654", "password: hunter2secret", "GitHub, sam, aB3dE6gH9", "P@ssw0rd123", "hunter@2024", "my.Pass1234", "12345678", "1234 5678", "PIN 4821", "CVV 123", "4111 1111 1111 1111", "https://x:Secret99@site.com", "Passwort: Sommerwind", "abcde-fghij", "ctrl+Hunter22x", "MyDogRex", "letmein!", "482 • 913", "482•913", "482 · 913", "Password is Bluebird", "Seed: apple river stone", "p@ss"]) assert.equal(mayBeNamed(n), false, n);
 });
