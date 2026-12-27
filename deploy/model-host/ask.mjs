@@ -105,7 +105,11 @@ export function asker({ meta = "http://169.254.169.254/opc/v2", service = (name,
   /** One look and at most one try. Says what state things are in; "made", "refused" and "ended" are final. */
   async function round() {
     const job = await order();
-    if (!job) return { state: "waiting" };
+    if (!job) { // laid down once and not to be seen any more: the permission is gone or over
+      const { until, got, no } = kept.get();
+      return until && got !== until && no?.until !== until ? { state: "asking", why: "Oracle does not show me the order any more" } : { state: "waiting" };
+    }
+    if (kept.get().until !== job.until) keep({ until: job.until });
     const wrong = wrongOrder(job);
     if (wrong) return { state: "refused", why: wrong };
     // A real no is not asked again; a new order (the owner's line once more) starts anew.
@@ -159,8 +163,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   else {
     try { s = await run(asker({ ...(meta ? { meta } : {}), ...(at ? { service: () => at } : {}), kept: { get, set } }).round); }
     catch (e) { s = { state: "asking", why: String(e?.code ?? e?.message).slice(0, 160) }; }
-    // Since when Oracle says "not allowed": minutes are normal, a day is not, and then IMPEX tells the owner.
-    const denied = /^not allowed/.test(s.why ?? "") ? get().denied ?? Date.now() : null;
+    // Since when it could not even ask (not allowed, no list, no pass): minutes are normal, a day is not, and then IMPEX tells the owner.
+    const denied = s.state === "asking" && s.why !== "no free server right now" ? get().denied ?? Date.now() : null;
     if (denied) s = { ...s, denied };
     set({ ...get(), denied, over: ["made", "refused", "ended"].includes(s.state) ? { said: s, at: Date.now() } : null });
     console.error(`${s.state}${s.why ? `: ${s.why}` : ""}`);
