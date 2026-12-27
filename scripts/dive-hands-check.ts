@@ -603,7 +603,7 @@ while ((Get-Date) -lt $end) { $f = New-Object Windows.Forms.Form; $f.TopMost = $
     fs.mkdirSync("dive-pictures", { recursive: true });
     await theUser(`shot ${path.resolve("dive-pictures", "paint.png")}`);
     const said = `${front.app}: ${strokes.length} strokes in ${ms} ms on ${on.w} x ${on.h}, ${Math.round(share * 100)}% arrived, lines ${brush.toFixed(1)} points thick with the brush, ${fine.toFixed(1)} with the pencil, looking between them ${guards} ms, "something else" ${other} times; there: ${there.type} "${there.name}", "${there.front.title}"; in the part: ${inside.join(", ") || "nothing"}; ${bounds}`;
-    expect(share > 0.85 && brush > 3 && fine > 0.5 && fine < 2 && other === 0 && !inside.length, said);
+    expect(share > 0.85 && brush > 2.7 && fine > 0.5 && fine < 2 && other === 0 && !inside.length, said);
     const wrong = await code(hands.strokes({ x: on.x, y: on.y }, 1, [[1, 1, 9, 9]]));
     expect(wrong === "failed", `a drawing in another window: ${wrong}`);
     const running = code(hands.strokes({ x: on.x, y: on.y }, front.win, strokes.slice(0, 400)));

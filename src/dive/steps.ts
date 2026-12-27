@@ -88,8 +88,8 @@ const SAY = `Say in effect what this press itself does (${EFFECTS.join(", ")}), 
 const NO_CANVAS = /^(?:Button|SplitButton|Hyperlink|MenuItem|Menu|MenuBar|ListItem|DataItem|TreeItem|TabItem|CheckBox|RadioButton|ComboBox|Edit|Slider|ScrollBar|Thumb|ToolBar|TitleBar|Header|HeaderItem|Spinner)$/i;
 /** What to do with strokes that went wrong. The canvas may hold the user's own picture beside them. */
 const CLEAN = "If the picture was empty before, empty it (in Paint keys ctrl+a, then delete). If anything else is on it, never empty it: take the strokes back with ctrl+z, or open a new, empty picture without saving over the old one.";
-/** A picture drawn with thicker lines becomes one dark blot (Paint begins with a brush of 5 points). */
-const THICK = 3;
+/** A picture drawn with thicker lines becomes one dark blot. Measured in the real Paint: 3.2 with the brush it begins with, 1.0 with the pencil; a line of two points gives 2.4. */
+const THICK = 2.7;
 /** Strokes between two looks at the user, and after how many it is looked whether the canvas takes them. */
 const AT_ONCE = 40, TRIAL = 80;
 const WRITTEN_IN = /^(?:Edit|ComboBox|Group|Custom|Pane|Text)$/i;
