@@ -30,13 +30,15 @@ import { ASKS_TO_DELETE, ordersDeletion } from "./told.ts";
 import type { MailService } from "./mail/service.ts";
 import { calendarLinkIn, linkCalendar, planTools, type PlanDesk } from "./plans.ts";
 import { keptIn, onlyLooks, publicRecordTools } from "./records.ts";
+import { RECORD_TOOLS } from "../records/tools.ts";
+import { aboutRecords } from "../shared/record-words.ts";
 import { cameLately, moveReminderTool, snoozeFor, type SnoozeOptions } from "./snooze.ts";
 import { REMINDER_KIND, reminderTools, timerFor, type ReminderPayload } from "./reminders.ts";
 import { fitTheDates, promisesReminder, sameTimes, standsBehind, untrueReminder, withReminder } from "./promises.ts";
 import { researchTool } from "./research.ts";
 import type { AccountState } from "./account-state.ts";
 import { listsBear } from "./lists.ts";
-import { asksBack, claimsDeleted, CORRECTED, outsideClaim, saysAllGone, saysForgotten, saysIDeleted, tookTheOrder, unbackedClaims, type Told } from "./claims.ts";
+import { asksBack, claimsDeleted, CORRECTED, NOTHING_DELETED, outsideClaim, saysAllGone, saysForgotten, saysIDeleted, tookTheOrder, unbackedClaims, type Told } from "./claims.ts";
 import { added, asDocument, AT_ONCE, CALL_FIRST_MS, CALL_LOOKUP_MS, CALLS_KEPT, CLOSING_MS, CLOSING_TRIES, closingRequest, fullSentences, GO_ON, GO_ON_MS, GO_ONS, goesInCircles, inShort, LOOKUP_MS, LOOKUP_ROUNDS, LOOKUPS, LOOKUPS_AT_ONCE, NO_MORE_LOOKUPS, NOT_YET, notTwice, REPLY_CHARS, ROUNDS, shortened, TALK_CHARS, THE_REST, wantsLongText, whatIsUnsure, whatWasDone, withoutHandles, withoutToolNames, type Step } from "./closing.ts";
 import { clockLine, sayWhen, span, timezoneTool, worldClock } from "./clock.ts";
 import { hasOwnShortcut, notConnected, phoneLine, phoneTools, type Phones } from "./iphone.ts";
@@ -394,7 +396,7 @@ export class PlatformChat {
         declare({ tool: p.calendar, permissions: ["tenant.plans", "net.public.read"], cost: "$0", perDay: ALLOWANCES.calendar }),
         declare({ tool: p.free, permissions: ["tenant.plans", "net.public.read"], cost: "$0", perDay: ALLOWANCES.find_free_time }),
       );
-      for (const tool of publicRecordTools({ account: t.account, desk: this.plans, userText: request, files, web })) abilities.push(declare({ tool, permissions: ["tenant.records", "turn.files"], cost: "$0", perDay: ALLOWANCES[tool.name as keyof typeof ALLOWANCES] }));
+      for (const tool of publicRecordTools({ account: t.account, desk: this.plans, userText: request, asked: mailCtx.lastReply, files, web })) abilities.push(declare({ tool, permissions: ["tenant.records", "turn.files"], cost: "$0", perDay: ALLOWANCES[tool.name as keyof typeof ALLOWANCES] }));
       if (snooze) abilities.push(declare({ tool: moveReminderTool({ ...snooze, seen }), permissions: ["tenant.reminders", "tenant.plans", "tenant.jobs"], cost: "$0", perDay: ALLOWANCES.move_reminder }));
     }
     if (this.mail) {
@@ -833,7 +835,8 @@ export class PlatformChat {
       const undone = () => {
         if (bg || only || forgot.lines.length || steps.some((x) => x.call.name === "forget_memory")) return undefined;
         const left = there === null ? (there = forgot.undone?.()) : there;
-        return left && !left.all && steps.some((x) => /^(?:forget|cancel)_/.test(x.call.name)) ? undefined : left;
+        // What went from the book of dated entries (ADR-0430) went: it is neither denied nor sent to forget_memory.
+        return left && !left.all && steps.some((x) => /^(?:forget|cancel)_/.test(x.call.name) || (!x.failed && (RECORD_TOOLS as readonly string[]).includes(x.call.name) && /^(?:remove|stop)$/.test(String((x.call.input as { action?: unknown }).action)))) ? undefined : left;
       };
       // Of one thing the answer says how the model read the words: only a claim, a nod or an excuse took them for that order.
       const standing = (left: Undone, answer: string) => (left.order ? claimsDeleted(answer, true) || (left.sure ? !asksBack(answer) : tookTheOrder(answer)) : left.all ? saysAllGone(answer) : saysIDeleted(answer));
@@ -1025,7 +1028,7 @@ export class PlatformChat {
             const day = wrongWeekday(reply, this.now()); // E-1884
             const can = (name: string) => !plainOnly && offered.some((x) => x.name === name), left = held || closing || written || !can("forget_memory") ? undefined : unheard(reply), missing = can("make_document") ? fileMissing(reply) : undefined;
             const c = held || closing || written ? undefined : checked(reply);
-            const back = !c ? "" : [c.nudge, can("set_reminder") && promised(reply)?.nudge, left && callItNow(left), missing && makeItNow(missing), day && fitTheDates(day)].filter(Boolean).join("\n\n");
+            const back = !c ? "" : [c.nudge, can("set_reminder") && promised(reply)?.nudge, left && callItNow(left, aboutRecords(request)), missing && makeItNow(missing), day && fitTheDates(day)].filter(Boolean).join("\n\n");
             const again = back || held || closing || written || no || askedBack || bg || plainOnly || o.voice === true || o.voice === "line" ? undefined : secondLook(reply);
             if (again) {
               no = { reply, sentence: again.sentence, by: `${choice.candidate.provider}/${choice.candidate.model}`, done: did.size };
@@ -1153,7 +1156,7 @@ export class PlatformChat {
       if (previews.length) reply = [reply, ...previews].filter(Boolean).join("\n\n");
       if (!card) for (const c of toBeClear(reply)) reply = `${reply}\n\n${c}`;
       const refused = steps.some((x) => x.failed && x.call.name.startsWith("forget_")) && ![...did].some((n) => tools.get(n)?.risk !== "read_only");
-      if (refused ? tried || claimsDeleted(modelSaid ?? reply) || (forgot.closest !== undefined && tookTheOrder(modelSaid ?? reply)) : left && !forgot.lines.length && standing(left, modelSaid ?? reply)) reply = `${reply}\n\n${notDeleted(left ?? forgot.undone?.(), forgot.closest, reply.includes("?"))}`;
+      if (refused ? tried || claimsDeleted(modelSaid ?? reply) || (forgot.closest !== undefined && tookTheOrder(modelSaid ?? reply)) : left && !forgot.lines.length && !reply.includes(NOTHING_DELETED) && standing(left, modelSaid ?? reply)) reply = `${reply}\n\n${notDeleted(left ?? forgot.undone?.(), forgot.closest, reply.includes("?"))}`;
       const outside = bg ? undefined : outsideClaim(modelSaid ?? reply, wished.slice(0, 3), did);
       if (outside) reply = `${reply}\n\n${outside}`;
       if (notes.length) reply = `${reply}\n\n(${notes.join(" ")})`;

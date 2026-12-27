@@ -7,15 +7,19 @@ Status: accepted (2026-12-27, feature requests #337, #259, #260, #297, #267, #26
    (`saved_links`) and a journal (`journal`) are all entries with a day. They share one shape, one file and one set of rules (`src/records/book.ts`,
    `tools.ts`), not six features with a store each.
 2. **Code adds up, the model hands on.** Sums are whole cents, per currency and never mixed; streaks, weeks, hours over midnight and "last month" are worked
-   out in code. An amount nobody said is not written down, and who owes whom is checked against the person's own sentence.
+   out in code. Who owes whom, who paid, the currency and "not paid yet" are checked
+   against the person's own sentence. An amount is not: it may stand in a picture, in the message before, or be half of a bill. The answer names it.
 3. **Owner**: `data/records.json`, in the tool group `records` (offered by the words of a message), in the daily backup, and "undo that" takes an entry back.
 4. **Public number**: the same tools over one sealed row per account (`src/public/records.ts`). It goes with the account, is in the account's download and
    holds at most 400 KB. Another account's row does not open.
 5. **A habit with an hour asks once a day**, only while it is not done: as a reminder for the owner, through the one plan timer (ADR-0422) for a public
    account. Without a known city no hour is taken.
 6. **After text from others was read**, only the person's own words are written down, and nothing is changed or deleted that they did not name. A title taken from
-   a page stays marked as somebody else's words. Passwords, keys, card and account numbers are never kept.
-7. **"Logged!" without a call is corrected** on the public number. Everything of one kind goes only when the person said "all" or "whole" himself.
+   a page stays marked as somebody else's words. Passwords, keys, card and account numbers are never kept, also not by a change.
+7. **"Logged!" without a call is corrected** on the public number. "Delete all my grocery expenses" deletes those: every word
+   the person used to say which ones has to be in the call, else nothing goes and the tool names the missing word. A yes counts only after IMPEX asked.
+
+8. **Nothing is written twice**: a message that is asked again because the models ran out is not booked again, and the same payment twice in a moment is asked about.
 
 ## Not built
 No fetching of a page's title for a saved link, no link between a debt and a contact, no charts of its own (`make_chart` draws what is asked), no import from a

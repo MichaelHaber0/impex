@@ -4,12 +4,15 @@
 import { z } from "zod";
 import type { Tool, ToolContext, ToolOutput } from "../tools/registry.ts";
 import { heAsksTo } from "../shared/asks-change.ts";
+import { pastSpan, TIME_WORDS } from "../shared/days.ts";
+import { moneyCode } from "../shared/money-words.ts";
 import { inUsersWords } from "../shared/own-words.ts";
 import { isSecret } from "../shortcuts/private.ts";
 import { alike, nearest } from "../shared/typos.ts";
+import { stem } from "../shared/words.ts";
 import {
-  addDays, centsOf, clockOf, currencyOf, dayAt, dayOf, emptyBook, holding, inPeriod, linkOf, minutesByDay, minutesIn, momentOn, newest, nextId, no, owes, periodOf, running,
-  sayClock, sayDay, sayGoal, sayHabit, sayMinutes, sayMoney, sayPeriod, saySums, siteOf, sortOf, sums, titleOf, weekdays, type Book, type Entry, type Habit, type Kind, type Period,
+  addDays, centsOf, clockOf, currencyOf, currencySaid, dayAt, dayOf, emptyBook, holding, inPeriod, isSort, linkOf, minutesByDay, minutesIn, minutesSaid, momentOn, MONTH, newest, nextId, no, numbersSaid, owes,
+  periodOf, running, sayClock, sayDay, sayGoal, sayHabit, sayMinutes, sayMoney, sayPeriod, saySums, siteOf, sortOf, sums, titleOf, weekdays, type Book, type Entry, type Habit, type Kind, type Period,
 } from "./book.ts";
 
 export const RECORD_TOOLS = ["owed", "spending", "habit", "time_log", "saved_links", "journal"] as const;
@@ -23,6 +26,8 @@ export interface Keeper {
   dayZone(): string;
   /** The person's own words of this message, and whether text from others was read before this call. */
   said(ctx: ToolContext): string;
+  /** What IMPEX said last, when this message answers it: a plain yes says what it asked. */
+  asked?(ctx: ToolContext): string | undefined;
   tainted(ctx: ToolContext): boolean;
   /** The marks a kept thing carries, and what has to happen when kept things are shown. */
   marks?(text: string): { private?: true };
@@ -41,7 +46,7 @@ const LINES = 60, TWO_MINUTES = 120_000, TEXT_MOST = 6_000;
 const q = (s: string) => `“${s.replace(/\s+/g, " ").trim().slice(0, 120)}”`;
 const text = (max: number) => z.string().trim().min(1).max(max);
 const dayField = text(40).optional().describe("Only if it is not today: yesterday, last Friday, or 2026-12-24.");
-const whichField = text(120).optional().describe('Which one: "last", or words that are in it. "all" with remove: every one.');
+const whichField = text(120).optional().describe('Which one: "last", or words that are in it. "all" with remove: every one that fits the other fields.');
 const periodField = text(60).optional().describe("As they said it: this week, last month, November, 2026-12-01 to 2026-12-15, all.");
 
 const owedIn = z.object({
@@ -50,7 +55,7 @@ const owedIn = z.object({
   amount: z.number().positive().max(1e9).optional().describe("Only what they said. paid: leave out when all of it was paid."),
   currency: text(20).optional(),
   way: z.enum(["they_owe_user", "user_owes_them"]).optional(),
-  about: text(200).optional().describe("What for."),
+  about: text(200).optional().describe('What for. "all" with remove: every one with that person.'),
   day: dayField,
   again: z.boolean().optional().describe("true: they said it is another one like the last."),
 }).strict();
@@ -76,6 +81,7 @@ const habitIn = z.object({
   days: z.array(text(20)).max(7).optional().describe("Certain weekdays only."),
   remind_at: text(20).optional().describe('IMPEX asks at this time on days it is not done yet, so set no reminder as well. 21:00, or "off".'),
   new_name: text(60).optional(),
+  again: z.boolean().optional().describe("true: they did as many again since."),
 }).strict();
 const timeIn = z.object({
   action: z.enum(["start", "stop", "pause", "resume", "now", "add", "show", "change", "remove", "export"]).describe("now: what is running. add: time worked earlier."),
@@ -111,64 +117,153 @@ const journalIn = z.object({
   which: whichField,
 }).strict();
 
+/** The sentences with that name. */
+const about = (said: string, who: string) => said.toLowerCase().replace(/[’`]/g, "'").split(/[.!?;\n]+|,? (?:and|but) /).filter((s) => s.includes(who.toLowerCase())).join(" . ");
 /** Did he say himself who owes whom, in the sentence with that name? A model that turns it round is stopped. */
 function waySaid(said: string, who: string): "to_me" | "by_me" | undefined {
-  const t = said.toLowerCase().replace(/[’`]/g, "'").split(/[.!?;\n]+|,? (?:and|but) /).filter((s) => s.includes(who.toLowerCase())).join(" . "), toMe = /\b(?:owes?|owed|owing) (?:me|us)\b|\b(?:i|we) (?:lent|loaned|spotted|covered|fronted)\b|\b(?:borrowed) .{1,40}\bfrom (?:me|us)\b/.test(t), byMe = /\b(?:i|we)(?:'ll| will| still| also| now)* (?:owe|owed)\b|\b(?:i|we) borrowed\b|\b(?:lent|loaned|spotted|covered) (?:me|us)\b/.test(t);
+  const t = about(said, who), toMe = /\b(?:owes?|owed|owing) (?:me|us)\b|\b(?:i|we) (?:lent|loaned|spotted|covered|fronted)\b|\b(?:borrowed) .{1,40}\bfrom (?:me|us)\b/.test(t), byMe = /\b(?:i|we)(?:'ll| will| still| also| now)* (?:owe|owed)\b|\b(?:i|we) borrowed\b|\b(?:lent|loaned|spotted|covered) (?:me|us)\b/.test(t);
   return toMe === byMe ? undefined : toMe ? "to_me" : "by_me";
 }
-function paidWay(said: string): "to_me" | "by_me" | undefined {
-  const t = said.toLowerCase().replace(/[’`]/g, "'"), toMe = /\b(?:paid|pays|payed|gave|sent|venmoed|zelled|repaid|settled) (?:me|us)\b|\b(?:got|received) .{1,40}\bfrom\b/.test(t), byMe = /(?<!\band )\b(?:i|we)(?:'ve| have| just| already)* (?:paid|payed|gave|sent|venmoed|zelled|repaid|settled)\b/.test(t);
+/** "Stop the timer", "pause Acme" are orders of his; the words for reminders and tasks know no clock. */
+const clocked = (said: string, name: string) => said.split(/[.,;!?\n]/).some((c) => /(?<!\b(?:to|not|never|don['’]?t) )\b(?:stop|pause|resume|continue|unpause|restart|end|finish)\b/i.test(c) && (/\b(?:timer|clock|timing|tracking|it)\b/i.test(c) || about(c, name) !== ""));
+/** And who paid whom: "I paid for the cab and Ben gave me 20" is a payment by Ben. */
+function paidWay(said: string, who: string): "to_me" | "by_me" | undefined {
+  const t = about(said, who) || said.toLowerCase().replace(/[’`]/g, "'"), toMe = /\b(?:paid|pays|payed|gave|sent|venmoed|zelled|repaid|settled|lent|loaned) (?:me|us)\b|\b(?:got|received) .{1,40}\bfrom\b/.test(t), byMe = /(?<!\band )\b(?:i|we)(?:'ve| have| just| already)* (?:paid|payed|gave|sent|venmoed|zelled|repaid|settled|lent|loaned)\b/.test(t);
   return toMe === byMe ? undefined : toMe ? "to_me" : "by_me";
+}
+
+/** "Ben didn't pay me yet", "did Ben pay me?" and "remind Ben to pay me" tell of no payment. */
+const NOT_PAID = /\b(?:did|has|have|had|was|were|is|does|do)n['’]?t\b[^.!?\n]{0,30}\b(?:pay|paid|settled?)\b|\b(?:not|never|still has to|has yet to) (?:yet )?(?:pay|paid|settled?)\b|^\W*(?:did|has|have|when|will)\b[^.!?\n]{0,40}\b(?:pay|paid|settled?)\b[^.!\n]*\?|\b(?:remind|ask|tell|text)\b[^.!?\n]{0,40}\bto (?:pay|settle)\b/i;
+const unpaid = (said: string, who: string): boolean => { const parts = said.split(/(?<=[.!?;\n])\s+|,? (?:and|but) /), his = parts.filter((s) => s.toLowerCase().includes(who.toLowerCase())), of = his.length ? his : parts; return of.some((s) => NOT_PAID.test(s)) && !of.some((s) => !NOT_PAID.test(s) && /\b(?:paid|pays?|gave|sent|got|settled?|even|square)\b/i.test(s)); };
+
+/** What a call names of the entries it means, in words and as a test. */
+interface By { say: string; fit(e: Entry): boolean; when?: true }
+const fields = (...by: (By | false | undefined | "" | 0)[]): By[] => by.filter((x): x is By => Boolean(x));
+const set = (words: string): ReadonlySet<string> => new Set(words.split(" "));
+const EVERY = /^(?:all|every\w*|entire|entirely|whole|complete|completely)$/, ENDS = set("delete deleted remove erase clear wipe drop scrap clean empty forget trash cancel reset rid throw");
+/** What names no part: how he asks for it, and the small words after it. */
+const ASKS = set("hey hi hello please pls ok okay yes yeah yep sure no now then so also just go ahead i i'd id we want would like need to you can could will let's lets get do"), SMALL = set("my our your the a of it them this that these those in on from for there here out away up off me i i've ive we you've have has had ever already saved wrote written down tracked recorded logged entered entry entries record records list lists data stuff history thing things log logs one ones about with between tag tags tagged category project called named so far good permanently please pls now thanks thank you");
+const CALLED: Record<Kind, ReadonlySet<string>> = {
+  debt: set("debt debts owe owes owed owing money loan loans iou ious"), money: set("spending spendings spent expense expenses cost costs purchase purchases money"), habit: set("habit habits"),
+  time: set("hour hours time times timer timers timesheet timesheets session sessions work worked"), link: set("link links url urls page pages article articles video videos bookmark bookmarks reading"), journal: set("journal journals diary diaries"),
+};
+const LEAVES = /\b(?:except\w*|exclud\w+|but|besides|apart|aside|without|not|don't|dont|never|keep|leave|others?|only|unless|until|rest|can i)\b/;
+/** "Yes" to "Do you want me to delete all of your spending?" says that: the question counts with the answer, which may go on ("yes, but not the rent"). */
+const YES = /^\W*(?:y|ye[aps]+h*|yup|sure|ok(?:ay)?|correct|right|exactly|absolutely|definitely|i['’]?m sure|please do|do it|go ahead|delete (?:it|them))(?!\p{L})|^\W*👍/iu;
+const ASKED = /^\W*(?:(?:just )?to (?:confirm|be (?:sure|clear))\W+|so,? |ok(?:ay)?,? )*(?:do you (?:really |still )?(?:want|mean)(?: me)?(?: to)?|did you mean|(?:are you|you're) sure(?: that)?(?: you)?(?: want(?: me)?)?(?: to)?|(?:would you like|you want|want) me to|(?:should|shall|can|may) i)\b/iu;
+function agreed(said: string, asked: string | undefined): string {
+  const lines = said.split("\n"), q = asked?.slice(-600).match(/[^.!?\n]*\?/g)?.at(-1); // the last one: what a page asks may stand further up
+  return q?.toLowerCase().split(/[^\p{L}]+/u).some((w) => ENDS.has(w) || EVERY.test(w)) && YES.test(lines.at(-1)!) ? [...lines.slice(0, -1), q.replace(ASKED, ""), lines.at(-1)!].join("\n") : said;
+}
+/**
+ * "Delete all my grocery expenses" means those, not everything: what he says of them has to be in the call as well, because on the public
+ * number nothing brings them back. Gives the words the call leaves out, "" where he never said all, undefined where it fits.
+ */
+function leftOut(said: string, kind: Kind, es: readonly Entry[], by: readonly By[], count: number): string | undefined {
+  const words = (t: string) => t.match(/[\p{L}\p{N}][\p{L}\p{N}'.-]*/gu)?.map((w) => w.replace(/[.'-]+$|'s$/g, "")) ?? [], clauses = (t: string) => t.split(/[.!?;:,]+(?=\s|$)|[\n()–—]|\s-\s|\s(?:and|then)\s/).map(words).filter((c) => c.length);
+  const covers = (w: string) => w === String(count) || by.some((x) => words(x.say.toLowerCase()).some((o) => o === w || stem(o) === stem(w)));
+  const plain = (w: string) => EVERY.test(w) || SMALL.has(w) || CALLED[kind].has(w) || covers(w);
+  /** An order in one clause: what it leaves open, and whether it says itself what it is about. */
+  const order = (c: string[]) => { const at = c.findIndex((w) => ENDS.has(w)), rest = at < 0 ? c.filter((w) => !ASKS.has(w)) : [...c.slice(0, at).filter((w) => !ASKS.has(w)), ...c.slice(at + 1)]; return { open: rest.filter((w) => !plain(w)), whole: at >= 0 && rest.some((w) => CALLED[kind].has(w)) }; };
+  const all = said.toLowerCase().replace(/[’‘`]/g, "'").split("\n"), full = (l: string) => clauses(l).some((c) => c.some((w) => EVERY.test(w)) && order(c).whole && !order(c).open.length);
+  // What was said before a whole order does not bear on it; what comes after it may ("the grocery ones").
+  const t = all.slice(Math.max(0, all.findLastIndex(full))).join("\n"), not = LEAVES.exec(t), time = by.some((x) => x.when) ? null : t.match(TIME_WORDS);
+  // "Delete them all" does not say what: that is asked, never guessed.
+  if (!clauses(t).some((c) => c.some((w) => EVERY.test(w))) || !words(t).some((w) => CALLED[kind].has(w) || covers(w))) return "";
+  if (not ?? time) return (not ?? time)![0];
+  const dated = clauses(by.some((x) => x.when) ? t.replace(TIME_WORDS, " ").replace(new RegExp(`\\b(?:${MONTH})\\b|\\b\\d[\\d/-]*(?:st|nd|rd|th)?\\b`, "g"), " ") : t), best = dated.filter((c) => c.some((w) => EVERY.test(w))).map((c) => ({ c, ...order(c) })).sort((x, y) => x.open.length - y.open.length)[0];
+  if (!best) return "";
+  if (best.open.length) return best.open.slice(0, 3).join(" ");
+  const names = new Set(es.flatMap((e) => words([e.who, e.sort, ...(e.tags ?? []), ...(kind === "journal" ? [] : [e.text, e.note])].filter(Boolean).join(" ").toLowerCase()).map(stem)));
+  const others = dated.filter((c) => c !== best.c).flat().filter((w) => !plain(w) && !ASKS.has(w) && !ENDS.has(w) && !Object.values(CALLED).some((x) => x.has(w)) && (!(best.whole || by.length) || names.has(stem(w)) || (kind === "money" && isSort(sortOf(w)))));
+  return others.length ? others.slice(0, 3).join(" ") : undefined;
 }
 
 export function recordTools(k: Keeper): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   const today = (ctx: ToolContext) => dayAt(ctx.now(), k.dayZone());
   const cityZone = (): string => { const z = k.zone(); if (!z) throw no("Not done: their time zone is not known, so a clock time would be a guess. Ask which city they are in and call set_timezone."); return z; };
-  const save = (b: Book) => { if (k.most && JSON.stringify(b).length > k.most) throw no("Not saved: what they keep here is full. Export it and remove what is old."); k.save(b); };
+  const wordsOf = (e: Entry) => [e.text, e.who, e.sort, e.note, ...(e.tags ?? [])].filter(Boolean).join("\n");
+  /** Whatever is new in the book is looked at here, also what came in by a change. */
+  const save = (b: Book) => {
+    const had = k.load(), was = new Map(had.entries.map((e) => [e.id, wordsOf(e)])), names = new Set([...had.habits.map((h) => h.name), ...had.budgets.map((x) => x.sort)]);
+    const never = (w: string) => { if (isSecret(w)) throw no("Not saved: that looks like a password, a key or a card or account number, and those are never kept here."); };
+    for (const w of [...b.habits.map((h) => h.name), ...b.budgets.map((x) => x.sort)]) if (!names.has(w)) never(w);
+    for (const e of b.entries) { const words = wordsOf(e); if (was.get(e.id) !== words) { never(words); Object.assign(e, k.marks?.(words) ?? {}); } }
+    if (k.most && Buffer.byteLength(JSON.stringify(b)) > k.most) throw no("Not saved: what they keep here is full. Export it and remove what is old.");
+    k.save(b);
+  };
   const put = (ctx: ToolContext, b: Book, kind: Kind, e: Omit<Entry, "id" | "at" | "kind">): Entry => {
-    const words = [e.text, e.who, e.sort, e.note, ...(e.tags ?? [])].filter(Boolean).join("\n");
-    if (isSecret(words)) throw no("Not saved: that looks like a password, a key or a card or account number, and those are never kept here.");
-    const made: Entry = { id: nextId(b, ctx.now()), kind, at: ctx.now(), ...e, ...(k.marks?.(words) ?? {}) };
+    const made: Entry = { id: nextId(b, ctx.now()), kind, at: ctx.now(), ...e };
     b.entries.push(made);
     return made;
   };
   /** After text from others only the person's own words are written down. */
   const own = (ctx: ToolContext, ...words: (string | number | undefined)[]) => {
     if (!k.tainted(ctx)) return;
-    const said = k.said(ctx), foreign = words.filter((w) => w !== undefined).find((w) => (typeof w === "number" ? !said.replace(/(\d),(?=\d{3})/g, "$1").includes(String(w)) : !inUsersWords(w, said)));
-    if (foreign !== undefined) throw no(`Not saved: text from others was read in this task, and ${typeof foreign === "number" ? foreign : q(foreign)} is not in the person's own words. Say what you found and ask whether to write it down.`);
+    const said = k.said(ctx), numbers = numbersSaid(said), flat = (t: string) => ` ${(t.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join(" ")} `;
+    for (const w of words) if (w !== undefined && (typeof w === "number" ? !numbers.has(w) : !inUsersWords(w, said) && !flat(said).includes(flat(w)))) notHis(w);
   };
+  const notHis = (w: string | number): never => { throw no(`Not saved: text from others was read in this task, and ${typeof w === "number" ? w : q(w)} is not in the person's own words. Say what you found and ask whether to write it down.`); };
+  /** A sort he said, one that everybody has, or one he uses already; and a currency he said or uses. */
+  const ownSort = (ctx: ToolContext, b: Book, sort: string | undefined, given: string | undefined) => { if (sort && !isSort(sort) && !b.entries.some((e) => e.sort === sort)) own(ctx, given); };
+  const currencyIn = (ctx: ToolContext, b: Book, given: string | undefined, amount: number): string => { const said = k.said(ctx), code = currencyOf(b, given, said, amount); if (code !== currencyOf(b, undefined, said, amount)) own(ctx, given); return code; };
+  /** The day he named, or one within the time he spoke of. */
+  const ownDay = (ctx: ToolContext, given: string | undefined) => {
+    if (!given || !k.tainted(ctx)) return;
+    const said = k.said(ctx), now = ctx.now(), zone = k.dayZone(), on = dayOf(given, now, zone), n = Number(on.slice(8));
+    if (on === dayAt(now, zone) || inUsersWords(given, said) || new RegExp(`(?<!\\d)0?${n}(?:st|nd|rd|th)\\b|\\b(?:${MONTH})\\.? 0?${n}(?!\\d)|/0?${n}(?!\\d)`, "i").test(said)) return;
+    if (!said.split(/[.,;\n]|\band\b/).some((c) => { const s = pastSpan(c, now, zone); return s && on >= dayAt(s.from, zone) && on <= dayAt(Math.max(s.from, s.to - 1), zone); })) notHis(given);
+  };
+  /** 21:00 is his "9 pm". */
+  const ownClock = (ctx: ToolContext, ...given: (string | undefined)[]) => {
+    if (k.tainted(ctx)) for (const g of given) {
+      const said = k.said(ctx), n = numbersSaid(said), m = /(\d{1,2})(?::(\d\d))?/.exec(g ?? ""), h = Number(m?.[1]), min = Number(m?.[2] ?? 0);
+      if (g === undefined || own1(said, g) || (m && (n.has(h) || n.has(h % 12) || (h % 12 === 0 && (n.has(12) || /\b(?:noon|midday|midnight)\b/i.test(said)))) && (!min || n.has(min) || (min === 30 && /\bhalf\b/i.test(said)) || (min % 30 === 15 && /\bquarter\b/i.test(said))))) continue;
+      notHis(g);
+    }
+  };
+  const own1 = (said: string, w: string) => !/\d/.test(w) && said.toLowerCase().includes(w.toLowerCase());
+  const ownMinutes = (ctx: ToolContext, n: number | undefined) => { if (n !== undefined && k.tainted(ctx) && !minutesSaid(k.said(ctx), n)) notHis(`${n} minutes`); };
   /** After text from others something that is there goes or changes only when the person asked for that himself. */
-  const asked = (ctx: ToolContext, act: "change" | "end" | "done", e: Entry | string) => {
+  const asked = (ctx: ToolContext, act: "change" | "end" | "done", e: Entry | string, said = k.said(ctx)) => {
     const name = typeof e === "string" ? e : [e.text, e.who, e.sort].filter(Boolean).join(" ");
-    if (k.tainted(ctx) && !heAsksTo(act, k.said(ctx), name)) throw no("Nothing changed: text from others was read in this task, and the person did not ask for this in their own words. Say that they can ask for it.");
+    if (k.tainted(ctx) && !heAsksTo(act, said, name)) throw no("Nothing changed: text from others was read in this task, and the person did not ask for this in their own words. Say that they can ask for it.");
   };
   const shown = (es: readonly Entry[], out: string): string | ToolOutput => { k.shows?.(es); return es.some((e) => e.foreign) && k.wrap ? k.wrap(out) : out; };
   const lines = (all: readonly string[], more = "Ask for a shorter time or by words to see them.") => all.length > LINES ? `${all.slice(0, LINES).join("\n")}\n… and ${all.length - LINES} more. ${more}` : all.join("\n");
   /** The one that is meant; never a guess between two. */
-  const one = (ctx: ToolContext, es: readonly Entry[], which: string | undefined, say: (e: Entry) => string, what: string): Entry => {
-    if (!es.length) throw no(`Nothing changed: there is no ${what}.`);
-    const t = which?.trim().toLowerCase() ?? "";
-    const id = es.find((e) => e.id === t.replace(/^(?:id )?#?/, ""));
+  const one = (ctx: ToolContext, all: readonly Entry[], which: string | undefined, say: (e: Entry) => string, what: string, by: readonly By[] = [], hint?: (e: Entry) => boolean): Entry => {
+    if (!all.length) throw no(`Nothing changed: there is no ${what}.`);
+    const t = which?.trim().toLowerCase() ?? "", es = all.filter((e) => by.every((x) => x.fit(e)));
+    const id = all.find((e) => e.id === t.replace(/^(?:id )?#?/, ""));
     if (id) return id;
-    if (!t || /^(?:the |my |that )?(?:last|latest|newest|it|that|this)(?: one| entry| expense| link)?$/.test(t)) return newest(es)!;
-    let fits = holding(es, t);
-    if (!fits.length) { try { const day = dayOf(t, ctx.now(), k.dayZone()); fits = es.filter((e) => e.on === day); } catch { /* no day either */ } }
-    if (fits.length === 1) return fits[0]!;
-    k.shows?.(fits.length ? fits : es);
-    const some = (fits.length ? fits : [...es].sort((a, b) => b.at - a.at)).slice(0, 8).map((e) => `- ${say(e)} [which: ${e.id}]`).join("\n");
-    throw no(fits.length ? `Nothing changed: ${fits.length} fit. Ask which one, or take the one they clearly mean:\n${some}` : `Nothing changed: none has ${q(which!)}. There is:\n${some}`);
+    const last = es.length > 0 && (t ? /^(?:the |my |that )?(?:last|latest|newest|it|that|this)(?: one| entry| expense| link)?$/.test(t) : !by.length) ? newest(es)! : undefined;
+    // "Change the groceries to 14" is not about the rent that was written down after them.
+    const meant = last && !t && hint && !hint(last) ? es.filter(hint) : [];
+    if (last && !meant.length) return last;
+    let fits = meant.length ? meant : t ? holding(es, t) : es;
+    if (!fits.length && t) { try { const day = dayOf(t, ctx.now(), k.dayZone()); fits = es.filter((e) => e.on === day); } catch { /* no day either */ } }
+    if (fits.length === 1 && !meant.length) return fits[0]!;
+    const list = (fits.length ? fits : [...all].sort((a, b) => b.at - a.at)).slice(0, 8).map((e) => `- ${say(e)} [which: ${e.id}]`).join("\n");
+    throw no(fits.length ? `Nothing changed: ${meant.length ? "say which one" : `${fits.length} fit. Ask which one, or take the one they clearly mean`}:\n${list}` : `Nothing changed: none has ${q([which, ...by.map((x) => x.say)].filter(Boolean).join(", "))}. There is:\n${list}`);
   };
   const of = (b: Book, kind: Kind) => b.entries.filter((e) => e.kind === kind);
-  /** "Delete my whole journal": all of one kind, only when the person said all of it himself. */
-  const every = (ctx: ToolContext, b: Book, kind: Kind, which: string | undefined, what: string): string | undefined => {
-    if (!/^(?:all(?: of (?:it|them))?|everything|every one)$/i.test(which?.trim() ?? "")) return undefined;
-    if (!/\b(?:all|every\w*|entire|whole|complete(?:ly)?)\b/i.test(k.said(ctx))) throw no(`Nothing deleted: ask whether they mean all of ${what}.`);
-    asked(ctx, "end", what);
-    const n = of(b, kind).length;
+  const isAll = (which: string | undefined) => /^(?:all(?: of (?:it|them))?|everything|every one)$/i.test(which?.trim() ?? "");
+  /** "Delete my whole journal", "all my grocery expenses": all of a kind or of a part of it, only when the person said just that himself. */
+  const every = (ctx: ToolContext, b: Book, kind: Kind, which: string | undefined, name: string, by: readonly By[]): string | undefined => {
+    if (!isAll(which)) return undefined;
+    const all = of(b, kind), gone = new Set(all.filter((e) => by.every((x) => x.fit(e)))), n = gone.size, what = `${name}${by.length ? ` (${by.map((x) => x.say).join(", ")})` : ""}`, said = agreed(k.said(ctx), k.asked?.(ctx)), left = leftOut(said, kind, all, by, n);
+    if (left) throw no(`Nothing deleted: they said ${q(left)}, and the call does not. Call again with it, or ask which they mean.`);
+    if (left === "") throw no(`Nothing deleted: ask whether they mean all of ${what}. It goes when they say so: “delete all ${name.replace("their ", "my ").replace("what is owed", "debts")}”.`);
+    asked(ctx, "end", [name, ...CALLED[kind], ...by.map((x) => x.say)].join(" "), said);
     if (!n) throw no(`Nothing changed: there is no entry in ${what}.`);
-    save({ ...b, entries: b.entries.filter((e) => e.kind !== kind) });
-    return `Deleted: all of ${what}, ${n} ${n === 1 ? "entry" : "entries"}.`;
+    save({ ...b, entries: b.entries.filter((e) => !gone.has(e)) });
+    return `Deleted: ${by.length ? "" : "all of "}${what}, ${n} ${n === 1 ? "entry" : "entries"}.`;
+  };
+  /** The day or the stretch of time a call names. */
+  const within = (ctx: ToolContext, period: string | undefined, day: string | undefined): By | undefined => {
+    const t = period ?? day, p = t === undefined ? undefined : periodOf(t, ctx.now(), k.dayZone());
+    return p && p.from !== "0001-01-01" ? { say: sayPeriod(p, today(ctx)), fit: inPeriod(p), when: true } : undefined;
   };
   const drop = (b: Book, e: Entry): Book => ({ ...b, entries: b.entries.filter((x) => x !== e) });
 
@@ -189,12 +284,12 @@ export function recordTools(k: Keeper): Tool<any>[] { // eslint-disable-line @ty
       const same = i.who && people.find((p) => p.toLowerCase() === i.who!.toLowerCase());
       if (i.action === "add") {
         if (!i.who || i.amount === undefined) throw no(`Not written down: ${i.who ? "no amount was said" : "say who"}. Ask.`);
-        own(ctx, i.who, i.amount, i.about);
+        own(ctx, i.who, i.amount, i.about); ownDay(ctx, i.day);
         const said = k.said(ctx), told = waySaid(said, i.who), given = i.way && (i.way === "they_owe_user" ? "to_me" as const : "by_me" as const);
         if (told && given && told !== given) throw no(`Not written down: they said it the other way round. Call it again with way: ${told === "to_me" ? "they_owe_user" : "user_owes_them"}.`);
-        const way = given ?? told;
-        if (!way) throw no("Not written down: say way, who owes whom.");
-        const who = same ?? i.who, cents = centsOf(i.amount), currency = currencyOf(b, i.currency, said, i.amount), on = dayOf(i.day, ctx.now(), k.dayZone());
+        const way = told ?? (k.tainted(ctx) ? undefined : given);
+        if (!way) throw no(given ? "Not written down: who owes whom is not in their own words. Ask." : "Not written down: say way, who owes whom.");
+        const who = same ?? i.who, cents = centsOf(i.amount), currency = currencyIn(ctx, b, i.currency, i.amount), on = dayOf(i.day, ctx.now(), k.dayZone());
         if (!i.again && es.some((e) => e.who === who && e.way === way && e.cents === cents && e.currency === currency && ctx.now() - e.at < TWO_MINUTES)) throw no(`Written down already a moment ago: ${sayMoney(cents, currency)}. If they mean another one, call again with again: true.`);
         const e = put(ctx, b, "debt", { on, text: i.about ?? "", who, way, cents, currency });
         save(b);
@@ -210,11 +305,13 @@ export function recordTools(k: Keeper): Tool<any>[] { // eslint-disable-line @ty
         return shown(open, `${lines(each)}\n${[to.size ? `Owed to them in all: ${saySums(to)}.` : "", by.size ? `They owe in all: ${saySums(by)}.` : ""].filter(Boolean).join(" ")}`);
       }
       const near = i.who ? same ?? nearest(i.who, [...new Set(es.filter((e) => owes(e) > 0 || i.action === "remove").map((e) => e.who!))]) : undefined;
+      const told = near && waySaid(k.said(ctx), near), given = i.way && (i.way === "they_owe_user" ? "to_me" as const : "by_me" as const), coin = i.currency && moneyCode(i.currency);
       if (i.action === "remove") {
-        const gone = i.who ? undefined : every(ctx, b, "debt", i.about, "what is owed");
-        if (gone) return gone;
         if (i.who && !near) throw no(`Nothing changed: nothing is written down about ${i.who}.`);
-        const e = one(ctx, es.filter((x) => !near || x.who === near), i.about ?? (near && es.filter((x) => x.who === near).length > 1 ? undefined : near ? "last" : undefined), debtLine(ctx), "such debt");
+        const cents = i.amount && Math.round(i.amount * 100), side = given ?? told, by = fields(near && { say: near, fit: (e) => e.who === near }, side && { say: side === "to_me" ? "owes them" : "they owe", fit: (e) => e.way === side }, cents && { say: String(i.amount), fit: (e) => e.cents === cents || owes(e) === cents }, coin && { say: `${i.currency} ${coin}`, fit: (e) => e.currency === coin }, within(ctx, undefined, i.day));
+        const gone = every(ctx, b, "debt", i.about, "what is owed", by);
+        if (gone) return gone;
+        const e = one(ctx, es, i.about, debtLine(ctx), "such debt", by);
         asked(ctx, "end", e);
         save(drop(b, e));
         return `Deleted, as if it had never been: ${debtLine(ctx)(e)}. (If it was paid, action paid keeps it as settled.)`;
@@ -222,21 +319,34 @@ export function recordTools(k: Keeper): Tool<any>[] { // eslint-disable-line @ty
       if (!i.who) throw no("Nothing changed: say who.");
       if (!near) throw no(`Nothing changed: nothing is open with ${i.who}.${people.length ? ` Open: ${[...new Set(es.filter((e) => owes(e) > 0).map((e) => e.who!))].join(", ") || "nothing at all"}.` : ""}`);
       asked(ctx, "done", near);
-      own(ctx, i.amount);
+      own(ctx, i.amount); ownDay(ctx, i.day);
+      const said = k.said(ctx), paid = paidWay(said, near);
+      if (unpaid(said, near)) throw no(`Nothing changed: they did not say that anything was paid. ${standing(es, near)}`);
       let open = openWith(es, near);
       if (!open.length) throw no(`Nothing changed: nothing is open with ${near}.`);
-      const ways = new Set(open.map((e) => e.way)), way = i.way ? (i.way === "they_owe_user" ? "to_me" : "by_me") : ways.size === 1 ? [...ways][0]! : paidWay(k.said(ctx));
-      const even = !way && i.amount === undefined && /\b(?:settled|settle|even|square|quits)\b/i.test(k.said(ctx));
+      const ways = new Set(open.map((e) => e.way)), way = given ?? (ways.size === 1 ? [...ways][0]! : paid);
+      const even = !way && i.amount === undefined && /\b(?:settled|settle|even|square|quits)\b/i.test(said);
+      if (way && paid && paid !== way) throw no(`Nothing changed: they said that ${paid === "to_me" ? `${near} paid them` : `they paid ${near}`}, and that is no payment of what is open. ${standing(es, near)} If it is new money between them, use add; otherwise ask.`);
+      if (i.amount === undefined && /\b(?:part|some|half|most|a bit|a little) of (?:it|that|what|the)\b|\bpart(?:ly|ially)\b|\bhalf\b/i.test(said)) throw no("Nothing changed: only a part was paid. Ask how much.");
       if (!way && !even) throw no(`Nothing changed: money is open both ways. ${standing(es, near)} Say way: who paid.`);
       if (way) open = open.filter((e) => e.way === way);
-      if (i.about) { const about = holding(open, i.about); if (about.length) open = about; }
+      if (i.about) {
+        const about = holding(open, i.about);
+        if (about.length) open = about;
+        else if (i.amount === undefined && open.length > 1) throw no(`Nothing changed: nothing open with ${near} is for ${q(i.about)}. There is:\n${lines(open.map((e) => `- ${debtLine(ctx)(e)}`))}\nAsk which was paid.`);
+      }
       if (!open.length) throw no(`Nothing changed: ${way === "to_me" ? `${near} owes them nothing` : `they owe ${near} nothing`}. ${standing(es, near)}`);
-      const currencies = [...new Set(open.map((e) => e.currency!))], currency = currencies.length === 1 ? currencies[0]! : i.amount === undefined ? undefined : currencyOf(b, i.currency, k.said(ctx), i.amount);
-      if (i.amount !== undefined) open = open.filter((e) => e.currency === currency);
+      const currencies = [...new Set(open.map((e) => e.currency!))], named = (i.amount !== undefined && currencySaid(said, i.amount)) || coin || undefined, currency = named ?? (currencies.length === 1 ? currencies[0]! : undefined);
+      if (named && !currencies.includes(named)) throw no(`Nothing changed: they said ${i.amount === undefined ? named : sayMoney(centsOf(i.amount), named)}, and what is open is ${saySums(sums(open.map((e) => ({ cents: owes(e), currency: e.currency! }))))}. Ask how much of it that settles.`);
+      if (i.amount !== undefined && !currency) throw no(`Nothing changed: money is open in ${currencies.join(" and ")}. Ask in which of them it was paid.`);
+      if (currency) open = open.filter((e) => e.currency === currency);
       const due = open.reduce((n, e) => n + owes(e), 0), cents = i.amount === undefined ? undefined : centsOf(i.amount), on = dayOf(i.day, ctx.now(), k.dayZone());
       if (cents !== undefined && cents > due) throw no(`Nothing changed: that is more than the ${sayMoney(due, currency ?? open[0]?.currency ?? "USD")} that is open. Ask what the rest was for.`);
+      // The same payment, told twice within a moment, is one.
+      const before = es.filter((e) => e.who === near && (!way || e.way === way)).flatMap((e) => e.paid ?? []), newestAt = Math.max(0, ...before.map((p) => p.at ?? 0));
+      if (cents !== undefined && !i.again && ctx.now() - newestAt < TWO_MINUTES && before.filter((p) => p.at === newestAt).reduce((n, p) => n + p.cents, 0) === cents) throw no(`Written down already a moment ago: ${sayMoney(cents, currency!)}. ${standing(es, near)} If they mean another payment, call again with again: true.`);
       let left = cents ?? Infinity;
-      for (const e of [...open].sort((x, y) => x.on.localeCompare(y.on) || x.at - y.at)) { const part = Math.min(left, owes(e)); if (part > 0) { (e.paid ??= []).push({ on, cents: part }); left -= part; } }
+      for (const e of [...open].sort((x, y) => x.on.localeCompare(y.on) || x.at - y.at)) { const part = Math.min(left, owes(e)); if (part > 0) { (e.paid ??= []).push({ on, cents: part, at: ctx.now() }); left -= part; } }
       save(b);
       const what = cents !== undefined ? sayMoney(cents, currency!) : saySums(sums(open.map((e) => ({ cents: e.paid!.at(-1)!.cents, currency: e.currency! }))));
       if (even) return `Written down: settled with ${near}, both ways. ${standing(es, near)}`;
@@ -263,8 +373,8 @@ export function recordTools(k: Keeper): Tool<any>[] { // eslint-disable-line @ty
       const b = k.load(), es = of(b, "money"), sort = i.category ? sortOf(i.category) : undefined, line = moneyLine(ctx);
       if (i.action === "add") {
         if (!i.amount) throw no("Not written down: no amount was said. Ask.");
-        own(ctx, i.amount, i.note);
-        const cents = centsOf(i.amount), currency = currencyOf(b, i.currency, k.said(ctx), i.amount), on = dayOf(i.day, ctx.now(), k.dayZone()), kind = sort ?? sortOf(i.note && sortOf(i.note) !== i.note.toLowerCase() ? i.note : undefined);
+        own(ctx, i.amount, i.note); ownSort(ctx, b, sort, i.category); ownDay(ctx, i.day);
+        const cents = centsOf(i.amount), currency = currencyIn(ctx, b, i.currency, i.amount), on = dayOf(i.day, ctx.now(), k.dayZone()), kind = sort ?? sortOf(i.note && sortOf(i.note) !== i.note.toLowerCase() ? i.note : undefined);
         const twin = es.find((e) => e.cents === cents && e.currency === currency && e.sort === kind && e.on === on && Boolean(e.income) === Boolean(i.income) && ctx.now() - e.at < TWO_MINUTES);
         if (twin && !i.again) throw no(`Written down already a moment ago: ${line(twin)}. If they mean another one, call again with again: true.`);
         const e = put(ctx, b, "money", { on, text: i.note ?? "", cents, currency, sort: kind, ...(i.income ? { income: true as const } : {}) });
@@ -280,20 +390,24 @@ export function recordTools(k: Keeper): Tool<any>[] { // eslint-disable-line @ty
         asked(ctx, "change", `${name} budget limit`);
         const had = b.budgets.find((x) => x.sort === name);
         if (i.amount === 0) { if (!had) throw no(`Nothing changed: there is no limit ${name === "all" ? "in all" : `for ${name}`}.`); save({ ...b, budgets: b.budgets.filter((x) => x !== had) }); return `The limit ${name === "all" ? "in all" : `for ${name}`} is gone.`; }
-        const made = { sort: name, cents: centsOf(i.amount), currency: currencyOf(b, i.currency, k.said(ctx), i.amount) };
+        own(ctx, i.amount); ownSort(ctx, b, name === "all" ? undefined : name, i.category);
+        const made = { sort: name, cents: centsOf(i.amount), currency: currencyIn(ctx, b, i.currency, i.amount) };
         const next = { ...b, budgets: [...b.budgets.filter((x) => x !== had), made] };
         save(next);
         const month = today(ctx).slice(0, 7), n = spentIn(next, { from: `${month}-01`, to: `${month}-31` }, name === "all" ? undefined : name).filter((e) => e.currency === made.currency).reduce((s, e) => s + e.cents!, 0);
         return `The limit is ${sayMoney(made.cents, made.currency)} a month ${name === "all" ? "in all" : `for ${name}`}${had ? ` (before: ${sayMoney(had.cents, had.currency)})` : ""}. So far this month: ${sayMoney(n, made.currency)}. I say so when it comes close.`;
       }
       if (i.action === "change" || i.action === "remove") {
-        const gone = i.action === "remove" && every(ctx, b, "money", i.which, "their spending");
+        // "Coffee" is no name for everything that was eaten out.
+        const raw = i.category?.toLowerCase(), same = raw && (isSort(raw) || raw === sort || stem(raw) === stem(sort!)), cents = i.amount && Math.round(i.amount * 100), coin = i.currency && moneyCode(i.currency);
+        const by = i.action === "change" ? [] : fields(raw && { say: raw, fit: (e) => (same ? e.sort === sort : holding([e], raw).length > 0) }, i.note && { say: i.note, fit: (e) => holding([e], i.note!).length > 0 }, cents && { say: String(i.amount), fit: (e) => e.cents === cents }, coin && { say: `${i.currency} ${coin}`, fit: (e) => e.currency === coin }, i.income !== undefined && { say: i.income ? "income" : "expenses", fit: (e) => Boolean(e.income) === i.income }, within(ctx, i.period, i.day));
+        const gone = i.action === "remove" && every(ctx, b, "money", i.which, "their spending", by);
         if (gone) return gone;
-        const e = one(ctx, es, i.which ?? (i.action === "remove" ? i.note ?? i.category : undefined), line, "spending written down"), was = line(e);
+        const day = i.day && dayOf(i.day, ctx.now(), k.dayZone()), e = one(ctx, es, i.which, line, "spending written down", by, (x) => x.sort === sort || x.on === day || Boolean(i.note && holding([x], i.note).length)), was = line(e);
         asked(ctx, i.action === "remove" ? "end" : "change", e);
         if (i.action === "remove") { const next = drop(b, e); save(next); return `Deleted: ${was}.${limits(next, e, ctx)}`; }
-        own(ctx, i.amount, i.note);
-        if (i.amount) { e.cents = centsOf(i.amount); if (i.currency) e.currency = currencyOf(b, i.currency, k.said(ctx), i.amount); }
+        own(ctx, i.amount, i.note); ownSort(ctx, b, sort, i.category); ownDay(ctx, i.day);
+        if (i.amount) { e.cents = centsOf(i.amount); if (i.currency || currencySaid(k.said(ctx), i.amount)) e.currency = currencyIn(ctx, b, i.currency, i.amount); }
         if (sort) e.sort = sort;
         if (i.note) e.text = i.note;
         if (i.day) e.on = dayOf(i.day, ctx.now(), k.dayZone());
@@ -333,12 +447,16 @@ export function recordTools(k: Keeper): Tool<any>[] { // eslint-disable-line @ty
       if (i.action === "show" && !i.name) return alive.length ? alive.map((h) => `- ${sayHabit(b, h, day)}`).join("\n") : "No habit is tracked yet.";
       if (!i.name) { if (alive.length === 1 && i.action !== "start") i = { ...i, name: names[0]! }; else throw no(`Nothing changed: say which habit.${names.length ? ` There is: ${names.join(", ")}.` : ""}`); }
       const said = i.name!, exact = (h: Habit) => h.name.toLowerCase() === said.toLowerCase();
+      if (i.action === "start" || i.action === "change") {
+        const his = weekdays([k.said(ctx)]) ?? [];
+        own(ctx, i.times_a_week === 7 && /\b(?:every ?day|daily)\b/i.test(k.said(ctx)) ? undefined : i.times_a_week); if (!/^(?:off|none|no|never)$/i.test(i.remind_at ?? "")) ownClock(ctx, i.remind_at);
+        if (k.tainted(ctx) && i.days && !(weekdays(i.days) ?? []).every((d) => his.includes(d))) notHis(i.days.join(", "));
+      }
       if (i.action === "start") {
         own(ctx, said);
         const there = b.habits.find(exact);
         if (there && !there.gone) throw no(`${there.name} is tracked already (${about(there)}). Use change for another goal.`);
         if (alive.length >= 50) throw no("Not started: 50 habits are tracked already.");
-        if (isSecret(said)) throw no("Not started: that name looks like a password or a number that is never kept here.");
         const { gone: _g, ...old } = there ?? { name: said, from: day }, made = shape(old);
         save({ ...b, habits: [...b.habits.filter((h) => h !== there), made] });
         return `${there ? "Tracked again, with what was there before" : "Tracked from today"}: ${made.name}, ${about(made)}.`;
@@ -362,10 +480,11 @@ export function recordTools(k: Keeper): Tool<any>[] { // eslint-disable-line @ty
         const next = drop(b, had); save(next);
         return `Taken back for ${sayDay(on, day)}. ${sayHabit(next, found, day)}`;
       }
-      asked(ctx, "done", found.name);
+      asked(ctx, "done", found.name); own(ctx, i.count); ownDay(ctx, i.day);
       if (on < addDays(day, -60)) throw no("Not marked: that is more than 60 days ago. Ask whether they mean that day.");
       if (had && !i.count) return `Marked already for ${sayDay(on, day)}. ${sayHabit(b, found, day)}`;
-      if (had) had.count = (had.count ?? 1) + i.count!; else put(ctx, b, "habit", { on, text: found.name, ...(i.count ? { count: i.count } : {}) });
+      if (had && !i.again && now - had.at < TWO_MINUTES && (had.added ?? had.count) === i.count) throw no(`Marked already a moment ago, ${i.count}. If they did as many again, call again with again: true.`);
+      if (had) { had.count = (had.count ?? 1) + i.count!; had.added = i.count!; had.at = now; } else put(ctx, b, "habit", { on, text: found.name, ...(i.count ? { count: i.count } : {}) });
       save(b);
       return `Marked for ${sayDay(on, day)}${had ? `, ${had.count} now` : i.count ? `, ${i.count}` : ""}. ${sayHabit(b, found, day)}`;
     },
@@ -378,7 +497,8 @@ export function recordTools(k: Keeper): Tool<any>[] { // eslint-disable-line @ty
     description: "Hours the user works on projects or for clients: start, stop and pause a timer, add time, exact totals, a timesheet (CSV). Not a countdown.",
     async run(i, ctx) {
       const b = k.load(), es = of(b, "time"), now = ctx.now(), zone = k.dayZone(), day = today(ctx), projects = [...new Set(es.toSorted((x, y) => y.at - x.at).map((e) => e.text))];
-      const stretch = (e: Entry) => e.parts?.length ? `${sayClock(e.parts[0]!.from, zone)} to ${e.parts.at(-1)!.to === undefined ? "now" : sayClock(e.parts.at(-1)!.to!, zone)}` : "";
+      // Where nobody knows the city, a clock time would be a guess: how long is known all the same.
+      const clocks = k.zone() !== undefined, stretch = (e: Entry) => clocks && e.parts?.length ? `${sayClock(e.parts[0]!.from, zone)} to ${e.parts.at(-1)!.to === undefined ? "now" : sayClock(e.parts.at(-1)!.to!, zone)}` : "";
       const line = (e: Entry) => `${e.text}: ${sayMinutes(minutesIn(e, now, zone))}, ${sayDay(e.on, day)}${stretch(e) ? `, ${stretch(e)}` : ""}${e.note ? ` (${e.note})` : ""}${running(e) ? ", still running" : e.open ? ", paused" : ""}`;
       /** "acme" is the Acme proposal, where only one fits. */
       const known = (said: string): string | undefined => { const same = projects.find((p) => p.toLowerCase() === said.toLowerCase()); if (same) return same; const fit = projects.filter((p) => holding([{ id: "", kind: "time", on: day, at: 0, text: p }], said).length); return fit.length === 1 ? fit[0] : nearest(said, projects); };
@@ -391,23 +511,28 @@ export function recordTools(k: Keeper): Tool<any>[] { // eslint-disable-line @ty
         if (from.length > 1) throw no(`Nothing changed: say which one: ${from.map((x) => x.text).join(", ")}.`);
         return from[0]!;
       };
-      /** A clock time of today that has been, or of yesterday if today it has not come yet. */
-      const been = (said: string): number => { const z = cityZone(), at = momentOn(day, clockOf(said, day, now, z), z); return at <= now ? at : momentOn(addDays(day, -1), clockOf(said, addDays(day, -1), now, z), z); };
+      /** A clock time of today that has been, or of last night if today it has not come yet. */
+      const been = (said: string): number => {
+        const z = cityZone(), at = momentOn(day, clockOf(said, day, now, z), z), before = momentOn(addDays(day, -1), clockOf(said, addDays(day, -1), now, z), z);
+        if (at > now && now - before > 12 * 3_600_000) throw no(`Nothing changed: ${sayClock(at, z)} has not come yet. Ask when it was.`);
+        return at <= now ? at : before;
+      };
       if (i.action === "start") {
         if (!i.project) throw no("Not started: say what they work on.");
-        own(ctx, i.project, i.note);
+        own(ctx, i.project, i.note); ownClock(ctx, i.from);
         const at = i.from ? been(i.from) : now, project = known(i.project) ?? i.project, there = open.find((e) => e.text === project);
-        if (there && running(there)) return `${project} is running already, since ${sayClock(there.parts!.at(-1)!.from, zone)}: ${sayMinutes(minutesIn(there, now, zone))}.`;
+        if (there && running(there)) return `${project} is running already${clocks ? `, since ${sayClock(there.parts!.at(-1)!.from, zone)}` : ""}: ${sayMinutes(minutesIn(there, now, zone))}.`;
         const stopped: string[] = [];
         if (!i.both) for (const e of runs) { end(e, Math.max(e.parts!.at(-1)!.from, at)); stopped.push(`${e.text} after ${sayMinutes(minutesIn(e, now, zone))}`); }
         if (there) { there.parts!.push({ from: Math.max(at, there.parts!.at(-1)!.to!) }); save(b); return `${stopped.length ? `Stopped ${stopped.join(" and ")}. ` : ""}Going on with ${project}, ${sayMinutes(minutesIn(there, now, zone))} so far.`; }
         put(ctx, b, "time", { on: dayAt(at, zone), text: project, open: true, parts: [{ from: at }], ...(i.note ? { note: i.note } : {}) });
         save(b);
-        return `${stopped.length ? `Stopped ${stopped.join(" and ")}. ` : ""}Timing ${project} from ${sayClock(at, zone)}.`;
+        return `${stopped.length ? `Stopped ${stopped.join(" and ")}. ` : ""}Timing ${project} from ${clocks ? sayClock(at, zone) : "now"}.`;
       }
       if (i.action === "stop" || i.action === "pause" || i.action === "resume") {
         const e = i.action === "resume" ? pick(open.filter((x) => !running(x)), "nothing is paused") : pick(i.action === "pause" ? runs : runs.length ? runs : open, "no timer is running");
-        asked(ctx, i.action === "stop" ? "done" : "change", e.text);
+        if (!clocked(k.said(ctx), e.text)) asked(ctx, i.action === "stop" ? "done" : "change", e.text);
+        own(ctx, i.note); ownClock(ctx, i.to);
         if (i.action === "resume") { e.parts!.push({ from: now }); save(b); return `${e.text} is running again, ${sayMinutes(minutesIn(e, now, zone))} so far.`; }
         const at = i.to ? been(i.to) : now;
         if (i.action === "pause") { end(e, at); e.open = true; save(b); return `Paused ${e.text} at ${sayMinutes(minutesIn(e, now, zone))}.`; }
@@ -416,7 +541,7 @@ export function recordTools(k: Keeper): Tool<any>[] { // eslint-disable-line @ty
         save(b);
         return `Stopped ${e.text}: ${sayMinutes(minutesIn(e, now, zone))}. ${todayOn(e.text)}${warn}`;
       }
-      if (i.action === "now") return open.length ? open.map((e) => `- ${e.text}: ${sayMinutes(minutesIn(e, now, zone))}, ${running(e) ? `running since ${sayClock(e.parts!.at(-1)!.from, zone)}${e.on === day ? "" : `, started ${sayDay(e.on, day)}`}` : "paused"}.${running(e) ? long(e) : ""}`).join("\n") : `No timer is running.${es.length ? ` The last was ${line(newest(es)!)}.` : ""}`;
+      if (i.action === "now") return open.length ? open.map((e) => `- ${e.text}: ${sayMinutes(minutesIn(e, now, zone))}, ${running(e) ? `running${clocks ? ` since ${sayClock(e.parts!.at(-1)!.from, zone)}` : ""}${e.on === day ? "" : `, started ${sayDay(e.on, day)}`}` : "paused"}.${running(e) ? long(e) : ""}`).join("\n") : `No timer is running.${es.length ? ` The last was ${line(newest(es)!)}.` : ""}`;
       /** From and to on one day, or into the next one. */
       const between = (on: string, from: string, to: string): { from: number; to: number } => {
         const z = cityZone(), a = momentOn(on, clockOf(from, on, now, z), z);
@@ -431,7 +556,7 @@ export function recordTools(k: Keeper): Tool<any>[] { // eslint-disable-line @ty
       const clash = (p: { from: number; to: number }, not?: Entry) => es.find((e) => e !== not && e.parts?.some((x) => x.from < p.to && (x.to ?? now) > p.from));
       if (i.action === "add") {
         if (!i.project) throw no("Not written down: say what they worked on.");
-        own(ctx, i.project, i.note, i.minutes !== undefined && k.said(ctx).includes(String(i.minutes)) ? i.minutes : undefined);
+        own(ctx, i.project, i.note); ownMinutes(ctx, i.minutes); ownClock(ctx, i.from, i.to); ownDay(ctx, i.day);
         const on = dayOf(i.day, now, zone), project = known(i.project) ?? i.project;
         if (!(i.from && i.to) && !i.minutes) throw no("Not written down: say how long (minutes), or from when to when.");
         const p = i.from && i.to ? between(on, i.from, i.to) : undefined, other = p && !i.again ? clash(p) : undefined;
@@ -442,12 +567,13 @@ export function recordTools(k: Keeper): Tool<any>[] { // eslint-disable-line @ty
         return `Written down: ${line(e)}.`;
       }
       if (i.action === "change" || i.action === "remove") {
-        const gone = i.action === "remove" && every(ctx, b, "time", i.which, "their hours");
+        const p = i.project && known(i.project), by = i.action === "change" ? [] : fields(i.project && { say: `${i.project}${p ? ` ${p}` : ""}`, fit: (e) => e.text === p }, i.minutes && { say: `${i.minutes} minutes`, fit: (e) => minutesIn(e, now, zone) === i.minutes }, i.note && { say: i.note, fit: (e) => holding([e], i.note!).length > 0 }, within(ctx, i.period, i.day));
+        const gone = i.action === "remove" && every(ctx, b, "time", i.which, "their hours", by);
         if (gone) return gone;
-        const e = one(ctx, es, i.which ?? (i.action === "remove" ? i.project : undefined), line, "time written down"), was = line(e);
+        const on = i.day && dayOf(i.day, now, zone), e = one(ctx, es, i.which, line, "time written down", by, (x) => (p ? x.text === p : x.on === on)), was = line(e);
         asked(ctx, i.action === "remove" ? "end" : "change", e);
         if (i.action === "remove") { save(drop(b, e)); return `Deleted: ${was}.`; }
-        own(ctx, i.project, i.note);
+        own(ctx, i.project, i.note); ownMinutes(ctx, i.minutes); ownClock(ctx, i.from, i.to); ownDay(ctx, i.day);
         if (i.project) e.text = projects.find((p) => p.toLowerCase() === i.project!.toLowerCase()) ?? i.project;
         if (i.note) e.note = i.note;
         if (i.minutes) { e.mins = i.minutes; delete e.parts; delete e.open; }
@@ -474,7 +600,7 @@ export function recordTools(k: Keeper): Tool<any>[] { // eslint-disable-line @ty
       if (!all.length) return `No time is written down${project ? ` for ${project}` : ""} in ${when}.${es.length ? ` The last was ${line(newest(es)!)}.` : ""}`;
       k.shows?.(all);
       if (i.action === "export") {
-        const at = (t: number | undefined) => t === undefined ? "" : new Date(t).toLocaleTimeString("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit" });
+        const at = (t: number | undefined) => t === undefined || !clocks ? "" : new Date(t).toLocaleTimeString("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit" });
         return k.file(`timesheet ${p.from === "0001-01-01" ? "all" : `${p.from} to ${p.to}`}.csv`, { columns: ["date", "project", "start", "end", "duration", "hours", "note"], rows: all.map((e) => { const m = minutesIn(e, now, zone, p); return [e.on, e.text, at(e.parts?.[0]?.from), at(e.parts?.at(-1)?.to), `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`, Math.round(m / 0.6) / 100, [e.note, running(e) ? "still running" : ""].filter(Boolean).join("; ")]; }) });
       }
       const total = all.reduce((n, e) => n + minutesIn(e, now, zone, p), 0), by = new Map<string, number>();
@@ -491,7 +617,8 @@ export function recordTools(k: Keeper): Tool<any>[] { // eslint-disable-line @ty
     description: "Pages, videos and articles the user saves for later: save a link, find it by what it is about, mark it read.",
     async run(i, ctx) {
       const b = k.load(), es = of(b, "link"), day = today(ctx), unread = (x: readonly Entry[]) => x.filter((e) => !e.read).length;
-      const line = (e: Entry) => `${e.text}${siteOf(e.url!) === e.text ? "" : ` (${siteOf(e.url!)})`}, saved ${sayDay(e.on, day)}${e.read ? ", read" : ""}${e.tags?.length ? `, ${e.tags.map((t) => `#${t}`).join(" ")}` : ""}${e.note ? `: ${e.note}` : ""}`;
+      /** Words somebody else wrote stand only in a list that is marked as such; anywhere else the site does. */
+      const title = (e: Entry) => (e.foreign ? siteOf(e.url!) : e.text), line = (e: Entry, name = title(e)) => `${name}${siteOf(e.url!) === name ? "" : ` (${siteOf(e.url!)})`}, saved ${sayDay(e.on, day)}${e.read ? ", read" : ""}${e.tags?.length ? `, ${e.tags.map((t) => `#${t}`).join(" ")}` : ""}${e.note ? `: ${e.note}` : ""}`;
       if (i.action === "save") {
         if (!i.url) throw no("Not saved: which link? Ask for it.");
         const { url, key } = linkOf(i.url), tags = (i.tags ?? []).map((t) => t.toLowerCase().replace(/^#/, "")), had = es.find((e) => linkOf(e.url!).key === key);
@@ -512,16 +639,17 @@ export function recordTools(k: Keeper): Tool<any>[] { // eslint-disable-line @ty
         if (!es.length) return "No link is saved yet.";
         if (!all.length) return `No ${state === "all" ? "" : `${state} `}saved link${i.words ? ` about ${q(i.words)}` : ""}. There are ${es.length} saved, ${unread(es)} unread.`;
         const some = all.slice(0, i.most ?? 20);
-        return shown(some, `${some.map((e) => `- ${line(e)}\n  ${e.url}`).join("\n")}${all.length > some.length ? `\n… and ${all.length - some.length} more.` : ""}`);
+        return shown(some, `${some.map((e) => `- ${line(e, e.text)}\n  ${e.url}`).join("\n")}${all.length > some.length ? `\n… and ${all.length - some.length} more.` : ""}`);
       }
-      const gone = i.action === "remove" && every(ctx, b, "link", i.words, "their saved links");
+      const tag = i.tags?.map((t) => t.toLowerCase().replace(/^#/, "")), by = fields(tag?.length && { say: tag.join(" "), fit: (e) => tag.every((t) => e.tags?.includes(t)) }, i.state && i.state !== "all" && { say: i.state, fit: (e) => Boolean(e.read) === (i.state === "read") });
+      const gone = i.action === "remove" && every(ctx, b, "link", i.words, "their saved links", by);
       if (gone) return gone;
       let key: string | undefined; try { key = i.url && linkOf(i.url).key; } catch { /* by its words then */ }
-      const e = es.find((x) => key && linkOf(x.url!).key === key) ?? one(ctx, es, i.words ?? i.title ?? i.url, line, "saved link");
+      const e = es.find((x) => key && linkOf(x.url!).key === key) ?? one(ctx, es, i.words ?? i.title ?? i.url, (x) => line(x), "saved link", i.action === "remove" ? by : []);
       if (i.action === "remove") { asked(ctx, "end", e); save(drop(b, e)); return `Deleted: ${line(e)}.`; }
       if (i.action === "read") e.read = true; else delete e.read;
       save(b);
-      return `Marked as ${i.action}: ${e.text}. ${unread(es)} unread now.`;
+      return `Marked as ${i.action}: ${title(e)}. ${unread(es)} unread now.`;
     },
   };
 
@@ -533,7 +661,7 @@ export function recordTools(k: Keeper): Tool<any>[] { // eslint-disable-line @ty
       const b = k.load(), es = of(b, "journal"), now = ctx.now(), zone = k.dayZone(), day = today(ctx), line = (e: Entry) => `${sayDay(e.on, day)}: ${e.text.replace(/\s+/g, " ").slice(0, 160)}`;
       if (i.action === "write") {
         if (!i.text) throw no("Not written: say what goes into the journal.");
-        own(ctx, i.text);
+        own(ctx, i.text, ...(i.tags ?? [])); ownDay(ctx, i.day);
         const on = dayOf(i.day, now, zone), tags = (i.tags ?? []).map((t) => t.toLowerCase().replace(/^#/, ""));
         if (es.some((e) => e.on === on && e.text === i.text && now - e.at < 10 * 60_000)) return `That is in the journal for ${sayDay(on, day)} already.`;
         put(ctx, b, "journal", { on, text: i.text, ...(tags.length ? { tags } : {}) });
@@ -541,17 +669,17 @@ export function recordTools(k: Keeper): Tool<any>[] { // eslint-disable-line @ty
         return `Written into the journal for ${sayDay(on, day)}${on === day && k.zone() ? `, ${sayClock(now, zone)}` : ""}.`;
       }
       if (i.action === "change" || i.action === "remove") {
-        const gone = i.action === "remove" && every(ctx, b, "journal", i.which ?? i.words, "their journal");
+        const tag = i.tags?.map((t) => t.toLowerCase().replace(/^#/, "")), taken = i.action === "remove", by = fields(taken && tag?.length && { say: tag.join(" "), fit: (e) => tag.every((t) => e.tags?.includes(t)) }, i.which && i.words && { say: i.words, fit: (e) => holding([e], i.words!).length > 0 }, (taken || !i.which) && within(ctx, i.period, i.day));
+        const gone = taken && every(ctx, b, "journal", i.which ?? i.words, "their journal", by);
         if (gone) return gone;
-        const on = i.day ? dayOf(i.day, now, zone) : undefined, e = one(ctx, on && !i.which ? es.filter((x) => x.on === on) : es, i.which ?? i.words, line, on ? `journal entry for ${sayDay(on, day)}` : "journal entry");
+        const on = i.day ? dayOf(i.day, now, zone) : undefined, e = one(ctx, es, i.which ?? i.words, line, "journal entry", by);
         asked(ctx, i.action === "remove" ? "end" : "change", e);
         if (i.action === "remove") { save(drop(b, e)); return `Deleted from the journal: ${line(e)}`; }
-        own(ctx, i.text);
+        own(ctx, i.text, ...(i.tags ?? [])); ownDay(ctx, i.which && i.day);
         if (!i.text && !i.tags && !(on && i.which)) throw no("Nothing changed: say what is to be different.");
         if (i.text) e.text = i.text;
         if (i.tags) e.tags = i.tags.map((t) => t.toLowerCase().replace(/^#/, ""));
         if (on && i.which) e.on = on;
-        if (isSecret(e.text)) throw no("Not saved: that looks like a password, a key or a card or account number, and those are never kept here.");
         save(b);
         return `Changed in the journal: ${line(e)}`;
       }
@@ -566,7 +694,22 @@ export function recordTools(k: Keeper): Tool<any>[] { // eslint-disable-line @ty
     },
   };
   // Looking changes nothing: no "I did that" and nothing to undo.
+  const looks = (i: { action?: string; amount?: number }) => i.action === "show" || i.action === "now" || (i.action === "budget" && i.amount === undefined);
+  const flat = (t: string) => t.replace(/\s+/g, " ").trim().toLowerCase(), rows = (b: Book): Entry[] => [...b.entries, ...[...b.habits.map((h) => h.name), ...b.budgets.map((x) => x.sort)].map((text) => ({ id: "", kind: "habit" as const, on: "", at: 0, text }))];
+  /** Whatever a result or a refusal names out of the book is known to the search from then on (E-2243), whichever way it got into the text. */
+  const named = (out: string, ...books: Book[]) => {
+    const t = flat(out), in_ = (w: string | undefined) => w !== undefined && flat(w).length > 2 && t.includes(flat(w).slice(0, 40));
+    k.shows?.(books.flatMap(rows).filter((e) => [e.text, e.who, e.note, ...(e.tags ?? [])].some(in_) || (e.sort !== undefined && !isSort(e.sort) && in_(e.sort))));
+  };
   return ([owed, spending, habit, time, links, journal] as Tool<any>[]) // eslint-disable-line @typescript-eslint/no-explicit-any
-    .map((t) => ({ ...t, riskFor: (i: { action?: string; amount?: number }) => (i.action === "show" || i.action === "now" || (i.action === "budget" && i.amount === undefined) ? "read_only" as const : "reversible" as const) }));
+    .map((t) => ({
+      ...t, riskFor: (i: { action?: string; amount?: number }) => (looks(i) ? "read_only" as const : "reversible" as const),
+      async run(i: { action?: string; amount?: number }, ctx: ToolContext) {
+        if (!k.shows) return t.run(i, ctx);
+        const was = k.load(), tell = (out: string) => named(out, was, ...(looks(i) ? [] : [k.load()]));
+        try { const out = await t.run(i, ctx); tell(typeof out === "string" ? out : out.text); return out; }
+        catch (e) { tell(e instanceof Error ? e.message : ""); throw e; }
+      },
+    }));
 }
 export { emptyBook };

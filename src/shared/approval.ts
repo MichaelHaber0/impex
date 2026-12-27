@@ -30,7 +30,7 @@ const DOES: Record<string, readonly [does: string, text?: string]> = {
   list_clear: ["clear the list {list}"],
   data_backup: ['put back the backup "{which}" over what IMPEX knows now | back up what IMPEX knows'],
   undo_change: ['take back the change "{about}" | take back what was changed last'],
-  owed: ["write down what is between you and {who} | change what you wrote down about money owed"],
+  owed: ["change what is written down between you and {who} | change what you wrote down about money owed"],
   spending: ["change what you wrote down about your spending", "note"],
   habit: ['change your habit "{name}" | change your habits'],
   time_log: ["change your hours on {project} | change your hours"],

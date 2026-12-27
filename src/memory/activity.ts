@@ -38,10 +38,10 @@ const SAID: Readonly<Record<string, readonly [Kind, string, ...string[]]>> = {
   settings_change: ["settings", "Changed a setting", "changes"], quiet_hours: ["settings", "Set quiet hours", "hours"], notification_preferences: ["settings", "Changed what you are told of"], set_timezone: ["settings", "Set your time zone", "zone"],
   rule_set: ["settings", "Set a standing rule", "text", "rule"], rule_lift: ["settings", "Lifted a standing rule"], authorize: ["settings", "Kept a permission", "scope"], revoke_authorization: ["settings", "Took back a permission"], connect_service: ["settings", "Connected a service", "service"], disconnect_service: ["settings", "Disconnected a service", "service"],
   owed: ["records", "Money owed"], spending: ["records", "Spending"], habit: ["records", "Habit"], time_log: ["records", "Time worked"], saved_links: ["records", "Saved link"], journal: ["records", "Journal"],
-  undo_change: ["other", "Took back a change", "about"], data_backup: ["other", "Backup", "action"], run_command: ["other", "Ran a command", "command"], shell: ["other", "Ran a command", "command"], server_shell: ["other", "Ran a command on the server", "command"], git: ["other", "Ran git", "args"],
+  web_act: ["other", "Acted on a website"], undo_change: ["other", "Took back a change", "about"], data_backup: ["other", "Backup", "action"], run_command: ["other", "Ran a command", "command"], shell: ["other", "Ran a command", "command"], server_shell: ["other", "Ran a command on the server", "command"], git: ["other", "Ran git", "args"],
 };
 /** How IMPEX works on a task: no result he would ask for. */
-const INNER = new Set(["update_plan", "load_tools", "run_checks", "project_memory", "workspace_open", "workspace_claim", "workspace_checkpoint", "workspace_progress", "workspace_run", "workspace_deliver", "workspace_unzip", "process_stop", "web_act", "run_program", "site_preview", "site_check", "site_image", "business_review", "bizops_pricing", "bizops_inventory", "bizops_orders", "bizops_suppliers", "bizops_reconcile", "bizops_competitors", "stress_test_models"]);
+const INNER = new Set(["update_plan", "load_tools", "run_checks", "project_memory", "workspace_open", "workspace_claim", "workspace_checkpoint", "workspace_progress", "workspace_run", "workspace_deliver", "workspace_unzip", "process_stop", "run_program", "site_preview", "site_check", "site_image", "business_review", "bizops_pricing", "bizops_inventory", "bizops_orders", "bizops_suppliers", "bizops_reconcile", "bizops_competitors", "stress_test_models"]);
 const BOTH = new Set(["list_add", "list_done", "workspace_move", "contact_note", "contact_link"]);
 /** Asked in the words a person uses for them. */
 const KIND_WORDS: ReadonlyArray<readonly [Kind, RegExp]> = [
@@ -60,6 +60,8 @@ function words(s: StepRecord, changed: () => string | undefined): [Kind, string]
     const later = s.tool === "email_send" && s.ok && /\bgoes out\b|^Scheduled\b/i.test(s.output) ? flat(input.at) : "";
     return [kind, `${later ? "Planned an email" : did}${input.to ? ` to ${short(flat(input.to))}` : ""}${input.subject ? `: "${short(flat(input.subject))}"` : ""}${later ? ` (${later})` : ""}`];
   }
+  // "Clicked e5 (Place order)." is the tool's own line; what the page says stands below it.
+  if (s.tool === "web_act") return [kind, s.ok ? `${did}: ${short(flat(s.output.split("\n")[0]))}` : did];
   if (s.tool === "schedule_task") {
     const when = /^(?:Scheduled|Already scheduled as) \[[\w-]+\] (.{3,120}?)(?: \(\d{4}-\d\d-\d\dT|: )/.exec(s.output)?.[1];
     return [kind, `${did}: ${short(flat(input.message ?? input.objective))}${when ? ` (${when})` : ""}`];
@@ -83,7 +85,7 @@ function ofTask(r: TaskRecord, changes: readonly Change[]): Activity[] {
   const changed = (tool: string) => { const i = left.findIndex((c) => c.tool === tool); return i < 0 ? undefined : left.splice(i, 1)[0]!.words; };
   const out = new Map<string, Activity>();
   for (const s of r.steps) {
-    if (!s || typeof s.tool !== "string" || INNER.has(s.tool) || s.rejected || s.risk === "read_only" || (!s.risk && !SAID[s.tool])) continue;
+    if (!s || typeof s.tool !== "string" || INNER.has(s.tool) || (s.tool === "web_act" && s.risk !== "consequential") || s.rejected || s.risk === "read_only" || (!s.risk && !SAID[s.tool])) continue;
     const [kind, text] = words(s, () => changed(s.tool)), how = s.madeGood ? "done" : outcome(s), was = out.get(text);
     out.set(text, {
       at: Date.parse(r.endedAt) || Date.parse(r.startedAt), kind, words: text, outcome: was?.outcome === "done" ? "done" : how, times: how === "done" && was?.outcome === "done" ? was.times + 1 : 1,

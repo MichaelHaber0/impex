@@ -25,12 +25,12 @@ export function onlyLooks(name: string, input: unknown): boolean {
   return i.action === "show" || i.action === "now" || (i.action === "budget" && i.amount === undefined);
 }
 
-export function publicRecordTools(o: { account: string; desk: PlanDesk; userText: string; files: TurnFiles; web: Pick<WebTurn, "tainted" | "wrap" | "addPrivate"> }): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
+export function publicRecordTools(o: { account: string; desk: PlanDesk; userText: string; asked?: string | undefined; files: TurnFiles; web: Pick<WebTurn, "tainted" | "wrap" | "addPrivate"> }): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   const { account, desk, web } = o;
   const keeper: Keeper = {
     load: () => desk.book(account), save: (b) => desk.keep(account, b), most: RECORDS_MOST,
     zone: () => desk.zone(account), dayZone: () => desk.dayZone(account) ?? "UTC",
-    said: () => o.userText, tainted: () => web.tainted,
+    said: () => o.userText, asked: () => o.asked, tainted: () => web.tainted,
     // The web tools have to know what a result here may name: none of it goes out in a search (E-2243).
     shows: (es: readonly Entry[]) => web.addPrivate(es.map((e) => [e.text, e.who, e.sort, e.note, ...(e.tags ?? [])].filter(Boolean).join(" ")).join("\n")),
     wrap: (text) => { web.tainted = true; return web.wrap("the user's saved links", text); },

@@ -25,14 +25,15 @@ export interface Entry {
   who?: string;
   way?: "to_me" | "by_me";
   /** What has been paid back of it so far. */
-  paid?: { on: string; cents: number }[];
+  paid?: { on: string; cents: number; at?: number }[];
   // debt and money
   cents?: number;
   currency?: string;
   sort?: string;
   income?: true;
-  // habit
+  // habit: how many, and what was added last
   count?: number;
+  added?: number;
   // time: stretches worked, the last one without an end while it runs; or only minutes, when no clock time was said
   parts?: { from: number; to?: number }[];
   open?: true;
@@ -52,7 +53,7 @@ export interface Book { entries: Entry[]; budgets: Budget[]; habits: Habit[] }
 const DAY = z.string().regex(/^\d{4}-\d\d-\d\d$/), WHOLE = z.number().int();
 // Loose: what a newer version adds is kept by an older one that only passes by.
 const bookShape = z.object({
-  entries: z.array(z.looseObject({ id: z.string(), kind: z.string(), on: DAY, at: z.number(), text: z.string(), cents: WHOLE.optional(), currency: z.string().optional(), paid: z.array(z.object({ on: DAY, cents: WHOLE })).optional(), parts: z.array(z.object({ from: z.number(), to: z.number().optional() })).optional(), mins: z.number().optional(), count: z.number().optional(), tags: z.array(z.string()).optional() })),
+  entries: z.array(z.looseObject({ id: z.string(), kind: z.string(), on: DAY, at: z.number(), text: z.string(), cents: WHOLE.optional(), currency: z.string().optional(), paid: z.array(z.looseObject({ on: DAY, cents: WHOLE })).optional(), parts: z.array(z.object({ from: z.number(), to: z.number().optional() })).optional(), mins: z.number().optional(), count: z.number().optional(), tags: z.array(z.string()).optional() })),
   budgets: z.array(z.looseObject({ sort: z.string(), cents: WHOLE, currency: z.string() })),
   habits: z.array(z.looseObject({ name: z.string(), from: DAY, days: z.array(WHOLE).optional(), times: WHOLE.optional(), nudge: z.number().optional() })),
 });
@@ -65,7 +66,7 @@ export const no = (why: string): NotAttempted => new NotAttempted(why);
 // ---- Days ----
 
 const WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
-const MONTH = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
+export const MONTH = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
 const monthNo = (m: string) => ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"].indexOf(m.slice(0, 3)) + 1;
 const tidy = (said: string) => said.trim().toLowerCase().replace(/_/g, " ").replace(/\s+/g, " ").replace(/[.!?]+$/, "");
 const isDay = (d: string) => /^\d{4}-\d\d-\d\d$/.test(d) && !Number.isNaN(Date.parse(`${d}T00:00:00Z`)) && new Date(`${d}T00:00:00Z`).toISOString().startsWith(d);
@@ -81,11 +82,18 @@ export function dayOf(said: string | undefined, now: number, zone: string): stri
   const past = (d: string): string => { if (d > today) throw no(`Not done: ${sayDay(d, today)} has not come yet. Ask which day they mean.`); return d; };
   if (/^\d{4}-\d\d-\d\d(?:[t ].*)?$/.test(t) && isDay(t.slice(0, 10))) return past(t.slice(0, 10));
   if (t === "today" || t === "now" || t === "tonight") return today;
+  // "The 20th" and "12/20" of something that was done are behind, never the next ones.
+  const nth = /^the (\d{1,2})(?:st|nd|rd|th)$/.exec(t), slash = /^(\d{1,2})\/(\d{1,2})$/.exec(t), two = (n: string) => n.padStart(2, "0");
+  if (nth && isDay(`${today.slice(0, 8)}${two(nth[1]!)}`)) return past(`${today.slice(0, 8)}${two(nth[1]!)}`);
+  if (slash) for (const y of [Number(today.slice(0, 4)), Number(today.slice(0, 4)) - 1]) { const d = `${y}-${two(slash[1]!)}-${two(slash[2]!)}`; if (isDay(d) && d <= today) return d; }
   const ago = /^(an?|\w+) (day|week)s? ago$/.exec(t), n = ago ? (/^an?$/.test(ago[1]!) ? 1 : /^\d+$/.test(ago[1]!) ? Number(ago[1]) : WORDS.indexOf(ago[1]!)) : -1;
   if (ago && n >= 0) return addDays(today, -n * (ago[2] === "week" ? 7 : 1));
   const span = pastSpan(t, now, zone);
   // "Last night" began yesterday, whatever the clock said at its end.
-  if (span && span.to - span.from <= 26 * 3_600_000) return dayAt(span.from, zone);
+  if (span && span.to - span.from <= 26 * 3_600_000) {
+    const d = dayAt(span.from, zone), number = new RegExp(`^(?:${MONTH})\\.? (\\d{1,2})(?:st|nd|rd|th)?$`).exec(t);
+    if (!number || Number(number[1]) === Number(d.slice(8))) return d; // there is no "Nov 31"
+  }
   const next = span ? undefined : parseDue(t, now, zone);
   if (next) return past(next.day);
   throw no(`Not done: "${said}" is no single day I can read. Give the day as 2026-12-24.`);
@@ -95,10 +103,20 @@ export function dayOf(said: string | undefined, now: number, zone: string): stri
 export interface Period { from: string; to: string }
 /** "this week", "last month", "November", "2026-11", "2026-12-01 to 2026-12-15", "last 30 days", "all". */
 export function periodOf(said: string, now: number, zone: string): Period {
-  const today = dayAt(now, zone), t = tidy(said).replace(/^(?:in|for|during|of) /, "");
+  const today = dayAt(now, zone), t = tidy(said).replace(/^(?:in|for|during|of) /, "").replace(/^(?=(?:week|month|year)$)/, "this ");
   if (/^(?:all|all of (?:it|them)|all time|ever|everything|any ?time|total|so far)$/.test(t)) return { from: "0001-01-01", to: today };
-  const pair = /^(?:from )?(.+?) ?(?:\bto\b|\bthrough\b|\buntil\b|\.\.+|–|—|\/) ?(.+)$/.exec(t);
-  if (pair) { const from = dayOf(pair[1]!, now, zone), last = tidy(pair[2]!), to = isDay(last) ? last : dayOf(last, now, zone); return from <= to ? { from, to } : { from: to, to: from }; }
+  const within = new RegExp(`^(?:from )?(${MONTH})\\.? (\\d{1,2})(?:st|nd|rd|th)? ?(?:-|–|—|to|through|until) ?(\\d{1,2})(?:st|nd|rd|th)?$`).exec(t);
+  if (within) { const from = dayOf(`${within[1]} ${within[2]}`, now, zone), to = `${from.slice(0, 8)}${within[3]!.padStart(2, "0")}`; if (isDay(to) && to >= from) return { from, to }; }
+  const of = /^(?:the )?week of (.+)$/.exec(t);
+  if (of) { const from = monday(dayOf(of[1]!, now, zone)); return { from, to: addDays(from, 6) }; }
+  const pair = /^(?:from )?(.+?) ?(?:\bto\b|\bthrough\b|\buntil\b|\.\.+|–|—|- ) ?(.+)$/.exec(t) ?? /^(.+?) ?\/ ?(.+)$/.exec(/^\d{1,2}\/\d{1,2}$/.test(t) ? "" : t);
+  if (pair) {
+    // An end may be a month of its own: "october to november".
+    const edge = (x: string, end: boolean): string => { if (isDay(x)) return x; try { return dayOf(x, now, zone); } catch (e) { if (x === t) throw e; const p = periodOf(x, now, zone); return end ? p.to : p.from; } };
+    const from = edge(tidy(pair[1]!), false), to = edge(tidy(pair[2]!), true);
+    return from <= to ? { from, to } : { from: to, to: from };
+  }
+  if (/^\d{1,2}\/\d{1,2}$/.test(t)) { const d = dayOf(t, now, zone); return { from: d, to: d }; }
   if (t.startsWith("since ")) return { from: periodOf(t.slice(6), now, zone).from, to: today };
   if (isDay(t)) return { from: t, to: t };
   const month = /^(\d{4})-(\d\d)$/.exec(t), named = new RegExp(`^(${MONTH})\\.?,? (\\d{4})$`).exec(t);
@@ -153,12 +171,30 @@ export function sums(entries: readonly { cents: number; currency: string }[]): M
   return new Map([...out].filter(([, c]) => c !== 0));
 }
 export const saySums = (m: ReadonlyMap<string, number>): string => [...m].map(([cur, c]) => sayMoney(c, cur)).join(" and ") || "nothing";
-const MARK = "[$€£¥₪₹₩]", MONEY_WORD = "(?:u\\.?s\\.? |american |canadian |australian )?(?:dollars?|bucks?|euros?|pounds?|quid|yen|shekels?|nis|pesos?|rupees?|francs?|yuan|usd|eur|gbp|ils|cad|aud|chf|jpy|mxn|inr)";
+const MARK = "[$€£¥₪₹₩]", CODE = "(?:usd|eur|gbp|ils|nis|cad|aud|chf|jpy|mxn|inr)", MONEY_WORD = "(?:u\\.?s\\.? |american |canadian |australian )?(?:dollars?|bucks?|euros?|pounds?|quid|yen|shekels?|nis|pesos?|rupees?|francs?|yuan|usd|eur|gbp|ils|cad|aud|chf|jpy|mxn|inr)";
 /** The currency beside this amount in his own words: a model leaves it out, and then "€20" became $20. */
 export function currencySaid(said: string, amount: number): string | undefined {
-  const n = [String(amount), amount.toFixed(2)].map((x) => x.replace(".", "\\.")).join("|"), t = said.toLowerCase().replace(/(\d),(?=\d{3}\b)/g, "$1");
-  const m = new RegExp(`(${MARK}) ?(?:${n})(?![\\d.]*\\d)|(?<![\\d.])(?:${n}) ?(${MARK}|${MONEY_WORD}\\b)`).exec(t);
-  return m ? moneyCode((m[1] ?? m[2])!) : undefined;
+  const before = new RegExp(`(${MARK}|\\b${CODE}) ?$`), after = new RegExp(`^ ?(${MARK}|${MONEY_WORD}\\b)`);
+  for (const t of [said.toLowerCase().replace(/[a-z]+/g, (w) => `${SPOKEN.get(w) ?? w}`), said.toLowerCase().replace(/(\d)[ \u00a0\u202f](?=\d{3}(?!\d))/g, "$1")]) for (const { n, from, to } of numbersIn(t)) {
+    const m = Math.abs(n - amount) < 1e-9 ? before.exec(t.slice(Math.max(0, from - 5), from)) ?? after.exec(t.slice(to, to + 30)) : null;
+    if (m) return moneyCode(m[1]!);
+  }
+  return undefined;
+}
+/** The numbers of a text as they are written here and elsewhere: 1,200 and 12.50, 1.250,00 and 12,50. */
+export function numbersIn(t: string): { n: number; from: number; to: number }[] {
+  return [...t.matchAll(/(?<![\d.,])(?:\d{1,3}(?:[.,'’]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)(?![\d]|[.,]\d)/g)].map((m) => {
+    const cents = /[.,](\d{1,2})$/.exec(m[0]), whole = (cents ? m[0].slice(0, cents.index) : m[0]).replace(/\D/g, "");
+    return { n: Number(cents ? `${whole}.${cents[1]}` : whole), from: m.index, to: m.index + m[0].length };
+  });
+}
+const SPOKEN = new Map<string, number>([...["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"].map((w, i) => [w, i + 1] as const), ["once", 1], ["twice", 2]]);
+/** Every number he said, in figures or as a word. */
+export const numbersSaid = (said: string): Set<number> => new Set([...numbersIn(said).map((x) => x.n), ...(said.toLowerCase().match(/[a-z]+/g) ?? []).flatMap((w) => SPOKEN.get(w) ?? [])]);
+/** Did he say himself that it took so long: "90 min", "2 hours", "1 h 30", "an hour and a half"? */
+export function minutesSaid(said: string, minutes: number): boolean {
+  const all = [...numbersSaid(said), ...[...said.matchAll(/(?<![\d.,])(\d{1,2})[:h](\d\d)(?!\d)/gi)].map((m) => Number(m[1]) + Number(m[2]) / 60)], half = /\bhalf\b/i.test(said) ? 30 : 0, hour = /\ban? (?:half )?hour\b/i.test(said) ? 60 : 0;
+  return [...all.flatMap((n) => [n, n * 60, n * 60 + half, ...all.map((m) => n * 60 + m)]), hour, hour && hour + half, half].some((n) => Math.round(n) === minutes);
 }
 /** What he said, else what he uses most, else dollars. */
 export function currencyOf(book: Book, given: string | undefined, said: string, amount: number): string {
@@ -174,6 +210,7 @@ const SORTS: Record<string, string> = {
   fuel: "gas|petrol|gasoline|diesel", bills: "bill|utilities|utility|rent|phone|internet|electricity|insurance|subscriptions|subscription", shopping: "clothes|clothing|shoes|electronics|household", health: "medical|doctor|pharmacy|medicine|dentist|gym|fitness", entertainment: "fun|movies|movie|games|streaming|concert", travel: "hotel|hotels|flight|flights|vacation|trip",
   other: "misc|miscellaneous|general|uncategorized",
 };
+export const isSort = (sort: string): boolean => Object.hasOwn(SORTS, sort);
 const SORT_OF = new Map(Object.entries(SORTS).flatMap(([s, more]) => [s, ...more.split("|")].map((w) => [w, s] as const)));
 /** One word for the same thing; a sort of his own stays his. */
 export const sortOf = (said: string | undefined): string => { const w = tidy(said ?? "other").replace(/&/g, "and"); return SORT_OF.get(w) ?? SORT_OF.get(w.replace(/s$/, "")) ?? (w || "other"); };

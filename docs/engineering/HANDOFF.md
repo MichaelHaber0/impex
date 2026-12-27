@@ -20,6 +20,7 @@ Format:
 ## 2026-12-27: money owed, spending, habits, hours, links, journal; what IMPEX did today (Claude Code, branch claude/project-thread-yj3luv; E-2300..E-2308, ADR-0430)
 - Changed: `src/records/` (book, six tools, the owner's file), `src/public/records.ts` (one sealed row per account), `src/public/plans.ts` (its one timer also asks about habits), `claims.ts`, `tool-offer.ts`, `src/shared/record-words.ts`, `own-words.ts` (moved out of `src/public/`); `src/memory/activity.ts`; deleted chats come back, older chats are paged.
 - Verified: `records.test.ts`, `public-records.test.ts` (two accounts apart, a damaged row, the timer, export, claims), `activity.test.ts`, the public line's tests, the seven evals. Scripted models.
+- Reviewed independently before the merge: its repairs are in (E-2311), with 16 tests that failed before; "not paid yet" and "did Ben pay me?" are no payment.
 - Not verified: a real model, a real phone, Windows by hand.
 - Trap: the `load_tools` listing is at its limit of 2,600 characters: a new group takes its words from others. The public help is at its 15 lines.
 

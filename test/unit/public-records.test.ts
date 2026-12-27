@@ -37,10 +37,10 @@ function setup(t: TestContext, o: { zone?: string | null } = {}) {
     if (o.zone !== null) platform.state.set(id, "zone", o.zone ?? NY);
     const conv = platform.store.tenant(id).conversations()[0]!.id;
     /** One message; the model calls these tools once each and then says `words`, or repeats their results. */
-    const say = async (text: string, calls: Omit<ToolCall, "id">[] = [], words?: string) => {
+    const say = async (text: string, calls: Omit<ToolCall, "id">[] = [], words?: string, down = false) => {
       let n = 0; const from = requests.length;
-      script = (req) => (n < calls.length ? { calls: [calls[n++]!] } : { text: words ?? (req.messages.filter((m) => m.role === "tool").map((m) => m.text).join("\n") || "Okay.") });
-      const r = await platform.chat.turn(id, conv, text);
+      script = (req) => { if (n < calls.length) return { calls: [calls[n++]!] }; if (down) throw Object.assign(new Error("429 rate limit exceeded"), { status: 429 }); return { text: words ?? (req.messages.filter((m) => m.role === "tool").map((m) => m.text).join("\n") || "Okay.") }; };
+      const r = await platform.chat.turn(id, conv, text, down ? { keep: true } : {});
       return { ...r, offered: (requests[from]?.tools ?? []).map((x) => x.name) };
     };
     /** Its timer goes off: what the platform's worker does with it. */
@@ -151,6 +151,52 @@ test("all of one kind goes when they say all, and “forget everything” names 
   assert.match((await ann.say("delete my journal", [call("journal", { action: "remove", which: "all" })])).reply, /ask whether they mean all/i);
   assert.match((await ann.say("delete my whole journal", [call("journal", { action: "remove", which: "all" })])).reply, /Deleted: all of their journal, 2 entries/);
   assert.deepEqual(s.platform.plans.book(ann.id).entries.map((e) => e.kind), ["money"]);
+});
+
+test("an entry is written down once, also when no model is left to say so", async (t) => {
+  for (const [text, c, told] of [
+    ["spent 12 on lunch", call("spending", { action: "add", amount: 12, note: "lunch" }), /^Written down: \$12, eating out \(lunch\)/], ["Ben owes me 40", call("owed", { action: "add", who: "Ben", amount: 40, way: "they_owe_user" }), /^Written down: Ben owes you \$40.* Open now: Ben owes you \$40\./],
+    ["log 45 minutes for Beta", call("time_log", { action: "add", project: "Beta", minutes: 45 }), /^Written down: Beta: 45 min/], ["journal: met Sam", call("journal", { action: "write", text: "met Sam" }), /^Written into the journal/],
+  ] as const) {
+    const s = setup(t), p = s.person("ann@example.test"), r = await p.say(text, [c], undefined, true);
+    assert.equal(r.again, undefined, `${text} is not asked again by itself: it was written down twice`);
+    assert.match(r.reply, told); assert.equal(s.platform.plans.book(p.id).entries.length, 1);
+  }
+  const p = setup(t).person("ann@example.test");
+  assert.ok((await p.say("what did I spend this week?", [call("spending", { action: "show", period: "this week" })], undefined, true)).again, "a look may be asked again");
+});
+
+test("what is deleted is neither denied nor made up, and a yes to “all of it?” is enough", async (t) => {
+  const s = setup(t), ann = s.person("ann@example.test"), kinds = () => s.platform.plans.book(ann.id).entries.map((e) => e.sort ?? e.text);
+  const fill = async () => { s.platform.plans.keep(ann.id, { entries: [], budgets: [], habits: [] }); for (const [amount, category] of [[80, "groceries"], [900, "bills"]] as const) await ann.say(`spent ${amount}`, [call("spending", { action: "add", amount, category })]); await ann.say("journal: a", [call("journal", { action: "write", text: "a quiet day" })]); };
+  const all = (name: string, more = {}) => call(name, { action: "remove", which: "all", ...more });
+  await fill();
+  for (const [text, c, words] of [["forget my journal, all of it", all("journal"), "Done, all of it is deleted."], ["delete all my spending", all("spending"), undefined]] as const) {
+    const from = s.requests.length, { reply } = await ann.say(text, [c], words);
+    assert.doesNotMatch(reply, /To be clear/, text); assert.ok(!s.requests.slice(from).some((r) => r.messages.some((m) => /Nothing is deleted yet/.test(m.text))), "no model is told to delete it once more elsewhere");
+  }
+  assert.deepEqual(kinds(), []);
+  await fill();
+  for (const [text, words] of [["delete the groceries expense", "I deleted the groceries expense."], ["delete my whole journal", "Your whole journal is deleted."], ["delete my last expense", "Deleted: $900 for bills."]] as const) assert.match((await ann.say(text, [], words)).reply, /To be clear: nothing was deleted just now\.$/, text);
+  await ann.say("get rid of my spending please", [], "Do you want me to delete all of your spending?");
+  assert.match((await ann.say("yes", [all("spending")])).reply, /^Deleted: all of their spending, 2 entries/);
+  await fill();
+  await ann.say("get rid of my grocery spending", [], "Do you want me to delete all of your grocery spending?");
+  assert.match((await ann.say("yes", [all("spending")])).reply, /Nothing deleted: they said “grocery”/); assert.deepEqual(kinds(), ["groceries", "bills", "a quiet day"]);
+});
+
+test("what is said to be written down, changed or running is there, in the words models use for it", async (t) => {
+  const s = setup(t), ann = s.person("ann@example.test"), clear = async (text: string, words: string, calls: Omit<ToolCall, "id">[] = []) => { const { reply } = await ann.say(text, calls, words); s.clock.now += 60_000; return /To be clear: nothing was written down just now\.$/.test(reply); };
+  for (const [text, words] of [
+    ["spent $12 on lunch", "Got it, $12 on lunch is logged."], ["spent $12 on lunch", "Expense saved: lunch, $12"], ["spent $12 on lunch", "✅ $12 lunch"], ["spent $12 on lunch", "All logged."], ["Ben owes me 40", "Got it, Ben owes you $40. I'll keep track of that."], ["Ben paid me back", "Great, I marked Ben's debt as paid."], ["change the lunch expense to 9", "I changed it to $9."],
+    ["log 45 minutes for Beta", "Done! That's been added to your log."], ["start the timer for Acme", "Timer started for Acme."], ["save https://a.example/x for later", "Link saved!"], ["journal: good day today", "It's in your journal."], ["set my grocery budget to 300", "Budget set: $300."], ["track a new habit: stretching", "I'm now tracking stretching for you."],
+  ] as const) assert.ok(await clear(text, words), `${text} => ${words}`);
+  for (const [text, words] of [
+    ["how much did I spend on gas?", "Nothing is logged for gas so far."], ["can you track my expenses?", "Yes! Text me 12 for lunch, and it gets logged."], ["how are work hours logged in Germany?", "Employers must keep a record. Hours are logged by the employee or a clock."], ["my landlord owes me the deposit, what now?", "Send a letter. Once it is recorded by the post office, he cannot say it never came."],
+    ["who recorded Thriller? I spent all day on it", "Michael Jackson recorded it in 1982."], ["spent $12 on lunch", "Shall I write that down as an expense?"], ["how do I start a budget?", "Start with what comes in. Then see what is spent on food, rent and fun."],
+  ] as const) assert.ok(!(await clear(text, words)), `${text} => ${words}`);
+  assert.ok(!(await clear("spent $12 on lunch", "Expense saved: lunch, $12", [call("spending", { action: "add", amount: 12, note: "lunch" })])));
+  assert.ok(!(await clear("what did I spend this week?", "$12 is logged for lunch.", [call("spending", { action: "show", period: "week" })])), "a look found it so");
 });
 
 test("a book that is full says so and keeps what is there", async (t) => {

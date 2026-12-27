@@ -11,7 +11,7 @@ import { storeArtifact } from "../tools/builtin/artifacts.ts";
 import { toCsv } from "../tools/builtin/data.ts";
 import type { Tool } from "../tools/registry.ts";
 import type { Records } from "../undo/changes.ts";
-import { dayAt, emptyBook, nudgesDue, nudgeText, readBook, sayDay, sayGoal, sayMoney, type Book, type Budget, type Entry, type Habit } from "./book.ts";
+import { dayAt, emptyBook, nudgesDue, nudgeText, readBook, sayDay, sayGoal, sayMoney, siteOf, type Book, type Budget, type Entry, type Habit } from "./book.ts";
 import { recordTools, type Keeper } from "./tools.ts";
 
 export const RECORDS_GROUP = "records", RECORDS_DESCRIPTION = "money owed, spending, habits, hours, saved links, journal";
@@ -25,7 +25,7 @@ export function createRecords(file: string, now: () => number, warn?: (detail: s
     const today = dayAt(now(), localZone());
     if (key.startsWith("budget:")) { const b = x as Budget; return `The limit of ${sayMoney(b.cents, b.currency)} a month ${b.sort === "all" ? "in all" : `for ${b.sort}`}`; }
     if (key.startsWith("habit:")) { const h = x as Habit; return `The habit "${h.name}" (${sayGoal(h)})`; }
-    const e = x as Entry, about = e.text ? ` (${e.text.replace(/\s+/g, " ").slice(0, 100)})` : "";
+    const e = x as Entry, name = e.foreign ? siteOf(e.url ?? "") : e.text, about = name ? ` (${name.replace(/\s+/g, " ").slice(0, 100)})` : ""; // a title others wrote is not read back as his
     if (e.kind === "debt") return `${e.way === "to_me" ? `What ${e.who} owes you` : `What you owe ${e.who}`}, ${sayMoney(e.cents!, e.currency!)}${about},`;
     if (e.kind === "money") return `${sayMoney(e.cents!, e.currency!)} for ${e.sort}${about}, ${sayDay(e.on, today)},`;
     if (e.kind === "habit") return `"${e.text}" on ${sayDay(e.on, today)}`;

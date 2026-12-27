@@ -1078,7 +1078,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
             ? `Your safeword stands ${r.places} times in what I have saved, so it is a word you use. I left those texts as they are. A rarer word is safer: say "change my safeword".`
             : [
               where ? `Your safeword stood in what I had saved before (chats, notes, logs), and I took it out of ${where}.` : "",
-              copies.left ? `It may still be in ${n(copies.left, "backup")} that I could not read or write anew just now. I try again the next time you say it.` : "",
+              copies.left ? `${where ? "It" : "Your safeword"} may still be in ${n(copies.left, "backup")} that I could not read or write anew just now. I try again the next time you say it.` : "",
               copies.removed ? `I also found ${n(copies.removed, "damaged backup")} that could not be put back any more, and deleted ${copies.removed === 1 ? "it" : "them"}, because your safeword may be in there.` : "",
               "What your phone and other apps keep of those messages is out of my reach: delete them there, or change your safeword.",
             ].filter(Boolean).join(" ");
