@@ -114,7 +114,7 @@ export function asker({ meta = "http://169.254.169.254/opc/v2", service = (name,
     if (ours) { keep({ got: String(job.until), retry: null }); return { state: "made", id: ours.id }; }
     // Somebody took the server away again: that is a decision, not a gap to fill. A new order starts anew.
     if (kept.get().got === String(job.until)) return { state: "ended", why: "the server I got is gone again" };
-    if (there.length) return { state: "refused", why: "another Arm server is there, so one more could cost money" };
+    if (there.length) return { state: "refused", why: "another Arm server is there, so one more could cost money; I look again every six hours" };
     if (now() >= Date.parse(job.until)) return { state: "ended", why: "the time for asking is over" };
     // The same mark on a repeated order makes Oracle answer for the first one instead of making a second server.
     // It is written down before the order goes out: a run that is stopped in the middle leaves it for the next one.
@@ -159,7 +159,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   else {
     try { s = await run(asker({ ...(meta ? { meta } : {}), ...(at ? { service: () => at } : {}), kept: { get, set } }).round); }
     catch (e) { s = { state: "asking", why: String(e?.code ?? e?.message).slice(0, 160) }; }
-    set({ ...get(), over: ["made", "refused", "ended"].includes(s.state) ? { said: s, at: Date.now() } : null });
+    // Since when Oracle says "not allowed": minutes are normal, a day is not, and then IMPEX tells the owner.
+    const denied = /^not allowed/.test(s.why ?? "") ? get().denied ?? Date.now() : null;
+    if (denied) s = { ...s, denied };
+    set({ ...get(), denied, over: ["made", "refused", "ended"].includes(s.state) ? { said: s, at: Date.now() } : null });
     console.error(`${s.state}${s.why ? `: ${s.why}` : ""}`);
   }
   console.log(JSON.stringify(s));

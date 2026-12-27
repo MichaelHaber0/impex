@@ -507,7 +507,12 @@ test("ADR-0416: he hears once that Oracle gave the server, also after a restart,
   assert.equal(say({ state: "made", id: "a" }, true), undefined);
   assert.match(say({ state: "made", id: "a" })!, /gave you the free server[\s\S]*Settings, Models/);
   assert.equal(say({ state: "made", id: "a" }), undefined);
-  assert.match(say({ state: "refused", why: "Oracle refused (400 LimitExceeded)" })!, /stopped asking.*LimitExceeded/);
+  assert.match(say({ state: "refused", why: "Oracle refused (400 LimitExceeded)" })!, /not asking.*LimitExceeded/);
+  const no = (denied: number) => say({ state: "asking", why: "not allowed (404)", denied });
+  assert.equal(no(Date.now() - 3_600_000), undefined, "a new permission takes a while to arrive");
+  const day = Date.now() - 25 * 3_600_000;
+  assert.match(no(day)!, /permission is missing/);
+  assert.equal(no(day), undefined, "once");
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -535,5 +540,22 @@ test("ADR-0416: the program itself, with the very flags of its unit, gets the se
     for (let i = 0; i < 2; i++) assert.deepEqual(JSON.parse(await start()), { state: "made", id: "ocid1.instance.new" });
     assert.equal(s.launches.length, 1);
     assert.equal(looks, 1, "the second start answers from what it wrote down");
+  } finally { s.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("ADR-0416: the program writes down since when Oracle does not allow it, and forgets it when Oracle does", { skip: noSsl }, async () => {
+  let launch: { status: number; body: unknown } = { status: 404, body: { code: "NotAuthorizedOrNotFound" } };
+  const s = await stubOracle({ job: { ...JOB, zones: ["AD-1"] }, launch: () => launch });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-denied-"));
+  const program = () => new Promise<Record<string, unknown>>((done) => {
+    execFile(process.execPath, ["deploy/model-host/ask.mjs"], { env: { PATH: process.env.PATH, STATE_DIRECTORY: dir, MODEL_ASK_META: `${s.base}/opc/v2`, MODEL_ASK_SERVICE: s.base } }, (_e, out) => done(JSON.parse(out)));
+  });
+  try {
+    const first = await program(), second = await program();
+    assert.equal(first.why, "not allowed (404)");
+    assert.ok(Number(first.denied) > 0);
+    assert.equal(second.denied, first.denied, "the first time counts");
+    launch = FULL;
+    assert.deepEqual(await program(), { state: "asking", why: "no free server right now" });
   } finally { s.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
