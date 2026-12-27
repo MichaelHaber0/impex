@@ -60,6 +60,8 @@ export class WebTurn {
   get lookingFor(): string { return `${this.search} ${this.asked}`; }
   /** Pages the user linked, in this message or in the last ones of the chat. */
   readonly own: ReadonlySet<string>;
+  /** What a source's licence asks to stand wherever its data is shown, by the source's name. */
+  readonly credits = new Map<string, string>();
   private readonly marker = randomBytes(9).toString("hex");
 
   /** `linked`: the person's last messages; `shown`: what the turns before found and listed. A question about it comes next (E-1789). */
@@ -114,6 +116,12 @@ export class WebTurn {
     if (!missing.size) return out;
     const list = [...missing].sort((a, b) => a - b).map((n) => `[${n}] ${pages.get(n)}`);
     return as === "chat" ? `${out.trimEnd()}\n\n${list.join("\n")}` : `${out.trimEnd()}\n\n${/^#+\s.*\b(?:sources|references)\b/im.test(out) ? "" : "## Sources\n\n"}${list.map((l) => `- ${l}`).join("\n")}`;
+  }
+
+  /** The reply with the credits it owes and does not give itself. */
+  credited(reply: string): string {
+    const owed = [...this.credits].filter(([name]) => !reply.toLowerCase().includes(name.toLowerCase())).map(([, line]) => line);
+    return owed.length ? `${reply}\n\n${owed.join("\n")}` : reply;
   }
 
   /** Web text for the model: wrapped in a marker no page can know, so it cannot fake the end of its own block. */

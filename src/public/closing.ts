@@ -10,7 +10,7 @@ import type { FileKind } from "./files.ts";
 /** Rounds in which a turn may use its tools, and tries after them for the answer alone. */
 export const ROUNDS = 6, CLOSING_TRIES = 3, CLOSING_MS = 30_000;
 /** Reading the web: at most this many rounds of it, or this long. A caller hears silence meanwhile, so sooner on a call. */
-export const LOOKUPS: ReadonlySet<string> = new Set(["web_search", "read_page", "research", "find_song"]);
+export const LOOKUPS: ReadonlySet<string> = new Set(["web_search", "read_page", "research", "find_song", "find_places", "directions", "news"]);
 export const LOOKUP_ROUNDS = 4, LOOKUP_MS = 60_000, CALL_LOOKUP_MS = 20_000;
 /** On a call a model that hangs is given up after this long and another is asked, which may then take its time (E-1457). */
 export const CALL_FIRST_MS = 12_000;
@@ -44,7 +44,7 @@ function shares(lengths: readonly number[], room: number): number[] {
   return out;
 }
 
-const NAMED: Record<FileKind, string> = { pdf: "PDF", docx: "Word file", xlsx: "spreadsheet" };
+const NAMED: Record<FileKind, string> = { pdf: "PDF", docx: "Word file", xlsx: "spreadsheet", pptx: "presentation" };
 /**
  * The last request of a turn: the message, what was done for it, and nothing left to do but answer. `file`: the kind of file
  * that was asked for and that no tool has made yet. IMPEX then makes it from the reply (E-1626): told only that it has no

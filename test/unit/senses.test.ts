@@ -15,6 +15,7 @@ import { ProviderFailure } from "../../src/models/errors.ts";
 import { createLogger } from "../../src/shared/logger.ts";
 import { findFilesIn, pcTools, type PcExecResult } from "../../src/tools/builtin/pc.ts";
 import { renderScreen, screenActScript, screenReadScript } from "../../src/tools/builtin/screen.ts";
+import { groupsFor } from "../../src/brain/intent.ts";
 import { parseFeed, worldTools } from "../../src/tools/builtin/world.ts";
 import { createToolRegistry } from "../../src/tools/registry.ts";
 import { createVoice, isPhantom, VoiceError } from "../../src/voice/voice.ts";
@@ -382,7 +383,7 @@ test("wikipedia, news and exchange_rate answer from their keyless services; read
     if (url.includes("list=search")) return json({ query: { search: [{ title: "Ada Lovelace" }, { title: "Ada (programming language)" }] } });
     if (url.includes("/page/summary/")) return json({ title: "Ada Lovelace", description: "English mathematician", extract: "Augusta Ada King was an English mathematician.", content_urls: { desktop: { page: "https://en.wikipedia.org/wiki/Ada_Lovelace" } } });
     if (url.includes("news.google.com")) return new Response("<rss><channel><item><title>Chips are back - The Daily</title><link>https://news.google.com/rss/articles/1</link><source>The Daily</source><pubDate>Sat, 14 Nov 2026</pubDate></item></channel></rss>", { status: 200 });
-    if (url.includes("frankfurter")) return json({ date: "2026-11-13", rates: { ILS: 3.2107 } });
+    if (url.endsWith("frankfurter.dev/v2/rate/USD/ILS")) return json({ date: "2026-11-13", base: "USD", quote: "ILS", rate: 3.2107 });
     return new Response("nope", { status: 404 });
   }) as typeof fetch;
   const tools = createToolRegistry(worldTools());
@@ -393,8 +394,24 @@ test("wikipedia, news and exchange_rate answer from their keyless services; read
   const news = await call("news", { topic: "chips", region: "il" });
   assert.match(news.text, /^1\. Chips are back \(The Daily\) - Sat, 14 Nov 2026\n {3}https:\/\/news\.google\.com\/rss\/articles\/1$/);
   assert.match(urls.find((u) => u.includes("news.google.com"))!, /q=chips&hl=en-IL&gl=IL&ceid=IL:en/);
-  assert.equal((await call("exchange_rate", { from: "usd", to: "ils", amount: 250 })).text, "250 USD = 802.68 ILS (1 USD = 3.2107 ILS, ECB reference rate of 2026-11-13)");
+  assert.equal((await call("exchange_rate", { from: "usd", to: "ils", amount: 250 })).text, "250 USD = 802.68 ILS (1 USD = 3.2107 ILS, daily rate of 2026-11-13). Not a live price; a bank or card takes a little more.");
   assert.equal((await call("exchange_rate", { from: "usd", to: "xxx" })).isError, true);
   assert.match((await call("read_feed", { url: "http://192.168.1.1/feed" })).text, /not allowed \(local or private address\)/);
   for (const t of worldTools()) assert.deepEqual([t.risk, t.group], ["read_only", "world"]);
+});
+
+test("a question about what goes on in the world loads the news, in other words too (E-1854)", () => {
+  const groups = [{ name: "world", description: "", tools: [] }] as unknown as Parameters<typeof groupsFor>[1];
+  for (const ask of ["whats going on in israel", "catch me up on the election", "did anything big happen today", "what did i miss"]) assert.deepEqual(groupsFor(ask, groups), ["world"], ask);
+  for (const ask of ["whats going on with my order", "whats happening at 5", "catch me up on this project"]) assert.deepEqual(groupsFor(ask, groups), [], ask);
+});
+
+test("news still answers when Google's feed refuses the server: from the open sources (E-1854)", async () => {
+  const week = '<div class="current-events-main x"><span class="bday dtstart">2026-12-24</span><div class="current-events-content"><p><b>Sports</b></p><ul><li>Team Ada wins the cup. <a href="https://s.example/cup" class="external text">(S)</a></li></ul></div></div>';
+  const world = (feed: () => Response) => (async (url: string | URL) => (String(url).includes("news.google.com") ? feed() : String(url).includes("Current_events") ? new Response(week) : new Response("", { status: 404 }))) as typeof fetch;
+  for (const feed of [() => new Response("no", { status: 503 }), () => { throw new TypeError("fetch failed"); }, () => new Response("<html>Before you continue</html>")]) {
+    const news = await createToolRegistry(worldTools()).execute({ id: "1", name: "news", input: {} }, { signal, now: Date.now, fetch: world(feed) });
+    assert.match(news.text, /Team Ada wins the cup\. \(S\) https:\/\/s\.example\/cup[^]*CC BY-SA/);
+    assert.deepEqual(news.urls, ["https://s.example/cup"]);
+  }
 });

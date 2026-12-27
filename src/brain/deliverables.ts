@@ -552,9 +552,9 @@ const extOf = (p: string) => /\.([a-z0-9]+)$/i.exec(norm(p))?.[1] ?? "";
 const inputOf = (s: StepRecord): Record<string, unknown> => (s.input && typeof s.input === "object" ? (s.input as Record<string, unknown>) : {});
 
 /** Tools that make or deliver a file. The path is `path` (or `name` for create_artifact). */
-const FILE_MAKERS = new Set(["data_table", "workspace_make", "write_document", "create_artifact", "workspace_write", "write_file", "write_code", "workspace_deliver"]);
+const FILE_MAKERS = new Set(["data_table", "workspace_make", "write_document", "create_artifact", "workspace_write", "write_file", "write_code", "workspace_deliver", "run_program"]);
 /** Tools whose own result says the file was opened and checked (validateFile, a read-back of the stored artifact). */
-const SELF_CHECKING = new Set(["workspace_make", "write_document", "create_artifact", "workspace_deliver"]);
+const SELF_CHECKING = new Set(["workspace_make", "write_document", "create_artifact", "workspace_deliver", "run_program"]);
 /** Tools that open a page in a browser. */
 const BROWSER_TOOLS = new Set(["web_go", "web_read", "web_act", "ui_check"]);
 
