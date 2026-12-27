@@ -33,14 +33,16 @@ export const NOT_IN_IT: ReadonlyArray<readonly [why: string, names: RegExp]> = [
   ["goes back by \"undo that\"", /^changes\.json$/],
 ];
 
-const FORMAT = 1, LIST = "manifest.json", FOLDER = "backups", STAGE = "restore", READY = "ready.json";
+const FORMAT = 1, LIST = "manifest.json", FOLDER = "backups", STAGE = "restore", READY = "ready.json", /** Unpacked and checked, but he has not said yes. */ CHECKED = "checked.json";
 const DAY = 86_400_000;
 
 interface Counts { notes: number; reminders: number; conversations: number; contacts: number; goals: number }
+const NONE: Counts = { notes: 0, reminders: 0, conversations: 0, contacts: 0, goals: 0 };
 interface Manifest { format: number; made: string; app: string; files: Array<{ path: string; entry: string; bytes: number; sha256: string }>; counts: Counts; vault: boolean }
 export type BackupKind = "asked" | "daily" | "before-restore";
 export interface Backup { id: string; at: string; kind: BackupKind; bytes: number; sha256: string; counts: Counts; vault: boolean }
-interface Ready { id: string; at: string; files: Array<{ path: string; sha256: string }>; safety?: string }
+/** `put`, `gone`: what of it goes into the data folder, and which lists of now it does not have. `say`: what he is told besides. */
+interface Ready { id: string; at: string; files: Array<{ path: string; sha256: string }>; safety?: string; put?: string[]; gone?: string[]; say?: string[] }
 
 export interface BackupPlace { dataDir: string; /** Where the archives lie; the list of them stays in the data folder. */ dir?: string | undefined; now?: () => number }
 
@@ -120,7 +122,7 @@ async function make(o: BackupPlace & { kind: BackupKind; app?: string }): Promis
   const now = (o.now ?? Date.now)(), dir = folderOf(o), at = new Date(now).toISOString();
   const id = `${at.slice(0, 19).replace(/[-:]/g, "").replace("T", "-")}-${randomBytes(2).toString("hex")}`;
   const file = backupFile(o, { id }), part = `${file}.part`;
-  const counts: Counts = { notes: 0, reminders: 0, conversations: 0, contacts: 0, goals: 0 }, files: Manifest["files"] = [];
+  const counts: Counts = { ...NONE }, files: Manifest["files"] = [];
   const names = covered(o.dataDir);
   if (!names.length) throw new Error("There is nothing to back up yet.");
   const whole = createHash("sha256");
@@ -175,10 +177,10 @@ function clear(stage: string): void {
 
 const DAMAGED = "This backup is damaged, so nothing was changed.";
 /**
- * Unpacks a backup beside the data and checks every file of it; nothing of his is touched. `apply` puts it in place at the next start.
+ * Unpacks a backup beside the data and checks every file of it; nothing of his is touched, and nothing is put in place before `goAhead`.
  * `file`: an archive from another computer, which only he names, at the command line.
  */
-export async function prepareRestore(o: BackupPlace & { backup?: Backup; file?: string }): Promise<{ made: string; counts: Counts; vault: boolean }> {
+export async function checkRestore(o: BackupPlace & { backup?: Backup; file?: string }): Promise<{ made: string; counts: Counts; vault: boolean }> {
   const from = o.file ?? backupFile(o, o.backup!), stage = path.join(o.dataDir, STAGE);
   if (!fs.existsSync(from)) throw new Error(`There is no backup at ${from}.`);
   if (o.backup) {
@@ -198,24 +200,37 @@ export async function prepareRestore(o: BackupPlace & { backup?: Backup; file?: 
       return (b) => { if (b) { h.update(b); fs.writeSync(fd, b); } else { fs.closeSync(fd); got.set(name, h.digest("hex")); } };
     }));
     let m: Manifest;
-    try { m = JSON.parse(list.toString("utf8")) as Manifest; } catch { throw new Error("This is not an IMPEX backup."); }
+    try { m = objectOf(JSON.parse(list.toString("utf8"))) as unknown as Manifest; } catch { throw new Error("This is not an IMPEX backup."); }
     if (m.format !== FORMAT) throw new Error("This backup was made by a newer IMPEX. Update IMPEX first; nothing was changed.");
-    if (!Array.isArray(m.files) || m.files.length !== got.size) throw new Error(DAMAGED);
+    if (!Array.isArray(m.files) || m.files.length !== got.size || !Number.isFinite(Date.parse(m.made)) || Object.keys(NONE).some((k) => typeof m.counts?.[k as keyof Counts] !== "number")) throw new Error(DAMAGED);
     for (const f of m.files) {
-      if (typeof f.path !== "string" || !mayHold(f.path)) throw new Error("This backup holds a file that does not belong in one, so nothing was changed.");
-      if (got.get(f.entry) !== f.sha256) throw new Error(DAMAGED);
+      if (typeof f?.path !== "string" || !mayHold(f.path)) throw new Error("This backup holds a file that does not belong in one, so nothing was changed.");
+      if (typeof f.sha256 !== "string" || got.get(f.entry) !== f.sha256) throw new Error(DAMAGED); // so `entry` is one of those unpacked here, not a path of its own
     }
-    if (new Set(m.files.map((f) => f.path.toLowerCase())).size !== m.files.length) throw new Error(DAMAGED);
+    if ([m.files.map((f) => f.path.toLowerCase()), m.files.map((f) => f.entry)].some((names) => new Set(names).size !== m.files.length)) throw new Error(DAMAGED);
     const ready: Ready = { id: o.backup?.id ?? path.basename(from), at: m.made, files: m.files.map((f) => ({ path: f.path, sha256: f.sha256 })) };
     // The files get their own names again, in their folders, for `apply`.
     for (const f of m.files) { const to = path.join(stage, "data", f.path); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.renameSync(path.join(stage, f.entry.slice(6)), to); }
-    writeFileAtomic(path.join(stage, READY), JSON.stringify(ready), 0o600);
+    writeFileAtomic(path.join(stage, CHECKED), JSON.stringify(ready), 0o600);
     return { made: m.made, counts: m.counts, vault: m.vault === true };
   } catch (e) {
     clear(stage);
     const code = (e as NodeJS.ErrnoException).code;
     throw code === "Z_DATA_ERROR" || code === "Z_BUF_ERROR" ? new Error(DAMAGED) : code === "ENOSPC" ? new Error("There is no room to unpack this backup. Nothing was changed.") : e;
   }
+}
+
+/** His yes: from here on the next start puts it in place. Whatever ends before this (Ctrl+C, a closed window) leaves his data as it is. */
+export function goAhead(dataDir: string): void {
+  const checked = path.join(dataDir, STAGE, CHECKED);
+  if (!fs.existsSync(checked)) throw new Error("This backup is not ready any more, because IMPEX has started since. Nothing was changed; ask for it again.");
+  renameRetry(checked, path.join(dataDir, STAGE, READY));
+}
+/** Both, where he has said yes already. */
+export async function prepareRestore(o: Parameters<typeof checkRestore>[0]): ReturnType<typeof checkRestore> {
+  const about = await checkRestore(o);
+  goAhead(o.dataDir);
+  return about;
 }
 
 /** A prepared restore he no longer wants. */
@@ -229,79 +244,106 @@ export const restoreWaiting = (dataDir: string): boolean => fs.existsSync(path.j
 const readJson = (file: string): Record<string, unknown> => { try { return objectOf(JSON.parse(fs.readFileSync(file, "utf8"))); } catch { return {}; } };
 
 /**
- * Reminders as they can be brought back: nothing goes off late, and no mail he took back or that went out meanwhile is sent. One whose
- * time has passed stays away, a repeating one goes on with its next turn, a mail for later stays only when it still waits here now.
+ * Reminders as they can be brought back: nothing goes off late. A mail for later is an order on its way, not something he knows: each stays
+ * exactly as it waits here now, and none comes back that he took back or that went out meanwhile. One whose time has passed stays away
+ * (or as he has put it off since), a repeating one goes on with its next turn.
  */
 export function remindersNow(then: Job[], here: Job[], now: number): { jobs: Job[]; passed: string[] } {
   const passed: string[] = [], jobs: Job[] = [];
+  const asNow = (j: Job) => { const still = here.find((h) => h.id === j.id && !h.mail === !j.mail); if (still) jobs.push(still); else passed.push(said(j)); };
   for (const j of then) {
-    if (j.mail && !here.some((h) => h.id === j.id && h.mail)) { passed.push(j.message ?? j.objective); continue; }
+    if (j.mail) { asNow(j); continue; }
     const due = Date.parse(j.nextRunAt), { retryAt: _r, ...job } = j;
     if (due > now) { jobs.push(job); continue; }
     const next = j.cron ? nextCron(j.cron, now) : nextRun(due, j.repeat, now, j.everyMs);
-    if (next === undefined) passed.push(j.message ?? j.objective); else jobs.push({ ...job, nextRunAt: new Date(next).toISOString() });
+    if (next === undefined) asNow(j); else jobs.push({ ...job, nextRunAt: new Date(next).toISOString() });
   }
-  return { jobs, passed };
+  return { jobs: [...jobs, ...here.filter((h) => h.mail && !jobs.some((j) => j.id === h.id))], passed };
+}
+const said = (j: Job): string => j.message ?? j.objective;
+const named = (title: string, all: readonly string[]): string[] => all.length ? [`${title}: ${all.slice(0, 5).map((t) => `"${t.replace(/\s+/g, " ").slice(0, 60)}"`).join(", ")}${all.length > 5 ? ` and ${all.length - 5} more` : ""}.`] : [];
+
+/** Why a file could not be put in its place, for him. */
+function plainly(e: unknown): string {
+  const { code = "", path: file, message } = e as NodeJS.ErrnoException;
+  return code === "ENOSPC" ? "the disk is full." : /^(?:EBUSY|EPERM|EACCES)$/.test(code) ? `another program is using ${file ? path.basename(file) : "a file"}, or I may not write it.` : `${message.replace(/[.\s]+$/, "")}.`;
 }
 
 /**
  * Puts a prepared restore in place: for the start of IMPEX, before anything opens the data. First a backup of how things are, so this can be
- * taken back too. Cut off in the middle, the next start goes on with it. Gives back what he is told, undefined when none was waiting.
+ * taken back too. All of it or nothing: when a file cannot be replaced, those before it get their old content again, since IMPEX goes on
+ * with what stands there. Cut off in the middle, the next start goes on with it. Gives back what he is told, undefined when none was waiting.
  */
 export async function applyRestore(o: BackupPlace & { app?: string }): Promise<string | undefined> {
   const stage = path.join(o.dataDir, STAGE), now = (o.now ?? Date.now)();
   if (!fs.existsSync(stage)) return undefined;
   const ready = readJson(path.join(stage, READY)) as unknown as Ready;
-  if (!Array.isArray(ready.files)) { clear(stage); return undefined; } // unpacking was cut off
+  if (!Array.isArray(ready.files)) { clear(stage); return undefined; } // unpacking was cut off, or he has not said yes
   const drop = (why: string) => { clear(stage); return `The backup was not restored: ${why} Your data is as it was.`; };
-  if (!ready.safety) {
+  const at = (rel: string) => path.join(o.dataDir, rel), its = (rel: string) => path.join(stage, "data", rel), anew = (rel: string) => path.join(stage, "now", rel), was = (rel: string) => path.join(stage, "was", rel);
+  const REWRITTEN = ["schedule.json", "goals.json", "sessions/_threads.json"] as const;
+  if (!ready.put) {
     // Everything is checked once more before the first file is replaced.
     for (const f of ready.files) {
       if (!mayHold(f.path)) return drop("it holds a file that does not belong in one.");
       let bytes: Buffer;
-      try { bytes = fs.readFileSync(path.join(stage, "data", f.path)); } catch { return drop("a part of it is missing."); }
+      try { bytes = fs.readFileSync(its(f.path)); } catch { return drop("a part of it is missing."); }
       if (sha(bytes) !== f.sha256) return drop("a part of it was changed since it was checked.");
     }
     if (covered(o.dataDir).length) {
       try { ready.safety = (await createBackup({ ...o, kind: "before-restore" })).id; } catch (e) { return drop(`${(e as Error).message} Without a backup of how things are now I replace nothing.`); }
     } else ready.safety = "none";
-    // What must not come back as it was is written anew beside the checked files, which stay as they are should this be cut off here.
-    const [schedule, goals, threads] = ["schedule.json", "goals.json", "sessions/_threads.json"].map((f) => path.join(stage, "data", f)) as [string, string, string];
-    const anew = (rel: string, value: unknown) => { const f = path.join(stage, "now", rel); fs.mkdirSync(path.dirname(f), { recursive: true }); writeFileAtomic(f, JSON.stringify(value, null, 2), 0o600); };
-    let left: string[] = [];
-    if (fs.existsSync(schedule)) {
-      const was = readJson(schedule), here = readJson(path.join(o.dataDir, "schedule.json"));
-      const r = remindersNow((Array.isArray(was.jobs) ? was.jobs : []) as Job[], (Array.isArray(here.jobs) ? here.jobs : []) as Job[], now);
-      left = r.passed;
-      anew("schedule.json", { ...was, jobs: r.jobs });
-    }
-    if (fs.existsSync(goals)) {
-      // A goal that has been finished or stopped since would begin again by itself: it waits until he says "resume".
-      const was = readJson(goals), stamp = new Date(now).toISOString();
-      if (Array.isArray(was.goals)) anew("goals.json", { ...was, goals: (was.goals as Array<{ status?: string; paused?: unknown }>).map((g) => (g.status === "active" && !g.paused ? { ...g, paused: { at: stamp } } : g)) });
-    }
-    if (fs.existsSync(threads)) anew("sessions/_threads.json", { ...readJson(path.join(o.dataDir, "sessions", "_threads.json")), ...readJson(threads) });
-    writeFileAtomic(path.join(stage, READY), JSON.stringify({ ...ready, left }), 0o600);
+    try {
+      // What must not come back as it was is written anew beside the checked files, which stay as they are should this be cut off here.
+      const [schedule, goals, threads] = REWRITTEN, held = ready.files.map((f) => f.path);
+      const write = (rel: string, value: unknown) => { fs.mkdirSync(path.dirname(anew(rel)), { recursive: true }); writeFileAtomic(anew(rel), JSON.stringify(value, null, 2), 0o600); };
+      ready.say = [];
+      if (held.includes(schedule)) {
+        const then = readJson(its(schedule)), list = readJson(at(schedule)).jobs, here = (Array.isArray(list) ? list : []) as Job[];
+        const { jobs, passed } = remindersNow((Array.isArray(then.jobs) ? then.jobs : []) as Job[], here, now), not = (a: Job[], b: Job[]) => a.filter((x) => !b.some((y) => y.id === x.id)).map(said);
+        write(schedule, { ...then, jobs });
+        ready.say.push(...named("Not set again, because the time has passed or the mail no longer waits", passed), ...(list ? named("Set again, because the backup has them", not(jobs, here)) : []),
+          ...named("Set after that backup, so gone now", not(here, jobs)));
+      }
+      if (held.includes(goals)) {
+        // A goal that has been finished or stopped since would begin again by itself: it waits until he says "resume".
+        const then = readJson(its(goals)), stamp = new Date(now).toISOString();
+        if (Array.isArray(then.goals)) write(goals, { ...then, goals: (then.goals as Array<{ status?: string; paused?: unknown }>).map((g) => (g.status === "active" && !g.paused ? { ...g, paused: { at: stamp } } : g)) });
+        ready.say.push("Background goals wait until you say which to resume.");
+      }
+      if (held.includes(threads)) write(threads, { ...readJson(at(threads)), ...readJson(its(threads)) });
+      ready.put = held.filter((rel) => !ONLY_WHERE_MISSING.includes(rel) || !fs.existsSync(at(rel)));
+      ready.gone = BACKED_UP.filter((rel) => !held.includes(rel)); // a list he began after the backup was made; the copy made just now has it
+      writeFileAtomic(path.join(stage, READY), JSON.stringify(ready), 0o600);
+    } catch (e) { return drop(plainly(e)); }
   }
-  const { left = [] } = readJson(path.join(stage, READY)) as { left?: string[] };
-  for (const rel of ["schedule.json", "goals.json", "sessions/_threads.json"]) if (fs.existsSync(path.join(stage, "now", rel))) renameRetry(path.join(stage, "now", rel), path.join(stage, "data", rel));
-  const held = new Set(ready.files.map((f) => f.path));
-  for (const rel of [...held].filter((p) => !ONLY_WHERE_MISSING.includes(p) || !fs.existsSync(path.join(o.dataDir, p)))) {
-    const from = path.join(stage, "data", rel), to = path.join(o.dataDir, rel);
-    if (!fs.existsSync(from)) continue; // done before this was cut off
-    fs.mkdirSync(path.dirname(to), { recursive: true });
-    fs.rmSync(`${to}.bak`, { force: true });
-    renameRetry(from, to);
+  const put = new Set(ready.put), all = [...put, ...(ready.gone ?? [])];
+  const move = (from: string, to: string) => { fs.mkdirSync(path.dirname(to), { recursive: true }); renameRetry(from, to); };
+  try {
+    for (const rel of REWRITTEN) if (fs.existsSync(anew(rel))) move(anew(rel), its(rel));
+    for (const rel of all) {
+      const waits = fs.existsSync(its(rel));
+      if (put.has(rel) && !waits) continue; // done before this was cut off
+      if (fs.existsSync(at(rel))) move(at(rel), was(rel));
+      if (waits) move(its(rel), at(rel));
+    }
+    removeOwn(path.join(stage, READY)); // it is restored, whatever happens to what is left of this folder
+  } catch (e) {
+    let stuck: unknown;
+    for (const rel of all.reverse()) {
+      try {
+        if (put.has(rel) && !fs.existsSync(its(rel))) move(at(rel), its(rel));
+        if (fs.existsSync(was(rel))) move(was(rel), at(rel));
+      } catch (x) { stuck = x; }
+    }
+    if (stuck) throw new Error(`a part of your data is from the backup and a part is not, since ${plainly(stuck)} Start IMPEX again before you go on.`);
+    return drop(`${plainly(e)} Ask for it again when that is settled.`);
   }
-  // A list he began after the backup was made is not in it. The copy made just now has it.
-  for (const rel of BACKED_UP) if (!held.has(rel)) for (const f of [rel, `${rel}.bak`]) fs.rmSync(path.join(o.dataDir, f), { force: true });
-  clear(stage);
-  const when = localWhen(Date.parse(ready.at), localZone());
+  try { for (const rel of all) fs.rmSync(`${at(rel)}.bak`, { force: true }); clear(stage); } catch { /* only older copies; the next start takes the folder away */ }
   return [
-    `Your data is back as it was on ${when}.`,
+    `Your data is back as it was on ${localWhen(Date.parse(ready.at), localZone())}.`,
     ready.safety && ready.safety !== "none" ? `How it was before is kept as backup ${ready.safety}: restore that one to take this back.` : "",
-    left.length ? `Not set again, because the time has passed or the mail no longer waits: ${left.slice(0, 5).map((t) => `"${t.replace(/\s+/g, " ").slice(0, 60)}"`).join(", ")}${left.length > 5 ? ` and ${left.length - 5} more` : ""}.` : "",
-    held.has("goals.json") ? "Background goals wait until you say which to resume." : "",
+    ...(ready.say ?? []),
   ].filter(Boolean).join(" ");
 }
 

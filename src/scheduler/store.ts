@@ -335,7 +335,7 @@ export function createSchedule(file: string, now: () => number = Date.now, warn?
   const alone = <A extends unknown[], R>(change: (...a: A) => R) => (...a: A): R => withFileLock(file, () => change(...a));
   return {
     ...store, add: alone(store.add), complete: alone(store.complete), defer: alone(store.defer), move: alone(store.move), cancel: alone(store.cancel), interrupted: alone(store.interrupted), retryLater: alone(store.retryLater),
-    takeRetry: alone(store.takeRetry), setResult: alone(store.setResult), setTriggerState: alone(store.setTriggerState), brokeOff: alone(store.brokeOff), importJobs: alone(store.importJobs),
+    takeRetry: alone(store.takeRetry), setResult: alone(store.setResult), setTriggerState: alone(store.setTriggerState), brokeOff: alone(store.brokeOff), importJobs: alone(store.importJobs), putBack: alone(store.putBack),
   };
 }
 

@@ -26,7 +26,8 @@ export function hereNote(text: string, cwd = process.cwd()): string | undefined 
     let file = false;
     try { file = fs.statSync(at).isFile(); } catch { /* not there */ }
     if (file) there.push(`${p} = ${at}`);
-    else if (/[\\/]/.test(p)) missing.push(p); // "node.js" alone is no missing file
+    // "node.js" alone is no missing file, and "example.com/report.pdf" is a web page.
+    else if (/[\\/]/.test(p) && !/^(?:[\w-]+\.)+[a-z]{2,}[\\/]/i.test(p)) missing.push(p);
   }
   if (!there.length && !missing.length) return undefined;
   return [`He writes in a terminal that stands in the folder ${cwd}.`,

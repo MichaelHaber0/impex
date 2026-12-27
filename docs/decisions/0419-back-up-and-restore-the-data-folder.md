@@ -8,11 +8,14 @@ Status: accepted (2026-12-27, from Grok's notes, GitHub 303). Issue E-2234. Code
 2. **A list says what goes in** (`BACKED_UP`): notes, reminders, contacts, lists, skills, goals, conversations, exports and the like. **Never in it:** keys, sign-ins, `.env`,
    permissions and settings, waiting messages, records, businesses' books, workspaces, the browser profile. `NOT_IN_IT` gives the reason for each; a test fails on a new data
    file that is in neither list. The vault goes in as the locked file it is, and the answer says so.
-3. **A restore is prepared while IMPEX runs and put in place at the next start**, before anything opens the data: a running IMPEX would write its old state back. Every
-   fingerprint is checked when it is prepared and again at the start. A damaged, foreign or newer archive, or one with any other file in it, changes nothing.
-4. **First a backup of how things are now**, so a restore can be taken back too. Without it nothing is replaced. Cut off in the middle, the next start goes on.
-5. **Nothing goes off by itself afterwards.** A one-time reminder whose time has passed stays away, a repeating one goes on with its next turn, a mail for later comes back only
-   when it still waits now (else it could go out twice), and active goals wait for "resume". What stayed away is said.
+3. **A restore is prepared while IMPEX runs and put in place at the next start**, before anything opens the data: a running IMPEX would write its old state back. It waits
+   for that start only after his yes, so Ctrl+C or a closed window at the question leaves nothing behind. Every fingerprint is checked when it is prepared and again at the
+   start. A damaged, foreign or newer archive, or one with any other file in it, changes nothing.
+4. **First a backup of how things are now**, so a restore can be taken back too. Without it nothing is replaced. **All of it or nothing:** when a file cannot be replaced
+   (locked, full disk), those before it get their old content back and he is told why. Cut off in the middle, the next start goes on.
+5. **Nothing goes off by itself afterwards.** A one-time reminder whose time has passed stays away, a repeating one goes on with its next turn, and active goals wait for
+   "resume". A mail for later is an order on its way: each stays exactly as it waits now, and none comes back. What was set again, what stayed away and what is gone is
+   said to him, and is in no log.
 6. **An older backup never loosens anything.** Standing rules, muted alerts, the marks for private files and the vault come back only where there are none, as on a new computer.
    Conversations begun since stay.
 7. **A daily one by itself** (`IMPEX_DAILY_BACKUP`, on): the last 7 stay and one a week for 4 weeks before them, 10 he asked for, 3 made before a restore.

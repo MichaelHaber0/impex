@@ -7,7 +7,7 @@ import path from "node:path";
 import readline from "node:readline/promises";
 import { loadEnvFile } from "../config/env-file.ts";
 import { loadConfig } from "../config/index.ts";
-import { applyRestore, backupFile, backupLine, countsLine, createBackup, dropRestore, findBackup, listBackups, prepareRestore, type BackupPlace } from "../recovery/backup.ts";
+import { applyRestore, backupFile, backupLine, checkRestore, countsLine, createBackup, dropRestore, findBackup, goAhead, listBackups, type BackupPlace } from "../recovery/backup.ts";
 import { heldByRunningImpex } from "../setup/data-folder.ts";
 import { isEntryPoint } from "../shared/entry.ts";
 import { localWhen, localZone } from "../shared/local-time.ts";
@@ -30,13 +30,14 @@ export async function backupCommand(place: BackupPlace, words: string[], io: Bac
   }
   if (what !== "restore" || !rest.length) { io.out("Use: backup, backup list, or backup restore <id or file>."); return 1; }
   const which = rest.join(" "), asFile = /[\\/]|\.gz$/.test(which) && fs.existsSync(which);
-  const ready = await prepareRestore({ ...place, ...(asFile ? { file: path.resolve(which) } : { backup: findBackup(place, which) }) });
+  const ready = await checkRestore({ ...place, ...(asFile ? { file: path.resolve(which) } : { backup: findBackup(place, which) }) });
   const about = `the backup of ${localWhen(Date.parse(ready.made), localZone())} (${countsLine(ready.counts)})`;
   if (!sure && !/^\s*y(?:es)?\s*$/i.test(await io.ask(`Put back ${about}? It replaces what IMPEX knows now, which is backed up first. yes/no: `))) {
     dropRestore(place.dataDir);
     io.out("Nothing was changed.");
     return 0;
   }
+  goAhead(place.dataDir);
   if (io.open || heldByRunningImpex(place.dataDir)) { io.out(`IMPEX is running. It puts back ${about} the next time it starts: close it and open it again.`); return 0; }
   io.out((await applyRestore(place)) ?? "Nothing was changed.");
   return 0;

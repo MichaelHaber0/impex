@@ -115,7 +115,7 @@ import { LIBRARY_DESCRIPTION, LIBRARY_GROUP, libraryTools } from "./tools/builti
 import { imageTools } from "./tools/builtin/image.ts";
 import { officeTools } from "./tools/builtin/office.ts";
 import { createFollowUps, createFollowUpStore, followUpTools, MORNING_LOOK, type FollowUpOptions, type FollowUps } from "./email/followups.ts";
-import { deliverLater, isNow, laterLabel, type LaterMail, type LaterResult } from "./email/later.ts";
+import { deliverLater, isNow, laterLabel, type LaterMail, type LaterResult, type LaterRun } from "./email/later.ts";
 import { createScans } from "./tools/scan.ts";
 import { DATA_DESCRIPTION, DATA_GROUP, dataTools } from "./tools/builtin/data.ts";
 import { playbookTools } from "./playbooks/tools.ts";
@@ -352,7 +352,7 @@ export interface App {
   /** What IMPEX changed in his files and its own records, for "undo that" (E-2232). */
   changes?: Changes;
   /** Sends a mail he ordered for later, when its time has come (E-2229). */
-  sendLater?(m: LaterMail, o: { ordered: number; signal: AbortSignal; look?: boolean }): Promise<LaterResult | undefined>;
+  sendLater?(m: LaterMail, o: LaterRun): Promise<LaterResult | undefined>;
   /** The look at mails that wait for an answer, for its scheduled jobs (E-2230). */
   followUps?: FollowUps;
   /** Pop-up questions for Michael that a task is waiting on (ADR-0051). */
@@ -1185,9 +1185,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     add: (at: number, m: LaterMail) => schedule.add({ objective: laterLabel(m), message: laterLabel(m), mail: m, at, repeat: "none" }),
     ...(schedules.remote ? { note: "It goes out from this computer, which must be on then; up to 12 hours late it still goes, after that I ask him." } : {}),
   };
-  const sendLater = async (m: LaterMail, o: { ordered: number; signal: AbortSignal; look?: boolean }) => {
+  const sendLater = async (m: LaterMail, o: LaterRun) => {
     const call = { tool: "email_send", input: { account: m.address, ...m.mail }, risk: "consequential" as const };
-    const r = await deliverLater(m, { accounts: mailAccounts, ledger: sentLedger, now, held: () => gate.check(call)?.text }, o);
+    const r = await deliverLater(m, { accounts: mailAccounts, ledger: sentLedger, now, held: () => { const h = gate.check(call); return h?.his ? `It is held, because ${h.his}.` : h?.text; } }, o);
     if (r?.state !== "sent") return r;
     gate.ran?.(call, true);
     try { recordEmail(contacts, [m.mail.to, m.mail.cc].filter(Boolean).join(", "), m.mail.subject, config.email.address, false); } catch (e) { logger.warn("contact_record_failed", { detail: e instanceof Error ? e.message : String(e) }); }
@@ -1828,7 +1828,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     command: async (text, { freeOnly, sessionId }) => goalCommand(goals, text, { now, freeOnly, halted: () => Boolean(halt.refusal("background")) })
       // After an email or anything else that left the computer, "undo that" may mean that: the model says what can be done.
       ?? (halt.refusal("background") ? undefined : undoCommand(changes, sessionId, text, (recorded) => lastRecord.get(sessionId)?.steps.some((s) =>
-        s.ok && !recorded.has(s.tool) && tools.get(s.tool)?.risk === "consequential") === true)),
+        s.ok && (!recorded.has(s.tool) || (s.tool === "email_send" && isNow((s.input as { at?: string } | undefined)?.at ?? ""))) && tools.get(s.tool)?.risk === "consequential") === true)),
     // "Your workspace" is his folder; the group of that name is a separate store (E-1542). Without his folder it is the right place.
     groupMisfit: (group, objective) => group === WORKSPACE_GROUP && hostOn && wantsOwnFolder(objective)
       ? `the "${WORKSPACE_GROUP}" tools are IMPEX's own separate sandbox; files made there do not land in the user's folder. His workspace folder is ${path.resolve("workspace")}: write there with write_code or edit_code and test with run_checks, which you already have. Load this group again only if the job needs a sandbox, a Word, Excel, PowerPoint, PDF or ZIP file, or a website.`

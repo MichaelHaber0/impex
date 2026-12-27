@@ -14,7 +14,8 @@ Status: accepted (2026-12-27, from Grok's notes, GitHub 213 and 323). Issue E-22
 4. **Nothing newer is lost without asking.** What changed again since then is left alone and said; "undo it anyway" puts the older version back. An undo is a
    change like any other, so it can be undone.
 5. **Never kept:** the content of files with secrets. IMPEX's own state and program are not in it at all. A file IMPEX may not write is not put back either.
-6. A reminder whose time has passed is not set again, he is asked for a new time; a repeating one goes on with its next turn. A forgotten note comes back
+6. A reminder whose time has passed is not set again, he is asked for a new time; a repeating one goes on with its next turn. What has gone out or come since is not
+   called undone, also not with "undo it anyway": he hears that its time is over. A forgotten note comes back
    under a new id, because the other computer keeps the old one on its list of deleted notes.
 
 ## Consequences

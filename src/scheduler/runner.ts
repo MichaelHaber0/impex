@@ -202,9 +202,11 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
       const text = `\n\nIts text:\n${job.mail.mail.body}`;
       try {
         if (!app.sendLater) throw new Error("Refused: no mail account is connected here.");
-        const r = await app.sendLater(job.mail, { ordered: Date.parse(job.createdAt), signal: opts.signal, ...(tooLate ? { look: true } : {}) });
+        const waits = () => schedule.list().find((j) => j.id === job.id)?.nextRunAt, taken = waits(), still = () => taken !== undefined && waits() === taken;
+        const r = await app.sendLater(job.mail, { ordered: Date.parse(job.createdAt), signal: opts.signal, still, ...(tooLate ? { look: true } : {}) });
         app.logger.info("scheduled_mail", { job: job.id, state: r?.state ?? "too_late", tries });
-        if (r?.state === "sent") await send(`${r.text}${late > MAIL_LATE_MS && tries === 1 ? ` It went out later than planned (${localWhen(Date.parse(job.nextRunAt), localZone())}), because IMPEX was off or stopped then.` : ""}`);
+        if (r?.state === "off") continue; // called off, or it waits for its new time
+        if (r?.state === "sent") await send(`${r.text}${still() ? "" : " When you changed that it was too late to hold it back."}${late > MAIL_LATE_MS && tries === 1 ? ` It went out later than planned (${localWhen(Date.parse(job.nextRunAt), localZone())}), because IMPEX was off or stopped then.` : ""}`);
         else if (r) await send(`Not sent: ${it}. ${r.text}${text}`, undefined, undefined, undefined, "problem");
         else await send(`Not sent: ${it} was to go out ${localWhen(Date.parse(job.nextRunAt), localZone())}, and IMPEX was off or stopped for more than 12 hours. Tell me if it should still go out.${text}`, undefined, undefined, undefined, "problem");
       } catch (e) {

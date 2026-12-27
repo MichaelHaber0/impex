@@ -27,7 +27,7 @@ import { currentTaskOrigin } from "./initiative.ts";
 import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, closeFromEvidence, planFromObjective, planLevel, uncoveredRequirements, type Plan, type PlanEvidence } from "./plan.ts";
 import { decideCompletion, enoughPlaces, givenUp, type IncompleteReason } from "./completion.ts";
 import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus, handedOn, requestedDeliverables } from "./deliverables.ts";
-import { acknowledged, sourceFromNowhere, calendarSays, type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, dictatedActionDone, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nothingGiven, notRemembered, REMEMBER_NUDGE, nudgeText, type Reads, unsupportedCitations, withoutUnopened, wrongWeekday } from "./verifier.ts";
+import { acknowledged, calendarSays, type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, dictatedActionDone, isAck, fetchedBefore, madeUpSources, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nothingGiven, notRemembered, REMEMBER_NUDGE, nudgeText, type Reads, unsupportedCitations, withoutAddresses, withoutUnopened, wrongWeekday } from "./verifier.ts";
 import { asksForWork, asksWhatHeMeant, GO_AHEAD_NUDGE, HESITATION_NUDGE, hesitates, MEANING_SENT_BACK, onlyTalks, POPUP_SENT_BACK, waitsForGoAhead } from "./hesitation.ts";
 import { handsOverFile, needsFromHim } from "../shared/his-answer.ts";
 import type { Exchange } from "./kept-elsewhere.ts";
@@ -1311,6 +1311,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       && !(order === "fact" && record.steps.some((s) => s.ok && s.tool === "recall" && holdsFact(s.output, words)));
   };
   const onlyPromised = (claims: string): boolean => promisesLater(claims) && !tried() && !actionReceipts.some(runsOn) && !talk().some((e) => e.did.some((d) => d.changes !== false && runsOn(d)));
+  /** Sources that are in none of what this task was given: his words, the talk, his notes, what tools said. */
+  const fromNowhere = (text: string): string[] => madeUpSources(text, words, [objective, opts.system, ...history.map((m) => m.text), ...newMessages.filter((m) => m.role !== "assistant").map((m) => m.text)]);
   const evidenceProblem = (text: string) => {
     if (!changed && !changedEarlier && artifacts.size === 0 && (nothingGiven(words, text) || onlySaysWritten(text, hisWords, talk())) && !deliverablesOf().length) return NOTHING_GIVEN; // a file has its own check
     const claims = newClaims(text);
@@ -1328,7 +1330,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     }
     if (WEB_SEARCH_CLAIM.test(text) && !ranSearch) return SEARCH_EVIDENCE;
     if (researched && unsupportedCitations(text, sources)) return UNFETCHED;
-    if (!researched && sources.size === 0 && !interim(text) && sourceFromNowhere(text, words, [objective, ...history.map((m) => m.text), ...newMessages.filter((m) => m.role !== "assistant").map((m) => m.text)])) return UNSEARCHED;
+    if (!researched && sources.size === 0 && !interim(text) && fromNowhere(text).length) return UNSEARCHED;
     if (sourceExcerpts.size === 0 && (explicitSourceReview || needsCurrentSource) && !opts.earlier?.read.length && !interim(text)) {
       return SOURCE_EVIDENCE;
     }
@@ -1341,7 +1343,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const unopenedOut = (text: string): string => {
     const problem = evidenceProblem(text);
     if (problem === UNSEARCHED) {
-      const { text: bare } = withoutUnopened(text, sources);
+      const bare = withoutAddresses(text, fromNowhere(text));
       return evidenceProblem(bare) === undefined ? bare : text;
     }
     if (sources.size === 0 || problem !== UNFETCHED) return text;

@@ -25,6 +25,8 @@ export interface Records {
   words(before: unknown, after: unknown): string;
   /** What of an entry counts when two are compared (default: all of it). */
   same?(a: unknown, b: unknown): boolean;
+  /** Why this entry, which is not there any more, went by itself and cannot be taken back: a mail that is out, a reminder that came. */
+  over?(entry: unknown): string | undefined;
 }
 
 interface Side { sha: string; size: number; /** Its bytes are kept under this name. */ kept?: string }
@@ -183,7 +185,9 @@ export function createChanges(o: ChangesOptions) {
   function compare(was: ReturnType<typeof picture>): void {
     for (const [name, old] of was) {
       const now = o.stores[name]!.all();
-      for (const key of new Set([...old.keys(), ...now.keys()])) {
+      // What went is written down last and so comes back first: another entry may point to it.
+      const keys = [...new Set([...old.keys(), ...now.keys()])];
+      for (const key of [...keys.filter((k) => now.has(k)), ...keys.filter((k) => !now.has(k))]) {
         const a = old.get(key), b = now.get(key);
         if (equal(name, a, b)) continue;
         const held = [a, b].some((x) => (x as { private?: boolean; item?: { private?: boolean } } | undefined)?.private || (x as { item?: { private?: boolean } } | undefined)?.item?.private);
@@ -194,7 +198,8 @@ export function createChanges(o: ChangesOptions) {
   function putRecord(r: NonNullable<Change["record"]>, words: string, force: boolean): void {
     const s = o.stores[r.store];
     if (!s) throw new Error("That kind of record is not kept here any more.");
-    const now = s.all().get(r.key);
+    const now = s.all().get(r.key), over = now === undefined && r.after !== undefined ? s.over?.(r.after) : undefined;
+    if (over) throw new Error(over);
     if (equal(r.store, now, r.before)) return; // it is so already
     if (!equal(r.store, now, r.after) && !force) throw new Error(`It changed again after "${words}", so it was left as it is. Say "undo it anyway" to put the older version back all the same.`);
     s.put(r.key, r.before);

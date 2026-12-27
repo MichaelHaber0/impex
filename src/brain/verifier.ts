@@ -323,19 +323,67 @@ export function unsupportedCitations(answer: string, urls: ReadonlySet<string>):
   return false;
 }
 
-const SHOWS_SOURCE = /\b(?:sources?|according to|cited from)\b[^\n]{0,120}?https?:\/\//i;
-const WANTS_SOURCE = /\b(?:cite|citing|citations?|web ?search|sources? (?:url|link)s?|with (?:a |the |your )?(?:sources?|links?)|search (?:the |on the )?(?:web|internet|online)|look (?:it|this|that) up)\b/i;
+const ADDRESS = /https?:\/\/[^\s<>"`\])]+/gi;
+/** An address in code is part of the code: `git clone https://...`, `<source src="https://...">`. */
+const CODE = /```[\s\S]*?(?:```|$)|`[^`\n]*`/g;
+/** Words that say "this is where it is from" of the address after them. "Open source: https://..." and "a second source of income" do not. */
+const AS_SOURCE = new RegExp([
+  /(?:^|[.!?;(\[|\u2013\u2014>#*_]|\s-)\s{0,3}[*_]{0,3}(?:(?:my|main|primary|original|official|data) )?(?:sources?|references?|citations?)(?: (?:urls?|links?|used|consulted))?\s{0,3}(?:[*_]{0,3}\s{0,3}(?:[:=\u2013\u2014]|- )|\]\()/,
+  /\bhere(?:['\u2019]s| is| are) (?:the|my|a) (?:sources?|references?)\b/, /\b(?:the|my|our|its) sources? (?:(?:for|of) (?:this|that|it|these) )?(?:is|are|was|were)\b/,
+  /\baccording to (?!(?:your|my|our|his|her|their)\b|the (?:notes?|files?|plan|list|calendar)\b)/,
+  /\b(?:cited|quoted|taken) from\b/, /\bas (?:stated|reported|described|listed|shown|published|given|noted) (?:on|by|in|at)\b/,
+].map((r) => r.source).join("|"), "gi");
+/** "Sources:" on a line of its own: the list below it. */
+const SOURCE_LIST = /^[\s>#*_]{0,8}(?:sources?|references?|citations?|links used)(?: used| consulted)?[*_]{0,3}\s?:?[*_]{0,3}\s*$/i;
+const WANTS_SOURCE = /\b(?:cites?|citing|citations?|sources? (?:url|link)s?|with (?:a |the |your )?sources?(?! code| files?)|search (?:the |on the )?(?:web|internet|online)|look (?:it|this|that) up)\b|\b(?:use|do|run|by|via|with) (?:a |the |your )?web ?search\b|^\s*web ?search\b/i;
+/** "Three recipes with links": pages. The front page of a well-known site is where to go, not a page a model made up. */
+const WANTS_LINKS = /\bwith (?:the |their |your )?links\b/i;
+const PLACEHOLDER = /^https?:\/\/(?:www\.)?(?:example\.(?:com|org|net)|your[\w-]*\.\w+)(?![\w.-])/i;
+const isPage = (url: string): boolean => /^https?:\/\/[^/?#]+(?:\/[^/?#]|\/?\?)/i.test(url);
+
 /**
- * An answer that gives a web page as its source although nothing was looked up (GitHub 239): "Source: https://..." from a model's memory,
- * and the page did not exist. `known`: texts the address may come from, his words, the conversation and what tools gave.
+ * The web pages an answer gives as its source although nothing was looked up (GitHub 239): "Source: https://..." from a model's memory,
+ * and the page did not exist. `known`: texts the address may come from, his words, the conversation, his notes and what tools gave.
+ * Where to get a program, an address in code or in a text he wants written is no source and stays as it is.
  */
-export function sourceFromNowhere(answer: string, words: string, known: readonly string[]): boolean {
-  if (!SHOWS_SOURCE.test(answer) && !(WANTS_SOURCE.test(words) && /https?:\/\//i.test(answer))) return false;
-  return [...answer.matchAll(/https?:\/\/[^\s<>"`\])]+/gi)].some(([url]) => {
-    const bare = url.replace(/[.,;:!?*_'’”]+$/, "").replace(/\/$/, "");
-    return !ownComputer(bare) && !known.some((t) => t.includes(bare));
+export function madeUpSources(answer: string, words: string, known: readonly string[]): string[] {
+  const text = answer.replace(CODE, (c) => " ".repeat(c.length)), found = new Set<string>();
+  const inSentence = (rest: string): void => {
+    let from = 0;
+    for (const m of rest.matchAll(ADDRESS)) {
+      const between = rest.slice(from, m.index);
+      if (between.length > 160 || (from > 0 && /[.!?][)\]"'*_]{0,3}\s/.test(between))) return;
+      found.add(m[0]);
+      from = m.index + m[0].length;
+    }
+  };
+  if (WANTS_SOURCE.test(words)) for (const [url] of text.matchAll(ADDRESS)) { if (!PLACEHOLDER.test(url)) found.add(url); }
+  if (WANTS_LINKS.test(words)) for (const [url] of text.matchAll(ADDRESS)) { if (isPage(url)) found.add(url); }
+  let list: "head" | "items" | undefined;
+  for (const line of text.split("\n")) {
+    if (SOURCE_LIST.test(line)) { list = "head"; continue; }
+    if (list) {
+      const items = [...line.matchAll(ADDRESS)];
+      for (const [url] of items) found.add(url);
+      if (items.length) { list = "items"; continue; }
+      if (line.trim() ? !/^\s*(?:[-*\u2022]|\d{1,3}[.)])\s/.test(line) : list === "items") list = undefined;
+    }
+    if (/https?:\/\//i.test(line)) for (const m of line.matchAll(AS_SOURCE)) inSentence(line.slice(m.index + m[0].length, m.index + m[0].length + 4_000));
+  }
+  if (!found.size) return [];
+  const texts = known.map((t) => t.toLowerCase());
+  return [...found].filter((url) => {
+    const bare = url.replace(/[.,;:!?*_'\u2019\u201d]+$/, "");
+    if (ownComputer(bare)) return false;
+    // As people write it: without "https://" and "www.". Another page of the same site is another page.
+    const name = bare.replace(/^https?:\/\/(?:www\.)?/i, "").replace(/\/$/, "").toLowerCase();
+    return !texts.some((t) => { for (let i = t.indexOf(name); i >= 0; i = t.indexOf(name, i + 1)) if (!/[\w%-]/.test(t[i + name.length] ?? "")) return true; return false; });
   });
 }
+
+/** The answer without these addresses; every other one stays. */
+export const withoutAddresses = (answer: string, out: readonly string[]): string =>
+  withoutUnopened(answer, new Set([...answer.matchAll(ADDRESS)].map(([url]) => url).filter((url) => !out.includes(url)))).text;
 
 const fetchedKeys = (urls: ReadonlySet<string>) => new Set([...urls].map((href) => citationKey(href) ?? href));
 /** An address of the owner's own computer ("open http://localhost:8000") says how to open something; it is no source (E-2068). */

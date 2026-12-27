@@ -1247,8 +1247,8 @@ async function openChat(id, title) {
     $("title").textContent = title || "";
     toBottom(true);
     loadChats();
-  } catch {
-    toast("That conversation could not be opened");
+  } catch (e) {
+    toast(e.status === 422 ? e.message : "That conversation could not be opened", e.status === 422 ? 15000 : 3200);
   }
 }
 
@@ -2735,7 +2735,11 @@ if (!token) {
         else await addAssistant({ working: false }).finish({ text: m.text }, { instant: true, at: m.at || null });
       }
       toBottom(true);
-    }).catch(() => { S.session = null; store.set("impex.session", null); });
+    }).catch((e) => {
+      if (e.status === 422) toast(e.message, 15000); // its file is damaged: he is told, and does not just find an empty chat (GitHub 325)
+      S.session = null;
+      store.set("impex.session", null);
+    });
   }
   box.focus({ preventScroll: true });
 }

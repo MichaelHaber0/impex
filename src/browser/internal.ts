@@ -221,7 +221,7 @@ export function createInternalBrowser(o: {
 
   const commandLine = o.commandLine ?? (async (ws: string) => {
     const cdp = await Cdp.open(ws, 3000);
-    try { return String((await cdp.send("SystemInfo.getInfo", {}, 3000)).commandLine ?? ""); } finally { cdp.close(); }
+    try { return String((await cdp.send("SystemInfo.getInfo", {}, 10_000)).commandLine ?? ""); } finally { cdp.close(); } // it asks the graphics card first
   });
   /** The DevTools address of the running Chrome known to be IMPEX's own (it is new on every start of a Chrome). */
   let mine: string | undefined;
@@ -291,6 +291,8 @@ export function createInternalBrowser(o: {
       for (let i = 0; i < 60; i++) {
         const v = await version(free);
         if (typeof v === "object" && child === run) { mine = v.ws; o.logger?.info("browser_started", { port: free }); return; }
+        // It ended by itself, as Chrome does when another one runs on its folder: that is IMPEX's own, which was only slow to say so.
+        if (child !== run) for (const p of ports) if (p !== free && await look(p) === "own") return use(p);
         await new Promise((r) => setTimeout(r, 250));
       }
       throw new Error("IMPEX's browser did not start (another Chrome may be using its profile).");

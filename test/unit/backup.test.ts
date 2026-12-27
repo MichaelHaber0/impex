@@ -8,7 +8,7 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import { groupsFor } from "../../src/brain/intent.ts";
 import { backupCommand } from "../../src/cli/backup.ts";
 import { main } from "../../src/cli/main.ts";
-import { applyRestore, BACKED_UP, backupFile, createBackup, dailyBackup, findBackup, listBackups, NOT_IN_IT, ONLY_WHERE_MISSING, prepareRestore, remindersNow, restoreWaiting, toKeep, type Backup, type BackupPlace } from "../../src/recovery/backup.ts";
+import { applyRestore, BACKED_UP, backupFile, checkRestore, createBackup, dailyBackup, findBackup, listBackups, NOT_IN_IT, ONLY_WHERE_MISSING, prepareRestore, remindersNow, restoreWaiting, toKeep, type Backup, type BackupPlace } from "../../src/recovery/backup.ts";
 import type { Job } from "../../src/scheduler/store.ts";
 import { startHttpServer } from "../../src/http/server.ts";
 import { LEFT_OUT, OWN_STATE } from "../../src/shared/own-state.ts";
@@ -184,6 +184,136 @@ test("a restore that is cut off anywhere goes on at the next start and ends the 
     const kept = inside(backupFile(p.o, listBackups(p.o).filter((x) => x.kind === "before-restore").at(-1)!));
     assert.match(kept.get("memory.json")!.toString(), /new too/, "how it was before is whole");
   }
+});
+
+test("a backup he only looked at is not put back: no yes, no restore, however the question ended", async (t) => {
+  const p = place(t);
+  p.notes("old");
+  const backup = await createBackup({ ...p.o, kind: "asked" });
+  p.notes("new", "new too");
+  const stays = async () => {
+    assert.ok(!restoreWaiting(p.dataDir));
+    assert.equal(await applyRestore(p.o), undefined, "the next start");
+    assert.equal(p.get("memory.json").items.length, 2);
+    assert.ok(!fs.existsSync(p.at("restore")));
+  };
+  await checkRestore({ ...p.o, backup });
+  await stays();
+  // Ctrl+C, Ctrl+D or a closed window while the question stands there.
+  await assert.rejects(backupCommand(p.o, ["restore", "latest"], { out: () => {}, ask: async () => { throw new Error("Aborted with Ctrl+C"); } }), /Ctrl/);
+  await stays();
+  // IMPEX has started in between and cleared it away.
+  const out: string[] = [];
+  await assert.rejects(backupCommand(p.o, ["restore", "latest"], { out: (l) => void out.push(l), ask: async () => { await applyRestore(p.o); return "yes"; } }), /not ready any more.*Nothing was changed/);
+  await stays();
+});
+
+test("a list without fingerprints, dates or counts, or with an entry that lies elsewhere, is refused and no file of his moves", async (t) => {
+  const p = place(t), other = path.join(p.root, "other.tar.gz"), letter = path.join(p.root, "Documents", "letter.txt"), body = Buffer.from('{"version":1,"items":[]}');
+  p.notes("mine");
+  fs.mkdirSync(path.dirname(letter));
+  fs.writeFileSync(letter, "his letter");
+  const counts = { notes: 0, reminders: 0, conversations: 0, contacts: 0, goals: 0 }, sha256 = createHash("sha256").update(body).digest("hex"), made = iso(START);
+  const whole = { format: 1, made, counts, vault: false, files: [{ path: "memory.json", entry: "files/0", bytes: body.length, sha256 }] };
+  const outside = `files/${path.relative(p.at("restore"), letter)}`;
+  for (const [why, list] of Object.entries({
+    "no fingerprint, an entry elsewhere": { ...whole, files: [{ path: "exports/a.txt", entry: outside }] }, "an entry elsewhere": { ...whole, files: [{ path: "exports/a.txt", entry: outside, sha256 }] },
+    "no date": { ...whole, made: undefined }, "no counts": { ...whole, counts: undefined }, "a count that is none": { ...whole, counts: { ...counts, notes: "many" } }, "no file": { ...whole, files: [null] }, "no list": [], "nothing": null,
+  })) {
+    const text = Buffer.from(JSON.stringify(list));
+    fs.writeFileSync(other, gzipSync(Buffer.concat([tarHeader("files/0", body.length, START), body, tarPadding(body.length), tarHeader("manifest.json", text.length, START), text, tarPadding(text.length), TAR_END])));
+    await assert.rejects(prepareRestore({ ...p.o, file: other }), /damaged|not an IMPEX backup|does not belong/, why);
+    assert.equal(await applyRestore(p.o), undefined, why);
+    assert.equal(fs.readFileSync(letter, "utf8"), "his letter", why);
+    assert.equal(p.get("memory.json").items[0].text, "mine", why);
+  }
+});
+
+/** What stands in the data folder, without the backups and the unpacked one. */
+function standing(dataDir: string): Record<string, string> {
+  return Object.fromEntries((fs.readdirSync(dataDir, { recursive: true }) as string[]).filter((f) => !/^(?:backups|restore)\b/.test(f) && fs.statSync(path.join(dataDir, f)).isFile()).sort().map((f) => [f, fs.readFileSync(path.join(dataDir, f), "utf8")]));
+}
+/** An older state in a backup that he wants back, and a newer one that is there now. */
+async function twoStates(t: TestContext) {
+  const p = place(t);
+  p.notes("old");
+  p.put("skills.json", { skills: ["old"] });
+  p.put("contacts.json", { contacts: ["old"] });
+  p.put("sessions/a.json", { messages: ["old"] });
+  p.put("exports/then.txt", "old");
+  const backup = await createBackup({ ...p.o, kind: "asked" });
+  p.clock.t += HOUR;
+  p.notes("new", "new too");
+  p.put("skills.json", { skills: ["new"] });
+  p.put("skills.json.bak", { skills: ["newish"] });
+  p.put("contacts.json", { contacts: ["new"] });
+  p.put("sessions/a.json", { messages: ["new"] });
+  p.put("lists.json", { lists: ["begun since"] });
+  fs.rmSync(p.at("exports"), { recursive: true });
+  return { ...p, backup };
+}
+
+test("a file that another program holds: everything stays as it is, he is told which, and nothing waits for the next start", async (t) => {
+  for (const held of ["skills.json", "lists.json", "sessions/a.json"]) {
+    const p = await twoStates(t), now = standing(p.dataDir), real = fs.renameSync;
+    await prepareRestore({ ...p.o, backup: p.backup });
+    fs.renameSync = ((a: string, z: string) => { if ([a, z].includes(p.at(held))) throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY", path: a }); real(a, z); }) as typeof fs.renameSync;
+    let said: string | undefined;
+    try { said = await applyRestore(p.o); } finally { fs.renameSync = real; }
+    assert.match(said ?? "", new RegExp(`not restored: another program is using ${path.basename(held)}, .*Your data is as it was`), held);
+    assert.deepEqual(standing(p.dataDir), now, held);
+    assert.ok(!restoreWaiting(p.dataDir) && !fs.existsSync(p.at("restore")), "what he adds from now on is safe");
+    // Held in both directions: he is told to start again at once, and that start ends it.
+    await prepareRestore({ ...p.o, backup: p.backup });
+    let moves = 0;
+    fs.renameSync = ((a: string, z: string) => { if ([a, z].includes(p.at("contacts.json")) && ++moves > 2) throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY", path: a }); if ([a, z].includes(p.at("lists.json"))) throw new Error("no"); real(a, z); }) as typeof fs.renameSync;
+    try { await assert.rejects(applyRestore(p.o), /a part of your data is from the backup and a part is not.*contacts\.json.*Start IMPEX again/); } finally { fs.renameSync = real; }
+    assert.match((await applyRestore(p.o)) ?? "", /^Your data is back/);
+    assert.deepEqual([p.get("contacts.json").contacts, p.get("skills.json").skills], [["old"], ["old"]]);
+    Object.entries(now).forEach(([f, text]) => p.put(f, text));
+    await prepareRestore({ ...p.o, backup: p.backup });
+    assert.match((await applyRestore(p.o)) ?? "", /^Your data is back/);
+  }
+});
+
+test("the power goes at any moment of a restore: after the next start all of it is there, or nothing of it", async (t) => {
+  let cuts = 0;
+  for (let stop = 1; ; stop++) {
+    const p = await twoStates(t), now = standing(p.dataDir);
+    await prepareRestore({ ...p.o, backup: p.backup });
+    // From the n-th change on the disk on, this process changes nothing any more.
+    const real = { renameSync: fs.renameSync, rmSync: fs.rmSync, writeFileSync: fs.writeFileSync, mkdirSync: fs.mkdirSync };
+    let n = 0;
+    const cut = <F extends (...a: never[]) => unknown>(f: F) => ((...a: Parameters<F>) => { if (++n >= stop) throw new Error("power cut"); return f(...a); }) as F;
+    Object.assign(fs, { renameSync: cut(real.renameSync as never), rmSync: cut(real.rmSync as never), writeFileSync: cut(real.writeFileSync as never), mkdirSync: cut(real.mkdirSync as never) });
+    try { await applyRestore(p.o); } catch { /* it is gone */ } finally { Object.assign(fs, real); }
+    if (n < stop) break;
+    cuts++;
+    const said = await applyRestore(p.o), after = standing(p.dataDir);
+    const back = JSON.parse(after["memory.json"]!).items[0].text === "old";
+    const files = Object.keys(after).filter((f) => !f.endsWith(".bak"));
+    if (back) assert.deepEqual([files, after["skills.json"], after["contacts.json"], after["sessions/a.json"]], [["contacts.json", "exports/then.txt", "memory.json", "sessions/a.json", "skills.json"], '{"skills":["old"]}', '{"contacts":["old"]}', '{"messages":["old"]}'], `cut at ${stop}`);
+    else assert.deepEqual(after, now, `cut at ${stop}: ${said}`);
+    assert.ok(!fs.existsSync(p.at("restore")), `cut at ${stop}`);
+  }
+  assert.ok(cuts > 20, `${cuts} moments`);
+});
+
+test("a mail on its way stays exactly as it waits now, and he hears which reminders come again and which are gone", async (t) => {
+  const p = place(t), mail = (id: string, over: Partial<Job> = {}) => job(id, { mail: { address: "michael@gmail.com", mail: { to: "sam@example.com", subject: id, body: "x" } }, ...over });
+  p.notes("a");
+  p.put("schedule.json", { jobs: [mail("moved"), mail("taken back"), job("cancelled task", { repeat: "daily" }), job("put off", { nextRunAt: iso(START + HOUR) }), job("same")] });
+  const backup = await createBackup({ ...p.o, kind: "asked" });
+  p.clock.t += 2 * HOUR;
+  const here = [mail("moved", { nextRunAt: iso(START + 3 * DAY) }), mail("ordered since", { nextRunAt: iso(START + 2 * DAY) }), job("put off", { nextRunAt: iso(START + 2 * DAY) }), job("same"), job("set since")];
+  p.put("schedule.json", { jobs: here });
+  await prepareRestore({ ...p.o, backup });
+  const said = (await applyRestore(p.o)) ?? "", jobs = p.get("schedule.json").jobs as Job[], at = (id: string) => jobs.find((j) => j.id === id)?.nextRunAt;
+  assert.deepEqual(jobs.map((j) => j.id).sort(), ["cancelled task", "moved", "ordered since", "put off", "same"]);
+  assert.deepEqual([at("moved"), at("ordered since"), at("put off")], [iso(START + 3 * DAY), iso(START + 2 * DAY), iso(START + 2 * DAY)]);
+  assert.match(said, /Not set again[^.]*: "remind taken back"\./);
+  assert.match(said, /Set again, because the backup has them: "remind cancelled task"\./);
+  assert.match(said, /Set after that backup, so gone now: "remind set since"\./);
 });
 
 test("nothing goes off late and no mail goes out twice after a restore", () => {

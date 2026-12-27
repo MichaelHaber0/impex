@@ -62,12 +62,17 @@ test("a mail that would go at once although he named a time is stopped, and goes
 
 test("which orders name a time for the mail itself", () => {
   for (const w of ["Email dana@example.com the agenda tomorrow at 8am", "Send this to bob@example.com on Monday morning", "reply to her tonight at 8 so it arrives in her morning", "tomorrow at 8, email Dana the agenda",
-    "in two hours send Bob the report", "send the invoice to Rita next week", "forward this to Kim at 5pm", "mail it to him later today", "email dana@x.com tomorrow saying we are open"]) assert.ok(namesATime(w), w);
+    "in two hours send Bob the report", "send the invoice to Rita next week", "forward this to Kim at 5pm", "mail it to him later today", "email dana@x.com tomorrow saying we are open",
+    "Email Bob the quote Friday morning", "send Rosa the recipe tonight after dinner", "email my accountant the receipts first thing Monday", "email Ben the plan at nine thirty", "send Sam the photos in a couple of hours",
+    "email grandma happy birthday on the 14th", "send the invoice to Acme on 1/3 at 9", "Email Pat the contract. Not before Monday.", "yes, tomorrow at 8", "not yet, send it tomorrow", "wait until 8 and then email Dana the agenda",
+    "schedule a mail to Pat for the 3rd at noon", "tell Pat tomorrow at 8 that the gate is open", "Write Omar that the car is ready. Send it on Saturday.", "send Ana the menu, but wait till 9", `Email Dana: ${"we have a lot to tell you. ".repeat(80)}Send it tomorrow at 8.`]) assert.ok(namesATime(w), w);
   for (const w of ["Email Dana that we meet tomorrow at 8", "email bob@x.com: see you tomorrow", "Send Bob the agenda for tomorrow", "send Dana the notes from Monday", "Email Rita about the meeting on Friday", "send it now",
-    "reply to Kim and say I'm free on Monday", "write a poem about tomorrow", "What did I send yesterday?", "email her if she can come at 8"]) assert.equal(namesATime(w), undefined, w);
+    "reply to Kim and say I'm free on Monday", "write a poem about tomorrow", "What did I send yesterday?", "email her if she can come at 8",
+    "email Dana I'm coming tomorrow", "email Kim the party is on Saturday", "email Leo that lunch is at noon", "send Dana tomorrow's schedule", "forward the 9 am report to Mia", "send Leo the menu for Friday night", "Email Pat the plan. We meet on Friday at 9.",
+    "email Ana: the bus leaves at 8 tomorrow. Bring water.", "send Pat the quote, he needs it by Friday", "email Pat to pick me up at 5", "email Pat 3 photos", "email Dana the Friday numbers", "reply that Tuesday works"]) assert.equal(namesATime(w), undefined, w);
   const from = performance.now();
-  for (const u of ["send ", "at 8 ", "in the ", "for ", "on monday "]) namesATime(`send ${u.repeat(8_000)}`);
-  assert.ok(performance.now() - from < 200);
+  for (const u of ["send ", "at 8 ", "in the ", "for ", "on monday ", "then ", ", ", "half past ", "in a couple of ", "until ", "1/", ". ", " ", "\n", "january 5 "]) for (const n of [150, 8_000]) namesATime(`send ${u.repeat(n)}`);
+  assert.ok(performance.now() - from < 500);
 });
 
 test("on the ask level he is asked when he orders it, with the time, and not again when it goes", async () => {
@@ -95,6 +100,39 @@ test("cancelled before its time, nothing goes; moved, it goes at the new time", 
   assert.equal(c.g.calls.sent.length, 0);
 });
 
+test("called off or moved while the mailbox is slow: it does not go, and a moved one goes at its new time", async () => {
+  for (const change of ["cancel", "move"] as const) {
+    const s = setup([AT]);
+    await s.say(ORDER);
+    const id = s.jobs()[0]!.id, slow = s.g.gmail.profile;
+    s.g.gmail.profile = async (signal) => { s.g.gmail.profile = slow; if (change === "cancel") s.app.schedule.cancel(id); else s.app.schedule.move(id, EIGHT + 7_200_000); return slow(signal); };
+    await s.later(EIGHT);
+    assert.equal(s.g.calls.sent.length, 0, change);
+    assert.deepEqual(s.told, [], change);
+    await s.later(EIGHT + 7_200_000);
+    assert.equal(s.g.calls.sent.length, change === "cancel" ? 0 : 1, change);
+    assert.equal(s.jobs().length, 0, change);
+  }
+});
+
+test("called off when Gmail already has it: he is told that it went all the same", async () => {
+  const s = setup([AT]);
+  await s.say(ORDER);
+  const id = s.jobs()[0]!.id, send = s.g.gmail.send;
+  s.g.gmail.send = async (m, signal) => { assert.equal(s.app.schedule.cancel(id), true); return send(m, signal); };
+  await s.later(EIGHT);
+  assert.equal(s.g.calls.sent.length, 1);
+  assert.match(s.told[0]!, /^Sent: .*too late to hold it back/);
+});
+
+test("sent earlier than planned on his word: at its time he hears when it went, and it does not go again", async () => {
+  const s = setup([AT, { ...MAIL, at: "now" }]);
+  await s.say(ORDER);
+  await s.later(EIGHT);
+  assert.equal(s.g.calls.sent.length, 1);
+  assert.match(s.told[0]!, /^Sent: .* It went out Mon, Dec 28, 12:00.PM.* already\./);
+});
+
 test("a rule he set since then holds it, and he is told why with the text", async () => {
   const s = setup([AT]);
   await s.say(ORDER);
@@ -102,7 +140,7 @@ test("a rule he set since then holds it, and he is told why with the text", asyn
   await s.later(EIGHT);
   assert.equal(s.g.calls.sent.length, 0);
   assert.equal(s.jobs().length, 0);
-  assert.match(s.told[0]!, /^Not sent: Email to dana@example\.com[\s\S]*standing rule[\s\S]*here is the agenda/);
+  assert.match(s.told[0]!, /^Not sent: Email to dana@example\.com, "Agenda"\. It is held, because it goes against your standing rule 1: [\s\S]*here is the agenda/);
 });
 
 test("while IMPEX is stopped it waits, and goes after the resume with a word about it", async () => {

@@ -339,7 +339,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
     if (!known) return undefined;
     const data = fs.readFileSync(new URL(known.file, web));
     const named = app.config.ownerName && /^text\/(?:html|javascript)/.test(known.type);
-    return { type: known.type, data: named ? pageFor(data.toString("utf8"), app.config.ownerName) : data };
+    return { type: known.type, data: named ? Buffer.from(pageFor(data.toString("utf8"), app.config.ownerName)) : data }; // bytes: their number is the length the browser is told
   } };
   const now = () => Date.now();
   // A wrong token is answered slowly once there have been many: guessing over a tunnel gets nowhere.

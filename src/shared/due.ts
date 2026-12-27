@@ -34,7 +34,11 @@ function timeOf(said: string): { rest: string; time?: number } | undefined {
   if (named) return { rest: said.slice(0, named.index), ...(/^(?:noon|midday)$/.test(named[1]!) ? { time: 720 } : named[1] === "midnight" ? { time: LATEST } : {}) };
   const m = /(?:^|[ ,t]+)(?:at |by |@ ?)?(\d{1,2})(?::(\d\d)(?::\d\d)?)? ?([ap])\.?m\.?$/.exec(said) ?? /(?:^|[ ,t]+)(?:at |by |@ ?)?(\d{1,2}):(\d\d)(?::\d\d(?:\.\d+)?)?()$/.exec(said) ?? /[ ,]+(?:at|by|@) ?(\d{1,2})()()$/.exec(said);
   if (!m) return { rest: said };
-  const hour = Number(m[1]), minute = Number(m[2] || 0), half = m[3];
+  const hour = Number(m[1]), minute = Number(m[2] || 0), part = m[3] || hour < 1 || hour > 12 ? undefined : /\b(?:morning|afternoon|evening|(?:to)?night)\b/.exec(said)?.[0];
+  // "Tomorrow evening at 8" is 8 PM and "tomorrow morning at 7" 7 AM. "Tonight at 2" is already another day, so which one is asked.
+  const small = part?.endsWith("night") ? hour === 12 || hour < 5 : hour === 12 && part !== undefined && part !== "afternoon";
+  if (small) return hour === 12 && minute === 0 && part !== "morning" ? { rest: said.slice(0, m.index), time: LATEST } : undefined;
+  const half = m[3] || (part ? (part === "morning" ? "a" : "p") : "");
   if (minute > 59 || (half ? hour < 1 || hour > 12 : hour > 23)) return undefined;
   // "Friday at 5" is said of the afternoon.
   const at = half ? (hour % 12) + (half === "p" ? 12 : 0) : !m[2] && hour >= 1 && hour <= 7 ? hour + 12 : hour;
@@ -44,22 +48,24 @@ function timeOf(said: string): { rest: string; time?: number } | undefined {
 /** "2027-03-01", "March 1", "tomorrow", "Friday 5pm", "in 3 days", "next week": the day meant, seen from now. Undefined when the words name none. */
 export function parseDue(said: string, now: number, zone: string): Due | undefined {
   const today = dayAt(now, zone);
-  let text = said.trim().toLowerCase().replace(/\s+/g, " ").replace(/^(?:(?:due|by|on|until|till|before|this coming|coming)\b:? ?)+/, "").replace(/[.!]+$/, "");
+  let text = said.trim().toLowerCase().replace(/\s+/g, " ").replace(/ ?\bo['’]?clock\b/, "").replace(/^(?:(?:due|by|on|until|till|before|this coming|coming)\b:? ?)+/, "").replace(/[.!]+$/, "");
   // A moment with its offset is one moment, whoever reads it.
   if (/^\d{4}-\d\d-\d\d[t ]\d\d:\d\d.*(?:z|[+-]\d\d:?\d\d)$/.test(text)) {
     const at = Date.parse(text.toUpperCase());
     return Number.isNaN(at) ? undefined : { day: dayAt(at, zone), time: minuteOf(at, zone) };
   }
   // "Noon tomorrow", "5pm on Friday": the hour goes to the end.
-  text = text.replace(/^(?:at )?(noon|midday|midnight|\d{1,2}(?::\d\d)? ?[ap]\.?m\.?),? (?:on )?(\S.*)$/, "$2 $1");
+  text = text.replace(/^(?:at )?(noon|midday|midnight|\d{1,2}(?::\d\d)? ?[ap]\.?m\.?),? (?:on )?(\S.*)$/, "$2 $1").replace(/^at (\d{1,2}(?::\d\d)?),? (?:on )?((?![ap]\.?m\b)[a-z].*)$/, "$2 at $1");
+  // "Tomorrow at 8 in the evening", also where the line above turned it round.
+  text = text.replace(/^(?:in the (morning|afternoon|evening)|at (night)) (at \d{1,2}(?::\d\d)?)$/, "this $1$2 $3").replace(/ (at \d{1,2}(?::\d\d)?) (?:in the (morning|afternoon|evening)|at (night))$/, " $2$3 $1").replace(/^this night\b/, "tonight");
   const clock = timeOf(text);
   if (!clock) return undefined;
   text = clock.rest.replace(/^(?:on|the) /, "").replace(/[ ,]+$/, "");
   const on = (day: string | undefined): Due | undefined => day === undefined ? undefined : { day, ...(clock.time === undefined ? {} : { time: clock.time }) };
   if (!text) return clock.time === undefined ? (/end|eod|cob/.test(said.toLowerCase()) ? { day: today } : undefined) : on(clock.time <= minuteOf(now, zone) ? addDays(today, 1) : today);
   let m: RegExpExecArray | null;
-  if (/^(?:today|now)$/.test(text)) return on(today);
-  if (/^(?:tonight|this evening)$/.test(text)) return { day: today, time: clock.time ?? 20 * 60 };
+  if (/^(?:today|now|(?:today|this) (?:morning|afternoon))$/.test(text)) return on(today);
+  if (/^(?:tonight|(?:today|this) evening)$/.test(text)) return { day: today, time: clock.time ?? 20 * 60 };
   if (/^(?:tomorrow|tmrw?|tmw)$/.test(text)) return on(addDays(today, 1));
   if ((m = /^tomorrow (morning|afternoon|evening|night)$/.exec(text))) return on(addDays(today, 1));
   if (text === "day after tomorrow") return on(addDays(today, 2));
@@ -103,10 +109,10 @@ export const onlyHour = (said: string): boolean => /^(?:at )?(?:\d{1,2}(?::\d\d)
  * `day`: its own day, where it still waits: the reminder of Tuesday three o'clock moved "to 4pm" stays on Tuesday.
  */
 export function momentSaid(said: string, now: number, zone: string, had: { minutes: number; day?: string }): number | undefined {
-  if (/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d/.test(said)) { const at = parseLocal(said, zone); if (Number.isFinite(at)) return at; }
+  if (/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?!.* ?[ap]\.?m\b)/i.test(said)) { const at = parseLocal(said, zone); if (Number.isFinite(at)) return at; }
   const part = PART.find(([words]) => words.test(said)), bare = /^(?:the )?(?:morning|afternoon|evening)$/i.test(said);
   const due = parseDue(bare ? "today" : said.replace(/^this (?:morning|afternoon|evening)$/i, "today"), now, zone);
-  return due && momentOn(had.day && (bare || onlyHour(said)) ? had.day : due.day, part && !/\d/.test(said) ? part[1] : due.time ?? had.minutes, zone);
+  return due && momentOn(had.day && (bare || onlyHour(said)) ? had.day : due.day, part && !/\d|\b(?:noon|mid(?:day|night))\b/i.test(said) ? part[1] : due.time ?? had.minutes, zone);
 }
 
 /** The same day so many months on; the 31st becomes the last day of a shorter month. */

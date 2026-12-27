@@ -197,3 +197,25 @@ test("with every port taken IMPEX says so and drives nobody's browser", async ()
   await assert.rejects(browser.ensure(), /other programs are using ports 9333 to 9336/);
   assert.deepEqual(started, []);
 });
+
+test("IMPEX's own Chrome that was too slow to say whose it is: the second one ends at once, and the first is used", async () => {
+  const { createInternalBrowser } = await import("../../src/browser/internal.ts");
+  const { EventEmitter } = await import("node:events");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-browser-")), ws = "ws://127.0.0.1:9333/devtools/browser/a", started: number[] = [];
+  let asked = 0;
+  const browser = createInternalBrowser({
+    dataDir: dir,
+    fetch: (async (url: string) => {
+      if (new URL(url).port !== "9333") throw new TypeError("fetch failed", { cause: { code: "ECONNREFUSED" } });
+      return Response.json({ webSocketDebuggerUrl: ws });
+    }) as unknown as typeof fetch,
+    commandLine: async () => { if (++asked <= 2) throw new Error("The browser took too long (SystemInfo.getInfo)."); return `chrome --user-data-dir=${path.join(dir, "browser-profile")} --x`; },
+    // What Chrome does with a folder that is in use: it hands over to the Chrome that runs there, and ends.
+    start: (p) => { started.push(p); const run = Object.assign(new EventEmitter(), { kill: () => true }); setTimeout(() => run.emit("exit", 0), 20); return run as never; },
+  });
+  const t0 = Date.now();
+  await browser.ensure();
+  assert.equal(browser.endpoint, "http://127.0.0.1:9333");
+  assert.deepEqual(started, [9334]);
+  assert.ok(Date.now() - t0 < 5_000);
+});

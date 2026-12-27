@@ -5,6 +5,7 @@ import type { Skill, SkillStore } from "../memory/skills.ts";
 import type { MemoryItem, MemoryStore } from "../memory/store.ts";
 import { nextCron } from "../scheduler/cron.ts";
 import { nextRun, type Job, type Schedule } from "../scheduler/store.ts";
+import { shownWords } from "../scheduler/words.ts";
 import { localWhen, localZone } from "../shared/local-time.ts";
 import { isDeepStrictEqual } from "node:util";
 import type { Records } from "./changes.ts";
@@ -67,10 +68,15 @@ export function recordStores(o: { lists: ListStore; memory: MemoryStore; contact
         const job = structuredClone(value) as Job, due = Date.parse(job.nextRunAt), now = o.now();
         if (due <= now) {
           const next = job.cron ? nextCron(job.cron, now) : nextRun(due, job.repeat, now, job.everyMs);
-          if (next === undefined) throw new Error(`${q(job.message ?? job.objective)} was for ${localWhen(due, localZone())}, which has passed, so it was not set again. Tell me when to remind you.`);
+          if (next === undefined) throw new Error(`${q(shownWords(job.message ?? job.objective))} was for ${localWhen(due, localZone())}, which has passed, so it was not set again. Tell me when ${job.mail ? "it should go out" : "to remind you"}.`);
           job.nextRunAt = new Date(next).toISOString();
         }
         o.schedule.putBack(job);
+      },
+      over(x) {
+        const j = x as Job, due = Date.parse(j.nextRunAt);
+        return j.repeat !== "none" || j.cron || j.everyMs || j.trigger || due > o.now() ? undefined
+          : `${q(shownWords(j.message ?? j.objective))} was for ${localWhen(due, localZone())}, which has passed: ${j.mail ? "what went out then cannot be called back" : "there is nothing left to take back"}.`;
       },
       // A repeating one moves on by itself; what it reported and how often it was tried is no change of his.
       same(a, b) {
@@ -79,7 +85,7 @@ export function recordStores(o: { lists: ListStore; memory: MemoryStore; contact
       },
       words(a, b) {
         const j = (b ?? a) as Job, when = (x: Job) => localWhen(Date.parse(x.nextRunAt), localZone());
-        const what = `${q(j.message ?? j.objective)}`;
+        const what = `${q(shownWords(j.message ?? j.objective))}`;
         return a === undefined ? `${what} was scheduled for ${when(j)}` : b === undefined ? `${what} (${when(j)}) was cancelled` : `${what} was moved from ${when(a as Job)} to ${when(j)}`;
       },
     },

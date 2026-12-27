@@ -37,9 +37,15 @@ export function containsCredential(text: string): boolean {
   for (const m of text.matchAll(NAMED_TOKEN)) if (looksRandom(m[1]!)) return true;
   return false;
 }
-/** The passwords and tokens a text names as such, as they are written in it. */
+/**
+ * The passwords and tokens a text names as such, as they are written in it. A ski pass, a gate pass or a bus pass is none (review
+ * 2026-12-02): "pass" alone counts only as a label with something generated-looking behind it ("pass: Tr0ub4dor").
+ */
 export function namedSecrets(text: string): string[] {
-  const said = [...text.matchAll(PASSWORD_WORDS)].map((m) => m[0].slice(m[1]!.length + m[2]!.length).replace(/^["']|["']$/g, "").replace(/[.!?]+$/, ""));
+  const said = [...text.matchAll(PASSWORD_WORDS)].flatMap((m) => {
+    const value = m[0].slice(m[1]!.length + m[2]!.length).replace(/^["']|["']$/g, "").replace(/[.!?]+$/, "");
+    return /^pass$/i.test(m[1]!) && (!/[:=]/.test(m[2]!) || !/^\w*[a-z]/i.test(value)) ? [] : [value];
+  });
   return [...new Set([...said, ...[...text.matchAll(NAMED_TOKEN)].map((m) => m[1]!).filter((v) => looksRandom(v))])].filter((v) => v.length >= 8 && /\d/.test(v));
 }
 // A credential handed to a command or a config by name (security audit 2026-12-02: a server_shell step in

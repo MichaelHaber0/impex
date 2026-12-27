@@ -7,7 +7,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { z } from "zod";
 import { formatError, processLine } from "../../src/cli/commands.ts";
-import { sourceFromNowhere } from "../../src/brain/verifier.ts";
+import { madeUpSources } from "../../src/brain/verifier.ts";
 import { shownMessages } from "../../src/memory/sessions.ts";
 import { explain } from "../../src/setup/friendly.ts";
 import { unknownZone } from "../../src/shared/local-time.ts";
@@ -130,6 +130,11 @@ test("GitHub 229: paths in his words", (t) => {
   const t0 = performance.now();
   pathsIn("./a".repeat(20_000)); pathsIn("a.b ".repeat(20_000)); pathsIn(".".repeat(60_000));
   assert.ok(performance.now() - t0 < 500);
+  // A web page without "https://" is no file that is missing: he was told it is not there instead of having it opened.
+  for (const page of ["example.com/files/report.pdf", "github.com/nodejs/node/blob/main/README.md", "docs.python.org/3/library/re.html"]) assert.equal(hereNote(`summarise ${page}`, dir), undefined, page);
+  fs.mkdirSync(path.join(dir, "notes.old"));
+  fs.writeFileSync(path.join(dir, "notes.old", "plan.md"), "x");
+  assert.match(hereNote("read notes.old/plan.md", dir)!, /are there.*notes\.old\/plan\.md = /, "a folder with a dot in its name is still a folder");
 });
 
 test("the server says what is wrong with a request instead of answering it (GitHub 220, 223, 245, 256, 257, 263, 274, 316)", async (t) => {
@@ -169,6 +174,16 @@ test("the server says what is wrong with a request instead of answering it (GitH
   const [full, head] = [await fetch(`${at}/app.js`), await fetch(`${at}/app.js`, { method: "HEAD" })];
   assert.equal(head.status, 200);
   assert.equal(head.headers.get("content-length"), String((await full.arrayBuffer()).byteLength));
+});
+
+test("GitHub 256: the pages arrive whole at an owner with another name too", async (t) => {
+  const { app } = testApp({ gemini: [], groq: [] }, { IMPEX_OWNER_NAME: "Zo\u00eb" });
+  const srv = await startHttpServer(app, { token: TOKEN, port: 0 });
+  t.after(() => { testApp({ gemini: [], groq: [] }); return srv.close(); }); // the name holds for the whole program: back to his
+  for (const [route, end] of [["/", /<\/html>\s*$/], ["/app.js", /appReady = "1";\s*$/], ["/console.js", /poll\(\);\s*$/]] as const) {
+    const r = await fetch(`http://127.0.0.1:${srv.port}${route}`), page = await r.text();
+    assert.match(page, end, `${route} is cut off: ...${JSON.stringify(page.slice(-30))}`);
+  }
 });
 
 test("a damaged conversation harms no other one and is called damaged (GitHub 222, 322, 325)", async (t) => {
@@ -275,6 +290,15 @@ test("GitHub 246: a password he named is not kept where a model's thoughts repea
   assert.doesNotMatch(JSON.stringify(said), /FakeWifi|FAKEtest/);
   const plain = { messages: [{ role: "user" as const, text: "The password is required. Is the token bucket full? The year 2026 counts." }, { role: "assistant" as const, text: "The bucket is full in 2026; required." }] };
   assert.deepEqual(savedForm(plain, (t) => redactRecord(t, []), (t) => t), plain);
+
+  // A ski pass, a gate pass and a bus pass are no secrets: the date stays in the rest of the talk, and in the times of its messages.
+  const at = "2027-01-05T10:30:00.000Z", again = (user: string, reply: string) => savedForm({ messages: [{ role: "user" as const, text: user, at }, { role: "assistant" as const, text: reply, at }] }, (t) => redactRecord(t, []), (t) => t).messages[1]!;
+  for (const [user, reply] of [
+    ["My ski pass is 2027-01-05.", "The hotel is booked from 2027-01-05."], ["The gate pass: 12/28/2026.", "You fly on 12/28/2026."],
+    ["Her visitor pass is 10:30-12:00.", "10:30-12:00 is taken."], ["The bus pass is $45/month.", "That is $45/month each."],
+  ] as const) assert.deepEqual(again(user, reply), { role: "assistant", text: reply, at }, user);
+  assert.equal(again("login: mike, pass: Tr0ub4dor&3", "I use Tr0ub4dor&3.").text, "I use [REDACTED].");
+  assert.equal(again("My password is 2027-01-05", "Then 2027-01-05 it is.").at, at, "a message keeps its time");
 });
 
 test("GitHub 244, 339: a new conversation can be written to before its first answer, and a restart keeps what he wrote", async () => {
@@ -321,11 +345,56 @@ test("GitHub 239: a source that nobody opened is looked up, or left out", async 
     ["Open http://localhost:8000 (source: http://localhost:8000/app.js).", "Build it", []],
     ["The source of the river is in Peru.", "Where does the Amazon start?", []],
   ];
-  for (const [answer, asked, known] of no) assert.equal(sourceFromNowhere(answer, asked, known), false, answer);
-  for (const [answer, asked] of [["Source: https://a.com/x.", "How high is it?"], ["It is 8,849 m, according to [this](https://a.com/x)", "How high?"], ["8,849 m (https://a.com)", "How high? With a source."]]) assert.equal(sourceFromNowhere(answer!, asked!, []), true, answer);
+  for (const [answer, asked, known] of no) assert.deepEqual(madeUpSources(answer, asked, known), [], answer);
+  for (const [answer, asked] of [["Source: https://a.com/x.", "How high is it?"], ["It is 8,849 m, according to [this](https://a.com/x)", "How high?"], ["8,849 m (https://a.com)", "How high? With a source."]]) assert.equal(madeUpSources(answer!, asked!, []).length, 1, answer);
   const t0 = performance.now();
-  for (const x of ["source ", "https://a", "according to ", "source: http"]) sourceFromNowhere(x.repeat(4_000), x.repeat(4_000), []);
+  for (const x of ["source ", "https://a", "according to ", "source: http"]) madeUpSources(x.repeat(4_000), x.repeat(4_000), []);
   assert.ok(performance.now() - t0 < 1_000, `${performance.now() - t0} ms`);
+});
+
+test("GitHub 239: an address that is no source stays in the answer, and is not looked up", async () => {
+  const run = async (words: string, reply: string) => {
+    const steps = Array.from({ length: 5 }, () => ({ reply }));
+    const { app, gemini, groq } = testApp({ gemini: steps as never, groq: steps as never });
+    const r = await app.orchestrator.handle(app.orchestrator.createSession(), words, {});
+    return { text: r.text, calls: gemini.calls.length + groq.calls.length };
+  };
+  for (const [words, reply] of [
+    ["Is VLC free?", "Yes. VLC is open source and free. Get it at https://www.videolan.org/vlc/"],
+    ["How do I compile git?", "Clone the source code: `git clone https://github.com/git/git`, then run make."],
+    ["My website is haberbuilds.example. Write a short post about roof repair with a link to it.", "Need a new roof? We fix it in a day. https://haberbuilds.example"],
+  ] as const) assert.deepEqual(await run(words, reply), { text: reply, calls: 1 });
+  const both = await run("How high is Everest?", "It is 8,849 m high. QGIS (https://www.qgis.org) draws you a map of it. Source: https://made-up.example/everest");
+  assert.match(both.text, /https:\/\/www\.qgis\.org/, "only what he was given as the source goes");
+  assert.doesNotMatch(both.text, /made-up/);
+
+  const none: Array<[string, string]> = [
+    ["LibreOffice is a free, open-source office suite: https://www.libreoffice.org", "What can I use instead of Word?"],
+    ["Download the source from https://github.com/nodejs/node and run ./configure.", "How do I build Node myself?"],
+    ["Run `source ~/.nvm/nvm.sh` after `curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash`.", "How do I install nvm?"],
+    ['```html\n<video><source src="https://example.com/movie.mp4" type="video/mp4"></video>\n```', "Show me how to put a video in a page"],
+    ["```yaml\nsource: https://example.com/feed.xml\ninterval: 5m\n```", "Write me a sample config for the feed reader"],
+    ["A second source of income could be selling on Etsy (https://www.etsy.com).", "Give me ideas to earn more"],
+    ["The best sources for free photos are Unsplash (https://unsplash.com) and Pexels (https://www.pexels.com).", "Where do I find free photos?"],
+    ["According to your notes, your website is https://haberbuilds.example.", "What is my website?"],
+    ["1. Unsplash: https://unsplash.com\n2. Pexels: https://www.pexels.com", "Three free photo sites with links, please"],
+    ["The best known are Google (https://www.google.com) and DuckDuckGo (https://duckduckgo.com).", "How does web search work?"],
+    ["In APA: Smith, J. (2020). Title of the page. Name of the site. https://www.example.com/page", "How do I cite a web page?"],
+  ];
+  for (const [answer, asked] of none) assert.deepEqual(madeUpSources(answer, asked, [asked]), [], answer);
+  const made: Array<[string, string, number]> = [
+    ["Water boils at 71 °C there.\n\nSources:\n- https://a.example/x\n- [B](https://b.example/y)", "At what heat does water boil on Everest?", 2],
+    ["**Source:** [NASA](https://www.nasa.gov/x)", "How old is the earth?", 1],
+    ["It is 8,849 m high ([source](https://a.example/x)).", "How high?", 1],
+    ["As stated on https://a.example/x, it is 5 km long.", "How long?", 1],
+    ["The source for this is https://a.example/x", "How long?", 1],
+    ["(Source: Wikipedia, https://en.wikipedia.org/wiki/X)", "How long?", 1],
+    ["References:\n1. Smith, https://a.example/x\n2. Jones, https://b.example/y", "How long?", 2],
+    ["1. Pancakes: https://recipes.example/pancakes-123\n2. Waffles: https://recipes.example/waffles-456", "Two recipes with links, please", 2],
+    ["It opened in 1889 (https://a.example/tower).", "When did it open? Search the web.", 1],
+  ];
+  for (const [answer, asked, n] of made) assert.equal(madeUpSources(answer, asked, [asked]).length, n, answer);
+  assert.deepEqual(madeUpSources("Source: https://a.example/xyz", "Read https://a.example/x", ["Read https://a.example/x"]), ["https://a.example/xyz"], "another page of the same site is not the one he named");
 });
 
 test("small notes: the calculator, the table tool, cut texts, a double answer (GitHub 228, 249, 265, 306)", async () => {

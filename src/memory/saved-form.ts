@@ -14,7 +14,7 @@ export function savedForm<S extends { messages: ChatMessage[] }>(session: S, str
   const calls = new Set(session.messages.flatMap((m) => (m.toolCalls ?? []).filter((c) => PROJECT_CODE.test(c.name)).map((c) => c.id)));
   // A password he named as one, said again without the word: a model's thoughts quoted it bare, and there it was kept (GitHub 246).
   const named = [...new Set(session.messages.filter((m) => m.role === "user").flatMap((m) => namedSecrets(m.text)))];
-  const plain = (text: string) => named.reduce((t, s) => t.replaceAll(s, "[REDACTED]"), strict(text));
+  const plain = (text: string) => (/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(text) ? text : named.reduce((t, s) => t.replaceAll(s, "[REDACTED]"), strict(text))); // the time of a message is no text
   return redactValue(session, named.length ? plain : strict, undefined, (node) => {
     if (node.role === "tool" && typeof node.toolCallId === "string") return calls.has(node.toolCallId) ? code : undefined;
     // A call, in IMPEX's own form or in a provider's ({ function: { name, arguments } }, { type: "tool_use", name, input }).

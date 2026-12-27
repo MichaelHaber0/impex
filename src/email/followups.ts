@@ -56,17 +56,32 @@ const DAEMON = /^(?:mailer-daemon|postmaster)@/i;
 const MACHINE_SUBJECT = /^\s*(?:(?:updated )?invitation|accepted|declined|tentative(?:ly accepted)?|cancell?ed event)\s*:|^\s*(?:automatic reply|auto(?:matic)?[- ]?reply|out of (?:the )?office)\b/i;
 const byMachine = (m: ThreadMail): boolean => m.automated === true || MACHINE.test(addressOf(m.from)) || MACHINE_SUBJECT.test(m.subject);
 
-const REQUEST = /\b(?:(?:could|can|would|will) you|let me know|get back to me|need you to|waiting (?:for|on) (?:you|your)|look(?:ing)? forward to (?:hearing|your (?:reply|answer|response))|awaiting your|rsvp|any (?:update|news) on|please (?!find\b|note\b|see\b|disregard\b|ignore\b|be advised\b|do not reply\b|don['’]t reply\b)[a-z]+)/i;
+const REQUEST = new RegExp([
+  "\\b(?:could|can|would|will) you\\b|\\blet (?:me|us) know\\b|\\bget back to (?:me|us)\\b|\\bneed you to\\b|\\brsvp\\b|\\bany (?:update|news) on\\b|\\bwondering (?:if|whether|when|what)\\b|\\bdo me a favou?r\\b|\\bif you could\\b|\\byou(?:['’]ll| will| still| also)? (?:need|have) to\\b",
+  "\\b(?:waiting|hoping) (?:(?:for|on) (?:you|your)|to hear)\\b|\\blook(?:ing)? forward to (?:hearing|your (?:reply|answer|response))\\b|\\bawaiting your\\b|\\bhear(?:ing)? back from you\\b",
+  "\\b(?:please|pls|plz|kindly) (?!(?:find|note|see|disregard|ignore|be advised|accept|keep|feel|do not|don['’]t)\\b)[a-z]+",
+  "\\b(?:I|we)(?:['’]ll| will| still| also| just)? need (?:your\\b|(?:[\\w'’]+ ){1,6}from you\\b)|\\b(?:would|['’]d) (?:love|like|appreciate|welcome) (?:your|an?|to (?:hear|know|get|have))\\b|\\bappreciate (?:your|a) (?:reply|answer|response|feedback|quick)\\b",
+  "^(?:just |I['’]?a?m |we['’]?a?re )*(?:checking in|following up|circling back|touching base)\\b",
+  // An order to him, and a question whose mark was left out.
+  "^(?:(?:and|so|also|then|just|ok|okay),? )*(?:send|tell|give|forward|share|bring|confirm|check|review|sign|fill (?:in|out)|return|reply|respond|approve|pick|choose|remind|show|answer|advise|call|text|e-?mail) (?:me|us|it|them|the|your|this|these|which|what|when|whether|if|back|by|and|yes|with)\\b(?! (?:at|on|under) \\+?[\\d(])",
+  "^(?:what (?:time|day|date|is|are|do|does|would|about)|when (?:can|could|are|is|do|will|would)|where (?:are|is|do|can|should)|which (?:one|of|day|time)|who (?:is|will|can)|how (?:much|many|long|soon|do|should|about)|(?:are|can|could|would|will|do|did|have) (?:you|we|i))\\b[^.!?]{4,}$",
+].join("|"), "i");
+/** Said out of courtesy: it waits for no answer when the mail says more than that. */
+const COURTESY = /^(?:(?:hi|hey|hello|dear)\b[^?.!]{0,40}?[,!]? )?(?:how (?:are|r) (?:you|u|things|y['’]?all)\b|how(?:['’]s| is) (?:it going|everything|life)\b|how (?:was|were|is) your \w+\b|what['’]?s up\b|guess what\b|(?:any )?questions\b|you (?:asked|wanted|wondered)\b)|\b(?:if (?:you (?:have|need|['’]ve got|should have) (?:any|anything|more|further|other)\b|(?:anything|something) (?:else )?(?:comes up|is unclear))|hesitate\b|(?:for|with) (?:any |further |more )*questions?\b|for your (?:records|information|reference)\b)/i;
 /** The first sentence of a mail that asks him for something, in the sender's own words; undefined when none does. */
 export function asks(text: string): string | undefined {
   const own = ownWords(text.slice(0, 20_000)).replace(/https?:\/\/\S+/g, " ");
+  let polite: string | undefined, more = false;
   for (const line of own.split("\n")) {
     for (const s of line.split(/(?<=[.!?])\s+/)) {
-      const said = s.trim();
-      if (/\?["')\]]*$/.test(said) && /\p{L}/u.test(said) || REQUEST.test(said)) return tidy(said, 160);
+      const words = s.trim();
+      if (!/\p{L}/u.test(words)) continue;
+      const asked = /\?["')\]]*$/.test(words) || REQUEST.test(words), kind = COURTESY.test(words);
+      if (asked && !kind) return tidy(words, 160);
+      if (asked) polite ??= words; else more ||= words.split(" ", 3).length === 3;
     }
   }
-  return undefined;
+  return polite?.includes("?") && !more ? tidy(polite, 160) : undefined;
 }
 
 /** "Thanks!", "Got it, see you then": his last word, but nothing he waits for an answer to. */
@@ -165,10 +180,19 @@ export function createFollowUps(o: FollowUpOptions) {
     const to = [...mailboxes(m.to), ...mailboxes(m.cc)].filter((x) => !own.has(addressOf(x)) && !MACHINE.test(addressOf(x)) && !/\+impex@/i.test(x));
     return to.length ? `${to.slice(0, 3).map(person).join(", ")}${to.length > 3 ? ` and ${to.length - 3} more` : ""}` : undefined;
   };
+  /**
+   * The other side of one mail. What he is told of it begins with a line that holds only the address: names and subjects are other people's
+   * words, and a tool that shows a model a reminder shows only its first line (`shownWords`, src/scheduler/words.ts).
+   */
+  const named = (m: { from: string; to: string; cc: string }, his: boolean, own: ReadonlySet<string>) => {
+    const all = his ? [...mailboxes(m.to), ...mailboxes(m.cc)].filter((x) => !own.has(addressOf(x))) : [m.from], more = all.length > 1 ? ` and ${all.length - 1} more` : "";
+    const email = tidy(addressOf(all[0] ?? "them"), 80), name = tidy(o.nameFor?.(email) || nameOf(all[0] ?? ""), 60);
+    return { address: `${email}${more}`, name: `${name || email}${more}` };
+  };
   async function mailbox(account: MailAccount, signal: AbortSignal) {
     const address = (await o.accounts.verify(account, signal)).toLowerCase();
     const own = new Set([address, ...(o.own?.() ?? []).map((a) => a.toLowerCase())]);
-    return { address, own, mine: (m: ThreadMail) => m.labels.includes("SENT") || own.has(addressOf(m.from)) };
+    return { address, own, mine: (m: Pick<ThreadMail, "labels" | "from">) => m.labels.includes("SENT") || own.has(addressOf(m.from)) };
   }
   const keyFor = (address: string, thread: string) => `${address.toLowerCase()}/${thread}`;
 
@@ -210,7 +234,7 @@ export function createFollowUps(o: FollowUpOptions) {
     `${toHim ? "" : `[${w.id}] `}${since(w.at)}: ${w.who}, "${w.subject}"${w.times ? ` (${w.times} emails from ${toHim ? "you" : "him"} without an answer)` : ""}${w.bounced ? " (it came back: that address did not take it)" : ""}${w.ask ? `: "${w.ask}"` : ""}`;
 
   return {
-    scan, line, keyFor,
+    scan, line, keyFor, named, mailbox,
     morning(hour: number) { if (!o.jobs) throw new Error("Nothing can be scheduled here."); return o.jobs.morning(hour); },
     /** The words of a scheduled look, for him to read as they are; undefined when there is nothing to say. */
     async check(c: FollowUpCheck, signal: AbortSignal): Promise<{ text: string; said(): void } | undefined> {
@@ -222,9 +246,9 @@ export function createFollowUps(o: FollowUpOptions) {
         if (address !== want.account) throw new Error(`The Gmail account ${want.account} is not connected any more.`);
         const { last } = read(await account.client.thread(want.id, signal), mine);
         if (!last || last.id !== want.last) return undefined; // somebody has written since: nothing to remind him of
-        const subject = tidy(last.subject, 120) || "(no subject)";
-        return { said() {}, text: mine(last) ? `Still no answer from ${everyone(last, own) ?? "them"} to your email "${subject}" (${since(last.at)}). Shall I write again?`
-          : `You wanted to come back to the email "${subject}" from ${person(last.from)} (${since(last.at)}). It is still without your answer.` };
+        const subject = tidy(last.subject, 120) || "(no subject)", whom = named(last, mine(last), own);
+        return { said() {}, text: mine(last) ? `Still no answer from ${whom.address}.\nYour email "${subject}" to ${whom.name} (${since(last.at)}). Shall I write again?`
+          : `You wanted to come back to an email from ${whom.address}.\n${whom.name}, "${subject}" (${since(last.at)}). It is still without your answer.` };
       }
       const parts: string[] = [], items: Waiting[] = [];
       for (const [side, title, quiet] of [["me", "These people wait for an answer from you", QUIET_ME_MS], ["others", "You wait for an answer from", QUIET_OTHERS_MS]] as const) {
@@ -304,8 +328,7 @@ export function followUpTools(f: FollowUps, o: FollowUpOptions): Tool<any>[] { /
       const out: string[] = [];
       for (const given of ids) {
         const { account, id } = await o.accounts.resolve({ id: given, purpose: "read" }, ctx.signal);
-        const address = (await o.accounts.verify(account, ctx.signal)).toLowerCase();
-        const m = await account.client.read(id!, ctx.signal);
+        const { address, own, mine } = await f.mailbox(account, ctx.signal), m = await account.client.read(id!, ctx.signal), his = mine(m);
         const key = f.keyFor(address, m.threadId), subject = tidy(m.subject, 120) || "(no subject)";
         o.jobs?.forget(m.threadId, address); // an earlier "later" of the same conversation
         if (as !== "later") {
@@ -316,10 +339,10 @@ export function followUpTools(f: FollowUps, o: FollowUpOptions): Tool<any>[] { /
         const today = Math.floor((ctx.now() + zoneOffsetMin(zone, ctx.now()) * 60_000) / DAY) * DAY; // midnight on his clock
         const at = wallToInstant(today + days * DAY + hour * 3_600_000, zone);
         o.store.mark(key, { as, last: m.id, until: at });
-        o.jobs!.again(at, { check: { kind: "followups", thread: { id: m.threadId, last: m.id, account: address } }, words: `Look again at the email "${subject}"` });
+        o.jobs!.again(at, { check: { kind: "followups", thread: { id: m.threadId, last: m.id, account: address } }, words: `Look again at ${his ? "your email to" : "an email from"} ${f.named(m, his, own).address}.\n"${subject}"` });
         out.push(`"${subject}": he hears of it again ${localWhen(at, zone)} if it is still open.${o.jobs!.note ? ` ${o.jobs!.note}` : ""}`);
       }
-      return out.join("\n");
+      return { text: out.join("\n"), outside: true }; // the subjects are other people's words
     },
   };
   return [list, set];

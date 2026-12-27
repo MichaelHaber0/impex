@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { groupsFor } from "../../src/brain/intent.ts";
 import { manageAction } from "../../src/manage.ts";
 import { undoCommand } from "../../src/undo/tools.ts";
+import { fakeGmail } from "./fake-gmail.ts";
 import { testApp } from "./helpers.ts";
 
 process.env.IMPEX_TIMEZONE = "America/New_York";
@@ -19,7 +20,7 @@ function setup() {
   const s = t.app.orchestrator.createSession();
   const asked = () => t.gemini.calls.length + t.groq.calls.length;
   return {
-    ...t, clock, folder, asked, file: (name: string) => path.join(folder, name),
+    ...t, session: s, clock, folder, asked, file: (name: string) => path.join(folder, name),
     /** The tool calls of one message of his, without the plan a model must make before it builds. */
     async write(...calls: Array<[string, object]>) {
       const said: string[] = [];
@@ -238,4 +239,66 @@ test("the words for undo, both ways, and no text of his makes them slow", async 
   const t0 = performance.now();
   for (const w of ["please ", "undo that ", "put my ", "what did you ", "bring a.b-c ", "no, "]) { const long = w.repeat(6000); await undoCommand(s.app.changes!, "x", long); groupsFor(long, [{ name: "undo", description: "", tools: [] }] as never); await undoCommand(s.app.changes!, "x", w.repeat(20).slice(0, 80)); }
   assert.ok(performance.now() - t0 < 1500, `${performance.now() - t0} ms`);
+});
+
+test("what has gone out or come is not \"undone\": he hears that its time is over, also with \"undo it anyway\"", async () => {
+  const s = setup(), EIGHT = Date.parse("2026-12-29T13:00:00Z"), FRIDAY = Date.parse("2027-01-01T13:00:00Z");
+  const mail = { address: "michael@gmail.com", mail: { to: "dana@example.com", subject: "Agenda", body: "Hi" } };
+  const label = 'Email to dana@example.com, "Agenda"', order = (at: number) => s.app.changes!.inTurn(s.session.id, async () => s.app.changes!.around("email_send", () => s.app.schedule.add({ objective: label, message: label, mail, at, repeat: "none" }).id));
+  // Ordered for Tuesday, and out.
+  const first = await order(EIGHT);
+  s.clock.t = EIGHT + 60_000;
+  s.app.schedule.complete(first);
+  const said = await s.say("undo that");
+  assert.doesNotMatch(said, /Undone|as it was before/);
+  assert.match(said, /Email to dana@example\.com.*was for Tue, Dec 29, 8:00 AM.*what went out then cannot be called back/);
+  // Ordered for Friday, moved to Tuesday, and out: "undo it anyway" does not set it for Friday again.
+  s.clock.t = START;
+  const second = await order(FRIDAY);
+  await s.say("send it tomorrow at 8 instead", ["reschedule_reminder", { which: second, at: "2026-12-29T08:00" }]);
+  s.clock.t = EIGHT + 60_000;
+  s.app.schedule.complete(second);
+  for (const words of ["undo that", "undo it anyway"]) assert.doesNotMatch(await s.say(words, ...(words === "undo that" ? [] : [["list_schedules", {}] as [string, object]])), /Undone/, words);
+  assert.equal(s.app.schedule.list().length, 0);
+  // A reminder that came.
+  s.clock.t = START;
+  await s.say("remind me at 1pm to call mum", ["schedule_task", { objective: "Call mum", message: "Call mum", at: "2026-12-28T13:00" }]);
+  const [call] = s.app.schedule.list();
+  s.clock.t = START + 3_700_000;
+  s.app.schedule.complete(call!.id);
+  assert.match(await s.say("undo that"), /"Call mum" was for Mon, Dec 28, 1:00 PM.*nothing left to take back/);
+  // One that still waits is taken back as before, and one of every week whose first turn is over too.
+  await s.say("remind me every monday at 1pm to call dad", ["schedule_task", { objective: "Call dad", message: "Call dad", cron: "0 13 * * 1" }]);
+  assert.match(await s.say("undo that"), /^Undone: "Call dad"/);
+  assert.equal(s.app.schedule.list().length, 0);
+});
+
+test("people who were linked with a contact he forgot are linked with it again", async () => {
+  const s = setup(), people = () => JSON.parse(fs.readFileSync(path.join(s.dataDir, "contacts.json"), "utf8")).contacts as Array<{ id: string; name: string; links: Array<{ id: string }> }>;
+  for (const name of ["Dana Levy", "Bob Levy", "Eve Cohen"]) await s.say(`save ${name}`, ["contact_save", { name }]);
+  await s.say("Dana is Bob's wife", ["contact_link", { a: "Dana Levy", b: "Bob Levy", relation: "wife of" }]);
+  await s.say("Eve works with Dana", ["contact_link", { a: "Eve Cohen", b: "Dana Levy", relation: "works with" }]);
+  const links = () => people().map((c) => [c.name, c.links.map((l) => people().find((x) => x.id === l.id)?.name)]).sort(), was = links();
+  for (const who of ["Dana Levy", "Bob Levy"]) {
+    await s.say(`forget ${who}`, ["contact_forget", { who }]);
+    assert.match(await s.say("undo that"), /^Undone/);
+    assert.deepEqual(links(), was, who);
+  }
+});
+
+test("a message that also sent a mail at once is not undone without a word about that mail", async () => {
+  const g = fakeGmail(), t = testApp({ gemini: [], groq: [] }, { IMPEX_AUTONOMY: "full" }, { gmail: g.gmail, now: () => START });
+  const s = t.app.orchestrator.createSession(), to = (who: string, at: string) => ({ to: `${who}@example.com`, subject: "Hello", body: "Hello there.", at });
+  const say = async (text: string, ...inputs: object[]) => {
+    const steps = [...(inputs.length ? [{ reply: "", stopReason: "tool_use" as const, toolCalls: inputs.map((input, i) => ({ id: `c${i}`, name: "email_send", input })) }] : []), ...[1, 2, 3].map(() => ({ reply: "The mail to Bob is out and stays out." }))];
+    for (const m of [t.gemini, t.groq]) { const left = (m as unknown as { steps: unknown[] }).steps; left.length = 0; left.push(...steps); }
+    return (await t.app.orchestrator.handle(s, text, { approve: async () => true })).text;
+  };
+  await say("Email bob@example.com hello now and dana@example.com tomorrow at 8am", to("bob", "now"), to("dana", "2026-12-29T08:00"));
+  assert.equal(g.calls.sent.length, 1);
+  assert.equal(t.app.schedule.list().length, 1);
+  assert.match(await say("undo that"), /The mail to Bob is out/, "a model says it, with the tools to take back the other one");
+  await say("Email dana@example.com hi tomorrow at 9am", { ...to("dana", "2026-12-29T09:00"), subject: "Hi" });
+  assert.match(await say("undo that"), /^Undone: "Email to dana@example\.com, "Hi""/);
+  t.app.close();
 });

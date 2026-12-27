@@ -14,7 +14,7 @@ import { nextCron } from "./cron.ts";
 import { currentOrigin } from "./origin.ts";
 import { describeRepeat, nextRun, type Job, type Schedule } from "./store.ts";
 import { localIso, localWhen, localZone, relative } from "./time.ts";
-import { reminderWords } from "./words.ts";
+import { reminderWords, shownWords } from "./words.ts";
 
 export const RESCHEDULE = "reschedule_reminder";
 const MINUTE = 60_000, DAY = 86_400_000, YEAR = 366 * DAY, TOGETHER = 30 * MINUTE;
@@ -36,7 +36,7 @@ type Input = z.infer<typeof rescheduleInput>;
 /** When the task has read what others wrote, he must have asked for it himself, by its name or as "it". */
 function hisWish(ctx: { tainted?: boolean; said?: string }, names: readonly string[]): void {
   const not = ctx.tainted ? names.find((n) => !heAsksTo("change", ctx.said, n)) : undefined;
-  if (not !== undefined) throw new NotAttempted(`Nothing moved: this task read what others wrote, and Michael did not ask for this himself about "${not.slice(0, 100)}".`);
+  if (not !== undefined) throw new NotAttempted(`Nothing moved: this task read what others wrote, and Michael did not ask for this himself about "${shownWords(not).slice(0, 100)}".`);
 }
 
 /** The new moment; `had`: the time it had, and whether it still waits for it. None: a to-do, which comes in the morning. */
@@ -60,7 +60,7 @@ function cronAt(cron: string, at: number, zone: string): string {
 
 export function rescheduleTool(schedule: Schedule, came: () => readonly Came[] = () => []): Tool<Input> {
   const zone = localZone(), words = (j: Job) => reminderWords(j) ?? j.objective;
-  const one = (x: Job | Came) => ("id" in x ? `[${x.id}] ${words(x).slice(0, 100)}, ${localWhen(Date.parse(x.nextRunAt), zone)}` : `"${x.text.slice(0, 100)}", which came ${localWhen(x.at, zone)}`);
+  const one = (x: Job | Came) => ("id" in x ? `[${x.id}] ${shownWords(words(x)).slice(0, 100)}, ${localWhen(Date.parse(x.nextRunAt), zone)}` : `"${shownWords(x.text).slice(0, 100)}", which came ${localWhen(x.at, zone)}`);
   const pick = <T extends Job | Came>(found: readonly T[]): T => {
     if (found.length === 1) return found[0]!;
     for (const x of found) if ("id" in x) showsKept(x); else if (x.private) showsKept({ private: true });
@@ -100,24 +100,24 @@ export function rescheduleTool(schedule: Schedule, came: () => readonly Came[] =
         if (i.every) throw new NotAttempted("Nothing moved: that reminder comes once. For a repeating one use schedule_task.");
         const from = currentOrigin();
         const job = schedule.add({ objective: `Remind Michael: ${t.text}`, message: t.text, at: to, repeat: "none", ...(from?.channel === "telegram" ? { chatId: from.chatId } : {}), ...(t.private ? { private: true as const } : {}) });
-        return `Snoozed [${job.id}]: I will send "${t.text}" again ${say(to)}.`;
+        return `Snoozed [${job.id}]: I will send "${shownWords(t.text)}" again ${say(to)}.`;
       }
       const repeats = describeRepeat(t) !== "once";
       if (!repeats) {
         if (i.every) throw new NotAttempted("Nothing moved: that one comes once. For a repeating one use schedule_task.");
         if (!schedule.move(t.id, to)) throw new NotAttempted("Nothing moved: it has just run.");
-        return `Moved [${t.id}] ${words(t).slice(0, 200)}: now ${say(to)}, before ${localWhen(had, zone)}.`;
+        return `Moved [${t.id}] ${shownWords(words(t)).slice(0, 200)}: now ${say(to)}, before ${localWhen(had, zone)}.`;
       }
       if (!i.every) {
         if (!schedule.move(t.id, to)) throw new NotAttempted("Nothing moved: it has just been cancelled.");
-        return `Moved [${t.id}] ${words(t).slice(0, 200)}: this once ${say(to)}, then ${describeRepeat(t)} as before.`;
+        return `Moved [${t.id}] ${shownWords(words(t)).slice(0, 200)}: this once ${say(to)}, then ${describeRepeat(t)} as before.`;
       }
       const cron = t.cron && cronAt(t.cron, to, zone);
       // From now on: its first turn is the next one at that hour, not days later because he named a day.
       const first = cron ? nextCron(cron, now) : t.repeat === "daily" && !t.everyMs ? nextRun(to - 400 * DAY, "daily", now, undefined, zone)! : to;
       const job = schedule.move(t.id, first, { every: true, ...(cron ? { cron } : {}) });
       if (!job) throw new NotAttempted("Nothing moved: it has just been cancelled.");
-      return `Moved [${t.id}] ${words(t).slice(0, 200)}: ${describeRepeat(job)} from ${say(first)}.`;
+      return `Moved [${t.id}] ${shownWords(words(t)).slice(0, 200)}: ${describeRepeat(job)} from ${say(first)}.`;
     },
   };
 }
