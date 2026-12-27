@@ -3,13 +3,14 @@
 import fs from "node:fs";
 import path from "node:path";
 
+// On a Mac the system answers: with the name as it stands on the disk, however it was spelled.
 export function realish(p: string): string {
   const abs = path.resolve(p);
   const rest: string[] = [];
   let cur = abs;
   for (;;) {
     try {
-      return path.join(fs.realpathSync(cur), ...rest.reverse());
+      return path.join(process.platform === "darwin" ? fs.realpathSync.native(cur) : fs.realpathSync(cur), ...rest.reverse());
     } catch {
       const parent = path.dirname(cur);
       if (parent === cur) return abs;
@@ -20,11 +21,11 @@ export function realish(p: string): string {
 }
 
 /**
- * A path in the one spelling that stands for its file, to compare two of them: Windows and a Mac take .ENV for .env, and a Mac has its
+ * A path in the one spelling that stands for its file, to compare two of them: Windows and a Mac take .ENV for .env, a Mac also a long s for an s, and it has its
  * whole disk a second time under /System/Volumes/Data (ADR-0445).
  */
 export function foldCase(p: string, platform: NodeJS.Platform = process.platform): string {
   if (platform !== "win32" && platform !== "darwin") return p;
-  const low = p.toLowerCase();
-  return platform === "darwin" ? low.replace(/^\/system\/volumes\/data(?=\/)/, "") : low;
+  if (platform === "win32") return p.toLowerCase();
+  return p.normalize("NFKC").toUpperCase().toLowerCase().normalize("NFKC").replace(/^\/system\/volumes\/data(?=\/)/, "");
 }

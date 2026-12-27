@@ -15,7 +15,13 @@ Status: accepted (2026-12-27, owner: "add the impex app for mac"). Issues E-2400
    typing in other apps, the screen. Paths are compared without upper and lower case, as the Mac's disk does.
 6. Closing the window hides it, Cmd+Q ends all of IMPEX.
 
+7. **Going back is a revert on `main`**, never naming a commit from before this change in `deploy/live-pc.json`: the workflow builds a commit with the
+   scripts in it, and without the Mac's nothing is published, for Windows either.
+8. **What outside text may not start on a Mac** at full access is refused as on Windows and Linux: `launchctl`, LaunchAgents, zsh's start files, the
+   Keychain, AppleScript that sends, deletes or switches off, `diskutil erase`. `IMPEX.app` and the notes of the updates are closed to every command.
+
 ## Limits
+- An urgent Windows release waits for GitHub's Macs too, which can be busy.
 - Not signed by Apple (99 dollars a year, against the $0 rule). At the first start macOS says it cannot check the app: System Settings, Privacy &
   Security, "Open Anyway" once. The app is signed "ad hoc", which Apple chips need to run it at all.
 - The key of a saved login lies in a file only this user can read, not in the Keychain, which would ask again after every new download.

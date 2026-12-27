@@ -166,7 +166,8 @@ jobs:
           compression-level: 0
           retention-days: 3
 
-  # One release for both: the apps look for the newest one, so it always has to hold the files of both.
+  # One release for both: the apps look for the newest one, so it always has to hold the files of both. To go back, revert on main and name
+  # that commit: one from before the Mac app (ADR-0445) has no scripts for it, and nothing is published.
   publish:
     needs: [approved, windows, mac]
     if: always() && github.event_name == 'push' && needs.windows.result == 'success' && needs.mac.result == 'success'

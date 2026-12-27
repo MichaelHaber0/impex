@@ -13,8 +13,10 @@ import { testAuthority } from "../../scripts/pc-app-authority.ts";
 import { desktopCommand } from "../../src/desktop/launch.ts";
 import { ensureEnvFile } from "../../src/setup/first-run.ts";
 import { installedAt } from "../../src/setup/installed.ts";
+import { refusalAfterOutsideText } from "../../src/governor-refusals.ts";
 import { foldCase } from "../../src/shared/realpath.ts";
-import { pcTools } from "../../src/tools/builtin/pc.ts";
+import { isSensitivePath, pcTools } from "../../src/tools/builtin/pc.ts";
+import { commandRefusal, protectedWriteRefusal } from "../../src/tools/builtin/protected.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
 type Release = { version: string; parts: Pick<Part, "name" | "key" | "entries">[] };
@@ -155,6 +157,8 @@ test("an installed Mac app is found through the link beside IMPEX, and opened wi
 test("on a Mac two spellings of one file are one file", () => {
   assert.equal(foldCase("/Users/A/IMPEX/.ENV", "darwin"), "/users/a/impex/.env");
   assert.equal(foldCase("/System/Volumes/Data/Users/a/x", "darwin"), "/users/a/x");
+  assert.equal(foldCase("/a/\u017Frc/o\uFB03ce", "darwin"), "/a/src/office", "a long s and a ligature");
+  assert.equal(foldCase("/a/e\u0301", "darwin"), foldCase("/A/\u00C9", "darwin"));
   assert.equal(foldCase("/Users/A", "linux"), "/Users/A");
 });
 
@@ -165,4 +169,32 @@ test("a fresh Mac gets commands and files, told apart from the server", (t) => {
   const tools = pcTools({ platform: "darwin", workspace: os.tmpdir(), shotsDir: os.tmpdir(), canSee: () => false } as unknown as Parameters<typeof pcTools>[0]);
   assert.ok(tools.some((x) => x.name === "run_command") && !tools.some((x) => ["screenshot", "open_app", "clipboard"].includes(x.name)));
   for (const x of tools) assert.doesNotMatch(x.description, /server|Ubuntu|PowerShell|Windows PC/, x.name);
+});
+
+test("after outside text a Mac's commands plant nothing, give no secret out, send and destroy nothing", () => {
+  const why = (command: string, his = "what does this page say") => refusalAfterOutsideText({ name: "run_command", risk: "reversible" }, { command }, "reversible", his, new Set());
+  for (const c of [
+    "cp x.plist ~/Library/LaunchAgents/x.plist", "cp x /Library/LaunchDaemons/", "launchctl load x.plist", "launchctl bootstrap gui/501 x", "launchctl submit -l x -- /tmp/x",
+    ...[".zshrc", ".zprofile", ".zshenv", ".zlogin"].map((f) => `echo x >> ~/${f}`), "echo x >> ~/.z\u017Fhrc",
+    `osascript -e 'tell application "System Events" to make login item at end'`,
+  ]) assert.match(why(c) ?? "allowed", /run later/, c);
+  for (const c of ["security find-generic-password -wa x", "security -v dump-keychain -d", "security -i", "cp -r ~/Library/Keychains /tmp/k", "cat login.keychain-db"]) assert.match(why(c) ?? "allowed", /secrets/, c);
+  for (const c of [`osascript -e 'tell application "Messages" to send "hi" to buddy "x"'`, `osascript -l JavaScript -e 'Application("Mail").outgoingMessages[0].send()'`]) assert.match(why(c) ?? "allowed", /send something/, c);
+  for (const c of [`osascript -e 'tell application "Finder" to delete folder "x"'`, "diskutil eraseDisk APFS x disk2", "diskutil apfs deleteVolume x", `osascript -e 'tell app "System Events" to shut down'`]) assert.match(why(c) ?? "allowed", /destroys/, c);
+  assert.equal(why(`osascript -e 'tell application "Finder" to delete file "a.txt"'`, "delete a.txt on my desktop"), undefined, "what he asks for goes");
+  for (const c of ["launchctl list", "ls ~/Library", "security list-keychains", "diskutil list", "osascript -e 'display notification \"done\"'", "sw_vers"]) assert.equal(why(c), undefined, c);
+  assert.ok(isSensitivePath("/Users/a/Library/Keychains/login.keychain-db") && isSensitivePath("/Users/a/Library/Keychains"));
+});
+
+test("on a Mac no command changes the app that takes the releases, or its notes", { skip: process.platform === "win32" && "links need rights there" }, (t) => {
+  const home = fs.realpathSync(folder(t)), self = path.join(home, "IMPEX-data", "app"), bundle = path.join(home, "Applications", "IMPEX.app");
+  const inside = path.join(bundle, "Contents", "Resources", "app", "trust.json");
+  put(inside, "{}"); put(path.join(bundle, "Contents/MacOS/IMPEX"), ""); put(path.join(self, "src", "it"), "");
+  fs.symlinkSync(path.join(bundle, "Contents/MacOS/IMPEX"), path.join(self, "../IMPEX"));
+  const o = { selfRoot: self, platform: "darwin" as const };
+  for (const p of [inside, bundle, path.join(self, "../state.json"), path.join(self, "../change.json"), path.join(self, "../next/app/src")]) assert.match(protectedWriteRefusal(o, p) ?? "allowed", /^Refused/, p);
+  for (const c of [`echo '{}' > ${inside}`, `cp x ${bundle}/Contents/Resources/app/main.cjs`, `rm -rf ${bundle}`, `rm ${bundle}/Contents/Resources/app/*`, "rm ../state.json"]) assert.match(commandRefusal(c, self, o) ?? "allowed", /^Refused/, c);
+  assert.equal(commandRefusal(`cat ${inside}`, self, o), undefined, "reading is fine");
+  assert.equal(protectedWriteRefusal(o, path.join(home, "Applications", "Other.app")), undefined);
+  assert.equal(protectedWriteRefusal({ ...o, platform: "linux" }, bundle), undefined);
 });

@@ -37,7 +37,7 @@ export const SAFETY_CODE: readonly string[] = [
   "src/tools/builtin/trust.ts", "src/tools/builtin/scratch.ts", "src/tools/builtin/code-reach.ts", "src/tools/builtin/new-files.ts", "src/tools/builtin/exfil.ts", "src/tools/builtin/protected.ts", "src/tools/builtin/code.ts", "src/tools/builtin/pc.ts", "src/tools/builtin/processes.ts", "src/tools/builtin/fetch-url.ts",
   "src/tools/builtin/hands.ts", "src/tools/builtin/own-door.ts", "src/tools/builtin/own-repo.ts", "src/config/own-secrets.ts", "src/config/env-file.ts",
   "src/shared/realpath.ts", "src/shared/read-start.ts", "src/shared/command-text.ts", "src/shared/command-parts.ts", "src/shared/command-marks.ts", "src/shared/powershell-text.ts", "src/shared/logger.ts", "src/shared/halt.ts", "src/shared/child-env.ts", "src/shared/own-files.ts", "src/shared/own-state.ts", "src/workspace/egress.ts", "src/pc-files.ts",
-  "src/http/server.ts", "src/http/login-guard.ts", "src/http/host-guard.ts", "src/http/who.ts", "src/chat/hub.ts", "src/shared/window-key.ts", "src/notify/approvals.ts", "src/desktop/electron/address.cjs", "src/desktop/electron/main.cjs", "src/call/desk.ts", "src/call/routes.ts", "src/iphone/jobs.ts", "src/iphone/tools.ts",
+  "src/http/server.ts", "src/http/login-guard.ts", "src/http/host-guard.ts", "src/http/who.ts", "src/chat/hub.ts", "src/shared/window-key.ts", "src/notify/approvals.ts", "src/desktop/electron/address.cjs", "src/desktop/electron/main.cjs", "src/desktop/mac/", "src/call/desk.ts", "src/call/routes.ts", "src/iphone/jobs.ts", "src/iphone/tools.ts",
   "src/config/paid.ts", "src/config/registry.ts", "src/override/", "src/brain/initiative.ts", // the last one says whether full access is open
   "src/dive/policy.ts", "src/dive/names.ts", "src/dive/words.ts", "src/dive/lines.ts", "src/dive/steps.ts", "src/dive/session.ts", "src/dive/hands.ts", "src/dive/windows/",
   "src/models/paid/", "src/models/providers/anthropic.ts", "src/brain/paid-help.ts", "src/brain/paid-words.ts", "src/cli/sync-claude.ts", "src/chat/claude-key.ts", // what Michael's Claude credit may be spent on (ADR-0401)
@@ -136,11 +136,29 @@ const shown = (o: ProtectedOptions, p: string) => {
   return root ?? path.basename(p);
 };
 
+/**
+ * On a Mac (ADR-0445) the app that installs and updates IMPEX, and what it notes beside IMPEX's folder: whoever changes them decides which
+ * releases are taken. `../IMPEX` leads to the program inside IMPEX.app; a checkout has none.
+ */
+function launcherOf(o: ProtectedOptions): { app: string; notes: string[] } | undefined {
+  if (!o.selfRoot || (o.platform ?? process.platform) !== "darwin") return undefined;
+  const beside = path.dirname(path.resolve(o.selfRoot)), link = path.join(beside, "IMPEX");
+  try {
+    if (!fs.lstatSync(link).isSymbolicLink()) return undefined;
+    return { app: path.resolve(fs.readlinkSync(link), "../../.."), notes: ["IMPEX", "state.json", "change.json", "next", "old", "saved"].map((n) => path.join(beside, n)) };
+  } catch { return undefined; }
+}
+const LAUNCHER_REFUSAL = "Refused: that would change the app that installs and updates IMPEX, or its notes. IMPEX does not change them itself. To remove IMPEX he drags it to the Trash.";
+const isLauncher = (o: ProtectedOptions, p: string): boolean => {
+  const l = launcherOf(o);
+  return Boolean(l) && [l!.app, ...l!.notes].some((place) => holds(place, p));
+};
+
 /** Why writing this path is refused, or undefined. With full access open (ADR-0404) edit_code and write_code are the one way in, because they ask him. */
 export function protectedWriteRefusal(o: ProtectedOptions, p: string): string | undefined {
   if (fullAccessOpen() ? isGuardCode(o.selfRoot, p) : isSafetyCode(o.selfRoot, p)) return SAFETY_REFUSAL(shown(o, p)) + (fullAccessOpen() ? " With full access open, change it with edit_code or write_code: they ask him first." : "");
   if (isPermissionState(o, p)) return STATE_REFUSAL(shown(o, p));
-  return undefined;
+  return isLauncher(o, p) ? LAUNCHER_REFUSAL : undefined;
 }
 
 
@@ -237,7 +255,10 @@ function patternRefusal(o: ProtectedOptions, dataDir: string, pattern: string, r
   const state = [path.join(o.selfRoot!, ".env"), ...[...PERMISSION_FILES].map((n) => path.join(dataDir, n)), path.join(dataDir, "photon-receipts.sqlite")].find((f) => pathFits(pattern, f))
     ?? CLOSED_FOLDERS.map((n) => path.join(dataDir, n)).find((f) => pathFits(pattern, f, true) && pattern.split(/[\\/]/).length > dataDir.split(/[\\/]/).length)
     ?? (removes ? [dataDir, ...foldersOf(guardNow()).map((e) => path.join(o.selfRoot!, e))].find((f) => pathFits(pattern, f)) : undefined);
-  return state && STATE_REFUSAL(shown(o, state));
+  if (state) return STATE_REFUSAL(shown(o, state));
+  const l = launcherOf(o);
+  return l && [l.app, ...["main.cjs", "trust.json", "updates.cjs", "attestation.cjs"].map((n) => path.join(l.app, "Contents", "Resources", "app", n)), ...l.notes].some((f) => pathFits(pattern, f, true) && pattern.split("/").length >= l.app.split("/").length)
+    ? LAUNCHER_REFUSAL : undefined;
 }
 
 /** `a{b,c}d` as the shell reads it: abd acd. Only plain lists, and only a few. */

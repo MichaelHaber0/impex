@@ -215,7 +215,7 @@ function noteApp() {
 async function open() {
   if (!files.state() && toApplications()) return;
   if (files.unfinished()) { endImpex(); if (files.takeBack()) log("an update was cut off; the old version is back"); }
-  if (files.state()) await update();
+  if (files.state()) { noteApp(); await update(); } // before it too: the new version is tried in there, and the app may have been moved
   else if (!(await install())) return app.exit(1);
   noteApp();
   process.env.PATH = PLACES;
