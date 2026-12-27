@@ -164,7 +164,15 @@ export function diveSteps(h: Harness): Step[] {
       h.expect(file().mode === "live", "the choice of the first time was not kept");
       const taken = await h.ask('return electron.globalShortcut.isRegistered("Control+Shift+Space");');
       h.expect(Boolean(taken), "the shortcut is not registered");
-      return "kept; Ctrl+Shift+Space is Dive's";
+      // Off and on by hand; left on for the questions further down.
+      const tick = (on: boolean) => inside("bar", `const a = document.querySelector("[data-key=asks]"); if (a.checked === ${on}) a.click(); a.click(); return a.checked;`);
+      for (const on of [false, true]) {
+        h.expect(await tick(on) === on, `the tick for questions is not ${on}`);
+        await h.until(`questions ${on ? "on" : "off"}`, 10, () => (file() as Record<string, unknown>).asks === on);
+        await sleep(300);
+        h.expect(await inside("bar", 'return document.querySelector("[data-key=asks]").checked;') === on, "the tick went back by itself");
+      }
+      return "kept; Ctrl+Shift+Space is Dive's; questions off and on again";
     }],
     ["keys that another program holds: the bar and IMPEX's log say so, and Dive takes them once they are free", async () => {
       // On Windows a real second program holds them; elsewhere Electron's answer is a pretend one.
@@ -251,7 +259,19 @@ export function diveSteps(h: Harness): Step[] {
         h.expect(/said no/.test(no), no);
         const yes = await call("yes, throw it away", "act", { steps: [{ do: "click", control: Number(number), target: "Don't save" }] }, async () => { await asked(); await inside("bar", 'document.getElementById("yes").click(); return 1;'); });
         h.expect(/done/.test(yes), yes);
-        return "asked, refused with a no, done with a yes";
+        // The same without questions: nobody presses yes, and it goes on by itself.
+        const tick = () => inside("bar", 'document.querySelector("[data-key=asks]").click(); return 1;');
+        await tick();
+        await call("open it again", "act", { steps: [{ do: "open", text: "notepad" }] });
+        await sleep(1500);
+        await call("write", "act", { steps: [{ do: "type", text: "gone soon" }, { do: "keys", keys: "alt+f4" }] });
+        await sleep(1500);
+        const free = /(\d+)\. Button \\"Don.t save\\"/i.exec(await call("what does it ask now", "controls", { find: "save" }))?.[1];
+        h.expect(Boolean(free), "Notepad did not ask the second time");
+        const alone = await call("throw that away too", "act", { steps: [{ do: "click", control: Number(free), target: "Don't save" }] });
+        await tick();
+        h.expect(/done/.test(alone), alone);
+        return "asked, refused with a no, done with a yes; without questions done with nobody pressing yes";
       }],
     ];
   }

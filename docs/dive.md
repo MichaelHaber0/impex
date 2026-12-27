@@ -25,14 +25,16 @@ Open Dive from the tray and choose other keys, or close that program and IMPEX t
 |-|-|
 | Stop it now | the Stop button, **Esc twice**, or say "stop" |
 | Take over | move the mouse or type; it goes on when you pause |
-| Say yes or no | before it sends, deletes for good, installs or allows something it shows what it is about to press |
+| Say yes or no | before it pays, and with "Ask me before risky steps" also before it sends, deletes, installs or allows something |
 | Close it | Ctrl+Shift+Space again, or the X |
 
-- If you asked for exactly this send or delete yourself, it goes on after 5 seconds unless you say no. With `IMPEX_AUTONOMY=ask`, or if you did not ask for
-  it, it waits for your click, or for "yes" typed into its box. A "yes" that it only hears does not count, because a video could say it.
+- **Without questions** ("Ask me before risky steps" in its settings is off; that is how it starts when `IMPEX_AUTONOMY=full`): what you asked for it does at
+  once. A send, a delete, an install or a command that you did not ask for it shows for 5 seconds and then goes on, unless you press No. It still waits for you before
+  a press that pays, and for what you said you want to do yourself ("write it, but don't send it yet").
+- **With questions**: if you asked for exactly this send or delete yourself, it goes on after 5 seconds unless you say no. If you did not ask for it, it waits for your click, or for "yes" typed into its box. A "yes" that it only hears does not count, because a video could say it.
 - When you click or type somewhere else while it asks, it waits until you come back.
 - While you type into its box it does nothing. Send your words and it goes on with them.
-- It never types passwords, never opens password managers and never makes the last click of a payment.
+- It never types passwords, never opens password managers and never presses in IMPEX's own window, where its own limits stand. A payment needs one click from you.
 - It does not look while a password manager or a page with passwords can be seen anywhere on the screen, and says so. It looks again by itself once that is gone.
 - It keeps nothing it saw or heard. If you say "remember that I use Firefox", it keeps that sentence; the settings can forget all of them.
 - After 15 quiet minutes it closes by itself. When IMPEX restarts, Dive finds it again for ten minutes; after that, press Enter to connect.

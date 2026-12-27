@@ -336,7 +336,8 @@ test("when the service has no room left it says so instead of ending for everybo
   ann.tenant.keepFile(ann.conversation, "lease new.txt", `${long}Pets are welcome.`);
   may = 1; // the service is full
   await ann.say("what changed between these two leases?");
-  assert.match(seen, /no room to compare.*again in a minute/s);
+  // Only Linux says how much this service may have; elsewhere it runs on his own computer and compares.
+  assert.match(seen, process.platform === "linux" ? /no room to compare.*again in a minute/s : /Pets are welcome/);
   may = 0; // no limit known, as on his computer
   await ann.say("what changed between these two leases?");
   assert.match(seen, /Pets are welcome/);

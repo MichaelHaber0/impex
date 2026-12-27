@@ -233,3 +233,10 @@ test("which words ask for a rehearsal, which say go, and which are about somethi
   const start = performance.now(); for (const w of ["go ahead ", "ok ", "yes, ", "dry run ", "show me what ", "show me first ", "let me see it ", "do 1 and ", "do 1-", "1, ", "don't change anything yet ", "\" ", "please ", "hey ", "what "]) { asksToRehearse(w.repeat(3_000)); goesAhead(w.repeat(13)); somethingElse(w.repeat(3_000)); }
   assert.ok(performance.now() - start < 1_500, `${performance.now() - start} ms`);
 });
+
+test("a range the wrong way round is the same range, and a number that is not in the list is no go-ahead", () => {
+  const does = (text: string, last?: number) => { const go = goesAhead(text, false, last); return go && [1, 2, 3, 4].filter(go); };
+  for (const skip of ["go ahead but skip 3-1", "go ahead but skip 1-3", "go ahead except 3 to 1"]) assert.deepEqual(does(skip), [4], skip);
+  for (const only of ["do 3-1", "do only 3 to 1", "do 1-3"]) assert.deepEqual(does(only), [1, 2, 3], only);
+  assert.equal(does("go ahead but skip 5", 4), undefined); assert.equal(does("go ahead but skip 0", 4), undefined); assert.deepEqual(does("go ahead but skip 4", 4), [1, 2, 3]);
+});

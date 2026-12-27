@@ -1862,6 +1862,28 @@
    "gaps": "Seen on a Windows runner (scripts/check-pc-app.ts), not on a person's PC. Not checked: a model's answer in an installed copy. The file has no paid certificate, so Windows warns on the first start."
   },
   {
+   "id": "mac-download",
+   "area": "operations",
+   "name": "IMPEX for Mac is a download that installs the newest approved release and updates itself at every start (ADR-0445)",
+   "status": "partially-verified",
+   "paths": [
+    "src/desktop/mac/main.cjs",
+    "src/desktop/mac/updates.cjs",
+    "src/desktop/mac/attestation.cjs",
+    "scripts/build-mac-app.ts",
+    ".github/workflows/pc-app.yml"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/mac-app.test.ts"
+    ]
+   },
+   "issues": [
+    "E-2400"
+   ],
+   "gaps": "Seen on GitHub's Macs (scripts/check-mac-app.ts), not on a person's Mac. Not checked: a model's answer in an installed copy, notifications. Not signed by Apple, so macOS warns on the first start. No Dive."
+  },
+  {
    "id": "desktop-account",
    "area": "operations",
    "name": "Log in to an IMPEX account in the desktop app: settings and information are saved encrypted and come back on another computer (ADR-0424)",

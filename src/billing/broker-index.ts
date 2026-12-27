@@ -90,6 +90,7 @@ const transports = modelTransports(env);
 const models = env.IMPEX_BROKER_MODELS === "1" && transports.size ? modelBroker({
   policies: () => providerPolicies(rootFile("/etc/impex-broker/model-providers.json")),
   transports, pool: new ModelPool(receipts), speech: speechTransports(env), speak: speakTransports(env),
+  log: (line) => { console.error(line); },
 }) : undefined;
 const mail = mailConfig && !photonMail && mailBroker({ billing, subjectKey, brevo: mailConfig, store: new SqliteMailStore(receipts) });
 const photon = photonMail && photonMailBroker({

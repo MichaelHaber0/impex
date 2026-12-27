@@ -7,13 +7,13 @@
 //   node scripts/check-pc-app.ts --proof=<dir>   does the program take manifest.json + manifest.sigstore.json in <dir>, signed by GitHub
 //                                                for --workflow=<owner/repo/.github/workflows/x.yml@ref>, and refuse it for another workflow
 import { execFileSync, spawn } from "node:child_process";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { build, compile, LAUNCHER, REAL, type Manifest, type Part, type Trust } from "./build-pc-app.ts";
+import { testAuthority } from "./pc-app-authority.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 if (process.platform !== "win32" || !process.env.CI) {
@@ -74,37 +74,14 @@ if (proof) {
 
 // ---- an authority like Sigstore's, and a signer like GitHub's ----
 
-const openssl = (...a: string[]) => execFileSync("openssl", a, { cwd: temp, stdio: ["ignore", "ignore", "pipe"] });
-const issuer = "https://token.actions.githubusercontent.com";
-const workflow = "https://github.com/test/impex/.github/workflows/pc-app.yml@refs/heads/main";
-const der = (file: string) => new crypto.X509Certificate(fs.readFileSync(path.join(temp, file))).raw.toString("base64");
-function authority(name: string): void {
-  openssl("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-384", "-sha384", "-nodes", "-days", "30", "-subj", `/CN=${name}`, "-keyout", `${name}-key.pem`, "-out", `${name}.pem`);
-}
-function signer(name: string, by: string, who: string): void {
-  fs.writeFileSync(path.join(temp, `${name}.cnf`), `[v]\nsubjectAltName=critical,URI:${who}\nextendedKeyUsage=codeSigning\n1.3.6.1.4.1.57264.1.8=ASN1:UTF8String:${issuer}\n1.3.6.1.4.1.57264.1.15=ASN1:UTF8String:42\n`);
-  openssl("req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-subj", "/CN=signer", "-keyout", `${name}-key.pem`, "-out", `${name}.csr`);
-  openssl("x509", "-req", "-in", `${name}.csr`, "-CA", `${by}.pem`, "-CAkey", `${by}-key.pem`, "-sha384", "-days", "1", "-set_serial", "7", "-extfile", `${name}.cnf`, "-extensions", "v", "-out", `${name}.pem`);
-}
-authority("authority");
-authority("stranger");
-signer("github", "authority", workflow);
-signer("branch", "authority", workflow.replace("main", "my-branch"));
-signer("forger", "stranger", workflow);
-
-function sign(content: string, by: string): string {
-  const type = "application/vnd.in-toto+json";
-  const statement = JSON.stringify({ _type: "https://in-toto.io/Statement/v1", subject: [{ name: "manifest.json", digest: { sha256: crypto.createHash("sha256").update(content).digest("hex") } }] });
-  const sig = crypto.sign("sha256", Buffer.from(`DSSEv1 ${type.length} ${type} ${Buffer.byteLength(statement)} ${statement}`), fs.readFileSync(path.join(temp, `${by}-key.pem`)));
-  return JSON.stringify({ verificationMaterial: { certificate: { rawBytes: der(`${by}.pem`) } }, dsseEnvelope: { payloadType: type, payload: Buffer.from(statement).toString("base64"), signatures: [{ sig: sig.toString("base64") }] } });
-}
+const { sign, authority, issuer, workflow } = testAuthority(temp);
 function publish(m: Manifest, o: { by?: string; signed?: Manifest } = {}): void {
   const text = JSON.stringify(m);
   fs.writeFileSync(path.join(feedDir, "manifest.json"), text);
   fs.writeFileSync(path.join(feedDir, "manifest.sigstore.json"), sign(o.signed ? JSON.stringify(o.signed) : text, o.by ?? "github"));
 }
 
-const trust: Trust = { feed, authority: der("authority.pem"), issuer, workflow, repository: "42" };
+const trust: Trust = { feed, authority, issuer, workflow, repository: "42" };
 let engine: Part | undefined;
 function release(version: string, edit?: (app: string) => void): Manifest {
   const m = build({ version, out: feedDir, trust, assets: feed, ...(engine ? { engine } : {}), ...(edit ? { edit } : {}) });

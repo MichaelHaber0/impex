@@ -1,6 +1,6 @@
 {
-  "updater": { "commit": "cbe9fccb8fc49aa761d0c85236fa4d54b505a53a" },
-  "owner": { "commit": "cbe9fccb8fc49aa761d0c85236fa4d54b505a53a" },
-  "line": { "commit": "cbe9fccb8fc49aa761d0c85236fa4d54b505a53a" },
-  "web": { "commit": "cbe9fccb8fc49aa761d0c85236fa4d54b505a53a" }
+  "updater": { "commit": "a27a0f4070f5ca14e5bbcc04e3ee688c343c060c" },
+  "owner": { "commit": "a27a0f4070f5ca14e5bbcc04e3ee688c343c060c" },
+  "line": { "commit": "a27a0f4070f5ca14e5bbcc04e3ee688c343c060c" },
+  "web": { "commit": "a27a0f4070f5ca14e5bbcc04e3ee688c343c060c" }
 }

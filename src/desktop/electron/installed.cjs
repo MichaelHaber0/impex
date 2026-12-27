@@ -4,12 +4,12 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-/** `{ version, launcher }`, or null for a checkout. `root` is IMPEX's folder; the launcher lies beside it. */
-function installedAt(root) {
+/** `{ version, launcher }`, or null for a checkout. `root` is IMPEX's folder; the launcher lies beside it, on a Mac as a link to IMPEX.app (ADR-0445). */
+function installedAt(root, platform = process.platform) {
   try {
     const { version } = JSON.parse(fs.readFileSync(path.join(root, "pc-app.json"), "utf8"));
-    const launcher = path.join(root, "..", "IMPEX.exe");
-    return typeof version === "string" && fs.existsSync(launcher) ? { version, launcher } : null;
+    const mac = platform === "darwin", launcher = path.join(root, "..", mac ? "IMPEX" : "IMPEX.exe");
+    return typeof version === "string" && fs.existsSync(launcher) ? { version, launcher: mac ? fs.realpathSync(launcher) : launcher } : null;
   } catch {
     return null;
   }

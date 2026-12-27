@@ -121,9 +121,9 @@ test("screenshot saves under the screenshots folder and runs without asking", as
   assert.match(scripts[0]!, /CopyFromScreen/);
 });
 
-test("PC tools exist only when IMPEX_PC_CONTROL=on (the desktop only on Windows, the headless part on the Linux server)", () => {
+test("PC tools exist only when IMPEX_PC_CONTROL=on (the desktop only on Windows, commands and files on a Mac and the Linux server)", () => {
   assert.equal(testApp({}).app.tools.get("run_command"), undefined);
-  for (const [platform, commands, desktop] of [["win32", true, true], ["linux", true, false], ["darwin", false, false]] as const) {
+  for (const [platform, commands, desktop] of [["win32", true, true], ["linux", true, false], ["darwin", true, false]] as const) {
     const tools = testApp({}, { IMPEX_PC_CONTROL: "on" }, { platform, pcExec: async () => ({ stdout: "", stderr: "", code: 0 }) }).app.tools;
     assert.equal(tools.get("run_command") !== undefined, commands, platform);
     assert.equal(tools.get("screenshot") !== undefined, desktop, platform);

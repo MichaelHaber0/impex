@@ -400,7 +400,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   bar over everything: talk or type, IMPEX sees the screen, moves the real mouse, types, answers in words on the screen and draws arrows, circles
   and notes. Two brains, chosen before the first use: Google's free live model (`gemini-4-live`; Google may keep what it gets), or the private way
   (router with private data, names of controls instead of pictures). Stop, Esc twice, or moving the mouse ends or pauses it; a send, a delete for
-  good, an install, a program or a permission is shown first; passwords, password managers and the last press of a payment are refused in code
+  good, an install, a program or a permission is shown first; without questions (ADR-0394, from the start at autonomy `full`) what was asked for is done at once
+  and the rest after 5 s, and only a payment waits for a press; passwords and password managers are refused in code
   (`policy.ts`, asked about every click and key right before it goes down); no picture goes out while passwords can be seen. Hands on Windows only, with `IMPEX_PC_CONTROL=on`. Checked with a pretend Google (`npm run check:window -- --only=Dive:`) and, on
   GitHub's Windows, with the real mouse and keyboard (`scripts/dive-hands-check.ts`); never with Google's real service, a real microphone or
   on the owner's PC (E-1800). Not on the texting lines: they have no screen.
@@ -685,6 +686,9 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - IMPEX for Windows (ADR-0412, `src/desktop/app/`, `scripts/build-pc-app.ts`; first release 1.0.9, 2026-12-25): `IMPEX-Setup.exe` fetches the newest approved
   release, checks that this repository's workflow built it, updates at every start and goes back by itself when the new version does not answer.
   The user's name comes from `IMPEX_OWNER_NAME`. Tested on a Windows runner (`scripts/check-pc-app.ts`), without a model.
+- IMPEX for Mac (ADR-0445, `src/desktop/mac/`, `scripts/build-mac-app.ts`): the same as a disk image for Apple chips and one for Intel, from the same release,
+  with the same proof, trial start and way back. No Dive and no clicking in other apps there. Not signed by Apple. Tested on GitHub's Macs
+  (`scripts/check-mac-app.ts`), without a model.
 - An IMPEX account in the desktop app (ADR-0424, `src/account/`, `src/public/saved.ts`): log in with a name and password, and settings, notes, contacts, lists, model
   keys and the newest conversations are saved by themselves, encrypted with a key the service never gets, and come back after a reinstall or on another computer.
   A recovery code, shown once, replaces a forgotten password. Reminders, schedules, goals and device sign-ins stay on the computer. Tested with two
