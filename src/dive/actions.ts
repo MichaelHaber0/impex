@@ -138,7 +138,7 @@ const CONTROLS: ToolSpec = {
 };
 const LOOK: ToolSpec = {
   name: "look",
-  description: "Get a fresh picture of the screen, or move to another screen of the computer.",
+  description: "Get a fresh picture, or go to another screen (monitor) of the computer: from then on you see that one, and all places count on it.",
   inputSchema: { type: "object", properties: { screen: num("the number of the screen to watch from now on") } },
 };
 export const GOAL_STATES = ["set", "reached", "stuck", "dropped"] as const;
@@ -168,8 +168,8 @@ const STYLE: ToolSpec = {
 };
 
 /** The tools for this session: without hands (not Windows, or computer control is off) it can look, draw and explain. */
-export function toolsFor(o: { hands: boolean; pictures: boolean }): ToolSpec[] {
-  return [...(o.hands ? [ACT, CONTROLS, GOAL, LEARN] : []), SHOW, ...(o.pictures ? [LOOK] : []), REMEMBER, STYLE];
+export function toolsFor(o: { hands: boolean; pictures: boolean; screens?: number }): ToolSpec[] {
+  return [...(o.hands ? [ACT, CONTROLS, GOAL, LEARN] : []), SHOW, ...(o.pictures || (o.screens ?? 1) > 1 ? [LOOK] : []), REMEMBER, STYLE];
 }
 
 /** The same tool list in the form Google's Live API takes: types in capitals. */

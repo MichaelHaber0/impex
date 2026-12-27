@@ -38,3 +38,8 @@ The owner, 2026-12-27 20:29Z: "Allow IMPEX skydive to learn and apply for exampl
 - Pencil and black have to be chosen by the model first. One tone only, no colours yet.
 - `general` cannot tell every name: one written in small letters without "for" before it can pass.
 - Never tried with Google's real model.
+
+## Part three: all monitors
+The owner, 2026-12-27 22:06Z: "allow skydive to se all monitors". It could go to another screen already, but was never shown what is there. One picture of everything, scaled down, would be too coarse to click by. So it gets two: an overview of all
+screens with their numbers (with a wish, after `open`, with a plain `look`), only to see what is where, and the sharp one of the screen it works on. The helper says where the window in front stands, and the answer to a step names its
+screen when it is another one. The overview goes through the same watch for windows with passwords. Tried on Linux with two monitors of a pretend graphics card, never on Windows with two.

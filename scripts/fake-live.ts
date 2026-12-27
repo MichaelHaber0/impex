@@ -12,6 +12,8 @@ export interface LiveTalk {
   sounds: number;
   pictures: number;
   lastPicture?: Buffer;
+  /** The last twenty. */
+  all: Buffer[];
   say(message: object): void;
   drop(code: number, reason: string): void;
 }
@@ -32,7 +34,7 @@ export async function startFakeLive(on: (message: ClientMessage, talk: LiveTalk)
       if (!socket.destroyed) socket.write(Buffer.concat([head, data]));
     };
     const talk: LiveTalk = {
-      got: [], sounds: 0, pictures: 0,
+      got: [], sounds: 0, pictures: 0, all: [],
       say: (m) => frame(2, Buffer.from(JSON.stringify(m))), // Google sends its JSON in binary frames
       drop(code, reason) { frame(8, Buffer.concat([Buffer.from([code >> 8, code & 255]), Buffer.from(reason)])); socket.end(); },
     };
@@ -56,7 +58,7 @@ export async function startFakeLive(on: (message: ClientMessage, talk: LiveTalk)
         if (!last) continue;
         const m = JSON.parse(Buffer.concat(whole).toString("utf8")) as ClientMessage;
         whole = [];
-        if (m.realtimeInput?.audio) { talk.sounds++; m.realtimeInput.audio = "sound"; } else if (m.realtimeInput?.video) { talk.pictures++; talk.lastPicture = Buffer.from(m.realtimeInput.video.data, "base64"); m.realtimeInput.video = "picture"; } else talk.got.push(m);
+        if (m.realtimeInput?.audio) { talk.sounds++; m.realtimeInput.audio = "sound"; } else if (m.realtimeInput?.video) { talk.pictures++; talk.lastPicture = Buffer.from(m.realtimeInput.video.data, "base64"); talk.all.push(talk.lastPicture); if (talk.all.length > 20) talk.all.shift(); m.realtimeInput.video = "picture"; } else talk.got.push(m);
         on(m, talk);
       }
     });

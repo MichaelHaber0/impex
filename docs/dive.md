@@ -31,6 +31,10 @@ Only general words of the job go to the web search. The settings show what it le
 **Drawing.** For a realistic drawing it has the free picture service make a picture from a few words, then draws it with the mouse, stroke by stroke, one to three minutes. Leave a large empty canvas free. Move the mouse to
 interrupt it; it goes on where it stopped. Black pencil only for now, and no real people by name: the picture service forbids that.
 
+## Several monitors
+Dive sees all of them: with every wish, and after it opened an app, it gets one picture of all monitors side by side with their numbers. It works on one at a time, because it needs a sharp picture of that one to click well, and goes to
+another by itself when the work is there. A window that opened on another monitor is named with its number. Private does the same by the names of the controls.
+
 ## A goal
 Say what you want and that it should go on to the end ("play this game until you win", "fill in the whole form"), or type `/goal` and the goal. Dive then goes on by
 itself: it looks, acts, checks, and tries another way when one fails. It ends when it has seen twice that the goal is reached, when it finds no way after several tries, or when you press

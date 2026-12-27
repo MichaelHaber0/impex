@@ -53,7 +53,8 @@ export interface Box { texts: string[]; buttons: string[]; fields?: string[] }
 export interface FileThere { path: string; target?: string; args?: string }
 /** The window in front (or under the pointer): its program without ".exe", in small letters, its title, and Windows' number for it. */
 /** `clip`: a number of Windows that changes with every copy. */
-export interface Front { app: string; title: string; win?: number; clip?: number; own?: boolean; elevated?: boolean }
+/** `mid`: the middle of the window, in real pixels of the whole desktop. */
+export interface Front { app: string; title: string; mid?: { x: number; y: number }; win?: number; clip?: number; own?: boolean; elevated?: boolean }
 
 /** What a reviewed step does, so that a standing rule of the user ("no messages until I say so") can hold it back. */
 export type Kind = "send" | "delete" | "grant" | "run" | "address" | "end" | "pay";

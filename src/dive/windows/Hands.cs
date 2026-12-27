@@ -541,6 +541,8 @@ public static class ImpexHands
         if (root != IntPtr.Zero) h = root;
         uint pid = PidOf(h);
         m["app"] = NameOf(pid); m["title"] = TitleOf(h); m["win"] = h.ToInt64(); m["clip"] = (long)GetClipboardSequenceNumber();
+        RECT r;
+        if (GetWindowRect(h, out r)) { m["mid_x"] = (r.L + r.R) / 2; m["mid_y"] = (r.T + r.B) / 2; }
         object high;
         if (m.TryGetValue("h", out high)) { uint dpi = 96; try { dpi = GetDpiForWindow(h); } catch (EntryPointNotFoundException) { } m["high"] = (int)high * 96 / (int)Math.Max(96, dpi); }
         if (IsOwn(pid)) m["own"] = true;

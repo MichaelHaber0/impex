@@ -21,7 +21,7 @@ import { isSound, meansMany, newJob, saysNo, saysNothing, saysStop, saysYes, tak
 const pixel = z.number().int().min(-100_000).max(100_000);
 const ScreenShape = z.object({ x: pixel, y: pixel, w: z.number().int().min(1).max(100_000), h: z.number().int().min(1).max(100_000) });
 export const OpenRequest = z.object({
-  screen: ScreenShape, screens: z.number().int().min(1).max(16).default(1),
+  screen: ScreenShape, screens: z.number().int().min(1).max(16).default(1), all: z.array(ScreenShape).max(16).optional(),
   /** The process of the desktop window: nothing of it is ever clicked. */
   own: z.array(z.number().int().positive()).max(8).default([]),
 }).strip();
@@ -33,8 +33,8 @@ export const FromWindow = z.discriminatedUnion("t", [
   z.object({ t: z.literal("mic"), on: z.boolean() }),
   /** `at`: when what it shows came onto the film (Date.now(), one clock for both sides). `windows`: the titles of the windows that were open
    *  then, where there is no Windows helper that looks. */
-  z.object({ t: z.literal("frame"), d: z.string().max(3_000_000), look: z.number().optional(), at: z.number().optional(), windows: z.array(z.string().max(1000)).max(1000).optional() }),
-  z.object({ t: z.literal("screen"), screen: ScreenShape, n: z.number().int(), look: z.number().optional() }),
+  z.object({ t: z.literal("frame"), d: z.string().max(3_000_000), all: z.boolean().optional(), look: z.number().optional(), at: z.number().optional(), windows: z.array(z.string().max(1000)).max(1000).optional() }),
+  z.object({ t: z.literal("screen"), screen: ScreenShape, n: z.number().int(), all: z.array(ScreenShape).max(16).optional(), look: z.number().optional() }),
   z.object({ t: z.literal("text"), text: z.string().trim().min(1).max(8000) }),
   /** The user is writing into the bar's box: the keyboard is theirs until it says off. What they wrote goes before that. */
   z.object({ t: z.literal("typing"), on: z.boolean() }),
@@ -57,7 +57,7 @@ export type ToWindow =
   | { t: "pointer"; x: number; y: number; do: string }
   | { t: "draw"; marks: unknown[]; seconds: number }
   /** `anew`: not from the film that runs, whose last picture may be older than what is known about the windows. */
-  | { t: "look"; look: number; screen?: number; anew?: true }
+  | { t: "look"; look: number; screen?: number; anew?: true; all?: true }
   /** Said again with the same id when the seconds stop, because the user speaks, or go on. */
   | { t: "review"; id: number; what: string; hold: boolean; seconds: number }
   | { t: "reviewed"; id: number }
@@ -123,6 +123,16 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   const began = now();
   let settings = parts.store.settings();
   let screen: Rect = open.screen;
+  let screens: readonly Rect[] = open.all ?? [];
+  const count = () => screens.length || open.screens;
+  /** Which screen a place is on, when it is another one than the one that is watched. */
+  const elsewhere = (p: Point | undefined): number | undefined => {
+    const on = (s: Rect) => p !== undefined && p.x >= s.x && p.x < s.x + s.w && p.y >= s.y && p.y < s.y + s.h;
+    if (!p || on(screen)) return undefined;
+    const n = screens.findIndex(on);
+    return n < 0 ? undefined : n + 1;
+  };
+  let gone: (() => void) | undefined; // waits for the window to change the screen
   let closed = false;
   let state: State = "connecting";
   let brain: Brain | undefined;
@@ -162,7 +172,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   let forWish = 0; // steps done since they last asked for something
   const goal = createGoal({
     now, free: () => !closed && !stopped && !acting && !studying && !thinking && !reviews.size && !writing && !taken && brain !== undefined && up && perMinute() < TIGHT,
-    nudge: (text) => void look().then(() => { if (closed || stopped || !goal.on) return; quiet.works(); ownTry = true; brain?.tell(text); }),
+    nudge: (text) => void look(undefined, true).then(() => { if (closed || stopped || !goal.on) return; quiet.works(); ownTry = true; brain?.tell(text); }),
     did: () => done(),
     ended(how, why, o) {
       quiet.open();
@@ -328,7 +338,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     clearTimeout(settled);
     const line = sentence;
     settled = setTimeout(() => { if (takesBack(line.text)) over(line); onGoal(line.text); }, more ? SENTENCE_MS : 0);
-    if (first && !acting) void look(); // what they mean is what is on the screen now
+    if (first && !acting) void look(undefined, true); // what they mean is what is on the screen now
   }
 
   /** They said something new: what was counted for the wish before no longer counts. */
@@ -380,7 +390,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (!asGoal && !toQuestion) onGoal(text);
     if (asGoal) { from.add(text.trim()); refused.clear(); pursue(text); }
     wake(true, turnsRound(text));
-    void look().then((why) => brain?.tell(why && passwords ? `${text}\n(No picture goes with this. ${why})` : text));
+    void look(undefined, true).then((why) => brain?.tell(why && passwords ? `${text}\n(No picture goes with this. ${why})` : text));
   }
 
   // ---------- eyes ----------
@@ -390,15 +400,15 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   const blind = () => (unasked() && !handsGone && hands ? "Passwords can be seen on the screen, so there is no picture for now. Go on without one: controls lists what is there, and its numbers work in act. Close or minimize the password window when you are done with it." : BLIND);
   const BLIND = "Passwords are on the user's screen, or it is not known whether some are, so nobody looks at it. Tell them, and that it goes on once that window is closed or minimized.";
 
-  /** A picture taken now, sent to the brain. A string: why there was none. */
-  async function look(other?: number): Promise<string | undefined> {
+  /** A picture taken now, sent to the brain. `all`: with several screens, first one that shows all of them. A string: why there was none. */
+  async function look(other?: number, all = false): Promise<string | undefined> {
     if (!sees && !closed) await new Promise<void>((resolve) => waitingToSee.push(resolve));
     if (closed || brain?.kind !== "live") return "There is no picture right now.";
     const n = ++seq;
     return new Promise((resolve) => {
-      const timer = setTimeout(() => { looks.delete(n); resolve(passwords ? blind() : "There is no picture right now."); }, 2500);
+      const timer = setTimeout(() => { looks.delete(n); resolve(passwords ? blind() : "There is no picture right now."); }, all && count() > 1 ? 4500 : 2500);
       looks.set(n, (ok) => { clearTimeout(timer); looks.delete(n); resolve(ok ? undefined : passwords ? blind() : "There is no picture right now."); });
-      say({ t: "look", look: n, ...(other ? { screen: other } : {}), ...(anew ? { anew: true } : {}) });
+      say({ t: "look", look: n, ...(other ? { screen: other } : {}), ...(anew ? { anew: true } : {}), ...(all && count() > 1 ? { all: true } : {}) });
       anew = false;
     });
   }
@@ -426,17 +436,17 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     again.unref();
   }
 
-  async function frame(m: { d: string; look?: number | undefined; at?: number | undefined; windows?: string[] | undefined }): Promise<void> {
+  async function frame(m: { d: string; all?: boolean | undefined; look?: number | undefined; at?: number | undefined; windows?: string[] | undefined }): Promise<void> {
     const answer = (ok: boolean) => { if (m.look !== undefined) looks.get(m.look)?.(ok); };
     const mayGo = () => !closed && !stopped && sees && brain?.kind === "live" && !parts.halted();
     if (!mayGo()) return answer(false);
-    if (m.look === undefined) {
+    if (m.look === undefined && !m.all) {
       const used = perMinute();
       const busy = acting || thinking || now() - lastWords < 20_000;
       if (now() - frameAt < (used > TIGHT ? 15_000 : !busy ? 5000 : used > EASY ? 3000 : 950)) return;
     }
     const before = frameAt;
-    frameAt = now();
+    if (!m.all) frameAt = now();
     const seen = await passwordsSince(m.at, m.windows);
     if (seen || !mayGo()) {
       frameAt = before;
@@ -522,9 +532,13 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         }
         case "look": {
           const l = Look.parse(c.args ?? {});
-          if (l.screen !== undefined && l.screen > open.screens) return { error: `This computer has ${open.screens} screen${open.screens > 1 ? "s" : ""}.` };
-          const none = await look(l.screen);
-          return none ? { error: none } : { result: "A new picture was sent." };
+          if (l.screen !== undefined && l.screen > count()) return { error: `This computer has ${count()} screen${count() > 1 ? "s" : ""}.` };
+          if (brain?.kind === "private") { // no pictures there, but it can go to another screen and read what is on it
+            if (l.screen) await new Promise<void>((resolve) => { const t = setTimeout(resolve, 1500); gone = () => { clearTimeout(t); resolve(); }; say({ t: "look", look: 0, screen: l.screen! }); });
+            return await controls();
+          }
+          const none = await look(l.screen, l.screen === undefined);
+          return none ? { error: none } : { result: `A new picture was sent.${l.screen ? ` It is screen ${l.screen}; places count on it now.` : ""}` };
         }
         case "learn": return await learn(c.args);
         case "remember": {
@@ -604,8 +618,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       if (stopped || closed) return { error: "The user pressed Stop. Do nothing and say nothing until they ask for something new." };
       await sleep(350); // what a click opens needs a moment to be there
       const lines = [...out.lines];
-      if (out.front?.title && !isPasswordWindow(out.front)) lines.push(`In front: ${out.front.title.slice(0, 120)}.`);
-      const none = brain?.kind === "private" ? undefined : await look();
+      if (out.front?.title && !isPasswordWindow(out.front)) lines.push(`In front: ${out.front.title.slice(0, 120)}.${where(out.front)}`);
+      const none = brain?.kind === "private" ? undefined : await look(undefined, wanted.some((s) => s.do === "open")); // it may open on any screen
       if (none) lines.push(passwords ? blind() : "No new picture came; look before you go on.");
       if (brain?.kind === "private" || (none && passwords && unasked())) {
         const list = await controls().catch(() => undefined);
@@ -621,6 +635,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     }
   }
 
+  const where = (front: { mid?: Point }): string => { const n = elsewhere(front.mid); return n ? ` It is on screen ${n}, not on the one you see: call look with screen ${n} to work there.` : ""; };
+
   async function controls(find?: string): Promise<Record<string, unknown>> {
     await untilUp();
     if (!hands || handsGone) return { error: "The controls cannot be read here." };
@@ -631,7 +647,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     listed = new Map(items.slice(0, LISTED).map((c, i) => [i + 1, { x: c.x, y: c.y, name: c.name, type: c.type }]));
     if (!items.length) return { result: `${front.title.slice(0, 120) || front.app}: no controls${find ? ` with "${find}"` : ""} that Windows can name.` };
     const lines = items.slice(0, LISTED).map((c, i) => { const p = toShare(c, screen); return `${i + 1}. ${c.type}${c.name ? ` "${c.name}"` : ""} (${p.x}, ${p.y})${c.on ? "" : " off"}`; });
-    return { result: `Window: ${front.title.slice(0, 120)}\n${lines.join("\n")}${items.length > LISTED ? `\nand ${items.length - LISTED} more: use find` : ""}` };
+    return { result: `Window: ${front.title.slice(0, 120)}${where(front)}\n${lines.join("\n")}${items.length > LISTED ? `\nand ${items.length - LISTED} more: use find` : ""}` };
   }
 
   function change(part: z.input<typeof SettingsChange>): void {
@@ -680,7 +696,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const setup: BrainSetup = {
       hands: withHands, speed: settings.modelSpeed,
       instructions: divePrompt({
-        hands: withHands, asks: settings.asks !== false, pictures: mode === "live", screens: open.screens, now: new Date(now()), notes: settings.memory ? parts.store.notes() : [],
+        hands: withHands, asks: settings.asks !== false, pictures: mode === "live", screens: count(), now: new Date(now()), notes: settings.memory ? parts.store.notes() : [],
         instructions: [settings.instructions, ...(parts.rules?.() ?? []).slice(0, 12)].filter(Boolean).join("\n"),
         ...(typeof handsOrWhy === "string" ? { noHands: handsOrWhy } : {}),
       }),
@@ -696,7 +712,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         if (note) say({ t: "note", text: note });
         thinking = false;
         rest();
-        void look().then(pickUp);
+        void look(undefined, true).then(pickUp);
       },
       heard: (text, more) => { if (current()) heard(text, more); },
       said(text, done) { if (current() && !stopped) quiet.said(text, done); },
@@ -730,7 +746,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       },
     };
     const make = mode === "live" ? parts.live : parts.private;
-    mine = make ? make(setup, toolsFor({ hands: withHands, pictures: mode === "live" }), events) : "not available here";
+    mine = make ? make(setup, toolsFor({ hands: withHands, pictures: mode === "live", screens: count() }), events) : "not available here";
     if (typeof mine === "string") {
       const reason = mine;
       if (mode === "live") return think("private", reason);
@@ -763,7 +779,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         case "audio": brain?.hear(Buffer.from(m.d, "base64")); break;
         case "mic": if (!m.on) brain?.micOff(); break;
         case "frame": void frame(m); break;
-        case "screen": screen = m.screen; listed = new Map(); break;
+        case "screen": screen = m.screen; if (m.all) screens = m.all; listed = new Map(); gone?.(); gone = undefined; break;
         case "text": typed(m.text); break;
         case "typing": writes(m.on); break;
         case "stop": stop(); break;

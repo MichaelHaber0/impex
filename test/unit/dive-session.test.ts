@@ -1365,3 +1365,44 @@ test("a brush that is too thick for a picture is noticed after 40 strokes, with 
   canvas.brush = 1;
   assert.match(String((await d.act(step)).result), /strokes, 9\d%|strokes, 100%/);
 });
+const TWO = [{ x: 0, y: 0, w: 1001, h: 501 }, { x: -1920, y: 100, w: 1920, h: 1080 }];
+test("several screens: one picture of all with a wish and after an app was opened, and it is told which screen a window is on (ADR-0444)", async (t) => {
+  const d = start(t, { settings: { asks: false } });
+  d.session.from({ t: "screen", screen: TWO[0]!, n: 1, all: TWO });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "open the notepad" });
+  await sleep(10);
+  assert.equal(d.of("look").at(-1)!.all, true);
+  d.world.front = { app: "notepad", title: "Notes", win: 9, mid: { x: -900, y: 600 } };
+  assert.match(String((await d.act({ do: "open", text: "notepad" })).result), /In front: Notes\. It is on screen 2, not on the one you see: call look with screen 2/);
+  assert.equal(d.of("look").at(-1)!.all, true);
+  await d.brains[0]!.ev.call({ id: "l", name: "look", args: { screen: 2 } });
+  assert.deepEqual([d.of("look").at(-1)!.screen, d.of("look").at(-1)!.all], [2, undefined]);
+  d.session.from({ t: "screen", screen: TWO[1]!, n: 2, all: TWO });
+  const r = String((await d.act({ do: "click", x: 500, y: 500, target: "Save" })).result);
+  assert.ok(d.world.did.includes("left1 -960,640"), d.world.did.join());
+  assert.doesNotMatch(r, /is on screen/);
+  assert.equal(d.of("look").at(-1)!.all, undefined, "an ordinary step gets the sharp picture alone");
+});
+test("the picture of all screens goes through the same watch for passwords, and does not hold up the sharp one", async (t) => {
+  const d = start(t, { answerLooks: false });
+  d.brains[0]!.ev.ready();
+  await sleep(5);
+  const seen = d.brains[0]!.seen;
+  d.session.from({ t: "frame", d: "AAAA", at: Date.now(), all: true });
+  await sleep(10);
+  assert.equal(d.brains[0]!.seen, seen + 1);
+  d.world.beside = "keepass";
+  d.session.from({ t: "frame", d: "AAAA", at: Date.now(), all: true });
+  await sleep(10);
+  assert.equal(d.brains[0]!.seen, seen + 1);
+});
+test("in Private it goes to another screen without a picture and reads what is there", async (t) => {
+  const d = start(t, { settings: { mode: "private", asks: false } });
+  d.brains[0]!.ev.ready();
+  const answer = d.brains[0]!.ev.call({ id: "l", name: "look", args: { screen: 2 } });
+  await sleep(5);
+  assert.equal(d.of("look").at(-1)!.screen, 2);
+  d.session.from({ t: "screen", screen: TWO[1]!, n: 2, all: TWO });
+  assert.match(String((await answer).result), /^Window: Notes/);
+});

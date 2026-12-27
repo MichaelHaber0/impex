@@ -177,6 +177,23 @@ function picture(look) {
   pen.drawImage(film, 0, 0, canvas.width, canvas.height);
   canvas.toBlob(async (b) => { if (b && open) send({ t: "picture", d: await b.arrayBuffer(), at, ...(look === undefined ? {} : { look }) }); }, "image/jpeg", .74);
 }
+/** All screens in one picture, as they stand on the desk, each with its number: so IMPEX knows what is where. */
+async function overview(m) {
+  const left = Math.min(...m.pics.map((p) => p.x)), top = Math.min(...m.pics.map((p) => p.y));
+  const wide = Math.max(...m.pics.map((p) => p.x + p.w)) - left, high = Math.max(...m.pics.map((p) => p.y + p.h)) - top;
+  const sheet = document.createElement("canvas"), k = Math.min(1, 1920 / Math.max(wide, high)), on = sheet.getContext("2d", { alpha: false });
+  sheet.width = Math.round(wide * k); sheet.height = Math.round(high * k);
+  for (const p of m.pics) {
+    const x = (p.x - left) * k, y = (p.y - top) * k;
+    if (p.d) { const b = await createImageBitmap(new Blob([p.d], { type: "image/jpeg" })); on.drawImage(b, x, y, p.w * k, p.h * k); b.close(); }
+    on.strokeStyle = "#ffd400"; on.lineWidth = 4; on.strokeRect(x + 2, y + 2, p.w * k - 4, p.h * k - 4);
+    on.font = "bold 26px sans-serif"; on.textBaseline = "top";
+    const says = `Screen ${p.n}${p.here ? " (you work here)" : ""}`, w = on.measureText(says).width + 20;
+    on.fillStyle = "#ffd400"; on.fillRect(x, y, w, 36);
+    on.fillStyle = "#000"; on.fillText(says, x + 10, y + 6);
+  }
+  sheet.toBlob(async (b) => { if (b && open) send({ t: "picture", d: await b.arrayBuffer(), at: m.at, all: true }); }, "image/jpeg", .74);
+}
 setInterval(() => {
   if (!open || !film.srcObject) return;
   if (wanted.length) for (const look of wanted.splice(0)) picture(look);
@@ -315,6 +332,7 @@ window.dive.on((m) => {
     case "keys": keysWork(m); break;
     case "note": note(m.text); break;
     case "look": if (m.anew && source) void watchScreen({ ...source, look: m.look }); else picture(m.look); break;
+    case "overview": void overview(m).catch(() => {}); break;
     case "watch": void watchScreen(m); break;
     case "review": review(m); break;
     case "reviewed": reviewed(); break;
