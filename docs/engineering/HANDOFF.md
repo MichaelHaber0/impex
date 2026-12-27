@@ -29,6 +29,7 @@ Format:
 ## 2026-12-27: next release joined: PRs 344, 271, 212, 343, 350 and the updater's second change (Claude Code, branch claude/project-thread-t0uwg2)
 - PRs 314 and 345 are live (table in `STATUS.md`). First website run on the owner's PC (4c88a41c): FAIL after 849 s, the free models were used up while `site_build` was repeated without effect; PR 344 repairs that.
 - E-2170: `live:verify --own --only live-site` works on Windows (Chrome needs `AppData/Local` in the test home). E-2171: a test raced its pretend model.
+- E-2172: the website check opens a page again when a request to its own preview got no answer; before, that counted as two major faults (GitHub's Windows, f0c1c09a).
 - Server by hand after this release: `deploy/impex-egress.service` (three hosts of ADR-0415). The public number does not move with it; before it does, `deploy/impex-public-memory.conf` has to be on its unit (PR 271).
 - Not verified: IMPEX Dive with Google's real model, a real microphone, several screens or the owner's PC; the three new providers with a key.
 
