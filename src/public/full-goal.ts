@@ -4,6 +4,7 @@
 import { auditVerdict, type Refuted, settlesAll, standsAfter, verdictForm } from "../goals/acceptance.ts";
 import { piecesOf } from "../goals/asked.ts";
 import { otherWay, STANDARD } from "../goals/full.ts";
+import { fileWish } from "./files.ts";
 
 export const GOAL_LIMITS = {
   /** A person has one such goal at a time, and it takes so many turns of the free models a day: the chat of everybody needs them too. */
@@ -40,6 +41,18 @@ const NOT_AT_ALL = "Only if nobody could do this in any way, reply with one line
 const IMPOSSIBLE = /^[\s*_>"'`]*IMPOSSIBLE\s*:\s*(.{10,})/im;
 const RULE = "Work out the exact facts with your tools, and give the source of each figure, price and date. Decide what can be decided and say what you assumed; the person cannot be asked. You cannot send, book or buy anything: prepare it so that the person can.";
 
+/** The words of a goal that wants a file: the file is made from the checked result, by code (E-2421). */
+const fileRule = (goal: string): string => (fileWish(goal) ? " The file they want is made from your reply afterwards, without you: write what stands in it, and nothing about files or that you could not make one." : "");
+const ABOUT_ITSELF = /^[\s#*_>]*(?:what (?:i|was) (?:did|done|changed)|what i(?:'|’)ve (?:done|changed)|changes(?: i)? made|how (?:this|it) was made)(?: (?:in this turn|here|and [a-z ]{1,25}))?[\s:.*_]*$/i;
+const NEXT_HEAD = /^\s*(?:#{1,6}\s+\S|\*\*[^*\n]+\*\*:?\s*$|-{3,}\s*$|\*{3,}\s*$)/;
+/** The result without the report about its making that a small model puts in front of it, when the result's own first heading follows (E-2421). */
+export function resultOnly(reply: string): string {
+  const lines = reply.trim().split("\n");
+  if (!ABOUT_ITSELF.test(lines[0]!)) return reply;
+  const next = lines.findIndex((l, i) => i > 0 && NEXT_HEAD.test(l)), rest = next < 0 ? "" : lines.slice(next).join("\n").replace(/^\s*(?:-{3,}|\*{3,})\s*\n/, "").trim();
+  return rest.length >= 200 ? rest : reply;
+}
+
 /** What this turn asks of the model, and what earlier turns made (it goes along as data). `files`: never; IMPEX makes the file from the checked result. */
 export function goalTurn(goal: string, g: FullGoal): { prompt: string; earlier: string } {
   const asked = `The user's goal, in their own words: """${goal}"""`;
@@ -48,13 +61,13 @@ export function goalTurn(goal: string, g: FullGoal): { prompt: string; earlier: 
   if (g.phase === "plan") return { earlier: "", prompt: [asked, `Plan how to reach the whole of it at a high standard. Reply with 1 to ${GOAL_LIMITS.parts} parts, one on each line as "1. ...": what has to be found out, worked out or written, in the order it is done. Putting the whole result together comes after them and is no part of the list. Nothing else in the reply.`, NOT_AT_ALL].join("\n\n") };
   if (g.phase === "part") return { earlier: parts, prompt: [asked, `The parts:\n${g.plan.map((p, i) => `${i + 1}. ${p}${i < g.parts.length ? " (done)" : ""}`).join("\n")}`, `Do part ${g.parts.length + 1} now: ${g.plan[g.parts.length]}`, `${RULE} Reply with all that this part found or made: what comes later sees only your reply.${again}`, NOT_AT_ALL].join("\n\n") };
   if (g.phase === "make") return g.faults.length
-    ? { earlier: `The result as it is now:\n${g.result}\n\n${parts}`, prompt: [asked, `The result as it is now was checked, and these points do not hold yet:\n${listed(g.faults)}`, `Make it better: mend each of these properly, keep what is good, and look up again what you are not sure of.${otherWay(g.stuck)} ${RULE} Your reply replaces the result, so write the whole of it anew, ready for the person, without a word about the check.${again}`].join("\n\n") }
-    : { earlier: parts, prompt: [asked, `All parts are done. Now write the whole result, ready for the person to use as it is: complete, right, clear and made for this very request. ${RULE} Your reply is the result itself, with nothing about how it was made.${again}`, NOT_AT_ALL].join("\n\n") };
+    ? { earlier: `The result as it is now:\n${g.result}\n\n${parts}`, prompt: [asked, `The result as it is now was checked, and these points do not hold yet:\n${listed(g.faults)}`, `Make it better: mend each of these properly, keep what is good, and look up again what you are not sure of.${otherWay(g.stuck)} ${RULE} Your reply replaces the result, so write the whole of it anew, ready for the person, without a word about the check or about what you did.${fileRule(goal)}${again}`].join("\n\n") }
+    : { earlier: parts, prompt: [asked, `All parts are done. Now write the whole result, ready for the person to use as it is: complete, right, clear and made for this very request. ${RULE} Your reply is the result itself, with nothing about how it was made.${fileRule(goal)}${again}`, NOT_AT_ALL].join("\n\n") };
   const result = `The result:\n${g.result}`;
   if (g.phase === "look") return { earlier: result, prompt: [asked, "Somebody checked the result and says that these points do not hold. They are often wrong: something is called missing that is there, or a right figure a mistake.", listed(g.faults), `For each point, look at the result itself, and look the fact up when it is about one. It fails only when you can show the exact place and what is wrong there; a matter of taste, or something nobody asked for, is no fault. Do not mend anything. Reply with ${verdictForm("claim", "the exact place, and what is wrong there", undefined, g.faults.length)}`].join("\n\n") };
   const points = pointsOf(goal).map((item) => ({ item, found: "" }));
   return { earlier: result, prompt: [asked, "You did not write the result and you are not here to be kind to it. Hold it against each of these points, and try to show that it does not hold:", listed(points),
-    `Read all of the result. Look up again the facts, figures, prices and dates the person would act on, work out the sums again, and hold every date against today's. A fault needs its exact place and what is wrong there; a matter of taste, or something nobody asked for, is no fault. What was to be sent or booked holds when it is ready for the person to do. The result is itself the closing message. Do not mend anything. Reply with ${verdictForm("item", "the exact place, and what is wrong there", undefined, points.length)}`].join("\n\n") };
+    `Read all of the result. Look up again the facts, figures, prices and dates the person would act on, work out the sums again, and hold every date against today's. ${fileWish(goal) ? "The file they want is made from this text once it has passed, so that there is none yet is no fault. " : ""}Text about how the result was made, or that something could not be made, does not belong in it: that is a fault. A fault needs its exact place and what is wrong there; a matter of taste, or something nobody asked for, is no fault. What was to be sent or booked holds when it is ready for the person to do. The result is itself the closing message. Do not mend anything. Reply with ${verdictForm("item", "the exact place, and what is wrong there", undefined, points.length)}`].join("\n\n") };
 }
 
 export type After =
@@ -76,7 +89,7 @@ export function afterTurn(goal: string, was: FullGoal, reply: string): After {
     const parts = [...g.parts, reply.slice(0, GOAL_LIMITS.partChars)];
     return { go: { ...g, parts, phase: parts.length < g.plan.length ? "part" : "make" } };
   }
-  if (g.phase === "make") return { go: { ...g, result: reply.slice(0, GOAL_LIMITS.resultChars), phase: "check", misses: 0 } };
+  if (g.phase === "make") return { go: { ...g, result: resultOnly(reply).slice(0, GOAL_LIMITS.resultChars), phase: "check", misses: 0 } };
 
   const items = g.phase === "check" ? pointsOf(goal) : g.faults.map((f) => f.item), verdict = auditVerdict(reply, items);
   if (g.phase === "check") {

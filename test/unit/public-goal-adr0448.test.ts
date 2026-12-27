@@ -1,7 +1,7 @@
 // "/goal <what>" on the public number (ADR-0448): the whole line in one process, a scripted model, Photon a stub. No phone, no network.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { afterTurn, type FullGoal, GOAL_LIMITS, goalTurn, newGoal, pointsOf } from "../../src/public/full-goal.ts";
+import { afterTurn, type FullGoal, GOAL_LIMITS, goalTurn, newGoal, pointsOf, resultOnly } from "../../src/public/full-goal.ts";
 import { alice, bob, type S, type Script, setup, until } from "./public-line-helper.ts";
 
 const GOAL = "Write a two week training plan for my first 5k run. End with a packing list for the race.";
@@ -89,4 +89,16 @@ test("the state after each turn: a fault the second look disproves is none, no v
   const no = step(newGoal(), "IMPOSSIBLE: that race was in 2019");
   assert.match(goalTurn(GOAL, step(no, "1. Look for another race")).prompt, /Do part 1 now/);
   assert.deepEqual(afterTurn(GOAL, no, "IMPOSSIBLE: that race was in 2019"), { end: "impossible", result: "", why: "that race was in 2019" });
+});
+
+test("E-2421, live 2026-12-27: a report about its making does not get into the file that was asked for", () => {
+  const guide = `# Cat guide\n${"Two cans for each cat, at 8 and at 18 o'clock. ".repeat(6)}`.trim();
+  const said = `**What I did**\n- Counted 32 cans.\n- I could not generate a PDF file in this turn.\n\n---\n\n${guide}`;
+  const want = "Write a guide for feeding my cats. Make it a PDF.", g: FullGoal = { ...newGoal(), phase: "make", plan: ["a"], parts: ["b"] };
+  const after = afterTurn(want, g, said);
+  assert.equal("go" in after && after.go.result, guide);
+  for (const whole of [guide, `What I did last summer\n${guide}`, "What I did\nI fed the cats.", `## What I did\n- one\n- two, and no heading after it. ${"x".repeat(300)}`]) assert.equal(resultOnly(whole), whole);
+  for (const faults of [[], [{ item: "x", found: "y" }]]) assert.match(goalTurn(want, { ...g, faults }).prompt, /The file they want is made from your reply afterwards/);
+  assert.match(goalTurn(want, { ...g, phase: "check", result: guide }).prompt, /that there is none yet is no fault/);
+  assert.doesNotMatch(goalTurn("Write a guide for feeding my cats.", g).prompt, /file they want/);
 });
