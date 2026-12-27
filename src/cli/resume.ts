@@ -217,7 +217,7 @@ export function createResumeDesk(app: DeskApp, o: { signal: AbortSignal; now?: (
       save();
       app.logger.info("task_resumed", { taskId: e.id, sessionId: e.sessionId, cuts: e.cuts, unknown: before.length });
       const { say: _say, signal: _signal, quoted, ...rest } = opts;
-      const mode = e.mode === "deepcode" ? { deepcode: true } : e.mode === "ultracode" ? { ultracode: true } : {};
+      const mode = e.mode === "deepcode" ? { deepcode: true } : e.mode === "ultracode" ? { ultracode: true } : e.mode === "rehearsal" && !there ? { rehearse: true } : {}; // there: his message in the conversation says it
       const reply = await app.orchestrator.handle(session, there ? "continue" : e.objective, { ...rest, ...mode, ...(e.freeOnly ? { freeOnly: true } : {}), signal, ...(there ? { resume: true, carriedOn: true } : quoted?.length ? { quoted } : {}) }); // carried on, the conversation has the quote
       drop(e);
       app.recovery.ok(`task:${e.id}`);

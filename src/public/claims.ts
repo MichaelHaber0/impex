@@ -3,6 +3,8 @@
 // tool that did it to have succeeded in this turn. It adds a sentence and never rewrites the reply.
 import { aboutShortcuts } from "../shortcuts/asked.ts";
 import { RECORD_TOOLS } from "../records/tools.ts";
+import { STUDY_TOOLS } from "../study/tools.ts";
+import { STUDY_WORDS } from "../shared/study-words.ts";
 import { aboutRecords } from "../shared/record-words.ts";
 import { MEETING_TOOLS, MEETING_WORDS } from "../shared/meeting-words.ts";
 import { DAY_OF_YEAR, DAY_WORDS, TOUCH_WORDS } from "../shared/people-words.ts";
@@ -13,7 +15,7 @@ import { asksToBeReminded, sameTimes } from "./promises.ts";
 const DENIES = /\b(?:not|never|cannot|unable|if|would|want|should|shall|could)\b|\b(?:do|does|did|have|has|had|is|are|was|were|wo|ca|would|could|should)n['’]?t\b|\?/i;
 const NOT = new RegExp(`${DENIES.source}|\\b(?:once|when|need|before|after you|to set|earlier|already)\\b`, "i");
 /** The chat before this message: an alarm of an earlier one is still set, and a text sent yesterday was sent (E-1887). */
-export interface Before { text: string; /** Their words that ask for a file. */ file?: string; /** The whole answer is short and none was made: "Sent!" and "It's coming up" can only be about it. */ onlyThat?: boolean; /** Is this the address of a page that was found, or that they sent? */ known?: (url: string) => boolean; earlier: () => readonly Told[]; waits: (said: string) => boolean }
+export interface Before { text: string; /** Their words that ask for a file. */ file?: string; /** The whole answer is short and none was made: "Sent!" and "It's coming up" can only be about it. */ onlyThat?: boolean; /** Is a photo or PDF at hand, or do they write about one? */ photos?: boolean; /** Is this the address of a page that was found, or that they sent? */ known?: (url: string) => boolean; earlier: () => readonly Told[]; waits: (said: string) => boolean }
 /** An answer of the chat, and the message it answered. */
 export interface Told { text: string; asked?: string }
 const ABOUT_THEN = /^\W*(?:(?:so|and|ok|okay|wait|hey|hi|but)\W+)*(?:did|have|has|had|was|were|is|are|what|who|whom|why|(?:when|how) (?:did|was|were|is|are|have|has|do|does))\b/i;
@@ -64,7 +66,7 @@ const OF_A_MEETING = /\byou (?:met|saw|called|texted)\b|\byour (?:[\w-]+ )?(?:ca
 /** Of the notes of a meeting (ADR-0439) only these words say that they are kept: "Dana noted that" is of what is in them. */
 const KEPT_THEM = /\b(?:saved|kept|recorded|logged|stored|written down)\b/i;
 /** A message about what is kept by day, or one that tells a yearly day or whom they are in touch with (E-2325). */
-const aboutKept = (text: string, claim: string): boolean => aboutRecords(text) || (!ASKS_OF_IT.test(text) && ((DAY_WORDS.test(text) && (DAY_WORDS.test(claim) || DAY_OF_YEAR.test(text) || ORDERS_IT.test(text))) || (TOUCH_WORDS.test(text) && (TOUCH_WORDS.test(claim) || OF_A_MEETING.test(claim)))
+const aboutKept = (text: string, claim: string): boolean => aboutRecords(text) || (STUDY_WORDS.test(text) && /\b(?:cards?|deck)\b/i.test(claim)) || (!ASKS_OF_IT.test(text) && ((DAY_WORDS.test(text) && (DAY_WORDS.test(claim) || DAY_OF_YEAR.test(text) || ORDERS_IT.test(text))) || (TOUCH_WORDS.test(text) && (TOUCH_WORDS.test(claim) || OF_A_MEETING.test(claim)))
   || (MEETING_WORDS.test(text) && KEPT_THEM.test(claim)))); // "Noted." to "my dog is called Rex" claims nothing
 /** Something was put on one of the person's lists or taken off it. */
 export const LIST_CLAIM = /(?:\bI(?:['’]ve| have)? (?:just |now |also )*|^\W*)(?:added|put|crossed|ticked|checked|removed|took|taken)\b[^.!?\n]{0,80}?\b(?:to|on|onto|off|from) (?:your|the) (?:[\w-]+ ){0,2}lists?\b(?! of)|\b(?:(?:is|are) now (?:on|off)|(?:is|are|has been|have been) (?:now |both |all )?(?:added to|put on|crossed off|ticked off|removed from|taken off)) (?:your|the) (?:[\w-]+ ){0,2}lists?\b|\b(?:is|are) on your (?:[\w-]+ ){0,2}list\W*$/i;
@@ -95,13 +97,23 @@ const ENTRY_GONE = new RegExp([
   `(?:\\b(?:is|are|has been|have been|was|were)|['’]s) (?:now |all |also |both )?${WENT}\\b(?! (?:by|at|from|during|with|as|if|when|after|of)\\b)`,
 ].join("|"), "iu");
 export const NOTHING_DELETED = "To be clear: nothing was deleted just now.";
-const NOTHING_WRITTEN = "To be clear: nothing was written down just now.", MAKES = ["make_picture", "make_qr", "make_chart", "make_event", "make_contact", "make_file", "make_slides", "make_animation", "make_sound", "run_program", "iphone_do"];
+const NOTHING_WRITTEN = "To be clear: nothing was written down just now.", MAKES = ["edit_photo", "edit_pdf", "make_picture", "make_qr", "make_chart", "make_event", "make_contact", "make_file", "make_slides", "make_animation", "make_sound", "run_program", "iphone_do"];
 /** Any tool that keeps, makes or sends something may be what "saved" and "noted" are said of. */
-const PEOPLE_TOOLS = ["important_dates", "keep_in_touch"], KEEPS = [...RECORD_TOOLS, ...PEOPLE_TOOLS, ...MEETING_TOOLS], WRITES = [...KEEPS, ...MAKES, "remember", "todo", "calendar", "make_document", "make_spreadsheet", "make_shortcut", "set_reminder", "move_reminder", "leave_by", "start_job", "schedule_job", "submit_feedback", "email_compose", "email_send", "iphone_send_text", "set_timezone"];
+const PEOPLE_TOOLS = ["important_dates", "keep_in_touch"], KEEPS = [...RECORD_TOOLS, ...PEOPLE_TOOLS, ...STUDY_TOOLS, ...MEETING_TOOLS], WRITES = [...KEEPS, ...MAKES, "remember", "todo", "calendar", "make_document", "make_spreadsheet", "make_shortcut", "set_reminder", "move_reminder", "leave_by", "start_job", "schedule_job", "submit_feedback", "email_compose", "email_send", "iphone_send_text", "set_timezone"];
 
 const CUT = "(?:short ?cuts?|automations?)", OF_ONE = "(?:[\\w'’-]+ ){0,6}";
 /** The words for Apple's own builder were made and no file (ADR-0384). */
 const ONLY_WORDS = { did: "shortcut_words", told: /\b(?:paste|words)\b|\bdescribe a shortcut\b/i, note: "To be clear: there is no file this time, only the words to paste." };
+// The thing that was changed is the file itself: "I edited the caption for your photo", "I split the bill for the photos", "I turned your notes
+// into three pages" and "here is the edited version of your email" are about words.
+const WORKED = "(?:cropped|merged|combined|joined|rotated|turned|resized|brightened|darkened|sharpened|blurred|compressed|split|removed|taken out|filled (?:in|out)|edited|flipped|straightened)";
+const FILE_NOUN = "(?:pdfs?|photos?|pictures?|images?|forms?)\\b(?!['’]s|[ -](?:reminders?|captions?|shops?|days?|albums?|letters?|texts?|names?|titles?|ideas?|plans?|lists?|links?|events?|shoots?|books?|descriptions?|prompts?|night|of address|you (?:described|mentioned|listed))\\b)";
+const FILE_CHANGED = new RegExp([
+  `\\bI(?:['’]ve| have)? (?:just |now |also )*${WORKED} (?:(?!(?:of|for|from|about|with|in|on|to|at|into|by|and|or|through|over|as|so|bill|gaps?|text)\\b)[\\w-]+ ){0,4}(?:of )?(?:(?:your|the|these|those) )?${FILE_NOUN}`,
+  `\\bI(?:['’]ve| have)? (?:just |now |also )*(?:removed|taken out|rotated|turned|split) (?:(?:the )?(?:first|last|second|third) pages?\\b|(?:the )?pages? \\d)`,
+  `\\bhere(?:['’]s| is| are) (?:your|the) (?:[\\w-]+ ){0,2}(?:cropped|merged|combined|rotated|resized|edited|brighter|filled[- ](?:in|out)|black[- ]and[- ]white|compressed) (?:[\\w-]+ ){0,2}(?:${FILE_NOUN}|versions?\\b(?=\\W*$| of (?:your|the|this|that|both|all) (?:[\\w-]+ )?${FILE_NOUN}))`,
+  `\\b(?:your|the|both|all(?: the)?) (?:pdfs?|photos?|pictures?|images?|forms?|pages?) (?:is|are|has been|have been) (?:now |all )?(?:cropped|merged|combined|rotated|resized|brighter|filled[- ](?:in|out)|compressed)\\b`,
+].join("|"), "i");
 /**
  * `also`: other words for it, which say so only to someone who asked for that. `found`: what is handed over is a page, not something made here.
  * `instead`: another tool did something like it; the person is told what it is, unless the reply (`told`) says so itself.
@@ -109,7 +121,7 @@ const ONLY_WORDS = { did: "shortcut_words", told: /\b(?:paste|words)\b|\bdescrib
  * `news`: read also where the answer repeats what they told: "Logged! $9 for coffee" is of what they said and of what was done.
  * `cut`: about an iPhone shortcut, whose own doings may follow with a "when": only what stands before the claim can take it back.
  */
-const CLAIMS: { says: RegExp; also?: (sentence: string, before?: Before) => boolean; found?: typeof isFound; needs: readonly string[]; note: string; anywhere?: true; news?: true; cut?: true; instead?: { did: string; told: RegExp; note: string }; before?: { orders: (text: string) => boolean; same: (said: string, then: Told, about: boolean) => boolean; waits?: true } }[] = [
+const CLAIMS: { says: RegExp; /** Only where a photo or PDF is talked about. */ files?: true; also?: (sentence: string, before?: Before) => boolean; found?: typeof isFound; needs: readonly string[]; note: string; anywhere?: true; news?: true; cut?: true; instead?: { did: string; told: RegExp; note: string }; before?: { orders: (text: string) => boolean; same: (said: string, then: Told, about: boolean) => boolean; waits?: true } }[] = [
   { says: /\b(?:alarm|timer)\b[^.!?\n]{0,40}\b(?:is|has been|was|are)\b[^.!?\n]{0,12}\b(?:set|started|running|on)\b|\bI(?:'ve| have)? (?:just )?(?:set|started)\b[^.!?\n]{0,30}\b(?:alarm|timer)\b/i,
     needs: ["iphone_do", "time_log"], note: "To be clear: no alarm or timer was set on your iPhone.", before: { orders: asksToBeReminded, same: sameAlarm, waits: true },
     instead: { did: "set_reminder", told: /\b(?:texts?|messages?|remind\w*|in this chat)\b/i, note: "It comes as a text in this chat, not as a ringing alarm." } },
@@ -119,10 +131,13 @@ const CLAIMS: { says: RegExp; also?: (sentence: string, before?: Before) => bool
   { says: /\b(?:job|research|report)\b[^.!?\n]{0,40}\b(?:is|has)(?: been)? (?:now )?(?:started|running|scheduled)\b|\bI(?:'ve| have)? (?:just )?(?:started|scheduled)\b(?! (?:with|by|from)\b)[^.!?\n]{0,40}\b(?:job|research|report|background)\b/i,
     needs: ["start_job", "schedule_job", "list_jobs", "time_log"], note: "To be clear: no background job was started." },
   { says: /\bI(?:'ve| have)? (?:just |now |also )?(?:attached|made|created|built|prepared|generated|sent)\b[^.!?\n]{0,40}\b(?:pdfs?|spreadsheets?|docx|xlsx|word (?:document|doc|file)|excel (?:file|sheet))\b|\b(?:pdf|spreadsheet|document|file|report) (?:is|has been|was) attached\b|\bhere(?:'s| is) (?:your|the) (?:(?!(?:for|of|from|about|that|which|what|if|to)\b)[\w-]+ ){0,3}(?:pdf|spreadsheet|word (?:document|file)|excel (?:file|sheet))\b/i,
-    also: (s, before) => fileSaid(s, before) === "there", found: isFound, needs: ["make_document", "file_before", "make_spreadsheet", "make_file", "run_program", "shortcut_file", "spending", "time_log"], note: NO_FILE, anywhere: true, instead: ONLY_WORDS },
-  { says: /(?!)/, also: (s, before) => fileSaid(s, before) === "comes", needs: ["make_document", "file_before", "make_spreadsheet", "make_file", "run_program", "start_job", "schedule_job", "list_jobs", "spending", "time_log"], note: NO_FILE, anywhere: true },
+    also: (s, before) => fileSaid(s, before) === "there", found: isFound, needs: ["make_document", "edit_pdf", "edit_photo", "compare_files", "file_before", "make_spreadsheet", "make_file", "run_program", "shortcut_file", "spending", "time_log"], note: NO_FILE, anywhere: true, instead: ONLY_WORDS },
+  { says: /(?!)/, also: (s, before) => fileSaid(s, before) === "comes", needs: ["make_document", "edit_pdf", "edit_photo", "compare_files", "file_before", "make_spreadsheet", "make_file", "run_program", "start_job", "schedule_job", "list_jobs", "spending", "time_log"], note: NO_FILE, anywhere: true },
   { says: /(?:\bI(?:['’]ve| have)? (?:just |now |also )?(?:made|created|drawn|drew|designed|generated|attached)|\bhere(?:['’]s| is) (?:your|the))\b[^.!?\n]{0,40}?\b(?:pictures?|images?|drawings?|illustrations?|logos?|wallpapers?|qr codes?|gifs?|animations?|mp3s?|ring ?tones?|sound files?|calendar (?:files?|events?|invites?)|contact cards?)\b(?! (?:ideas?|prompts?|descriptions?|concepts?|suggestions?|you|that you|i (?:see|saw)))/i,
     needs: MAKES, note: "To be clear: no such file was made. Text “make it as a file” and I'll make it.", anywhere: true },
+  // Work on a file they sent (ADR-0451): "I cropped your photo", "Here is the filled-in form".
+  { says: FILE_CHANGED, files: true,
+    needs: ["edit_pdf", "edit_photo", "make_document", "make_picture", "file_before"], note: "To be clear: the file was not changed. Send it again with what to change, and I'll do it.", anywhere: true },
   { says: LIST_CLAIM,
     needs: ["todo", "saved_links", ...PEOPLE_TOOLS], note: "To be clear: no list was changed just now." },
   // The book of dated entries (ADR-0430): "Logged! $12 for lunch", said to somebody who told what they spent.
@@ -148,7 +163,7 @@ const OUTSIDE: { says: RegExp; needs: readonly string[] }[] = [
   { says: new RegExp(`${MADE_BY_ME}(?:(?:booked|reserved|bought|purchased)\\b|paid\\b(?! attention)|ordered\\b(?![^.!?\\n]{0,60}\\b(?:by|alphabetically|chronologically|from (?:the )?(?:cheapest|lowest|highest|best|worst|most|least|oldest|newest|closest|nearest|shortest|longest|first|easiest|a to z))\\b)`
     + "|(?:called|phoned|rang) (?:them|him|her|your|the (?!function|method|api|script|tool|endpoint|command)|\\w+ (?:and|at|to)\\b)|posted\\b[^.!?\\n]{0,40}\\b(?:to|on)\\b|(?:cancell?ed|renewed) your (?:\\w+ )?(?:order|subscription|membership|reservation|booking|appointment|flight|plan)|signed you up)", "i"), needs: [] },
   { says: /\b(?:your (?:[\w'’-]+ ){0,2}?(?:order|pizza|food|table|reservation|booking|appointment|tickets?|flight|ride|uber|taxi|cab|room)|the (?:order|payment|transfer))(?: (?:for|at|to|with|on) [\w:'’]+(?: [\w:'’]+){0,3}?)? (?:(?:is|are|has been|have been|was|were) (?:now |all |already |officially |successfully )?(?:booked(?! out| up)|reserved|ordered|placed|confirmed|paid|on (?:its|the|their) way)(?! by (?!me\b))|went through)\b/i,
-    needs: ["web_search", "read_page", "research", "read_file", "email_read", "email_list", "email_search", "email_thread"] },
+    needs: ["web_search", "read_page", "research", "read_file", "compare_files", "email_read", "email_list", "email_search", "email_thread"] },
   { says: new RegExp(`${MADE_BY_ME}(?:(?:turned|switched) (?:on|off)|(?:turned|switched) [^.!?\\n]{0,30}\\b(?:on|off))\\b`, "i"), needs: ["iphone_do"] },
   { says: new RegExp(`${MADE_BY_ME}(?:emailed|messaged|dm['’]?e?d)\\b`, "i"), needs: ["iphone_send_text", "email_send"] },
 ];
@@ -219,6 +234,7 @@ export function unbackedClaims(reply: string, did: ReadonlySet<string>, line = t
   const cutNow = did.has("make_shortcut") || did.has("read_shortcut"), its = (s: string) => (cutNow || did.has("shortcut_before")) && OF_A_SHORTCUT.test(s) || cutNow && /^\W*it\b/i.test(s);
   const ofCut = (c: typeof CLAIMS[number], s: string) => { const m = c.says.exec(s); return m !== null && aboutShortcuts(s) && !NOT.test(s.slice(0, m.index)) && !s.trim().endsWith("?"); };
   for (const c of CLAIMS) {
+    if (c.files && before?.photos === false) continue;
     if (!(line || c.anywhere) || c.needs.some((n) => did.has(n) || unsure.has(n))) continue;
     const claimed = (text: string) => sentencesOf(text).filter((s, i, all) => (c.cut ? ofCut(c, s) : ((c.says.test(s) && !NOT.test(s)) || c.also?.(s, before)) && !its(s)) && !c.found?.(s, all[i + 1], before));
     const said = claimed(c.news ? plain : own).filter((s) => c.anywhere || !facts || /\b(?:I|we|your)\b/i.test(s));

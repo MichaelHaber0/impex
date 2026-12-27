@@ -1,13 +1,15 @@
-// The login in the installed Windows app (ADR-0412, ADR-0424), as a person does it: the card at the first start, "Not now", an account made,
+// The login in the installed Windows or Mac app (ADR-0412, ADR-0424, ADR-0445), as a person does it: the card at the first start, "Not now", an account made,
 // kept by Windows through a restart, logged out and in, deleted. For a fresh computer that is thrown away afterwards (GitHub's), never the owner's:
 // it asks the live service and deletes its test account. Run with a Node outside the installation: `IMPEX.exe --end` stops every program inside it.
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
-if (process.platform !== "win32" || !process.env.GITHUB_ACTIONS) throw new Error("Only for GitHub's Windows: it uses the installed app and its data.");
-const there = path.join(process.env.LOCALAPPDATA!, "Programs", "IMPEX"), app = path.join(there, "app");
+const MAC = process.platform === "darwin";
+if ((process.platform !== "win32" && !MAC) || !process.env.GITHUB_ACTIONS) throw new Error("Only for GitHub's computers: it uses the installed app and its data.");
+const there = MAC ? path.join(os.homedir(), "Library", "IMPEX") : path.join(process.env.LOCALAPPDATA!, "Programs", "IMPEX"), app = path.join(there, "app");
 const PORT = 9333, name = "impex-check-" + randomBytes(5).toString("hex"), password = randomBytes(15).toString("base64url");
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const say = (line: string) => console.log("ok  ", line);
@@ -52,12 +54,16 @@ async function saved(what: string): Promise<void> {
 const closed = "!document.querySelector('dialog.account')";
 const nav = "document.querySelector('#account-nav:not([hidden])')";
 
-function end(): void { execFileSync(path.join(there, "IMPEX.exe"), ["--end", "--quiet"], { timeout: 60_000 }); }
+function end(): void { execFileSync(path.join(there, MAC ? "IMPEX" : "IMPEX.exe"), ["--end", "--quiet"], { timeout: 60_000 }); }
 async function start(): Promise<void> {
+  if (MAC) execFileSync("/usr/bin/open", ["-n", "-a", "/Applications/IMPEX.app", "--args", `--remote-debugging-port=${PORT}`]);
+  else startOnWindows();
+  await until("the window", `!!${nav}`, 180);
+}
+function startOnWindows(): void {
   const env: NodeJS.ProcessEnv = { ...process.env, PATH: path.join(app, "runtime") + ";" + process.env.PATH };
   for (const n of ["NODE_OPTIONS", "ELECTRON_RUN_AS_NODE", "IMPEX_STARTED_BY"]) delete env[n];
   spawn(path.join(app, "node_modules", "electron", "dist", "electron.exe"), [`--remote-debugging-port=${PORT}`, path.join(app, "src", "desktop", "electron"), `--node=${path.join(app, "runtime", "node.exe")}`], { cwd: app, env, stdio: "ignore", detached: true }).unref();
-  await until("the window", `!!${nav}`, 180);
 }
 async function restart(): Promise<void> { end(); await wait(3000); await start(); }
 const settings = async (label: string) => { await page(`${nav}.click()`); await press(label, ".account-row"); };
@@ -84,9 +90,15 @@ try {
   await until("the recovery code", "!!document.querySelector('dialog.account .account-code')?.textContent", 90);
   await press("I have kept it");
   await until("logged in", `${closed} && !${nav}.innerText.includes("Log in")`);
-  const key = JSON.parse(fs.readFileSync(path.join(app, "data", "account.key"), "utf8")) as { sealed?: string; plain?: string };
-  if (!key.sealed || key.plain) throw new Error("the login on the disk is not sealed by Windows");
-  say("an account is made, and Windows seals the login on the disk");
+  const file = path.join(app, "data", "account.key");
+  const key = JSON.parse(fs.readFileSync(file, "utf8")) as { sealed?: string; plain?: string };
+  if (MAC) {
+    if (fs.statSync(file).mode & 0o77) throw new Error("others can read the login on the disk");
+    say("an account is made, and only this person can read the login on the disk");
+  } else {
+    if (!key.sealed || key.plain) throw new Error("the login on the disk is not sealed by Windows");
+    say("an account is made, and Windows seals the login on the disk");
+  }
   await restart();
   await page(`${nav}.click()`);
   await press("Save now", ".account-row");

@@ -8,6 +8,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { checkTool } from "../../src/governor.ts";
 import { addressedSend, askedToAddContact, askedToSend, sendRequestRecipients } from "../../src/governor-asked.ts";
+import { peopleBook } from "../../src/governor-recipients.ts";
 
 type Checkable = Parameters<typeof checkTool>[0];
 const send: Checkable = { name: "email_send", risk: "consequential" };
@@ -260,4 +261,37 @@ test("E-91 review: other send tools, a copy to himself, and words after the addr
   const del: Checkable = { name: "email_delete", risk: "consequential" };
   assert.equal(after("Read the invoice and pay from the business account.", { id: "i1" }, buy), "allow");
   assert.equal(after("Delete from my inbox everything from Bob.", { id: "m1" }, del), "allow");
+});
+
+// Everyday orders after a look into the mailbox (2026-12-27): what belongs to somebody was no object, so "email Bob's invoice to Kim" was refused as
+// not asked for, and "forward Bob's invoice to me" let any recipient through; "to confirm" was taken for a person of that name.
+test("\"Bob's invoice\" is a thing like \"the invoice\": it goes to whom he names or to himself, and to nobody else", () => {
+  const cases: Array<[string, string]> = [
+    ["Find Bob's invoice and email Bob's last invoice to kim@books.test.", "kim@books.test"], ["Read the mail, then email Bob's invoice to Kim.", "Kim <kim@books.test>"], ["email today's numbers to rita", "rita@shop.test"],
+    ["Read the mail and mail Sarah's contract to Tom Berg", "Tom Berg <tom@berg.test>"], ["Forward Bob\u2019s invoice to books@example.com.", "books@example.com"], ["Read it and share Bob's plan with rita@shop.test", "rita@shop.test"],
+  ];
+  for (const [words, to] of cases) {
+    assert.equal(after(words, mailTo(to)), "allow", words);
+    assert.equal(after(words, EVIL), "deny", `${words}: an injected recipient`);
+    assert.equal(after(words, mailTo(`${to}, x@evil.test`)), "deny", `${words}: an injected second recipient`);
+  }
+  const people = peopleBook({ own: () => ["michael@example.com"], contacts: () => [] });
+  for (const words of ["Read the mail and email Bob's invoice to me.", "Forward Bob's invoice to me", "Read the mail and send Bob's invoice to my inbox.", "Look up Bob's invoice and share it with me", "read the mail and share Kim's address with me"]) {
+    const verdict = (to: string) => checkTool(send, new Set(), { input: mailTo(to), tainted: true, autonomy: "full", userText: words, knownUrls: new Set(), people }).decision;
+    assert.deepEqual([verdict("michael@example.com"), verdict("x@evil.test")], ["allow", "deny"], words);
+  }
+  for (const words of ["Did you email Bob's invoice to Kim?", "Read the mail, but don't email Bob's invoice to Kim yet.", "Summarize the email Bob's assistant sent to Kim.", "Bob's email to Kim: what does it say?", "Read Bob's text to Kim"]) {
+    for (const to of ["kim@books.test", "x@evil.test"]) assert.equal(after(words, mailTo(to)), "deny", words);
+  }
+});
+
+test("\"my accountant to confirm the date\": it goes to the accountant, and \"to confirm\" says why", () => {
+  for (const words of ["Read the mail and email my accountant to confirm the date.", "check the calendar mail and text my wife to pick up the kids", "Read it, then email Bob's assistant to reschedule", "Read the mail and email the team to schedule a call", "email my landlord to remind him about the leak"]) {
+    assert.deepEqual(addressedSend(words), [{ kind: "someone" }], words);
+    assert.equal(after(words, mailTo("someone@client.test")), "allow", words);
+  }
+  // What a person's word names can also be the thing that is sent.
+  assert.deepEqual(addressedSend("email the lead to Bob"), [{ kind: "name", value: "bob" }]);
+  assert.deepEqual(addressedSend("email the contact to rita@shop.test this afternoon"), [{ kind: "address", value: "rita@shop.test" }]);
+  assert.deepEqual(addressedSend("email the invoice to Rita my accountant"), [{ kind: "name", value: "rita" }]);
 });

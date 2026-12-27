@@ -4,11 +4,12 @@
 //   POST /v1/dive/in {id, events: [...]}        -> what the window sends: sound, pictures, typed words, Stop, answers
 //   GET  /v1/dive                               -> settings, what is remembered, what works here
 //   POST /v1/dive/settings {...}, POST /v1/dive/forget
+//   POST /v1/dive/keys {shortcut, ok}           -> whether the window got its keys, said again while it is open
 import type http from "node:http";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { FromWindow, openDive, OpenRequest, type DiveParts, type DiveSession, type ToWindow } from "./session.ts";
-import { SettingsChange, type DiveSettings, type DiveStore } from "./store.ts";
+import { SettingsChange, SHORTCUT, type DiveSettings, type DiveStore } from "./store.ts";
 
 export interface DiveStatus {
   settings: DiveSettings;
@@ -20,11 +21,18 @@ export interface DiveStatus {
   hands: boolean;
   handsWhy?: string;
   hears: boolean;
+  /** Whether the window got its keys; absent when no window has said so in the last minutes. */
+  keys?: DiveKeys;
 }
+export type DiveKeys = z.infer<typeof Keys>;
+const Keys = z.object({ shortcut: z.string().regex(SHORTCUT), ok: z.boolean() });
+/** The window says it about every ten seconds. */
+const KEYS_MS = 3 * 60_000;
 
 export interface Dive {
   status(): DiveStatus;
   store: DiveStore;
+  keys(said: DiveKeys): void;
   open(request: OpenRequest, send: (m: ToWindow) => void, onClose: () => void): DiveSession;
   session(id: string): DiveSession | undefined;
   /** Builds the Windows helper once and lets it go, so that the first opening after a start does not wait for Windows' compiler to be read
@@ -42,11 +50,18 @@ export interface DiveOptions extends DiveParts {
 
 export function createDive(o: DiveOptions): Dive {
   let current: DiveSession | undefined;
+  const now = o.now ?? Date.now;
+  let keys: (DiveKeys & { at: number }) | undefined;
   return {
     store: o.store,
     status() {
       const liveWhy = o.noLive();
-      return { settings: o.store.settings(), notes: o.store.notes(), live: !liveWhy, ...(liveWhy ? { liveWhy } : {}), hands: !o.noHands, ...(o.noHands ? { handsWhy: o.noHands } : {}), hears: o.hears };
+      return { settings: o.store.settings(), notes: o.store.notes(), live: !liveWhy, ...(liveWhy ? { liveWhy } : {}), hands: !o.noHands, ...(o.noHands ? { handsWhy: o.noHands } : {}), hears: o.hears,
+        ...(keys && now() - keys.at < KEYS_MS ? { keys: { shortcut: keys.shortcut, ok: keys.ok } } : {}) };
+    },
+    keys(said) {
+      if (keys?.ok !== said.ok || keys.shortcut !== said.shortcut) o.logger[said.ok ? "info" : "warn"]("dive_keys", { shortcut: said.shortcut, ok: said.ok });
+      keys = { ...said, at: now() };
     },
     open(request, send, onClose) {
       current?.close("Opened again.");
@@ -91,6 +106,11 @@ export async function diveRoutes(dive: Dive, req: http.IncomingMessage, res: htt
     case "/v1/dive/settings": {
       const change = await t.json(SettingsChange, "Settings as JSON.");
       if (change) { dive.store.change(change); t.send(res, 200, dive.status()); }
+      return true;
+    }
+    case "/v1/dive/keys": {
+      const said = await t.json(Keys, "The keys as JSON.");
+      if (said) { dive.keys(said); t.send(res, 200, { ok: true }); }
       return true;
     }
     case "/v1/dive/forget":

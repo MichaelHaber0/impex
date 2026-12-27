@@ -4,6 +4,10 @@
 import { DAY_WORDS, TOUCH_WORDS } from "../shared/people-words.ts";
 import type { ToolGroup } from "../tools/registry.ts";
 import { aboutShortcuts, asksForShortcut } from "../shortcuts/asked.ts";
+import { EDIT_WORDS } from "../shared/edit-words.ts";
+import { BRING_WORDS, holdsBrought, UNDO_BRING } from "../shared/memory-import.ts";
+import { COMPARE_WORDS } from "../shared/compare-words.ts";
+import { WHEN_LANDS } from "../shared/folder-words.ts";
 import { LINK_WORDS } from "../shared/link-words.ts";
 import { STYLE_WORDS } from "../shared/mail-style-words.ts";
 import { MEETING_WORDS } from "../shared/meeting-words.ts";
@@ -18,9 +22,10 @@ import { PROGRAM_WORDS } from "../shared/program-words.ts";
 import { aboutSong } from "../shared/song-words.ts";
 import { aboutRecords } from "../shared/record-words.ts";
 import { readable } from "../shared/typos.ts";
+import { STUDY_WORDS } from "../shared/study-words.ts";
 import { WATCH_WORDS } from "../shared/watch-words.ts";
 
-const either = (...all: readonly RegExp[]) => ({ test: (t: string) => all.some((r) => r.test(t)) });
+const either = (...all: readonly { test(text: string): boolean }[]) => ({ test: (t: string) => all.some((r) => r.test(t)) });
 const HINTS: Record<string, { test(text: string): boolean }> = {
   // iPhone shortcuts people ask for (ADR-0384), not the ones IMPEX uses to work his phone (group iphone).
   shortcuts: { test: aboutShortcuts },
@@ -34,13 +39,16 @@ const HINTS: Record<string, { test(text: string): boolean }> = {
   iphone: /\b(i ?phones?|my (?:phone|cell)(?:'s)?|alarms?|timers?|flash ?light|torch|brightness|low power|do not disturb|from my (?:own )?(?:phone )?number|where am i)\b/i,
   goals: /\b(goals?|missions?|projects?|in the background|background|keep working|keep going|overnight|until (it'?s |it is )?(done|finished)|on your own|autonomous(ly)?|long[- ]running|while i('m| am) (away|asleep|sleeping|out|gone|driving|at (work|school)|in (class|a meeting))|while (my |the )?(pc|computer|laptop) is (off|asleep|closed))\b/i,
   contacts: either(/\b(contacts?|customers?|clients?|suppliers?|vendors?|buyers?|leads?|partners?|who is|who's|who was|relationship|crm|address book|phone number|email address|follow[- ]?up with|last (talked|spoke|emailed|heard)|introduce|reach out|write to|email (him|her|them)|my (brother|sister|mom|dad|mother|father|wife|husband|friend|boss|cousin|uncle|aunt))\b/i, DAY_WORDS, TOUCH_WORDS),
-  data: /\b(csv|tsv|xlsx|excel|spreadsheets?|sheets?|datasets?|data ?set|tables?|rows?|columns?|dedupe|de-?duplicate|duplicates?|averages?|totals?|sum (of|up)|group(ed)? by|pivot|clean (up )?(the |this |my )?(data|list|file)|merge (the |two )?(lists|files|sheets)|charts?|graphs?|plot|docx|word (doc|document|file)|pdfs?|documents?|reports?|proposals?|letters?|price ?lists?|quotes?|invoices?|one-?pagers?|brochures?|owes?|owed|owing|overdue|unpaid|receivables?|expenses?|transactions?|bank statements?|kpis?|content calendar|posting plan)\b/i,
+  data: either(/\b(csv|tsv|xlsx|excel|spreadsheets?|sheets?|datasets?|data ?set|tables?|rows?|columns?|dedupe|de-?duplicate|duplicates?|averages?|totals?|sum (of|up)|group(ed)? by|pivot|clean (up )?(the |this |my )?(data|list|file)|merge (the |two )?(lists|files|sheets)|charts?|graphs?|plot|docx|word (doc|document|file)|pdfs?|documents?|reports?|proposals?|letters?|price ?lists?|quotes?|invoices?|one-?pagers?|brochures?|owes?|owed|owing|overdue|unpaid|receivables?|expenses?|transactions?|bank statements?|kpis?|content calendar|posting plan)\b/i, COMPARE_WORDS),
   // Exact work for a small program, and calendar or contact files for his phone (ADR-0400).
   program: PROGRAM_WORDS,
   moving: MOVING_OR_SOUND,
+  // Work on a PDF, a photo or a video he has (ADR-0451).
+  edits: EDIT_WORDS,
   links: LINK_WORDS,
   // Who owes him, spending, habits, hours, saved links, the journal (ADR-0430).
   records: { test: aboutRecords },
+  study: STUDY_WORDS,
   cards: /\b(?:ics|v-?cards?|vcf|(?:contact|business) cards?|contact files?|invit(?:e|ation)s?|calendar (?:files?|events?|invites?|entr(?:y|ies))|(?:add|put|save|send|make|create|export|turn|block)\b[^.?!\n]{0,80}\b(?:calendars?|events?|appointments?|contacts?))\b/i,
   // The website and app builder (ADR-0245): building, previewing and testing a site in a real browser.
   // Read-only business analyses over files in a workspace (ADR-0270): pricing, stock, orders, supplier quotes, reconciliation, competitor prices.
@@ -62,7 +70,7 @@ const HINTS: Record<string, { test(text: string): boolean }> = {
   models: /\b(models?|providers?|rate[- ]?limits?|quota|free (tier|api|llm)s?|groq|gemini|openrouter|cerebras|mistral|ollama|llms?|out of (credits?|usage|tokens)|token (usage|limit)s?|usage limits?|api[- ]?keys?|free (models?|brains?))\b/i,
   code: /\b(downloads?|open[- ]source|libraries|library|packages?|clone|github|repos?|cod(e|ing)|program(s|ming)?|scripts?|functions?|bugs?|debug\w*|compil\w*|refactor\w*|repo(sitory|s)?|git(hub)?|commits?|pull requests?|typescript|javascript|python|java|c\+\+|c#|rust|golang|html|css|react|next\.?js|node(\.?js)?|npm|pip|sql|apis?|endpoints?|unit tests?|test suite|lint\w*|stack ?trace|exceptions?|implement\w*|web ?(site|page|app)s?|front[- ]?end|back[- ]?end|database|algorithms?|regex\w*|json|yaml|docker|deploy\w*|software|developer|source|dev ?server|localhost|background process(es)?)\b/i,
   self: /\b(tell claude|report (it|this|that|the (bug|problem|error)) to claude|(have|get|ask) claude to|claude (should )?(fix|look at)|your(self| own)? ?(code|source|program|software)|(edit|change|improve|update|upgrade|modify|fix|rewrite|extend|patch|restart|rebuild) (yourself|impex)|(edit|change|improve|update|upgrade|modify|fix|rewrite|extend) your (own )?(code|source|ui|interface|website|window|tools?|prompt|design|look)|self[- ]?(edit|update|modif\w+|upgrade|improve\w*)|impex('s)? (code|source|ui|repo|window|website)|to (yourself|impex)\b|undo (your|the) (last )?(change|update|edit)s?)\b/i,
-  library: /\b(skill library|find a skill|search (the )?skills|plugins?|last time|earlier conversation|past conversations?|we (discussed|talked about)|what did (i|we) (say|ask|decide)|remember when|do you remember)\b/i,
+  library: either({ test: (t: string) => BRING_WORDS.test(t) || holdsBrought(t) || UNDO_BRING.test(t) }, /\b(skill library|find a skill|search (the )?skills|plugins?|last time|earlier conversation|past conversations?|we (discussed|talked about)|what did (i|we) (say|ask|decide)|remember when|do you remember)\b/i),
   bills: /\b(?:bills?|what(?:['’]s| is| do i have| have i got)? (?:coming )?due|(?:do|did) i (?:owe|have to pay|pay)|i owe|(?:subscription|membership|domain|trial|insurance|policy|registration)s? (?:renew\w*|expir\w*|end\w*|due)|renew\w*|(?:my|any|free) (?:subscriptions?|trials?|packages?|parcels?|deliver(?:y|ies))|return windows?|overdue|payments? due|deliver(?:y|ies) (?:coming|arriving|due))\b/i,
   meetings: either(/\b(?:(?:prep(?:are)?|brief|catch|fill) (?:me|us) (?:up |in )?(?:\d+ min(?:ute)?s? )?(?:for|on|before|about|with)|get me ready for|meeting (?:prep\w*|briefs?)|(?:briefs?|prep\w*) (?:for|before) (?:my|each|every|the|our)|before i (?:talk|speak|meet|see|call)|(?:about to|gonna|going to) meet|who(?:['’]s| is| am i| will be) (?:coming to|meeting|in|at|attending) (?:my|the|our|with|next|tomorrow))\b/i, MEETING_WORDS),
   undo: /\b(undo|redo|revert|restore|roll(?:ed)? back|(?:put|bring|get|want|give me) (?:[\w.'-]+ ){1,8}?back\b|(?:as|how|what|way) it was|(?:old|previous|earlier) version|what (?:\w+ ){0,3}?(?:did|have) you (?:just |already |even )?(?:change|delete|remove|overwrite|d[io]|done|been doing|been up to|sen[dt]|save|sched|remember|note)\w*|(?:did|have) you (?:\w+ )?(?:sen[dt]|e-?mail|text|save|schedule|delete|change|cancel)\w*|while i was (?:away|out|gone|asleep|sleeping)|your (?:activity|history)|you (?:deleted|removed|overwrote|changed|cleared) (?:the wrong|my))\b/i,
@@ -94,6 +102,7 @@ const CODING_TASK = /\b(npm (?:run )?test|node --test|pytest|unit tests?|test su
 const OWN_WORDS: Record<string, RegExp> = {
   program: /\b(sudokus?|simulat\w+|dice|(?:random|strong) (?:\w+ )?(?:passwords?|numbers?|names?|winners?)|secret santa|raffles?)\b/i,
   moving: /\b(gifs?|mp3|mp4|ring ?tones?)\b/i,
+  edits: /\b(pdfs?|(?:this|that|the|my) (?:photo|picture|video))\b/i,
   records: /\b(owes? me|i owe|i spent|my (?:spending|habits?|streak|journal|diary|hours|time ?sheet)|(?:start|stop) timing|habit streak)\b/i,
   links: /\b(uber|lyft|doordash|my (?:package|parcel)|(?:get|call|book|order|find) me an? \w+)\b/i,
   bizops: /\b(pricing|margins?|inventory|stock ?levels?|reorder\w*|suppliers?|competitors?|reconcil\w*)\b/i,
@@ -146,7 +155,7 @@ export function groupsFor(text: string, groups: ToolGroup[]): string[] {
     .map((g) => g.name);
   // "Stress test every ai u got": his models, whatever he calls them (E-1840).
   if (names.has("models") && !wanted.includes("models") && aboutModelTest(t)) wanted.push("models");
-  if (names.has("schedule") && !wanted.includes("schedule") && WATCH_WORDS.test(t)) wanted.push("schedule");
+  if (names.has("schedule") && !wanted.includes("schedule") && (WATCH_WORDS.test(t) || WHEN_LANDS.test(t))) wanted.push("schedule");
   if (!CODING_TASK.test(t)) {
     if (names.has("world") && !wanted.includes("world") && (PICTURE_WORDS.test(t) || MONEY_WORDS.test(t) || NEWS_WORDS.test(t))) wanted.push("world");
     if (names.has("lookup") && !wanted.includes("lookup") && (PLACE_WORDS.test(t) || LEAVE_WORDS.test(t))) wanted.push("lookup"); // "sushi near union square" (E-1851)
@@ -159,7 +168,7 @@ export function groupsFor(text: string, groups: ToolGroup[]): string[] {
   // A source file, a failing test or `npm test` says so as plainly as the word "code" does (E-1541).
   if (coding && names.has("code") && !wanted.includes("code")) wanted.push("code");
   if (coding) {
-    const narrow = wanted.includes("code") ? Object.keys(OWN_WORDS) : ["program", "moving", "links", "records"];
+    const narrow = wanted.includes("code") ? Object.keys(OWN_WORDS) : ["program", "moving", "edits", "links", "records"];
     for (let i = wanted.length - 1; i >= 0; i--) {
       if (narrow.includes(wanted[i]!) && !OWN_WORDS[wanted[i]!]!.test(t)) wanted.splice(i, 1);
     }

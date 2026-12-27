@@ -81,6 +81,7 @@ test("their calendar gives the time and the place, their kept home the start; a 
   assert.equal(waiting(s, ann.id)[0]![1], "2026-12-28T19:40:00.000Z");
   assert.match((await ann.say("move the dentist to 4pm", [call("calendar", { action: "move", title: "dentist", start: "2026-12-28T16:00" })])).reply, /The reminder to leave for it still comes today at 2:40 PM, for the old time/);
   assert.equal(waiting(s, ann.id).length, 1);
+  assert.match((await ann.say("take the dentist off my calendar", [call("calendar", { action: "remove", title: "dentist" })])).reply, /Off the calendar: .*The reminder to leave for it still comes today at 2:40 PM: tell them, and cancel it/s, "E-2365");
 });
 
 test("without a time zone nothing is set; a promise with nothing behind it is taken back; an address of a page goes nowhere", async (t) => {

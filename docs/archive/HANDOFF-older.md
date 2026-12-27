@@ -3,6 +3,28 @@
 Entries moved out of `docs/engineering/HANDOFF.md`, which keeps the newest 15. Newest first; history, not current state
 (some name files at the paths they had then).
 
+## 2026-12-25: The server reaches the owner's PC, and deploys 18 to 20 (Claude Code, deploy thread, branch claude/project-thread-t0uwg2; E-2045)
+- Changed: two units in `deploy/` that lead from IMPEX's own network to the tunnel's port, `src/bridge.ts` (real cause in the record), `src/shell/fence.ts` (a server without its fence starts no program, E-2046; workspace programs, product checks and ffmpeg run in it too, E-2077), two benchmark cases whose stand-in model said "done" without doing anything.
+- Verified: both ends with a real systemd on GitHub's machine, also after a restart of IMPEX; unit tests. Not verified yet: on the server (needs the owner's yes; what to prove: `docs/zero-cost-egress.md`).
+- Live: 18 = 1ef2dde8, 19 = 8815500c (big release, also the public line), 20 = 390de87e (who is asking) on the server 05:42Z and the PC 05:48Z. After 20: health, tokens, fence, `check:browser` 15 of 15 good; the sign-in code alone may give no orders on the PC.
+- Learned: port 7700 belongs to `impex-ingress.socket`: start it before waiting for health.
+- Open: cloud_do, a real call and a real text on this version; the paid models with a real key.
+
+## 2026-12-25: The server reaches the owner's PC, and deploys 18 to 20 (Claude Code, deploy thread, branch claude/project-thread-t0uwg2; E-2045)
+- Changed: two units in `deploy/` that lead from IMPEX's own network to the tunnel's port, `src/bridge.ts` (real cause in the record), `src/shell/fence.ts` (a server without its fence starts no program, E-2046; workspace programs, product checks and ffmpeg run in it too, E-2077), two benchmark cases whose stand-in model said "done" without doing anything.
+- Verified: both ends with a real systemd on GitHub's machine, also after a restart of IMPEX; unit tests. Not verified yet: on the server (needs the owner's yes; what to prove: `docs/zero-cost-egress.md`).
+- Live: 18 = 1ef2dde8, 19 = 8815500c (big release, also the public line), 20 = 390de87e (who is asking) on the server 05:42Z and the PC 05:48Z. After 20: health, tokens, fence, `check:browser` 15 of 15 good; the sign-in code alone may give no orders on the PC.
+- Learned: port 7700 belongs to `impex-ingress.socket`: start it before waiting for health.
+- Open: cloud_do, a real call and a real text on this version; the paid models with a real key.
+
+## 2026-12-25: long goals on free models, second part (Claude Code, branch claude/project-thread-gamt8u, follow-up to PR 200; ADR-0392, E-1796..E-1799, E-1950..E-1959, E-1995, E-1996, E-1998, E-1999, E-2005, E-2008, E-2009)
+- Changed: `src/goals/` (`asked.ts`: the check also judges the pieces of the request; `words.ts`: resume, pause, cancel without a model; `acceptance.ts`, `worker.ts`), `src/shared/office-text.ts` (Word, Excel,
+  PowerPoint for project files), `src/workspace/browser.ts`, `deliver.ts`, `src/brain/{agent,intent}.ts` ("in the background" starts a goal). No new setting or dependency.
+- Live (cloud container, keyless free models, $0): goals 5 and 6 finished, 26 and 29 of 30 checks; goal 6 from a chat message, on code without the last joins, through two stops. All else is scripted models.
+- Not verified: the owner's PC and phone, Windows with a live model, a goal that sleeps through a limit of every model; E-2008 is open.
+- After the joins: "resume goal" keeps the rule about who may cause costs; a file that a goal or a scheduled task makes later is not missing in the chat (`handedOn` in `src/brain/deliverables.ts`).
+- This block of E numbers is used up; ADR 0407 is free.
+
 ## 2026-12-25: Clicks by place in his browser after outside text (Claude Code, branch claude/project-thread-4w5f33)
 - Changed: `src/mcp/browser-target.ts`, `src/mcp/tools.ts`, `scripts/browser-check.ts`; ADR-0087, E-1949. Right before a click by position the page is asked what lies there.
 - Checked: `browser-controls-e1754`; `check:browser` 15 of 15 and 274 places on made-up pages with the real browser server and headless Chromium, none pressed something harmful.

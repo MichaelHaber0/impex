@@ -420,7 +420,7 @@ export function platformApi(o: PlatformOptions) {
     if (path === "/api/conversations/create") { const b = await input(req, S.create); send(res, 200, quota(() => t.createConversation(b.title))); return true; }
     if (path === "/api/conversations/rename") { const b = await input(req, S.rename); send(res, 200, { ok: quota(() => t.renameConversation(b.id, b.title)) }); return true; }
     if (path === "/api/conversations/archive") { const b = await input(req, S.archive); send(res, 200, { ok: t.archiveConversation(b.id, b.archived) }); return true; }
-    if (path === "/api/conversations/delete") { const b = await input(req, S.byId); send(res, 200, { ok: t.deleteConversation(b.id) }); return true; }
+    if (path === "/api/conversations/delete") { const b = await input(req, S.byId); const ok = t.deleteConversation(b.id); if (ok) o.chat.recent.forget(`${account}:${b.id}`); send(res, 200, { ok }); return true; }
     if (path === "/api/messages") { const b = await input(req, S.messages); send(res, 200, t.messages(b.id, b.before ? { before: b.before } : {})); return true; }
     if (path === "/api/say") {
       const b = await input(req, S.say);
@@ -493,7 +493,7 @@ export function platformApi(o: PlatformOptions) {
     if (path === "/api/tasks/cancel") { const b = await input(req, S.byId); send(res, 200, { ok: jobs.cancel(account, b.id) }); return true; }
     if (path === "/api/tasks/retry") { const b = await input(req, S.byId); send(res, 200, { ok: jobs.retryDead(account, b.id) }); return true; }
     if (path === "/api/tasks/result") { const b = await input(req, S.byId); send(res, 200, { result: jobs.result(account, b.id) ?? null }); return true; }
-    if (path === "/api/export") { await input(req, S.none); limit([{ key: `export:${account}`, max: 5, window: 3_600_000 }], "Exports are limited to five an hour."); send(res, 200, { ...t.export(), lists: part(() => o.chat.lists(account)), people: part(() => o.chat.people(account)), records: part(() => o.chat.records(account)), meetings: part(() => o.chat.meetings(account)), places: part(() => o.chat.places(account)), tasks: jobs.list(account, 200) }); return true; }
+    if (path === "/api/export") { await input(req, S.none); limit([{ key: `export:${account}`, max: 5, window: 3_600_000 }], "Exports are limited to five an hour."); send(res, 200, { ...t.export(), lists: part(() => o.chat.lists(account)), people: part(() => o.chat.people(account)), records: part(() => o.chat.records(account)), flashcards: part(() => o.chat.cards(account)), meetings: part(() => o.chat.meetings(account)), places: part(() => o.chat.places(account)), tasks: jobs.list(account, 200) }); return true; }
     if (path === "/api/account/delete") {
       const b = await input(req, S.deleteAccount);
       const pw = accounts.attach((db) => db.prepare("SELECT hash FROM passwords WHERE account = ?").get(account));

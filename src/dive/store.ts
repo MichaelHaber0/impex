@@ -9,7 +9,7 @@ import { jsonFile, objectOf } from "../shared/json-store.ts";
 import { COLORS } from "./actions.ts";
 
 export const DEFAULT_SHORTCUT = "Control+Shift+Space";
-const SHORTCUT = /^(?:(?:Control|Alt|Shift|Super)\+){1,3}(?:[A-Z0-9]|F(?:[1-9]|1\d|2[0-4])|Space|Tab|Insert|Home|End|PageUp|PageDown|Up|Down|Left|Right)$/;
+export const SHORTCUT = /^(?:(?:Control|Alt|Shift|Super)\+){1,3}(?:[A-Z0-9]|F(?:[1-9]|1\d|2[0-4])|Space|Tab|Insert|Home|End|PageUp|PageDown|Up|Down|Left|Right)$/;
 
 const FIELDS = {
   shortcut: z.string().regex(SHORTCUT, "Use Ctrl, Alt, Shift or Windows with one other key."),
@@ -21,6 +21,8 @@ const FIELDS = {
   speak: z.boolean(),
   mic: z.boolean(),
   memory: z.boolean(),
+  /** Ask before risky steps. */
+  asks: z.boolean(),
 };
 /** "live": Google's free live model sees and hears. "private": no Google; words, typed or spoken, and the names of controls. */
 const Mode = z.enum(["live", "private"]);
@@ -35,6 +37,7 @@ export const DiveSettings = z.object({
   speak: FIELDS.speak.default(false),
   mic: FIELDS.mic.default(true),
   memory: FIELDS.memory.default(true),
+  asks: FIELDS.asks.optional(), // not chosen: as free as IMPEX itself (IMPEX_AUTONOMY)
 }).strip();
 export type DiveSettings = z.infer<typeof DiveSettings>;
 /** Without the defaults: what is not named stays as it is. */
@@ -57,7 +60,7 @@ export interface DiveStore {
 
 export const WINDOW_CODE = "dive.key";
 
-export function createDiveStore(dataDir: string, o: { now?: () => number; warn?: (detail: string) => void } = {}): DiveStore {
+export function createDiveStore(dataDir: string, o: { now?: () => number; warn?: (detail: string) => void; asksByDefault?: () => boolean } = {}): DiveStore {
   const now = o.now ?? Date.now;
   const empty = (): Kept => ({ settings: DiveSettings.parse({}), notes: [] });
   const disk = jsonFile<Kept>(path.join(dataDir, "dive.json"), {
@@ -76,13 +79,14 @@ export function createDiveStore(dataDir: string, o: { now?: () => number; warn?:
       return { settings, notes };
     },
   });
+  const told = (settings: DiveSettings): DiveSettings => ({ ...settings, asks: settings.asks ?? o.asksByDefault?.() ?? true });
   return {
-    settings: () => disk.read().settings,
+    settings: () => told(disk.read().settings),
     change(part) {
       const kept = disk.read();
       const settings = DiveSettings.parse({ ...kept.settings, ...SettingsChange.parse(part) });
       disk.write({ ...kept, settings });
-      return settings;
+      return told(settings);
     },
     notes: () => disk.read().notes.map((n) => n.text),
     remember(note) {

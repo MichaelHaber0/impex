@@ -13,6 +13,7 @@ import { meantBy } from "../shared/which-one.ts";
 import { reminderWords } from "./words.ts";
 import { scheduleTools } from "./tools.ts";
 import { RESCHEDULE, type Came } from "./reschedule.ts";
+import type { FolderPlaces } from "./folder-watch.ts";
 
 export type Where = "server" | "pc";
 export type ScheduleCommand =
@@ -97,8 +98,8 @@ export interface ScheduleService {
 }
 
 /** This IMPEX holds the schedule (the server, or a PC without a server). */
-export function localScheduleService(schedule: Schedule, came?: () => readonly Came[]): ScheduleService {
-  const tools = scheduleTools(schedule, came);
+export function localScheduleService(schedule: Schedule, came?: () => readonly Came[], places?: FolderPlaces): ScheduleService {
+  const tools = scheduleTools(schedule, came, places);
   return {
     remote: false,
     async tool(name, input, ctx) {
@@ -118,6 +119,8 @@ export interface RemoteOptions {
   logger?: Logger;
   /** Jobs that stay on the PC (they act on the PC itself, or belong to a PC-only workflow). */
   keepLocal?: (job: Job) => boolean;
+  /** IMPEX's own folders on this PC, which are never watched. */
+  places?: FolderPlaces;
   now?: () => number;
   /** Wait this long after the server could not be reached before trying to move jobs again. */
   retryMs?: number;
@@ -128,8 +131,8 @@ export const PC_ONLY = /self[- ]?improv|improve (yourself|itself)|own (source )?
 
 export function remoteScheduleService(o: RemoteOptions): ScheduleService {
   const now = o.now ?? Date.now;
-  const localTools = localScheduleService(o.local);
-  const keep = (j: Job) => PC_ONLY.test(j.objective) || (o.keepLocal?.(j) ?? false);
+  const localTools = localScheduleService(o.local, undefined, o.places);
+  const keep = (j: Job) => j.trigger?.kind === "folder" || PC_ONLY.test(j.objective) || (o.keepLocal?.(j) ?? false);
   let downUntil = 0;
   const call = async (cmd: ScheduleCommand): Promise<ScheduleAnswer & { ok: true }> => {
     const r = await o.send(cmd);
@@ -166,6 +169,8 @@ export function remoteScheduleService(o: RemoteOptions): ScheduleService {
         const which = (input as { which?: unknown } | undefined)?.which, here = o.local.list();
         if (typeof which === "string" && (here.some((j) => j.id === which) || meantBy(which, here, (j) => reminderWords(j) ?? j.objective).length)) return localTools.tool(name, input, ctx);
       }
+      // A folder of this PC is watched here: the server cannot see it.
+      if (name === "schedule_task" && (input as { trigger?: { kind?: unknown } } | undefined)?.trigger?.kind === "folder") return `${await localTools.tool(name, input, ctx)} (Watched by this PC, so only while it is on; what came while it was off is found at the next start.)`;
       // The PC names a new job itself (bug B-05): if the server saved it but its answer was slow or lost, the PC's
       // fallback copy has the same id, and moving it to the server later finds it already there.
       const id = name === "schedule_task" || name === RESCHEDULE ? newJobId() : undefined;

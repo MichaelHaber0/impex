@@ -24,6 +24,8 @@ export type Block =
   /** `start`: the first number of a list that goes on after text between its points. */
   | { kind: "list"; ordered: boolean; items: string[]; start?: number }
   | { kind: "table"; rows: string[][] }
+  /** A paragraph of a comparison: what was put in is underlined, what was taken out struck through. Its text is no Markdown. */
+  | { kind: "marked"; parts: Array<{ text: string; mark?: "ins" | "del" }> }
   | { kind: "rule" };
 
 export function parseMarkdown(md: string): Block[] {
@@ -106,6 +108,7 @@ export function toHtml(blocks: Block[], title: string): string {
       case "heading": return `<h${b.level}>${inline(b.text)}</h${b.level}>`;
       case "para": return `<p>${inline(b.text)}</p>`;
       case "rule": return "<hr>";
+      case "marked": return `<p>${b.parts.map((p) => (p.mark ? `<${p.mark}>${x(p.text)}</${p.mark}>` : x(p.text))).join("")}</p>`;
       case "list": return `<${b.ordered ? "ol" : "ul"}${b.start ? ` start="${b.start}"` : ""}>${b.items.map((i) => `<li>${inline(i)}</li>`).join("")}</${b.ordered ? "ol" : "ul"}>`;
       case "table": return `<table>${b.rows.map((r, i) => `<tr>${r.map((c) => (i === 0 ? `<th>${inline(c)}</th>` : `<td>${inline(c)}</td>`)).join("")}</tr>`).join("")}</table>`;
     }
@@ -114,7 +117,7 @@ export function toHtml(blocks: Block[], title: string): string {
 @page{size:Letter;margin:0.6in}body{font-family:Georgia,'Times New Roman',serif;color:#111827;line-height:1.55;max-width:760px;margin:24px auto;padding:0 16px;font-size:12pt}
 h1,h2,h3{font-family:Helvetica,Arial,sans-serif;line-height:1.25;color:#0f172a}h1{font-size:22pt;margin:0 0 12px}h2{font-size:15pt;margin:22px 0 8px}h3{font-size:12.5pt;margin:18px 0 6px}
 table{border-collapse:collapse;width:100%;margin:12px 0;font-size:10.5pt}th,td{border:1px solid #cbd5e1;padding:6px 8px;text-align:left;vertical-align:top}th{background:#f1f5f9}
-code{font-family:Consolas,monospace;background:#f1f5f9;padding:0 3px;border-radius:3px}hr{border:0;border-top:1px solid #cbd5e1;margin:18px 0}a{color:#1d4ed8}
+code{font-family:Consolas,monospace;background:#f1f5f9;padding:0 3px;border-radius:3px}hr{border:0;border-top:1px solid #cbd5e1;margin:18px 0}a{color:#1d4ed8}ins{color:#166534;background:#dcfce7}del{color:#991b1b;background:#fee2e2}
 </style></head><body>
 ${body}
 </body></html>`;
@@ -136,6 +139,7 @@ export function toDocx(blocks: Block[], title: string): Buffer {
       case "heading": return para(b.text, `Heading${b.level}`);
       case "para": return para(b.text);
       case "rule": return '<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="CBD5E1"/></w:pBdr></w:pPr></w:p>';
+      case "marked": return `<w:p>${b.parts.map((p) => run({ text: p.text }, p.mark === "ins" ? '<w:color w:val="166534"/><w:u w:val="single"/>' : p.mark ? '<w:strike/><w:color w:val="991B1B"/>' : "")).join("")}</w:p>`;
       case "list": return b.items.map((it, n) => para(it, "ListParagraph", b.ordered ? `${(b.start ?? 1) + n}.\t` : "•\t")).join("");
       case "table": {
         const cols = Math.max(...b.rows.map((r) => r.length));
@@ -175,7 +179,7 @@ function readBack(file: string, blocks: Block[]): string {
     }
     const flat = (s: string) => s.replace(/\s+/g, " ").trim();
     const text = flat(/\.docx$/i.test(file) ? officeText(bytes) : htmlToText(bytes.toString("utf8")));
-    const pieces = blocks.flatMap((b) => (b.kind === "rule" ? [] : b.kind === "list" ? b.items : b.kind === "table" ? b.rows.flat() : [b.text]))
+    const pieces = blocks.flatMap((b) => (b.kind === "rule" || b.kind === "marked" ? [] : b.kind === "list" ? b.items : b.kind === "table" ? b.rows.flat() : [b.text]))
       .map((p) => flat(runs(p).map((r) => r.text).join("").replace(CONTROL, "")));
     let at = 0; // the pieces stand in the file in this order
     for (const p of pieces) {

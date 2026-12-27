@@ -11,6 +11,7 @@ import { clashes, freeWindows, nearestStarts, overlaps, parseBetween, sayWindows
 import { emptyBook, nextNudge, nudgesDue, nudgeText, readBook, type Book } from "../records/book.ts";
 import { readFeed, type FeedEvent } from "../shared/ics.ts";
 import { parseLocal } from "../shared/local-time.ts";
+import { asking, noCards, readCards, type Cards } from "../study/cards.ts";
 import { dateName } from "../shared/people-dates.ts";
 import { readNotes, type MeetingNote } from "../shared/meeting-notes.ts";
 import { nobody, peopleDue, peopleMoments, peopleShape, peopleTools, type People } from "../shared/people-tools.ts";
@@ -83,6 +84,12 @@ export class PlanDesk {
   /** The account's book of dated entries (ADR-0430). One that does not open is an error, never an empty book that would be written over it. */
   book(account: string): Book { const v = this.o.state.get(account, "records"); return v === undefined || v === null ? emptyBook() : readBook(v); }
   keep(account: string, b: Book): void { this.o.state.set(account, "records", b); this.sync(account); }
+  /** Their flashcards and the quiz that runs (ADR-0437), in a row of their own; one that does not open is an error too. */
+  cards(account: string): Cards { const v = this.o.state.get(account, "cards"); return v === undefined || v === null ? noCards() : readCards(v); }
+  keepCards(account: string, b: Cards): void { this.o.state.set(account, "cards", b); }
+  hasCards(account: string): boolean { try { return this.cards(account).cards.length > 0; } catch { return true; } }
+  /** A quiz waits for an answer: "dog" is one. */
+  quizzing(account: string): boolean { try { return asking(this.cards(account), this.now()); } catch { return false; } }
   /** The notes of their meetings (ADR-0439). A row that does not open is an error too. */
   meetings(account: string): MeetingNote[] { const v = this.o.state.get(account, "meetings"); return v === undefined || v === null ? [] : readNotes(v); }
   /** For "forget everything", which leaves them: a row that cannot be read is still there. */
@@ -427,7 +434,7 @@ export function planTools(o: { account: string; desk: PlanDesk; userText: string
       }
       const old = found[0]!;
       asked(i.action === "remove" ? "end" : "change", [old.title]);
-      if (i.action === "remove") { desk.write(account, { ...p, events: p.events.filter((e) => e.id !== old.id) }); return `Off the calendar: ${about(old, zone)}.`; }
+      if (i.action === "remove") { desk.write(account, { ...p, events: p.events.filter((e) => e.id !== old.id) }); return `Off the calendar: ${about(old, zone)}.${leaveStillAt(old.title, desk.leaving(account), (at) => sayWhen(at, now(), zone), true)}`; }
       if (i.start === undefined && i.shift_minutes === undefined && i.minutes === undefined && !i.new_title && i.where === undefined && i.remind_minutes === undefined) throw new NotAttempted("Nothing changed: say what it should be instead.");
       let start = old.start, allDay = old.allDay === true;
       if (i.shift_minutes !== undefined && i.start === undefined) start += i.shift_minutes * MINUTE;

@@ -170,19 +170,27 @@ function recipients(ws: string[], at: number): { who: Addressee[]; end: number }
 
 const unique = (list: Addressee[]): Addressee[] => [...new Map(list.map((a) => [JSON.stringify(a), a])).values()];
 
+/** Why somebody is written to, not one more person: "my accountant to confirm the date", "my wife to pick up the kids". */
+const WHY = new Set(["confirm", "remind", "schedule", "reschedule", "arrange", "book", "plan", "move", "cancel", "change", "meet", "discuss", "join", "come", "see", "pick", "bring", "call", "wish", "explain", "order", "pay", "sign", "check", "help",
+  "wait", "take", "give", "review", "request", "invite", "apologize", "apologise", "complain", "stop", "start", "finish", "update", "fix", "clean", "buy", "set", "return", "find", "look", "think", "offer", "introduce", "congratulate", "welcome", "announce", "postpone"]);
+const saysWhy = (ws: string[], at: number): boolean => WHY.has(ws[at] ?? "") || (/^[a-z]+$/.test(ws[at] ?? "") && (PRONOUN.has(ws[at + 1] ?? "") || SELF.has(ws[at + 1] ?? "") || ["the", "a", "an", "it", "up", "out", "off"].includes(ws[at + 1] ?? "")));
+
 /**
- * "email the invoice to books@x.com", "text it to her", "email the client list to me": the recipient after "to" when the
- * request reads that way. `self`: it goes to him or to a thing of his ("to me", "to my phone"), so nobody else is asked for.
+ * "email the invoice to books@x.com", "text it to her", "email the client list to me", "email Bob's invoice to Kim": the recipient
+ * after "to" ("share it with") when the request reads that way. `self`: it goes to him or to a thing of his ("to me", "to my phone"),
+ * so nobody else is asked for.
  */
 function objectThenTo(ws: string[], i: number): { who: Addressee[]; self: boolean; mine?: boolean } | undefined {
   const first = ws[i + 1];
-  if (!first || !DETERMINER.has(first) && !["it", "this", "that", "these", "those", "them", "your"].includes(first)) return undefined;
+  if (!first || !DETERMINER.has(first) && !/'s$/.test(first) && !["it", "this", "that", "these", "those", "them", "your"].includes(first)) return undefined;
   for (let k = i + 1; k < ws.length && k <= i + 9; k++) {
     const w = ws[k]!;
     if (BOUNDARY.test(w) || QUESTION.has(w) || ["and", "then", "but", "or", "so", "that", "saying", "about", "because"].includes(w) && k > i + 1) return undefined;
-    if (w !== "to") continue;
+    if (w !== "to" && !(w === "with" && ws[i] === "share")) continue;
     const next = ws[k + 1] ?? "";
     if (SELF.has(next)) return { who: [], self: true, mine: true };
+    const object = recipients(ws, i + 1);
+    if (object.who.length && object.end === k && saysWhy(ws, k + 1)) return undefined; // the object is the person after all
     const r = recipients(ws, k + 1);
     if (r.who.length) return { who: r.who, self: false };
     // "to my phone", "to my inbox": his own. "to the printer", "to my landlord Mark": somebody this reading cannot name.
@@ -533,7 +541,9 @@ export function recipientsNamed(tool: string, input: unknown, to: readonly Addre
   const fields = RECIPIENT_FIELDS[tool];
   if (!fields) return false;
   const entries = fields.flatMap((k) => field(input, k)).flatMap((v) => splitAddresses(v));
+  const him = to.some((a) => a.kind === "self");
   return entries.length > 0 && entries.every((e) => {
+    if (him && /^(?:me|myself)$/i.test(e)) return true; // the tool puts his own address there (E-2319)
     const address = mailboxAddress(e).toLowerCase();
     return isEmailAddress(address) && (addresses.has(address) || nameHolds(address));
   });
