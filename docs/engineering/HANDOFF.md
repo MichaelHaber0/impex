@@ -21,6 +21,7 @@ Format:
 - Changed: `src/browser/internal.ts` (`ensure`): waits 30 s instead of 15, then ends the Chrome it started itself, waits until it is gone and starts a second one; after two failures none is left on `data/browser-profile`, so the browser server's own Chrome can start there. One that IMPEX did not start is never ended.
 - Cause: read from the code and the log, not reproduced on Windows. "Already in use" can only come from the browser server's own Chrome, which runs only after `ensure` gave up.
 - OpenCode's review, all three points real and repaired (test first): closing IMPEX during a start starts nothing more and ends the wait at once; a Chrome that cannot be ended gets no second one beside it; the test with a real process also runs on Windows.
+- E-2206, found by the Windows check: a command of thousands of opening brackets was read in time with the square of their number (16,000: 6 s, now about 0.1 s); `placesOf` in `src/brain/code-modes.ts`.
 - Verified: eight new tests, six red before their repair; a real Chrome on Linux, stopped with its profile locked, was replaced after 7.6 s (4 s limit). Limit: where Chrome never starts, the browser tools connect up to about a minute later.
 
 ## 2026-12-27: contacts, birthdays, meetings and bills from Grok's notes (Claude Code, branch claude/project-thread-yx0ody; GitHub 335, 286, 240, 241, 234; E-2320..E-2324, ADR-0433..0435)

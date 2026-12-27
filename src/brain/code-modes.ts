@@ -143,9 +143,9 @@ function placesOf(cmds: readonly Part[]): Place[] {
       first = m[1] ? first.slice(m[0].length).trimStart().replace(BEFORE_FIRST, "") : "";
     }
     // The ")" behind the pattern of a `case` closes nothing.
-    const more = many(lead + words, /[({]/g) - many(cases ? words.replace(/^(?:.*?\sin\s+)?[^\s()]*\)/, "") : words, /[)}]/g);
+    const before = many(lead, /[({]/g), more = many(lead + words, /[({]/g) - many(cases ? words.replace(/^(?:.*?\sin\s+)?[^\s()]*\)/, "") : words, /[)}]/g);
     let opens: Group | undefined;
-    for (let n = 0; n < Math.max(more, many(lead, /[({]/g)); n++) {
+    for (let n = 0; n < Math.max(more, before); n++) {
       group = { from: i, to: cmds.length - 1, under: open + n, outer: group };
       opens ??= group;
     }
