@@ -1,6 +1,7 @@
 // A rehearsal (ADR-0438): he sees every change and every message first, and nothing is done. Reading runs as always; every other call is
 // written down instead of carried out. "Go ahead" then runs exactly that list, without a model, through the same loop as any task: his
 // rules, the questions he is asked and the records are the usual ones.
+import { ownWords } from "../shared/bare-words.ts";
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -39,12 +40,20 @@ const ASKS = new RegExp([
   String.raw`\b(?:as|in|do|make it|only|just) (?:an? |the )?(?:dry[- ]?run|rehearsal)(?: mode)?\b|\bdry[- ]?run (?:it|this|that|first|only|mode)\b|\b(?:dry[- ]?run|rehearsal) (?:only|first|mode)\b`,
   String.raw`\brehearse (?:it|this|that)(?: first)?\W*(?:$|[:.,;])|^\W*(?:please )?rehearse\s*:`,
   String.raw`\b(?:show|tell|list(?: for)?) me (?:exactly |first |a list of )*(?:what|everything|which \w+|all (?:the )?(?:changes|steps|messages)|the (?:changes|steps|messages))(?: that)? (?:you(?:['’]d| would| will|['’]re going to| are going to| plan to| want to)|it would)\b(?!(?: \w+)? if (?:you were|i)\b)`,
-  String.raw`\b(?:do\s?n['’]?t|do not|without) (?:actually |really )?(?:chang|do|send|delet|touch|mov|run|execut|mak|sav|writ)\w*(?: or \w+)? (?:anything|any (?:changes?|files?|messages?|of it))(?: (?:yet|for now|until|before))`,
+  String.raw`\bwithout (?:actually |really )?(?:chang|do|send|delet|touch|mov|runn|execut|mak|sav|writ)\w*(?: or \w+)? (?:anything|any (?:changes?|files?|messages?|of it))(?: (?:yet|for now))`,
   String.raw`\b(?:before|until) you (?:actually )?(?:change|do|send|delete|touch|move|run) (?:anything|any of it|it),? (?:please )?(?:show|tell|list|let me see)\b`,
   String.raw`\bpreview (?:the |all |every |your )*(?:changes?|steps?|messages?)\b[^.!?\n]{0,30}\b(?:first|before)\b`,
 ].join("|"), "i");
+/** "Don't send anything yet" alone is a hold on an order, and "tell Jane don't send anything until Monday" is Jane's. With "just show me" it asks for this. */
+const HOLD = /(?:^|[.!?,;:\n]\s*|\b(?:but|and|please|just) )(?:do\s?n['’]?t|do not) (?:actually |really )?(?:change|do|send|delete|touch|move|run|execute|make|save|write)(?: or \w+)? (?:anything|any (?:changes?|files?|messages?|of it))(?: (?:yet|for now))/i;
+const SHOWS = /\b(?:show|list|plan|outline|preview|walk) (?:me|it|that|this|them|what|the|your|out)\b|\b(?:tell me what|let me see)\b/i;
+/** Words he dictates or quotes are not his order. */
+const QUOTED = /"[^"\n]{0,600}"|“[^”\n]{0,600}”/g;
 /** He wants to see it first. */
-export const asksToRehearse = (text: string): boolean => { const t = text.slice(0, 2_000); return ASKS.test(t) && !NOT_ONE.test(t); };
+export const asksToRehearse = (text: string): boolean => {
+  const t = ownWords(text.slice(0, 2_000)).replace(QUOTED, "\"\"");
+  return (ASKS.test(t) || (HOLD.test(t) && SHOWS.test(t))) && !NOT_ONE.test(t);
+};
 
 const GO = /^\W*(?:(?:ok(?:ay)?|yes|yep|yeah|sure|great|perfect|good|looks good|all good|fine|alright|please|now)\W+){0,3}(?:please )?(?:go(?: ahead|(?= for it| on))(?: and do (?:it|that|them|all of (?:it|them)|everything))?(?: for it| on(?: with (?:it|the rest))?)?|do (?:it|that|them|this|all of (?:it|them)|everything|the rest)|run (?:it|them|the plan|the rest)|execute(?: (?:it|them|the plan))?|make it (?:so|happen)|proceed|carry (?:it|them) out|for real)(?: (?:now|please|for real|then|thanks|thank you|impex))*\W*$/i;
 const PART = /^(.*?)[,;.]?\s*\b(but (?:skip|leave out|not|without)|except(?: for)?|skip|without|only|just)\s+((?:(?:number|step|no\.?|#)s?\s*)?\d{1,2}(?:\s*(?:,|and|&|or|\+)\s*(?:(?:number|step|no\.?|#)s?\s*)?\d{1,2})*)\W*$/i;
