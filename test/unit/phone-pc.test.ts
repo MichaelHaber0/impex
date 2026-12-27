@@ -266,3 +266,14 @@ test("what comes for a PC before it first asks waits for it", async (t) => {
   w.relay.text("mike", `my pc ${code}`);
   assert.deepEqual(await (await fetch(`${base}/call/pc/wait`, { headers })).json(), { items: [{ t: "tied" }], tied: true });
 });
+
+test("a PC cannot flood its chat: three calls for one ask, however often it says that one begins", async (t) => {
+  const w = world(t), pc = await w.pc();
+  w.relay.text("mike", `my pc ${await pc.line.code()}`);
+  w.relay.text("mike", "facetime me");
+  for (let i = 0; i < 12; i++) await pc.line.live(i % 2 === 0);
+  assert.equal(w.said.length, 6, "three beginnings and their ends");
+  assert.equal(await pc.line.live(true), false);
+  w.relay.text("mike", "facetime me");
+  assert.equal(await pc.line.live(true), true, "asked again");
+});

@@ -18,6 +18,8 @@ const MAX_BODY = 48 * 1024, MAX_WAITING = 40, PAGES = 4, WRONG_CODES = 5;
 const LOOSE_LETTER = 8 * 1024, ROOM = { loose: 2 * 1024 * 1024, tied: 6 * 1024 * 1024 }, LOOSE_PCS = 500;
 /** The texts of a chat go to its computer only for a call that this chat asked for a moment ago, and never for longer than this. */
 const ASKED_MS = 10 * MIN, LIVE_MS = 4 * 60 * MIN;
+/** So often a call may begin for one ask: each time the chat gets a text, and those are the computer's doing. */
+const STARTS = 3;
 /** An unlinked computer is forgotten after a day, a linked one that never comes back after half a year. */
 const UNLINKED_MS = DAY, SILENT_MS = 180 * DAY;
 const ID = /^[\w-]{22}$/;
@@ -59,7 +61,7 @@ export function createPcRelay(o: PcRelayOptions) {
   const now = o.now ?? Date.now, log = o.log ?? (() => {}), pollMs = o.pollMs ?? POLL_MS;
   for (const f of Object.values(FILES)) fs.accessSync(f.file);
   o.db.exec(`CREATE TABLE IF NOT EXISTS phone_pcs (id TEXT PRIMARY KEY, secret TEXT NOT NULL, account TEXT UNIQUE REFERENCES accounts(id) ON DELETE SET NULL, created INTEGER NOT NULL, seen INTEGER NOT NULL,
-    asked INTEGER NOT NULL DEFAULT 0, live INTEGER NOT NULL DEFAULT 0)`); // when its chat last asked for a call; until when texts go to it
+    asked INTEGER NOT NULL DEFAULT 0, live INTEGER NOT NULL DEFAULT 0, starts INTEGER NOT NULL DEFAULT 0)`); // when its chat last asked for a call; until when texts go to it; calls since it asked
   const pcs = new Map<string, Box>(), pages = new Map<string, Box & { pc: string }>();
   const held: Record<Share, number> = { loose: 0, tied: 0 };
   let swept = 0;
@@ -122,19 +124,18 @@ export function createPcRelay(o: PcRelayOptions) {
     return m[1]!;
   }
   const boxOf = (pc: string): Box => { let b = pcs.get(pc); if (!b) pcs.set(pc, b = { items: [], seen: 0 }); return b; };
-  interface Row { id: string; account: string | null; asked: number; live: number }
-  const rowOf = (pc: string) => o.db.prepare("SELECT id, account, asked, live FROM phone_pcs WHERE id = ?").get(pc) as Row | undefined;
-  const pcOf = (account: string) => o.db.prepare("SELECT id, account, asked, live FROM phone_pcs WHERE account = ?").get(account) as Row | undefined;
+  interface Row { id: string; account: string | null; asked: number; live: number; starts: number }
+  const rowOf = (pc: string) => o.db.prepare("SELECT id, account, asked, live, starts FROM phone_pcs WHERE id = ?").get(pc) as Row | undefined;
+  const pcOf = (account: string) => o.db.prepare("SELECT id, account, asked, live, starts FROM phone_pcs WHERE account = ?").get(account) as Row | undefined;
   const shareOf = (pc: string): Share => (rowOf(pc)?.account ? "tied" : "loose");
   /** Whether texts go to this computer now. That a call goes on is only its own word, so it counts only when the chat just asked for one, and the chat is told. */
   function setLive(pc: string, on: boolean): boolean {
     const row = rowOf(pc), t = now();
     if (!row?.account) return false;
-    const until = (ms: number) => void o.db.prepare("UPDATE phone_pcs SET live = ? WHERE id = ?").run(ms, pc);
-    if (!on) { if (row.live) { until(0); o.say?.(row.account, "The call with your PC is over. I answer your texts again."); } return false; }
+    if (!on) { if (row.live) { o.db.prepare("UPDATE phone_pcs SET live = 0 WHERE id = ?").run(pc); o.say?.(row.account, "The call with your PC is over. I answer your texts again."); } return false; }
     if (row.live > t) return true;
-    if (t - row.asked > ASKED_MS) return false;
-    until(t + LIVE_MS);
+    if (t - row.asked > ASKED_MS || row.starts >= STARTS) return false;
+    o.db.prepare("UPDATE phone_pcs SET live = ?, starts = starts + 1 WHERE id = ?").run(t + LIVE_MS, pc);
     o.say?.(row.account, "Your PC is on your phone now. Until the call ends, what you text here goes to your PC and I don't answer it. \"Disconnect my pc\" ends that at once.");
     return true;
   }
@@ -193,7 +194,7 @@ export function createPcRelay(o: PcRelayOptions) {
       if (!asks) return { handled: false };
       if (!pc) return done(`I can show you your PC on FaceTime, and you tell it what to do. Connect it once: ${HOW}`);
       if (!online(pc)) return done("Your PC does not answer. It has to be on, with IMPEX running.");
-      o.db.prepare("UPDATE phone_pcs SET asked = ? WHERE id = ?").run(now(), pc);
+      o.db.prepare("UPDATE phone_pcs SET asked = ?, starts = 0 WHERE id = ?").run(now(), pc);
       // Straight to the PC, never in the address: an address can be made by anybody, and it would bring the PC into a stranger's call.
       const link = facetimeLink(text);
       if (link) toPc(pc, { t: "link", link });
