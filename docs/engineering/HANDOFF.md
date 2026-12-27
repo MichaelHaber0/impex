@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-27: the bugs in Grok's notes (Claude Code, branch claude/project-thread-yj3luv; E-2235, 36 GitHub issues)
+- Changed: `server.ts` (all bodies through one check, every running answer of a conversation ends with Stop), `sessions.ts` (a damaged conversation says so and harms no other), `json-store.ts` `listIn` (a file without its list is damage), `memory/store.ts` (locked and read again before each change), `skills.ts` (`removed`), `browser/internal.ts` (own Chrome known by its profile folder, ports 9333 to 9336), `agent.ts` (a "no" stays a no; a source nobody opened), `cli/here.ts`, `logger.ts`.
+- Verified: `notes-bugs.test.ts` (19) and the tests around each area. Two real Chromes side by side, the log page in a real Chrome, two real processes writing notes. Models scripted.
+- Not verified: Windows (the sign-in entry of 262 and Chrome's command line are tested as text), a full disk on a real machine.
+- Open: GitHub 231, 232, 237, 295, 248 for the other data files, `create_artifact` takes a text with a password in it (a wifi flyer needs one). 221: the same call is already stopped after a few times.
+
 ## 2026-12-27: backup and restore of the data folder (Claude Code, branch claude/project-thread-yj3luv; GitHub 303; E-2234, ADR-0419)
 - Changed: `src/recovery/backup.ts`, `src/shared/tar.ts`, `src/cli/backup.ts`, `src/tools/builtin/backup.ts`; `/v1/backups` in `server.ts`; `boot.ts` and `main.ts` put a prepared restore in place before the data is opened; the daily one in `src/automations/index.ts`.
 - Verified: `backup.test.ts` (14) with real files: cut off at every rename, forged and damaged archives, the retention; the real server program in a throwaway folder: backup, restore while it runs, back after its next start. Scripted models.
@@ -241,10 +247,3 @@ Next release: name a green commit of main in `deploy/live-pc.json`; do it after 
 - Review of PR 284: "not yet" beside a fact, and "don't send it" with no hold behind it (E-2019..E-2021), fixed. Merged 2026-12-25; E-2022..E-2027 merged after it (PRs 291, 310). E-2018, E-2024 and E-2026 (layout question, swapped shop, dictated rule) are on the same branch; mocked only.
 - Live: one talk of the public line on free models: PDF and weather after a question came, the spreadsheet did not (E-2018). One talk is no rate; the 20 everyday jobs were not run again on this code.
 - Not verified: PC, server, mailbox jobs. Known misses: a request with two orders of which one was done passes.
-
-## 2026-12-25: "forget that" after long answers, part two (Claude Code, branch claude/project-thread-308tf2, PR 283, E-2140..E-2142)
-- Why: the independent review of PR 205 left two findings for after the release (205-27, 205-28).
-- Changed: `src/public/forget.ts` (`spokenOf` looks words up in an index and knows "near"; IMPEX's own long sentence must be about the note for half of its words, else it asks; the same in a short answer, E-2142), `src/public/conversation.ts` (a bare "Okay." after a refused deletion gets the question).
-- Verified: the tests failed before; the area's 103 files; the reviewer's lists (0 of 116 wrong deletions, was 16; long chats 0.3 s, was 16 s). All mocked.
-- Not verified: a live model, a real phone.
-- Open: text made only of words with one beginning still takes about 2 s; 205-25's wider suggestion.
