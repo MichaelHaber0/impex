@@ -4,7 +4,7 @@
 import { aboutShortcuts } from "../shortcuts/asked.ts";
 import { RECORD_TOOLS } from "../records/tools.ts";
 import { aboutRecords } from "../shared/record-words.ts";
-import { DAY_WORDS, TOUCH_WORDS } from "../shared/people-words.ts";
+import { DAY_OF_YEAR, DAY_WORDS, TOUCH_WORDS } from "../shared/people-words.ts";
 import { asksAboutTheWorld, ordersNothing, withoutTheirNews } from "../shared/asks.ts";
 import { wordsIn } from "../shared/passages.ts";
 import { asksToBeReminded, sameTimes } from "./promises.ts";
@@ -57,9 +57,11 @@ const NO_FILE = "To be clear: no file was made. Text “make the file” and I'l
 /** A question about a day ("when is Mother's Day?", "did I save Eve's birthday?") asks for nothing to be written down. */
 const ASKS_OF_IT = /^\W*(?:(?:hey|hi|ok(?:ay)?|so|and|impex)\W+)*(?:when|what|who|whom|whose|which|how|why|where|is|are|was|were|do|does|did|have|has)\b/i;
 /** "Mom's birthday is June 3", "remember our anniversary", but not "plan a birthday party". */
-const TELLS_OR_ORDERS = /\b(?:jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec)[a-z]*\.? \d|\b\d{1,2}(?:st|nd|rd|th)?(?: of)? (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\b\d{1,2}[/.-]\d{1,2}\b|\b(?:remember|forget|save|add|note|put|keep|track|change|update|delete|remove)\b/i;
+const ORDERS_IT = /\b(?:remember|forget|save|add|note|put|keep|track|change|update|delete|remove)\b/i;
+/** "I logged that you met Dana", "your call with Mom". */
+const OF_A_MEETING = /\byou (?:met|saw|called|texted)\b|\byour (?:[\w-]+ )?(?:call|chat|talk|visit|text|lunch|coffee|dinner|breakfast|brunch|drinks?|catch-?up)\b/i;
 /** A message about what is kept by day, or one that tells a yearly day or whom they are in touch with (E-2325). */
-const aboutKept = (text: string, claim: string): boolean => aboutRecords(text) || (!ASKS_OF_IT.test(text) && ((DAY_WORDS.test(text) && (DAY_WORDS.test(claim) || TELLS_OR_ORDERS.test(text))) || (TOUCH_WORDS.test(text) && TOUCH_WORDS.test(claim)))); // "Noted." to "my dog is called Rex" claims nothing
+const aboutKept = (text: string, claim: string): boolean => aboutRecords(text) || (!ASKS_OF_IT.test(text) && ((DAY_WORDS.test(text) && (DAY_WORDS.test(claim) || DAY_OF_YEAR.test(text) || ORDERS_IT.test(text))) || (TOUCH_WORDS.test(text) && (TOUCH_WORDS.test(claim) || OF_A_MEETING.test(claim))))); // "Noted." to "my dog is called Rex" claims nothing
 /** Something was put on one of the person's lists or taken off it. */
 export const LIST_CLAIM = /(?:\bI(?:['’]ve| have)? (?:just |now |also )*|^\W*)(?:added|put|crossed|ticked|checked|removed|took|taken)\b[^.!?\n]{0,80}?\b(?:to|on|onto|off|from) (?:your|the) (?:[\w-]+ ){0,2}lists?\b(?! of)|\b(?:(?:is|are) now (?:on|off)|(?:is|are|has been|have been) (?:now |both |all )?(?:added to|put on|crossed off|ticked off|removed from|taken off)) (?:your|the) (?:[\w-]+ ){0,2}lists?\b|\b(?:is|are) on your (?:[\w-]+ ){0,2}list\W*$/i;
 

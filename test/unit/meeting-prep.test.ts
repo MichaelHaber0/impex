@@ -141,6 +141,18 @@ test("by itself: off until he asks, once for each meeting, silent without other 
   assert.equal(s.app.schedule.list().length, 0);
 });
 
+test("four meetings at one time: three briefs, and the fourth at the next look; the day they last talked is in it", async () => {
+  const s = setup(["Ann", "Ben", "Cid", "Dee"].map((n, i) => ({ ...at("2026-12-28", "14:00", "14:30", { summary: `Call ${n}`, attendees: [{ email: `${n.toLowerCase()}@x.example`, displayName: n }] }), id: `four${i}` })));
+  await s.run("contact_save", { name: "Dee", emails: ["dee@x.example"] });
+  await s.run("keep_in_touch", { action: "set", who: "Dee", every: "1 month" });
+  await s.run("keep_in_touch", { action: "talked", who: "Dee", on: "yesterday", by: "call" });
+  await s.run("meeting_brief", { minutes: 20 });
+  for (const at of ["18:42", "18:48", "18:54"]) await s.later(Date.parse(`2026-12-28T${at}:00Z`));
+  assert.equal(s.told.length, 2);
+  for (const n of ["Ann", "Ben", "Cid"]) assert.match(s.told[0]!, new RegExp(`Call ${n}`));
+  assert.match(s.told[1]!, /^Your next meeting:\nCall Dee[\s\S]*Last in touch: .*\(call\)/);
+});
+
 test("his words bring the tool", () => {
   for (const said of ["Prep me for my 2pm", "Brief me before tomorrow's call with the landlord", "prepare me for my next meeting", "what do I need to know before I talk to Dana at 3pm", "brief me 15 minutes before every meeting", "get me ready for the call with Tom", "who is coming to my 3pm"]) assert.ok(groupsFor(said, GROUPS).includes("meetings"), said);
   for (const said of ["add a meeting with Dana tomorrow at 3", "what meetings do I have today", "write a brief about solar power", "remind me before the meeting", "prepare the quote"]) assert.ok(!groupsFor(said, GROUPS).includes("meetings"), said);

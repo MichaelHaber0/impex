@@ -17,7 +17,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { ownWords } from "../shared/bare-words.ts";
 import { renameRetry } from "../shared/fs-retry.ts";
-import { DAY_WORDS, TOUCH_WORDS } from "../shared/people-words.ts";
+import { DAY_OF_YEAR, DAY_WORDS, TOUCH_WORDS } from "../shared/people-words.ts";
 import { quotedFrom } from "../shared/quoted.ts";
 import { z } from "zod";
 import type { FullAccessTask } from "../override/gate.ts";
@@ -77,7 +77,7 @@ const ASKS: Record<Exclude<InitiativeKind, "people">, RegExp> = {
   list: /\b(add|put .{0,60}\bon|lists?|to-?dos?|grocer\w*|shopping|buy|pick up|remember (?:to|that)|make a note|note (?:that|down|this|it)|jot|write (?:that|this|it) down|don'?t forget)\b/i,
 };
 /** "Dana's birthday is March 9" is told to be kept, as a note is (ADR-0433). */
-const PEOPLE = (text: string): boolean => says(text, DAY_WORDS) || says(text, TOUCH_WORDS) || says(text, ASKS.list);
+const PEOPLE = (text: string): boolean => says(text, DAY_WORDS) || says(text, TOUCH_WORDS) || ((says(text, ASKS.list) || says(text, /\b(?:remember|save|keep|track|note)\b/i)) && says(text, DAY_OF_YEAR)); // "add milk" asks for neither
 /**
  * A time on its own ("tomorrow", "at 7", "in 20 minutes") asks for a reminder only in an instruction ("call mom
  * tomorrow at 5", "in 20 minutes check the oven"), not in a question ("what is the weather like tomorrow?"). B-32.
