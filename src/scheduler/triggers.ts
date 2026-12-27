@@ -1,17 +1,20 @@
 // Triggers (ADR-0066): "when X happens, do Y". A scheduled job with a trigger is checked by plain code on its
 // schedule (no model call, so it costs nothing), and IMPEX only wakes up to act when the trigger fires:
-// a web page changed, a feed has a new item, an email matching a search arrived, or a site went down / came back.
+// a web page changed, a feed has a new item, an email matching a search arrived, a site went down / came back, or a file
+// came into a folder (folder-watch.ts).
 // The first check only takes a baseline. What happened is handed to the run as data, never as instructions.
 import crypto from "node:crypto";
 import { htmlToText } from "../shared/html.ts";
 import { parseFeed } from "../tools/builtin/world.ts";
 import { fetchPublicFollowing, isBlockedHost, readCapped } from "../tools/builtin/fetch-url.ts";
+import { describeFolder, lookAtFolder, type FolderPlaces, type FolderTrigger } from "./folder-watch.ts";
 
 export type Trigger =
   | { kind: "web"; url: string; contains?: string; notifyOnly?: boolean }
   | { kind: "feed"; url: string; contains?: string; notifyOnly?: boolean }
   | { kind: "email"; query: string; account?: string; notifyOnly?: boolean }
-  | { kind: "uptime"; url: string; notifyOnly?: boolean };
+  | { kind: "uptime"; url: string; notifyOnly?: boolean }
+  | FolderTrigger;
 
 export interface TriggerState {
   /** web: the watched text last time (clipped) and its fingerprint. */
@@ -22,13 +25,17 @@ export interface TriggerState {
   /** uptime: failed checks in a row, and whether "down" was already reported. */
   fails?: number;
   reported?: boolean;
+  /** folder: what is there (a short code of each name, and of its size and time where changes count), and what is still settling. */
+  files?: string[];
+  waiting?: Record<string, { stamp: string; at: number; since: number }>;
   /** The baseline is taken. */
   ready?: boolean;
   /** Looks in a row that fired: a page that changes every time is a job that runs every time (E-2155). */
   row?: number;
 }
 
-export interface TriggerResult { fired: boolean; what?: string; state: TriggerState }
+/** `tell`: something he hears once although nothing fired. `again`: look once more after so many milliseconds. */
+export interface TriggerResult { fired: boolean; what?: string; state: TriggerState; tell?: string; again?: number }
 
 export interface TriggerDeps {
   fetch?: typeof fetch;
@@ -38,6 +45,8 @@ export interface TriggerDeps {
   signal?: AbortSignal;
   /** Is this mail from a sender Michael muted (ADR-0107)? Given the From header. Such mail is taken as seen and never fires an email watch. */
   muted?: (from: string) => boolean;
+  now?: () => number;
+  places?: FolderPlaces;
 }
 
 const SEEN_MAX = 300;
@@ -50,6 +59,7 @@ export function describeTrigger(t: Trigger): string {
     case "feed": return `when ${t.url} has a new item${t.contains ? ` about "${t.contains}"` : ""}${how}`;
     case "email": return `when an email matching "${t.query}" arrives${t.account ? ` in the ${t.account} account` : ""}${how}`;
     case "uptime": return `when ${t.url} goes down or comes back${how}`;
+    case "folder": return `${describeFolder(t)}${how}`;
   }
 }
 
@@ -90,6 +100,7 @@ async function get(url: string, deps: TriggerDeps, timeoutMs = 20_000): Promise<
 
 export async function checkTrigger(t: Trigger, prev: TriggerState, deps: TriggerDeps): Promise<TriggerResult> {
   switch (t.kind) {
+    case "folder": return lookAtFolder(t, prev, (deps.now ?? Date.now)(), deps.places);
     case "web": {
       const res = await get(t.url, deps);
       if (!res.ok) throw new Error(`${t.url} answered HTTP ${res.status}`);

@@ -5,6 +5,7 @@ import { DAY_WORDS, TOUCH_WORDS } from "../shared/people-words.ts";
 import type { ToolGroup } from "../tools/registry.ts";
 import { aboutShortcuts, asksForShortcut } from "../shortcuts/asked.ts";
 import { COMPARE_WORDS } from "../shared/compare-words.ts";
+import { WHEN_LANDS } from "../shared/folder-words.ts";
 import { LINK_WORDS } from "../shared/link-words.ts";
 import { aboutModelTest } from "../shared/model-test-words.ts";
 import { MONEY_WORDS } from "../shared/money-words.ts";
@@ -146,7 +147,7 @@ export function groupsFor(text: string, groups: ToolGroup[]): string[] {
     .map((g) => g.name);
   // "Stress test every ai u got": his models, whatever he calls them (E-1840).
   if (names.has("models") && !wanted.includes("models") && aboutModelTest(t)) wanted.push("models");
-  if (names.has("schedule") && !wanted.includes("schedule") && WATCH_WORDS.test(t)) wanted.push("schedule");
+  if (names.has("schedule") && !wanted.includes("schedule") && (WATCH_WORDS.test(t) || WHEN_LANDS.test(t))) wanted.push("schedule");
   if (!CODING_TASK.test(t)) {
     if (names.has("world") && !wanted.includes("world") && (PICTURE_WORDS.test(t) || MONEY_WORDS.test(t) || NEWS_WORDS.test(t))) wanted.push("world");
     if (names.has("lookup") && !wanted.includes("lookup") && PLACE_WORDS.test(t)) wanted.push("lookup"); // "sushi near union square" (E-1851)

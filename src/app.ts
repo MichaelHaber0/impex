@@ -245,6 +245,8 @@ import type { CatalogEntry, ProviderAdapter, ProviderId } from "./models/types.t
 
 export interface App {
   config: Config;
+  /** IMPEX's own folders, which no folder watch may look into (ADR-0431). */
+  folderPlaces: { selfRoot?: string | undefined; dataDir: string };
   /** The owner's own iMessage line, once its channel runs (E-357): what the web chat can say about it. */
   imessage?: { describe(): string; summary(): { state: string; replies: Record<string, number>; neverDelivered: number } };
   /** A saved contact by name, email or id: who a text from his iPhone goes to (ADR-0316). */
@@ -1143,12 +1145,13 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const workflows = new WorkflowStore(config.dataDir);
   workflows.ensureScheduled(schedule, now());
   // One schedule, on the always-on server (2026-11-26): the PC reaches it over the sync SSH link.
+  const folderPlaces = { selfRoot: ownRoot, dataDir: path.resolve(config.dataDir) };
   const cameHere = () => cameFrom(inbox.after(0, 200));
   const schedules: ScheduleService = (() => {
     const t = process.env.IMPEX_PUBLIC_URL?.trim() || process.env.IMPEX_SCHEDULE_ON_SERVER === "off" ? undefined : syncTarget();
-    if (!t) return localScheduleService(schedule, cameHere);
+    if (!t) return localScheduleService(schedule, cameHere, folderPlaces);
     return remoteScheduleService({
-      local: schedule, send: sshTransport(t), logger, now,
+      local: schedule, send: sshTransport(t), logger, now, places: folderPlaces,
       keepLocal: (j) => j.mail !== undefined || j.check !== undefined || workflows.list().some((w) => w.scheduleId === j.id), // workflows are this PC's (data/workflows.json)
     });
   })();
@@ -2191,7 +2194,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   });
 
   const app: App = {
-    dive, config, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workspaces: workspaceStore.forTenant("owner"), workspaceOutputs, halt, workflows, vault, tools, modelPlan, grants,
+    dive, config, folderPlaces, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workspaces: workspaceStore.forTenant("owner"), workspaceOutputs, halt, workflows, vault, tools, modelPlan, grants,
     get providers() { return registry.ids(); }, inbox, notifier, quiet, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, people, changes, sendLater, followUps, lookFor, bills, records, dueTodos: () => { for (const s of [lists, people]) sayDueTodos(s, schedule, now()); sayHabitNudges(records, schedule, now()); }, webPush, approvals, askMichael, settings, autonomy, voice, calls, browser, connections, connectionSetup, observer,
     mailAccounts, processes, hands, contactNamed: (name) => contacts.resolve(name), contactPhoneConfirmed: (id, number) => contacts.confirmPhone(id, number),
     ...(pcControl ? { pcControl } : {}),

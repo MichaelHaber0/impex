@@ -13,6 +13,7 @@ import { pause } from "../shared/sleep.ts";
 import type { Job, Schedule } from "./store.ts";
 import { repeatsOften } from "./store.ts";
 import { checkTrigger, describeTrigger } from "./triggers.ts";
+import { ownWork } from "./folder-watch.ts";
 import { reminderWords } from "./words.ts";
 import { own, ownerName } from "../shared/owner.ts";
 import { laterLabel, worthAnotherTry } from "../email/later.ts";
@@ -81,6 +82,9 @@ export const CARRY_ON =
 
 /** A mail that he ordered for later (E-2229): tried again over about an hour, and not sent by itself once it is this late. */
 const MAIL_RETRY_MIN = [2, 11, 15, 30], MAIL_TOO_LATE_MS = 12 * 3_600_000, MAIL_LATE_MS = 5 * 60_000;
+
+/** What a command prints can be the whole folder, with files that came by themselves. */
+const LISTS = /command|shell|exec|script|process|program/i;
 
 const claimed = new WeakMap<Schedule, Set<string>>();
 
@@ -269,6 +273,8 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
       try {
         fired = await checkTrigger(job.trigger, job.triggerState ?? {}, {
           signal: opts.signal,
+          now: opts.now ?? Date.now,
+          ...(app.folderPlaces ? { places: app.folderPlaces } : {}),
           muted: (from: string) => Boolean(app.mutes?.muted(from)),
           ...(app.mailAccounts?.list().length ? {
             searchMail: async (q: string, max: number, signal?: AbortSignal, account?: string) => {
@@ -283,6 +289,9 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
       }
       row = fired.fired ? (job.triggerState?.row ?? 0) + 1 : 0;
       schedule.setTriggerState(job.id, { ...fired.state, row });
+      if (fired.again) schedule.retryLater(job.id, (opts.now ?? Date.now)() + fired.again); // a file is still settling
+      if (job.trigger.kind === "folder") isPrivate = true; // the names of his files
+      if (fired.tell) await send(fired.tell, undefined, undefined, undefined, "problem");
       if (!fired.fired) continue;
       app.logger.info("trigger_fired", { job: job.id, kind: job.trigger.kind });
       if (job.trigger.kind === "email") isPrivate = true; // sender, subject and first words of his mail: in what he is told and in the run's prompt (S-02)
@@ -313,6 +322,11 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
         ...(opts.approve ? { approve: (req: ApprovalRequest) => opts.approve!(job, req, session.id) } : {}),
       })));
       isPrivate ||= reply.private === true;
+      if (job.trigger?.kind === "folder") {
+        const wrote = reply.steps.filter((s) => s.ok && s.risk !== "read_only").map((s) => `${JSON.stringify(s.input)}\n${LISTS.test(s.tool) ? "" : s.output}`).join("\n");
+        const at = schedule.list().find((j) => j.id === job.id)?.triggerState;
+        if (wrote && at) schedule.setTriggerState(job.id, await ownWork(job.trigger, at, wrote));
+      }
       if (oneOffModelRun) schedule.complete(job.id); // it ran: the one-off is done
       // It failed before and he was told: tell him it works again (ADR-0243). A quiet failure that mended itself says nothing.
       const mended = app.recovery?.ok(`job:${job.id}`);
