@@ -8,6 +8,7 @@ import { isSecret } from "../shortcuts/private.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool, ToolContext, ToolOutput } from "../tools/registry.ts";
 import { dayAt, momentOn, parseDue } from "./due.ts";
+import { heAsksTo } from "./asks-change.ts";
 import { wordsHeAllows } from "./forbids.ts";
 import { MEETING_WORDS } from "./meeting-words.ts";
 import { fold } from "./passages.ts";
@@ -160,9 +161,17 @@ export function lastWith(all: readonly MeetingNote[], who: { ref?: string; name:
   return [`Notes of ${titled(n, today)}: ${[n.decisions.length ? `decided ${n.decisions.slice(0, 3).map((d) => d.text).join("; ")}` : "", open.length ? `still open: ${open.join("; ")}` : ""].filter(Boolean).join(". ") || n.summary || "no decisions or actions"}`];
 }
 
-const LISTS = /\b(?:add|put|save|keep|track|make|copy|move|get)\b[^.!?\n]{0,80}\b(?:on|to|in|into|onto|as) (?:my |the |a )?(?:[\w-]+ )?(?:to-?dos?|to do|lists?|tasks?)\b/i, YES = /^\W*(?:y|ye[aps]+h*|yup|sure|ok(?:ay)?|please|absolutely|definitely|go ahead|do (?:it|that)|add|put)(?!\p{L})|^\W*👍/iu;
+const LISTS = /\b(?:add|put|save|keep|track|make|copy|move|get)\b[^.!?\n]{0,80}\b(?:on|to|in|into|onto|as) (?:(?:my |the |a )?(?:[\w-]+ )?(?:to-?dos?|to do|tasks?)|(?:my |the )(?:[\w-]+ )?lists?)\b/i;
+const YES = /^\W*(?:(?:y|ye[aps]+h*|yup|absolutely|definitely)(?!\p{L})|(?:sure|ok(?:ay)?|please|go ahead)(?:\W*$|[^\p{L}]+(?:thing|yes|please|sure|do|add|put|go|and|thanks?|cool|great|good|all|both|mine|just|only|them|that)(?!\p{L}))|do (?:it|that|so)(?!\p{L})|(?:add|put) (?:it|them|that|those|these|mine|both|all|my|only|just|the (?:actions?|tasks?|items?|first|second|last))(?!\p{L}))|^\W*👍/iu;
+/** A no, or a question about something else: "okay so what did Dana promise?" is no yes. */
+const NO_YES = /\b(?:not?|nope|don['’]?t|never|nothing|none|what|who|when|which|show|tell)\b/i;
 /** "Yes, add mine": the newest line counts, on the public line with the messages before it that it goes back to. */
-const agrees = (said: string): boolean => said.trim().split("\n").slice(-2).some((l) => YES.test(l));
+const agrees = (said: string): boolean => said.trim().split("\n").slice(-2).some((l) => YES.test(l) && !NO_YES.test(/^[^.!?\n]*[.!?]?/.exec(l)![0]));
+/** What he does not forbid: "don't put them on my to-do list" asks for none. */
+const wantsList = (said: string): boolean => LISTS.test(wordsHeAllows(said).replace(/ - /g, "-"));
+const NOT_KEPT = /\b(?:don['’]?t|do not|never|without|no need to) (?:\w+ )?(?:keep|sav(?:e|ing)|stor(?:e|ing)|keeping)(?: (?:it|them|this|these|those|any(?:thing)?|(?:the |these |any |my )?notes?))?\b(?! [\p{L}])/iu;
+/** His own words around notes he pasted: the first line up to a colon and the last one, not what somebody says in them ("we never keep stock"). */
+const wantsNoneKept = (said: string): boolean => { const l = said.trim().split("\n"); return [l[0]!.split(":")[0]!, ...(l.length > 1 && !l.at(-1)!.includes(":") ? [l.at(-1)!] : [])].some((x) => NOT_KEPT.test(x)); };
 
 export function meetingNoteTools(desk: NotesDesk): { save: Tool<z.infer<typeof saveInput>>; notes: Tool<z.infer<typeof notesInput>> } {
   const clean = (t: string) => t.replace(/\s+/g, " ").trim();
@@ -213,6 +222,7 @@ export function meetingNoteTools(desk: NotesDesk): { save: Tool<z.infer<typeof s
       const now = desk.now(ctx), zone = desk.zone(), today = dayAt(now, zone), said = desk.said(ctx);
       if (!i.decisions.length && !i.actions.length && !i.summary) throw no("Nothing kept: give what was decided, what is to be done, or a summary.");
       if (desk.tainted(ctx) && !MEETING_WORDS.test(wordsHeAllows(said))) throw no("Not kept: this message read what others wrote, and the person did not ask for notes of a meeting. Ask whether to keep them.");
+      if (wantsNoneKept(said)) throw no("Not kept: the person does not want these notes kept. Answer without keeping them.");
       const sources = desk.sources(ctx).filter((s) => s.text.trim());
       const on = dayOf(i.day, now, zone), used = new Set<Source>(), missing: string[] = [], numbers = new Set(sources.flatMap((s) => [...numbersSaid(s.text)]));
       const find = (what: string, q: string): string => { const f = quoteIn(q, sources); if (!f) { missing.push(what); return ""; } used.add(f.source); return clean(f.quote).slice(0, 600); };
@@ -243,7 +253,7 @@ export function meetingNoteTools(desk: NotesDesk): { save: Tool<z.infer<typeof s
       }
       const mine = note.actions.filter((a) => a.owner === "me" && a.done === undefined && a.listed === undefined);
       let put = "", stored = store(all, note);
-      if (i.todo && mine.length && LISTS.test(said)) { const r = await toList(stored, mine, ctx); stored = store(desk.read(), r.note); put = `\n${r.say}`; }
+      if (i.todo && mine.length && wantsList(said)) { const r = await toList(stored, mine, ctx); stored = store(desk.read(), r.note); put = `\n${r.say}`; }
       const ask = !put && mine.length ? `\nNothing is on the to-do list yet: ask whether ${mine.length > 1 ? `${poss(desk.his)} ${mine.length} actions` : "it"} should go there.` : "";
       const loose = stored.actions.some((a) => a.owner === "" && a.done === undefined) ? "\nSay which actions have nobody named for them." : "";
       return shown([stored], `${head}: ${sayNote(stored, today, desk.his, { done: desk.todo.done, quotes: true })}${put}${ask}${loose}`);
@@ -281,7 +291,9 @@ export function meetingNoteTools(desk: NotesDesk): { save: Tool<z.infer<typeof s
         const from = named.length ? named : within, wantsDecision = i.action === "change" || i.action === "remove";
         const items = from.flatMap((n) => [...n.actions.filter((a) => (i.action === "done" ? isOpen(a, done) : i.action === "reopen" ? !isOpen(a, done) : true)).map((x) => ({ n, a: x, d: undefined })), ...(wantsDecision ? n.decisions.map((x) => ({ n, a: undefined, d: x })) : [])]);
         const { n, a, d } = pick(i.item, items, (x) => `${x.a?.owner ?? ""} ${(x.a ?? x.d)!.text}`, (x) => `“${(x.a ?? x.d)!.text}” (${sayN(x.n)})`), was = (a ?? d)!.text;
-        desk.asked(i.action === "remove" ? "end" : i.action === "done" ? "done" : "change", [was], ctx);
+        // "Dana confirmed the seat count": of the one whose action it is, it says what "I confirmed it" says of his own.
+        const theirs = i.action === "done" && a?.owner && a.owner !== "me" && wordsOf(said).includes(wordsOf(a.owner)[0]!) && heAsksTo("done", said.replace(new RegExp(`(?<!\\p{L})(?:${a.owner.split(/\s+/).map((w) => w.replace(/[^\p{L}\p{N}]/gu, "\\$&")).join("|")})(?!\\p{L})`, "giu"), "I").replace(/\bI(?: I)+\b/g, "I"), was);
+        if (!theirs) desk.asked(i.action === "remove" ? "end" : i.action === "done" ? "done" : "change", [was], ctx);
         if (i.action === "remove") { store(all, { ...n, actions: n.actions.filter((x) => x !== a), decisions: n.decisions.filter((x) => x !== d) }); return shown([n], `Removed from the notes of ${sayN(n)}: ${was}.`); }
         if (a && i.action !== "change") {
           const { done: _, ...rest } = a, now1: ActionItem = i.action === "done" ? { ...a, done: now } : rest;
@@ -304,7 +316,7 @@ export function meetingNoteTools(desk: NotesDesk): { save: Tool<z.infer<typeof s
       if (i.action === "to_list") {
         const mine = n.actions.filter((a) => a.owner === "me" && isOpen(a, done) && a.listed === undefined), some = i.item ? [pick(i.item, n.actions.filter((a) => isOpen(a, done) && a.listed === undefined), (a) => a.text, (a) => `“${a.text}”`)] : mine;
         if (!some.length) return shown([n], `Nothing added: no action of ${sayN(n)} waits for the to-do list.`);
-        if (!LISTS.test(said) && !agrees(said)) throw no("Not added: actions go on the to-do list only when the person asks for it or says yes. Ask first.");
+        if (!wantsList(said) && !agrees(said)) throw no("Not added: actions go on the to-do list only when the person asks for it or says yes. Ask first.");
         const r = await toList(n, some, ctx);
         store(desk.read(), r.note);
         return shown([n], r.say);

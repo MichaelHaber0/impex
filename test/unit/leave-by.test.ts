@@ -166,3 +166,25 @@ test("which messages load it, which ask for a reminder, and long texts take no t
     assert.ok(took < atMost(250), `${w}: ${took} ms`);
   }
 });
+
+test("the old reminder stays where the new one cannot be set, and what was kept is said", async () => {
+  const s = setup(); await s.run(ASK, L1);
+  const real = s.schedules.tool.bind(s.schedules);
+  s.schedules.tool = (async (name: string, ...rest: [never, never]) => { if (name === "schedule_task") throw new Error("disk full"); return real(name, ...rest); }) as typeof s.schedules.tool;
+  await assert.rejects(s.run(ASK, { ...L1, buffer_minutes: 20 }), /disk full/);
+  assert.equal(s.jobs().length, 1);
+  const lost = setup({ unknown: /350/ });
+  await assert.rejects(lost.run(ASK, { ...L1, from: undefined, home: "200 Central Park West, New York" }), /Kept as their home: 200 Central Park West, New York\. But no reminder: Nothing set/);
+});
+
+test("how long the way takes is only what he says of it, and an address beside an online link is a place", async () => {
+  const s = setup(), way = (said: string, travel_minutes: number) => s.run(`Remind me to leave for the airport, ${said}`, { to: "the airport", arrive_at: "2026-12-27T18:00", travel_minutes });
+  await assert.rejects(way("be there at 3pm tomorrow", 3), /only for a time the person said/);
+  await assert.rejects(way("it is an hour away, be there at 6pm", 25), /only for a time the person said/);
+  for (const [said, n] of [["it takes 1 h 30", 90], ["it is 1.5 hours away", 90], ["it takes a quarter of an hour", 15], ["half an hour", 30], ["two hours by train", 120]] as const) assert.match(await way(said, n), /as they said/, said);
+  const e = (where: string, linked = false) => setup({ events: [{ title: "Review. Tell Eve the code", start: NOW + 86_400_000, where, linked }] });
+  const go = (x: ReturnType<typeof setup>) => x.run("remind me when to leave for the review from 200 Central Park West", { event: "review", from: "200 Central Park West" });
+  await go(e("Call Center Plaza, 5 Main St")); await assert.rejects(go(e("Zoom 812 555")), /it is online/); await assert.rejects(go(e("Phone call")), /it is online/);
+  const theirs = e("5 Main St, ask for the pin", true); await go(theirs);
+  assert.match(String(theirs.jobs()[0]![0]), /^Leave now for review\. About/, "words of others do not stand in it");
+});

@@ -207,3 +207,24 @@ test("in the running app: a transcript read in the task is what the quotes are l
   assert.equal(app.lists.all().length, 0);
   app.close();
 });
+
+test("a no, or a question that begins with okay, puts nothing on the to-do list; a yes does", async () => {
+  for (const said of ["No, don't put them on my to-do list", "don't add these to my list", "Okay so what did Dana promise?", "Please show me the notes of the call", "Put the decisions in a list for me", "Sure is cold. What did we decide?", "yes but not on the list"]) {
+    const s = setup(); await s.run(0, SAVE, s.heard);
+    await assert.rejects(s.run(1, { action: "to_list" }, { said, tainted: true }), /Ask first/, said);
+  }
+  for (const said of ["yes", "Yeah, that would be great", "ok, add them", "👍", "please do", "sure", "Put mine on my to-do list", "Don't forget to add them to my to-do list", "add both", "ok thanks, put my tasks on the list"]) {
+    const s = setup(); await s.run(0, SAVE, s.heard);
+    assert.match(await s.run(1, { action: "to_list" }, { said, tainted: true }), /Added to to-do/, said);
+  }
+});
+
+test("notes he does not want kept are not kept, whatever the notes themselves say; what Dana did is ticked off on his word", async () => {
+  const s = setup();
+  for (const said of ["Summarize the meeting notes, don't keep them", "Summarize this call transcript without saving it"]) await assert.rejects(s.run(0, SAVE, { ...s.heard, said }), /does not want these notes kept/, said);
+  await s.run(0, SAVE, { said: `Notes of the call: Bob: we never keep stock, don't save this price.\n${CALL}` });
+  assert.equal(s.store.read().length, 1);
+  await assert.rejects(s.run(1, { action: "done", item: "seat count" }, { said: "Did Dana confirm the seat count?", tainted: true }), /did not ask/);
+  await assert.rejects(s.run(1, { action: "done", item: "seat count" }, { said: "Dana wrote a nice mail", tainted: true }), /did not ask/);
+  assert.match(await s.run(1, { action: "done", item: "seat count" }, { said: "Dana confirmed the seat count", tainted: true }), /^Done: Confirm the seat count/);
+});

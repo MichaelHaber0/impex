@@ -6,7 +6,7 @@ import { dayAt, parseDue, momentOn } from "../../shared/due.ts";
 import { meantBy, plainWords } from "../../shared/which-one.ts";
 import { wantsNone } from "../../shared/leave-words.ts";
 import { tagOf } from "../../shared/place-words.ts";
-import { numbersSaid, sayDay } from "../../records/book.ts";
+import { minutesSaid, sayDay } from "../../records/book.ts";
 import { NotAttempted } from "../outcome.ts";
 import type { Tool, ToolContext } from "../registry.ts";
 import { MAP_CREDIT, travel, type MapDesk } from "./open-map.ts";
@@ -64,6 +64,10 @@ export type LeaveInput = z.infer<typeof input>;
 const SAVED: ReadonlyArray<[SavedPlace, RegExp]> = [["home", /^(?:from |at )?(?:my |the )?(?:home|house|place|apartment|flat)$/i], ["work", /^(?:from |at )?(?:my |the )?(?:work|office|job|workplace)$/i]];
 const HOW = { driving: ["car", "driving"], walking: ["foot", "walking"], cycling: ["bike", "cycling"] } as const;
 const ONLINE = /^\s*(?:https?:|www\.)|\b(?:zoom|google meet|teams|webex|online|phone|call)\b/i;
+/** "Teams Meeting; 350 5th Ave" and "Call Center Plaza, 5 Main St" have an address all the same. */
+const isOnline = (where: string) => ONLINE.test(where) && (/^\s*(?:https?:|www\.)/i.test(where) || !/(?<![\p{L}\p{N}])\d{1,5}\p{L}{0,2} \p{L}{2,}/u.test(where));
+/** How long he says the way takes; an hour of the day ("at 3pm") says nothing of it. */
+const saidItTakes = (said: string, minutes: number) => { const s = (said.length > 4_000 ? `${said.slice(0, 2_000)}\n${said.slice(-2_000)}` : said).replace(/\b\d{1,2}(?::\d\d)?\s*[ap]\.?m\b\.?|\b\d{1,2}:\d\d\b/gi, " "); return minutesSaid(s, minutes) || (minutes % 15 === 0 && minutes < 60 && /\bquarters?\b/i.test(s)); };
 const lasts = (min: number) => (min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ""}`);
 const clock = (t: number, zone: string) => new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(t).replace(/\u202f/g, " ");
 const oneLine = (t: string, max: number) => t.replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, max).trim();
@@ -104,74 +108,81 @@ export function leaveByTool(desk: LeaveDesk): Tool<LeaveInput> {
         const p = desk.places();
         throw no(`Nothing set: say where to and when they have to be there.${p.home ? "" : " Their home address is not known either."}`);
       }
-      const zone = desk.zone();
-      if (!zone) throw no("Nothing set: the user's time zone is not known, so a clock time would be a guess. Ask which city they are in and call set_timezone.");
-      const today = dayAt(now, zone);
-      let to = i.to, arrive = NaN, title: string | undefined, linked = false;
-      if (i.event !== undefined) {
-        const all = (await desk.events?.(ctx))?.filter((e) => !e.allDay && e.start > now);
-        if (!all) throw no("Nothing set: there is no calendar to look in. Give to and arrive_at.");
-        const named = meantBy(i.event, all, (e) => e.title), at = named.length ? undefined : parseDue(i.event, now, zone);
-        const hits = named.length ? named : at?.time === undefined ? [] : all.filter((e) => e.start === momentOn(at.day, at.time!, zone));
-        const [e] = [...hits].sort((a, b) => a.start - b.start);
-        if (!e || new Set(hits.map((h) => plainWords(h.title))).size > 1) throw no(`Nothing set: ${e ? "more than one event fits" : "no event fits"} “${i.event}”. Coming up: ${all.slice(0, 6).map((x) => `${x.linked ? "something in their linked calendar" : `“${oneLine(x.title, 60)}”`} ${sayDay(dayAt(x.start, zone), today)} at ${clock(x.start, zone)}`).join("; ") || "nothing"}.`);
-        title = oneLine(e.title, 80); linked = e.linked === true;
-        desk.seen?.(`${e.title}\n${e.where ?? ""}`);
-        arrive = e.start;
-        if (to === undefined) {
-          if (!e.where?.trim() || ONLINE.test(e.where)) throw no(`Nothing set: the calendar gives no place for ${e.linked ? "that event" : `“${title}”`}${e.where ? " (it is online)" : ""}. Ask where it is, then call again with to.`);
-          to = oneLine(e.where, 200);
-        }
+      try { return await work(i, ctx, now, notes); } catch (e) {
+        if (!notes.length || !(e instanceof NotAttempted)) throw e;
+        throw no(`${notes.join(" ")} But no reminder: ${e.message}`);
       }
-      if (i.arrive_at !== undefined) {
-        arrive = desk.moment(i.arrive_at, zone);
-        if (!Number.isFinite(arrive)) { const d = parseDue(i.arrive_at, now, zone); arrive = d?.time === undefined ? NaN : momentOn(d.day, d.time, zone); }
-      }
-      if (!Number.isFinite(arrive)) throw no("Nothing set: say when they have to be there (arrive_at, like 2027-01-08T15:00). If they gave no time, ask.");
-      if (arrive <= now) throw no(`Nothing set: ${clock(arrive, zone)} ${sayDay(dayAt(arrive, zone), today)} is over.`);
-      const mode = i.mode ?? "driving", [by, how] = HOW[mode], spare = i.buffer_minutes ?? 10;
-      let minutes: number, way = "", took = "", urls: string[] = [];
-      const label = oneLine(i.about ?? title ?? "", 80), where = to === undefined ? "" : oneLine(to, 120), savedTo = SAVED.find(([, re]) => re.test(where))?.[0];
-      if (i.about && desk.strange(i.about, ctx)) throw no(`Nothing set: “${i.about}” is not in the person's own words, and this task read text of others.`);
-      if (i.travel_minutes !== undefined) {
-        if (!numbersSaid(desk.said(ctx)).has(i.travel_minutes) && !(i.travel_minutes % 60 === 0 && numbersSaid(desk.said(ctx)).has(i.travel_minutes / 60)) && !/\b(?:half|quarter|an?) (?:an )?hour\b/i.test(desk.said(ctx))) throw no("Nothing set: travel_minutes is only for a time the person said themselves. Leave it out, and the map is asked.");
-        if (!label && !where) throw no("Nothing set: say where to.");
-        minutes = i.travel_minutes;
-        way = `The way takes ${lasts(minutes)}, as they said`;
-      } else {
-        if (to === undefined) throw no("Nothing set: say where to. If they gave no address, ask.");
-        if (i.from === undefined && !desk.places().home) throw no("Nothing set: it is not known where they start. Ask once; if it is their home, give the address as home, so that it is known next time.");
-        // An event's place is the calendar's and not the model's: it need not stand in his message.
-        const b = i.to === undefined ? to : placeOf(to, ctx), a = placeOf(i.from ?? "home", ctx);
-        let r: Awaited<ReturnType<typeof travel>>;
-        try { r = await travel(desk.map, { from: a, to: b, by }, ctx.signal, desk.via?.(ctx)); } catch (e) {
-          if (ctx.signal.aborted) throw e;
-          throw no("Nothing set: the free map does not answer now, so how long the way takes is unknown. Say so and ask for an estimate (then travel_minutes); invent no time.");
-        }
-        if (!r) throw no("Nothing set: the free map finds no such way, so how long it takes is unknown. Say so and ask for an estimate (then travel_minutes); invent no time.");
-        if ("unknown" in r) throw no(`Nothing set: the map does not know “${r.unknown}”, so how long the way takes is unknown. Ask for the address with the town, or for an estimate (then travel_minutes); invent no time.`);
-        if (r.seconds > LONGEST_S) throw no(`Nothing set: the map takes these for places ${r.far} apart, so one is probably another place of that name. Ask for the town.`);
-        minutes = Math.max(1, Math.ceil(r.seconds / 60 - 0.01));
-        way = `${how === "driving" ? "Driving" : how === "walking" ? "Walking" : "Cycling"} takes about ${lasts(minutes)} (${r.far})`;
-        took = `The map took the start for ${r.from} and the goal for ${r.to}.`;
-        urls = [r.url]; took += `\nTurn by turn, with traffic: ${r.url}\n${MAP_CREDIT}`;
-      }
-      const leave = arrive - (minutes + spare) * MINUTE, on = sayDay(dayAt(leave, zone), today);
-      const told = `${way}${spare ? `, plus ${spare} min to spare` : ""}, to arrive by ${clock(arrive, zone)}${dayAt(arrive, zone) === dayAt(leave, zone) ? "" : ` ${sayDay(dayAt(arrive, zone), today)}`}.${took ? " That is without live traffic." : ""}`;
-      const end = (first: string, more = "") => desk.give([first, told, more, ...notes].filter(Boolean).join("\n"), took, urls);
-      if (leave <= now + 30_000) throw no(`Nothing set: to arrive by ${clock(arrive, zone)} they would have to leave at ${clock(leave, zone)}${dayAt(leave, zone) === today ? "" : ` ${on}`} (${lasts(minutes)} ${i.travel_minutes === undefined ? how : "on the way"}${spare ? `, ${spare} min to spare` : ""}), and that is ${now - leave < 2 * MINUTE ? "now" : "over"}. Say so, and that they should leave right away.`);
-      if (wantsNone(desk.said(ctx)) || !(i.remind ?? desk.wants(ctx))) return end(`Leave at ${clock(leave, zone)} ${on}.`, "No reminder is set, as they only asked for the time.");
-      const ahead = i.remind_minutes_before ?? 0, early = leave - ahead * MINUTE > now + 30_000, at = early ? leave - ahead * MINUTE : leave;
-      const goal = label && where && !savedTo && plainWords(label) !== plainWords(where) ? `${label} (${where})` : label || (savedTo === "home" ? "home" : savedTo === "work" ? "work" : where);
-      const text = `Leave ${ahead && early ? `in ${ahead} min (${clock(leave, zone)})` : "now"} for ${goal}. About ${lasts(minutes)} ${i.travel_minutes === undefined ? how : "on the way"}${spare ? `, plus ${spare} min spare` : ""}, to arrive by ${clock(arrive, zone)}.`;
-      // The same goal and the same arrival with other numbers: the new one takes its place.
-      const same = (t: string) => plainWords(/ for (.+?)\. About /.exec(t)?.[1] ?? "") === plainWords(goal) && t.endsWith(`to arrive by ${clock(arrive, zone)}.`);
-      const before = (await desk.waiting()).filter((w) => same(w.text) && w.at <= arrive && w.at > arrive - 86_400_000 && (w.text !== text || w.at !== at));
-      for (const w of before) await desk.cancel(w.id, ctx);
-      const set = await desk.remind(text, at, ctx, linked);
-      return end(set, [before.length ? "It takes the place of the one set before for this." : "", ahead && !early ? `${ahead} minutes before is over already, so it comes when they have to leave.` : ""].filter(Boolean).join(" "));
     },
   };
+  async function work(i: LeaveInput, ctx: ToolContext, now: number, notes: readonly string[]): Promise<string> {
+    const zone = desk.zone();
+    if (!zone) throw no("Nothing set: the user's time zone is not known, so a clock time would be a guess. Ask which city they are in and call set_timezone.");
+    const today = dayAt(now, zone);
+    let to = i.to, arrive = NaN, title: string | undefined, linked = false, placeOfOthers = false;
+    if (i.event !== undefined) {
+      const all = (await desk.events?.(ctx))?.filter((e) => !e.allDay && e.start > now);
+      if (!all) throw no("Nothing set: there is no calendar to look in. Give to and arrive_at.");
+      const named = meantBy(i.event, all, (e) => e.title), at = named.length ? undefined : parseDue(i.event, now, zone);
+      const hits = named.length ? named : at?.time === undefined ? [] : all.filter((e) => e.start === momentOn(at.day, at.time!, zone));
+      const [e] = [...hits].sort((a, b) => a.start - b.start);
+      if (!e || new Set(hits.map((h) => plainWords(h.title))).size > 1) throw no(`Nothing set: ${e ? "more than one event fits" : "no event fits"} “${i.event}”. Coming up: ${all.slice(0, 6).map((x) => `${x.linked ? "something in their linked calendar" : `“${oneLine(x.title, 60)}”`} ${sayDay(dayAt(x.start, zone), today)} at ${clock(x.start, zone)}`).join("; ") || "nothing"}.`);
+      title = oneLine(e.title, 80); linked = e.linked === true;
+      desk.seen?.(`${e.title}\n${e.where ?? ""}`);
+      arrive = e.start;
+      if (to === undefined) {
+        if (!e.where?.trim() || isOnline(e.where)) throw no(`Nothing set: the calendar gives no place for ${e.linked ? "that event" : `“${title}”`}${e.where ? " (it is online)" : ""}. Ask where it is, then call again with to.`);
+        to = oneLine(e.where, 200); placeOfOthers = linked;
+      }
+    }
+    if (i.arrive_at !== undefined) {
+      arrive = desk.moment(i.arrive_at, zone);
+      if (!Number.isFinite(arrive)) { const d = parseDue(i.arrive_at, now, zone); arrive = d?.time === undefined ? NaN : momentOn(d.day, d.time, zone); }
+    }
+    if (!Number.isFinite(arrive)) throw no("Nothing set: say when they have to be there (arrive_at, like 2027-01-08T15:00). If they gave no time, ask.");
+    if (arrive <= now) throw no(`Nothing set: ${clock(arrive, zone)} ${sayDay(dayAt(arrive, zone), today)} is over.`);
+    const mode = i.mode ?? "driving", [by, how] = HOW[mode], spare = i.buffer_minutes ?? 10;
+    let minutes: number, way = "", took = "", urls: string[] = [];
+    // A title and a place that others wrote do not become IMPEX's own words: the reminder stands in the chat afterwards.
+    const label = oneLine(i.about ?? (linked ? (i.event && !desk.strange(i.event, ctx) && parseDue(i.event, now, zone)?.time === undefined ? i.event : `your ${clock(arrive, zone)} event`) : title) ?? "", 80), where = to === undefined ? "" : oneLine(to, 120), savedTo = SAVED.find(([, re]) => re.test(where))?.[0];
+    if (i.about && desk.strange(i.about, ctx)) throw no(`Nothing set: “${i.about}” is not in the person's own words, and this task read text of others.`);
+    if (i.travel_minutes !== undefined) {
+      if (!saidItTakes(desk.said(ctx), i.travel_minutes)) throw no("Nothing set: travel_minutes is only for a time the person said themselves. Leave it out, and the map is asked.");
+      if (!label && !where) throw no("Nothing set: say where to.");
+      minutes = i.travel_minutes;
+      way = `The way takes ${lasts(minutes)}, as they said`;
+    } else {
+      if (to === undefined) throw no("Nothing set: say where to. If they gave no address, ask.");
+      if (i.from === undefined && !desk.places().home) throw no("Nothing set: it is not known where they start. Ask once; if it is their home, give the address as home, so that it is known next time.");
+      // An event's place is the calendar's and not the model's: it need not stand in his message.
+      const b = i.to === undefined ? to : placeOf(to, ctx), a = placeOf(i.from ?? "home", ctx);
+      let r: Awaited<ReturnType<typeof travel>>;
+      try { r = await travel(desk.map, { from: a, to: b, by }, ctx.signal, desk.via?.(ctx)); } catch (e) {
+        if (ctx.signal.aborted) throw e;
+        throw no("Nothing set: the free map does not answer now, so how long the way takes is unknown. Say so and ask for an estimate (then travel_minutes); invent no time.");
+      }
+      if (!r) throw no("Nothing set: the free map finds no such way, so how long it takes is unknown. Say so and ask for an estimate (then travel_minutes); invent no time.");
+      if ("unknown" in r) throw no(`Nothing set: the map does not know “${r.unknown}”, so how long the way takes is unknown. Ask for the address with the town, or for an estimate (then travel_minutes); invent no time.`);
+      if (r.seconds > LONGEST_S) throw no(`Nothing set: the map takes these for places ${r.far} apart, so one is probably another place of that name. Ask for the town.`);
+      minutes = Math.max(1, Math.ceil(r.seconds / 60 - 0.01));
+      way = `${how === "driving" ? "Driving" : how === "walking" ? "Walking" : "Cycling"} takes about ${lasts(minutes)} (${r.far})`;
+      took = `The map took the start for ${r.from} and the goal for ${r.to}.`;
+      urls = [r.url]; took += `\nTurn by turn, with traffic: ${r.url}\n${MAP_CREDIT}`;
+    }
+    const leave = arrive - (minutes + spare) * MINUTE, on = sayDay(dayAt(leave, zone), today);
+    const told = `${way}${spare ? `, plus ${spare} min to spare` : ""}, to arrive by ${clock(arrive, zone)}${dayAt(arrive, zone) === dayAt(leave, zone) ? "" : ` ${sayDay(dayAt(arrive, zone), today)}`}.${took ? " That is without live traffic." : ""}`;
+    const end = (first: string, more = "") => desk.give([first, told, more, ...notes].filter(Boolean).join("\n"), took, urls);
+    if (leave <= now + 30_000) throw no(`Nothing set: to arrive by ${clock(arrive, zone)} they would have to leave at ${clock(leave, zone)}${dayAt(leave, zone) === today ? "" : ` ${on}`} (${lasts(minutes)} ${i.travel_minutes === undefined ? how : "on the way"}${spare ? `, ${spare} min to spare` : ""}), and that is ${now - leave < 2 * MINUTE ? "now" : "over"}. Say so, and that they should leave right away.`);
+    if (wantsNone(desk.said(ctx)) || !(i.remind ?? desk.wants(ctx))) return end(`Leave at ${clock(leave, zone)} ${on}.`, "No reminder is set, as they only asked for the time.");
+    const ahead = i.remind_minutes_before ?? 0, early = leave - ahead * MINUTE > now + 30_000, at = early ? leave - ahead * MINUTE : leave;
+    const goal = label && where && !savedTo && !placeOfOthers && plainWords(label) !== plainWords(where) ? `${label} (${where})` : label || (savedTo === "home" ? "home" : savedTo === "work" ? "work" : where);
+    const text = `Leave ${ahead && early ? `in ${ahead} min (${clock(leave, zone)})` : "now"} for ${goal}. About ${lasts(minutes)} ${i.travel_minutes === undefined ? how : "on the way"}${spare ? `, plus ${spare} min spare` : ""}, to arrive by ${clock(arrive, zone)}.`;
+    // The same goal and the same arrival with other numbers: the new one takes its place.
+    const same = (t: string) => plainWords(/ for (.+?)\. About /.exec(t)?.[1] ?? "") === plainWords(goal) && t.endsWith(`to arrive by ${clock(arrive, zone)}.`);
+    const before = (await desk.waiting()).filter((w) => same(w.text) && w.at <= arrive && w.at > arrive - 86_400_000 && (w.text !== text || w.at !== at));
+    const set = await desk.remind(text, at, ctx, linked);
+    for (const w of before) await desk.cancel(w.id, ctx); // only now: where the new one cannot be set, the old one still comes
+    return end(set, [before.length ? "It takes the place of the one set before for this." : "", ahead && !early ? `${ahead} minutes before is over already, so it comes when they have to leave.` : ""].filter(Boolean).join(" "));
+  }
 }
 
 /** After an event has moved: the reminders to leave for it that still stand at the old time. They are not moved by themselves. */

@@ -7,7 +7,7 @@ import type { Tool } from "../tools/registry.ts";
 import { createMailAccounts, type MailAccount, type MailAccounts } from "./accounts.ts";
 import type { GmailClient, OutgoingMail } from "./gmail.ts";
 import { DUPLICATE_WINDOW_MS, mailKey, UNCLEAR_FOR_MS, type SentLedger } from "./sent-ledger.ts";
-import { currentTaskOrigin } from "../brain/initiative.ts";
+import { currentTaskOrigin, requestWords } from "../brain/initiative.ts";
 import { laterLabel, isNow, laterThan, namesATime, type LaterMail, type LaterResult } from "./later.ts";
 import { localWhen, localZone } from "../shared/local-time.ts";
 import { NotAttempted } from "../tools/outcome.ts";
@@ -163,7 +163,7 @@ export function emailTools(source: GmailClient | MailAccounts, opts: MailOptions
     input: outgoing,
     async run(input, ctx) {
       const { account, from, mail } = await compose(input, ctx.signal);
-      opts.style?.check(from, input.body, ctx.said ?? "");
+      opts.style?.check(from, input.body, `${ctx.said ?? ""}\n${requestWords()}`);
       const d = await account.client.createDraft(mail, ctx.signal);
       return `Draft saved in the ${accounts.describe(account)} Gmail (draft id ${d.id}) to ${input.to}, subject "${input.subject}": not sent.`;
     },
@@ -186,7 +186,7 @@ export function emailTools(source: GmailClient | MailAccounts, opts: MailOptions
       const origin = currentTaskOrigin(), named = at === undefined && opts.later && origin && !origin.unattended ? namesATime(origin.said[0] ?? "") : undefined;
       if (named) throw new NotAttempted(`Not sent yet: his message names a time ("${named}"). If the email is to go out then, call again with at; if the time only belongs to what the email says, or he wants it now, call again with at: "now".`);
       const { account, from, mail } = await compose(input, ctx.signal);
-      opts.style?.check(from, input.body, ctx.said ?? "");
+      opts.style?.check(from, input.body, `${ctx.said ?? ""}\n${requestWords()}`);
       const ledger = opts.ledger;
       const key = keyOf(input, from, mail);
       let prior = ledger?.get(key);

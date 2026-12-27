@@ -201,6 +201,14 @@ export interface WritingStyle {
   tool: Tool<any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 }
 
+/** Words a rule may have beside his own after text of others: none of them names a thing, a person or an address. */
+const RULE_WORDS: ReadonlySet<string> = new Set("a an the in of or and my his he i to for at not no never always do don t doesn use uses using write writes writing mail mails email emails with start starts starting end ends ending sign signs signing off say says saying when word words phrase instead them it be".split(" "));
+/** Whether he forbids the word itself ("never say X", "don't use X"), and not only a number or a length ("never more than three sentences"). */
+const neverSaid = (said: string, word: string): boolean => {
+  const at = said.toLowerCase().indexOf(word.toLowerCase());
+  return at < 0 || /\b(?:never|don['’]?t|do not|stop|avoid|no|not|without|hate)\b[^.!?\n]{0,60}\b(?:say|write|use|sign|start|end|open|close|put|saying|writing|using|signing|starting|ending|word|words|phrase)\b/i.test(said.slice(Math.max(0, at - 160), at)) && !/\b(?:more|less|fewer|longer|shorter) than\b[^.!?\n]*$/i.test(said.slice(Math.max(0, at - 160), at));
+};
+
 const input = z.object({
   action: z.enum(["show", "learn", "add_rule", "remove_rule"]).describe("learn: read his sent mail again."),
   account: z.string().trim().min(1).max(200).optional().describe("One mail account; without it the default one, and a rule is for all."),
@@ -256,7 +264,7 @@ export function createWritingStyleDesk(o: { store: WritingStyleStore; accounts: 
         }
         if (isSecret(i.rule)) throw new NotAttempted("Not kept: that looks like a password, a key or a number of an account.");
         const mine = ` ${said.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ")} `, his1 = (t: string) => mine.includes(` ${t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `);
-        const never = (i.never ?? []).filter(his1), strange = (i.rule.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? []).filter((w) => !mine.includes(w.slice(0, 5)) && !/^(?:never|always|write|writes|writing|mails?|emails?|with|start|sign|says?|when|words?|phrase|instead)$/.test(w));
+        const never = (i.never ?? []).filter((w) => his1(w) && neverSaid(said, w)), strange = (i.rule.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => !mine.includes(` ${w} `) && !RULE_WORDS.has(w));
         if (ctx.tainted && (strange.length > 0 || !STYLE_WORDS.test(said))) throw new NotAttempted("Not kept: this task read what others wrote, and a rule is kept only in his own words then. Ask him.");
         const same = k.rules.find((r) => r.text.toLowerCase() === i.rule!.toLowerCase() && r.account === at);
         if (same) return `That rule is kept already: “${same.text}”.`;
