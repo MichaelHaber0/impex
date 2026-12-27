@@ -421,6 +421,11 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 ## Scheduling, goals and long-running work
 - Keeping track (ADR-0430, mocked): money owed, spending with monthly limits, habits with streaks, hours per project, links for later and a journal, as dated entries added up in
   code (`src/records/`): the owner's in `data/records.json`, on the public number one sealed row per account (`src/public/records.ts`).
+- A rehearsal (ADR-0438, mocked, his own IMPEX): "show me first what you would do" lists every change and message and does none; "go ahead" runs that list with the usual questions,
+  "skip 2" and "go on with the rest" too (`src/brain/rehearsal.ts`; `rehearse: true` on `POST /v1/messages`).
+- "When a PDF lands in Downloads, do X" (ADR-0431, mocked): a watch on a folder of the computer IMPEX runs on, looked at by code (`src/scheduler/folder-watch.ts`).
+- Two versions of a document compared by code (ADR-0436, mocked): `compare_documents`, on the public number `compare_files`; numbers, dates and words like "not" first; the owner can have a redline.
+- Flashcards and a quiz marked by code (ADR-0437, mocked): decks from text or a file, due again after 1 day, then 3, then longer as they are known (`src/study/`, `src/public/study.ts`).
 - "What did you do today?" is answered from the step records (`src/memory/activity.ts`, E-2300, mocked).
 - Putting off and moving (ADR-0421..0423, mocked, no real phone, Google account or calendar link): `reschedule_reminder` moves a waiting reminder or sets the one that just
   came again (`src/scheduler/reschedule.ts`); a to-do with a date reminds by itself (`src/memory/lists.ts`); `google_calendar_update` moves an event in place, `calendar_free_slots`

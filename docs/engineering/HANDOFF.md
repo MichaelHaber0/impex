@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-27: compare documents, flashcards, rehearsal, folder watch (Claude Code, branch claude/project-thread-yj3luv; GitHub 298, 287, 216, 218; E-2340..E-2343, ADR-0431, ADR-0436..0438)
+- Changed: `src/shared/compare-text.ts`, `src/study/`, `src/brain/rehearsal.ts` (`orchestrator.ts`: a registry in front of the tools, and `playback` in place of a model), `src/scheduler/folder-watch.ts`;
+  the first two on the public number too. New: `ToolContext.turn` (a quiz takes one answer per message of his), `data/rehearsals.json`, `App.folderPlaces`.
+- Checked: `compare-documents`, `flashcards`, `rehearsal`, `folder-trigger` (40 tests), and the tests around them: real files and app, scripted models, made-up mailbox.
+- Not checked: a live model, a phone, Windows by hand. Open: scheduled runs do not rehearse; a watch does not look into subfolders.
+
 ## 2026-12-27: The last small bugs from the GitHub notes (Claude Code, branch claude/project-thread-yj3luv)
 - Changed: `calculate.ts` `sumAsked` (his message is one sum and nothing else), `src/brain/agent.ts` (such a sum worked out a third time is the
   answer), `src/brain/evidence.ts` (no "check the numbers" under its right result), `src/tools/builtin/pc.ts` `mustBeFile` (a pipe, socket or
@@ -299,11 +305,3 @@ Next release: name a green commit of main in `deploy/live-pc.json`; do it after 
 - Live: 18 = 1ef2dde8, 19 = 8815500c (big release, also the public line), 20 = 390de87e (who is asking) on the server 05:42Z and the PC 05:48Z. After 20: health, tokens, fence, `check:browser` 15 of 15 good; the sign-in code alone may give no orders on the PC.
 - Learned: port 7700 belongs to `impex-ingress.socket`: start it before waiting for health.
 - Open: cloud_do, a real call and a real text on this version; the paid models with a real key.
-
-## 2026-12-25: long goals on free models, second part (Claude Code, branch claude/project-thread-gamt8u, follow-up to PR 200; ADR-0392, E-1796..E-1799, E-1950..E-1959, E-1995, E-1996, E-1998, E-1999, E-2005, E-2008, E-2009)
-- Changed: `src/goals/` (`asked.ts`: the check also judges the pieces of the request; `words.ts`: resume, pause, cancel without a model; `acceptance.ts`, `worker.ts`), `src/shared/office-text.ts` (Word, Excel,
-  PowerPoint for project files), `src/workspace/browser.ts`, `deliver.ts`, `src/brain/{agent,intent}.ts` ("in the background" starts a goal). No new setting or dependency.
-- Live (cloud container, keyless free models, $0): goals 5 and 6 finished, 26 and 29 of 30 checks; goal 6 from a chat message, on code without the last joins, through two stops. All else is scripted models.
-- Not verified: the owner's PC and phone, Windows with a live model, a goal that sleeps through a limit of every model; E-2008 is open.
-- After the joins: "resume goal" keeps the rule about who may cause costs; a file that a goal or a scheduled task makes later is not missing in the chat (`handedOn` in `src/brain/deliverables.ts`).
-- This block of E numbers is used up; ADR 0407 is free.
