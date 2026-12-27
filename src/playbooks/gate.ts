@@ -140,6 +140,17 @@ function newestFirst({ said, wrote, answered, answeredBefore }: TaskOrigin): Rea
   return [...since.reverse().map((text) => ({ text })), ...his];
 }
 
+/**
+ * The words an order for one action may stand in (E-2281): this task's, and the message before it when he goes on with that one ("looks good", "make it
+ * shorter and send it"). "Never mind" leaves none, and neither does another request.
+ */
+export function orderedIn(origin: TaskOrigin): string[] {
+  const [now = { text: "" }] = newestFirst(origin);
+  if (now.text.length <= 400 && refusesIt(now.text, now.answered, { orders: SENDS_IT.test(now.text) })) return [now.text];
+  const goesOn = clearsIt(now.text) || (Object.keys(GO) as DirectiveAction[]).some((a) => wordsAskFor(a, now.text));
+  return [...(origin.request?.() ?? []), ...(goesOn ? origin.said : [])];
+}
+
 export function playbookHold(call: ActionCall, origin: TaskOrigin | undefined, goAheads?: GoAheadStore): Hold | undefined {
   if (!origin || call.risk === "read_only") return undefined;
   const acts = actionsOf(call);

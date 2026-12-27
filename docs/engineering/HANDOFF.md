@@ -17,6 +17,11 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-27: standing rules: one job, one kind, business workers (Claude Code, branch claude/project-thread-5vph5f; E-2280..E-2283)
+- Changed: `src/directives/` (`once`, `narrow`, `holds`), `src/business-os/` (`policy.ts`, `support.ts`, `index.ts`), `orderedIn` in `src/playbooks/gate.ts`, wiring in `src/app.ts`, ADR-0090; Dive reads the rules like every other prompt (E-2284).
+- Verified, all mocked: sixteen new tests, the tests around the rules and the Business OS, an independent review with 593 new wordings (its changes are in), the evals playbooks, business and reliability. The whole suite is left to GitHub's check.
+- Not verified: a live model, phone or campaign. Known: unusual wording stays shut; "lift rule 1" always works.
+
 ## 2026-12-27: Open models on a free Oracle server of the owner's own (Claude Code, branch claude/project-thread-fcrz06, PR #361; ADR-0416)
 - Changed: `deploy/model-host/` (create.sh, install.sh, gateway.mjs, models.json with 129 models), provider `modelhost` outside the rotation (`router.ts` `complete`),
   tool `ask_own_model`, connect and disconnect on the Models page only, `scripts/probe-own-models.ts`, workflow `model-host`.
@@ -250,11 +255,3 @@ Next release: name a green commit of main in `deploy/live-pc.json`; do it after 
 - Merged with the big release (8815500c): both sides kept in 28 files. `chat/hub.ts` has two open questions: `state.question` is a yes-or-no approval, `state.wants` is what a task asked. A correction of a site built from outside text keeps that mark (`outside` in `sitebuilder/tools.ts`).
 - Not verified: the owner's PC, a phone (E-1410), pictures at a busy time, anyone but a test looking at a finished site.
 - Open: E-1412 (half in PR 201), E-733 (a rate, not single runs), E-734, E-740. No free id left in the block. Small apps on free models: still slow (18 to 27 min) and one pass in eight; the faults seen are fixed (E-2067 to E-2069, E-2130 to E-2134), the rate afterwards is unknown.
-
-## 2026-12-24: IMPEX for Windows, a download that updates itself (Claude Code, branch claude/project-thread-1og5wy, PR 270; ADR-0412, E-2110, E-2111)
-- Why: the owner wants a download on the site, always the latest version, that updates when it is started.
-- Changed: `src/desktop/app/` (installer and updater, C#), `scripts/build-pc-app.ts`, `scripts/check-pc-app.ts`, `.github/workflows/pc-app.yml`, `deploy/live-pc.json`, installed mode in `main.cjs`, `IMPEX_OWNER_NAME` (`src/shared/owner-name.ts`), the button on the public page.
-- Verified: update logic 261 checks, one with a real Sigstore proof; the rest on a Windows runner in PR 270 (its checks say what passed).
-- Not verified: a person's own PC, the Windows warning, a model's answer in an installed copy.
-- Owner said yes 2026-12-24 23:15Z. Open: the first release BEFORE the page goes on the site, or the button leads nowhere.
-- 2026-12-27: 1.0.47 = d537da62 is out (PR 355). PR 358: `try` also uses the login in the installed app (`scripts/check-pc-login.ts`, all steps passed). Its Node must lie outside the installation: `--end` stops every program inside.

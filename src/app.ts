@@ -115,7 +115,7 @@ import { officeTools } from "./tools/builtin/office.ts";
 import { createScans } from "./tools/scan.ts";
 import { DATA_DESCRIPTION, DATA_GROUP, dataTools } from "./tools/builtin/data.ts";
 import { playbookTools } from "./playbooks/tools.ts";
-import { withPlaybookHolds, wordsOf } from "./playbooks/gate.ts";
+import { orderedIn, withPlaybookHolds, wordsOf } from "./playbooks/gate.ts";
 import { privateRoutes, withPrivateRouteHold, type PrivateRoutesReport } from "./models/private-routes.ts";
 import { applyGoAheadMessage, createGoAheadStore, goAheadNote } from "./playbooks/standing.ts";
 import { documentTools, transcribeTool } from "./tools/builtin/docs.ts";
@@ -162,7 +162,7 @@ import { emailTools } from "./email/tools.ts";
 import { createMailAccounts, startAccountSignIn, type MailAccounts } from "./email/accounts.ts";
 import { peopleBook } from "./governor-recipients.ts";
 import { createSentLedger } from "./email/sent-ledger.ts";
-import { createDirectiveStore, type DirectiveStore } from "./directives/store.ts";
+import { createDirectiveStore, shortRules, type DirectiveStore } from "./directives/store.ts";
 import { createDive, type Dive } from "./dive/dive.ts";
 import { startHands, type HandsEvent } from "./dive/hands.ts";
 import { createLiveBrain } from "./dive/live.ts";
@@ -1221,6 +1221,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     // His own words for this task and, when he says yes to it, the question IMPEX asked; never the rest of its message or what he said before.
     const task = currentTaskOrigin(), question = /[^.!?\n]*\?\s*$/.exec(task?.answered?.slice(-600) ?? "")?.[0];
     return task && !task.unattended ? [...(task.request?.() ?? []), ...(question && task.said.slice(1).some((s) => s.endsWith(question)) ? [question] : [])] : undefined;
+  }, ordered: () => {
+    const task = currentTaskOrigin();
+    return task && !task.unattended ? orderedIn(task) : undefined;
   } });
   const recovery = createRecovery({ dataDir: config.dataDir, now, redact: (t) => logger.redact(t), warn: (d) => logger.warn("recovery_file", { detail: d }) });
   const standing = createStandingStore({ dataDir: config.dataDir, now, warn: (d) => logger.warn("authorizations_file", { detail: d }) });
@@ -1670,7 +1673,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     const revoked = applyAuthMessage(standing, text);
     if (revoked) logger.info("authorization_revoked", { count: revoked.items.length });
     const change = applyOwnerMessage(directives, text, { businesses: businessIds(), now: now() });
-    if (change) logger.info("directive_changed", { kind: change.kind, rules: change.kind === "set" ? [change.rule.n] : [...change.rules, ...(change.opened ?? [])].map((d) => d.n) });
+    if (change) logger.info("directive_changed", { kind: change.kind, rules: change.kind === "set" ? [change.rule.n] : [...change.rules, ...(change.opened ?? []), ...(change.narrowed ?? []), ...(change.once ?? [])].map((d) => d.n) });
     // A message that set a rule is not also read as a go-ahead ("never send on your own" must not let anything go).
     const go = change?.kind === "set" ? undefined : applyGoAheadMessage(goAheads, text, { now: now() });
     if (go) logger.info("go_ahead_changed", { kind: go.kind, n: go.kind === "set" ? [go.goAhead.n] : go.goAheads.map((g) => g.n) });
@@ -1975,7 +1978,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const dive = createDive({
     store: createDiveStore(config.dataDir, { now, warn: (detail) => logger.warn("dive_file", { detail }) }),
     logger, now, autonomy, halted: () => halt.refusal("tool"), unsaid: (text) => safeword.clean(text),
-    rules: () => directives.active().filter((d) => !d.business).map((d) => (d.allows?.length ? `${d.said} (except for ${d.allows.join(" and ")})` : d.said)),
+    rules: () => shortRules(directives.active()),
     rule: standingRule({ gate, directives }),
     noLive: () => (liveKey() ? undefined : "there is no Gemini key (free at aistudio.google.com/apikey; paste it on the Models page)"),
     noHands, hears: voice.canTranscribe(),
