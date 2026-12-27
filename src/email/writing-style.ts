@@ -186,18 +186,29 @@ export function styleNote(k: Kept, p: StyleProfile | undefined, o: { private: bo
   for (const r of rules) { const more = `${own ? ";" : " His own rules, which come before the rest:"} ${r.text}`; if (head.length + own.length + more.length + learned.length <= NOTE_CHARS - 1) own += more; }
   return `${head}${own}${own ? "." : ""}${learned}`;
 }
-const AFRESH = /^(?:end|sign|use|close|say|write|start|finish|put)$/;
-const REFUSES = /\b(?:never|not|no|without|avoid|stop|hate|skip|drop|omit|cannot|instead of|rather than|leave out)\b/, NO_REFUSAL = /\bwhy (?:do|does|did) not\b|\bnot (?:forget|fail|hesitate)\b|\bnever forget\b|\bno (?:problem|worries)\b/g;
-/** Whether his message wishes for these words: they stand in it at least once outside a "never say", "no" or "instead of" of the same clause (E-2364). */
+const AFRESH = /^(?:end|sign|use|close|say|write|start|finish|put|add|with)$/;
+/** Words before it that turn it down, or that tell what stands in a mail already: "never say", "ohne", "remove the", "he wrote". */
+const REFUSES = /\b(?:never|not|no|nor|neither|without|w o|ohne|sans|sin|avoid|refrain|stop|hates?|dislikes?|get rid of|forbid|ban|skip|drop|omit|cut|remove|delete|lose|less|cannot|instead of|rather than|leave out|nothing like|anything but|says|wrote|writes|does (?:it|he|she|the \w+) say)\b|\b(?:change|replace|swap|switch|turn) (?:the |my |all |every )?$/;
+const NO_REFUSAL = /\bwhy (?:(?:do|does|did) )?not\b|\b(?:ca|can|could|would|wo|will) not (?:you|we)\b|\bnot (?:forget|fail|hesitate|mind|care)\b|\bnever (?:forget|mind)\b|\bno (?:problem|worries)\b|\b(?:not|never) (?:leave out|change|replace|remove|delete|drop|cut|skip|omit)\b/g;
+/** Words after it that turn it down: "best regards is banned", "best regards? No". */
+const REFUSED = /^(?:out\b|(?:is|are|s) (?:\w+ )?(?:forbidden|banned|not|out|awful|terrible|never)\b|\| no(?: \||$))/;
+/** Whether his message wishes for these words: they stand in it at least once where nothing in the same clause turns them down (E-2364). A comma ends the
+ *  clause, but not a list after a "never say" ("never say thanks, cheers or best regards") nor an aside ("never, ever write"). */
 function wishesFor(said: string, word: string): boolean {
-  const cut = (t: string) => t.toLowerCase().replace(/n['’]?t\b/g, (m, at: number, all: string) => (/(?:do|does|did|wo|ca|should|would|is)$/.test(all.slice(Math.max(0, at - 6), at)) ? " not" : m)).replace(/[.!?;,:\n]+/g, " | ").match(/[\p{L}\p{N}]+|\|/gu) ?? [];
-  const words = cut(said), wanted = cut(word).filter((w) => w !== "|");
+  const cut = (t: string) => t.toLowerCase().replace(/n['’]?t\b/g, (m, at: number, all: string) => (/(?:do|does|did|wo|ca|should|would|could|is)$/.test(all.slice(Math.max(0, at - 6), at)) ? " not" : m)).replace(/[.!?;:\n]+/g, " | ").match(/[\p{L}\p{N}]+|[|,]/gu) ?? [];
+  const mark = (w: string | undefined) => w === "|" || w === ",", words = cut(said), wanted = cut(word).filter((w) => !mark(w));
   return words.some((first, i) => {
     if (first !== wanted[0]) return false;
-    for (let n = 0, j = i; n < wanted.length; j++) { if (words[j] === "|") continue; if (words[j] !== wanted[n++]) return false; }
-    let from = i;
-    while (from > 0 && i - from < 14 && !/^(?:\||but|then)$/.test(words[from - 1]!) && !(words[from - 1] === "and" && AFRESH.test(words[from]!))) from--;
-    return !REFUSES.test(words.slice(from, i).join(" ").replace(NO_REFUSAL, ""));
+    let end = i;
+    for (let n = 0; n < wanted.length; end++) { if (mark(words[end])) continue; if (words[end] !== wanted[n++]) return false; }
+    if (REFUSED.test(words.slice(end, end + 5).join(" "))) return false;
+    let from = i, soft = -1; // soft: where the clause begins if its last comma ends it
+    while (from > 0 && i - from < 14 && (!/^(?:\||but|then)$/.test(words[from - 1]!) || (words[from - 1] === "but" && words[from - 2] === "anything")) && !(words[from - 1] === "and" && AFRESH.test(words[from]!))) { from--; if (words[from] === "," && soft < 0) soft = from + 1; }
+    const clause = (a: number) => words.slice(a, i).filter((w) => w !== ",").join(" ").replace(NO_REFUSAL, "").trimStart() + (i > a ? " " : "");
+    if (soft < 0) return !REFUSES.test(clause(from));
+    if (REFUSES.test(clause(soft))) return false;
+    if (words.slice(soft, i).some((w) => AFRESH.test(w))) return !/\b(?:never|not) , (?:[^,|]+ , |ever )/.test(`${words.slice(from, i).join(" ")} `);
+    return !/\b(?:never|not|avoid|stop) (?:\w+ )?(?:say|write|use|sign|end|close|put|saying|writing|using|signing|ending)\b/.test(clause(from));
   });
 }
 /** The first of his "never" words that this text has and his message does not ask for. */

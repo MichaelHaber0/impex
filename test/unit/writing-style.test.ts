@@ -182,3 +182,15 @@ test("E-2364: only a wish for the words lifts his rule against them, not another
   const took = performance.now() - from;
   assert.ok(took < atMost(1_000), `${took} ms`);
 });
+
+test("E-2364: a list after a never, words to be taken out and words found in a draft are no wish either", () => {
+  const k = { profiles: [], rules: [{ id: "1", text: "never write Best regards", never: ["Best regards"], at: 1 }] }, body = "Hi Bob,\n\nDone.\n\nBest regards,\nM";
+  for (const said of [
+    "never say thanks, best regards, or cheers", "never, ever write best regards. Mail Bob", "do not, under any circumstances, say best regards", "remove best regards from the draft", "change best regards to cheers", "get rid of best regards in that mail",
+    "write to Bob and leave the best regards out", "email Bob, best regards is not my style", "write to Bob, neither cheers nor best regards", "why does it say best regards? I told you", "write to Bob, anything but best regards",
+  ]) assert.equal(neverWord(k, undefined, body, said), "Best regards", said);
+  for (const said of [
+    "change cheers to best regards", "do not change best regards", "never mind, best regards is ok", "not cheers, best regards", "No. Use best regards", "write Bob, not cheers but best regards", "send it without an attachment and with best regards",
+    "can't you just write best regards", "Write exactly this: Hi Bob, we cannot come. Best regards, M", "don't be rude, say best regards", "leave best regards in",
+  ]) assert.equal(neverWord(k, undefined, body, said), undefined, said);
+});

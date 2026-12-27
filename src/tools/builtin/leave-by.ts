@@ -188,7 +188,7 @@ export function leaveByTool(desk: LeaveDesk): Tool<LeaveInput> {
 /** After an event has moved: the reminders to leave for it that still stand at the old time. They are not moved by themselves. */
 export function leaveStillAt(text: string, waiting: readonly { text: string; at: number }[], say: (at: number) => string, gone = false): string {
   const said = ` ${plainWords(text)} `;
-  const old = waiting.filter((w) => { const goal = /^Leave .{1,40}? for (.+?)(?: \([^)]*\))?\. About /.exec(w.text)?.[1]; return goal !== undefined && plainWords(goal).length > 2 && said.includes(` ${plainWords(goal)} `); });
+  const old = waiting.filter((w) => { const goal = /^Leave .{1,40}? for (.+?)(?: \([^)]*\))?\. About /.exec(w.text)?.[1]; const name = plainWords(goal ?? "").replace(/^(?:the|my|a|an|our) /, ""); return name.length > 2 && !/^(?:home|work)$/.test(name) && said.includes(` ${name} `); });
   return old.map((w) => `\nThe reminder to leave for it still comes ${say(w.at)}${gone ? ": tell them, and cancel it if they want that." : ", for the old time: tell them, and ask leave_by for a new one if they want it."}`).join("");
 }
 /** After an event was deleted by its id alone, so that nobody can tell here which reminder was for it (E-2365). No words of the event: others may have written them. */

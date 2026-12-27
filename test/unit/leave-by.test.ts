@@ -198,3 +198,9 @@ test("E-2365: a deleted event of Google's calendar names the reminders to leave 
   await s.run(ASK, L1);
   assert.match(String(await run()), /^Deleted\.\nReminders to leave that still wait: .*2:40 PM.* \[id [\w-]+\]\. If one was for this event, tell him, and cancel it/);
 });
+
+test("E-2365: \"the dentist\" in a reminder is the event \"Dentist appointment\"; the way to work is no event of that name", () => {
+  const text = (goal: string) => [{ at: 1, text: `Leave now for ${goal}. About 10 min driving, plus 10 min spare, to arrive by 3:00 PM.` }];
+  for (const [goal, title] of [["the dentist (350 5th Avenue, New York)", "Dentist"], ["the dentist", "Dentist appointment"], ["my haircut", "Haircut"]] as const) assert.match(leaveStillAt(title, text(goal), () => "at 2:40 PM", true), /still comes at 2:40 PM: tell them/, title);
+  for (const [goal, title] of [["work", "Work party"], ["the dentist", "Lunch with Dana"]] as const) assert.equal(leaveStillAt(title, text(goal), () => "at 2:40 PM", true), "", title);
+});
