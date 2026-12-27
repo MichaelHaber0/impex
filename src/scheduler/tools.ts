@@ -13,7 +13,7 @@ import { RESCHEDULE, rescheduleTool, type Came } from "./reschedule.ts";
 
 export const SCHEDULE_GRANTED = ["list_schedules", "cancel_schedule", RESCHEDULE] as const; // safe without asking
 export const SCHEDULE_GROUP = "schedule";
-export const SCHEDULE_DESCRIPTION = "reminders, recurring tasks and watches that run later on their own; to-do and grocery lists";
+export const SCHEDULE_DESCRIPTION = "reminders, recurring tasks and watches that run later; to-do and grocery lists";
 
 const SMALL_WORDS = new Set("a i to at in on of is it me my he do go be by an or up so we us am pm as if no".split(" "));
 /** What tells two short reminders apart although most of their words are the same: "pill 1" and "pill 2", "gate B", "room 12", "Al". Not the time it is for. */

@@ -58,7 +58,7 @@ export function timerFor(text: string): { minutes: number; what?: string } | und
  * `sentAt`: the message waited for a free model since then, so "in 20 minutes" counts from there (E-1443). `request`: all they said of it, when IMPEX had asked
  * for something in between (E-2016).
  */
-export function reminderTools(o: { account: string; sentAt?: number; jobs: Pick<JobQueue, "enqueue" | "waiting" | "cancel">; userText: string; request?: string; tainted: () => boolean; now: () => number; zone?: () => string | undefined }) {
+export function reminderTools(o: { account: string; sentAt?: number; jobs: Pick<JobQueue, "enqueue" | "waiting" | "cancel">; userText: string; request?: string; tainted: () => boolean; now: () => number; zone?: () => string | undefined; /** Told what a result shows of what they keep here (E-2243). */ seen?: (text: string) => void }) {
   // The first line of each result can be read by the person as it is (closing.ts); the id is for the model alone.
   const say = (at: number) => sayWhen(at, o.now(), o.zone?.());
   const idNote = (id: string) => aside(`id ${id.slice(0, 8)}, for cancel_reminder.`);
@@ -101,6 +101,7 @@ export function reminderTools(o: { account: string; sentAt?: number; jobs: Pick<
     name: "list_reminders", description: "List the user's upcoming reminders.", risk: "read_only", input: z.object({}).strict(),
     async run() {
       const r = o.jobs.waiting<ReminderPayload>(o.account, REMINDER_KIND, 20);
+      o.seen?.(r.map((x) => x.payload.text).join("\n"));
       return r.length ? `Upcoming reminders: ${aside("the ids are for cancel_reminder.")}\n${r.map((x) => `- “${x.payload.text}”, ${say(x.runAt)} (id ${x.id.slice(0, 8)})`).join("\n")}` : "No upcoming reminders.";
     },
   };
@@ -112,6 +113,7 @@ export function reminderTools(o: { account: string; sentAt?: number; jobs: Pick<
       const match = o.jobs.waiting<ReminderPayload>(o.account, REMINDER_KIND, 200).filter((x) => x.id.startsWith(id.toLowerCase()));
       if (match.length !== 1) throw new NotAttempted(match.length ? "That id matches several reminders; give more of it." : "No upcoming reminder has that id.");
       const { id: found, runAt, payload } = match[0]!;
+      o.seen?.(payload.text);
       if (!o.jobs.cancel(o.account, found)) throw new NotAttempted("It already went off or was cancelled.");
       return `Cancelled the reminder “${payload.text}” (${say(runAt)}).`;
     },

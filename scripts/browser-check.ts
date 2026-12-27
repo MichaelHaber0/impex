@@ -17,6 +17,7 @@ import { connectMcp, createApp } from "../src/app.ts";
 import { createInternalBrowser } from "../src/browser/internal.ts";
 import { loadConfig } from "../src/config/index.ts";
 import type { AdapterRequest, AdapterResult, ProviderAdapter } from "../src/models/types.ts";
+import { filesUnder } from "./files-under.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const server = process.argv.find((a) => a.startsWith("--server="))?.slice("--server=".length);
@@ -140,7 +141,7 @@ async function check(level: "full" | "auto" | "ask"): Promise<void> {
     });
     await new Promise((r) => setTimeout(r, 300)); // what the page sends arrives after the answer
   };
-  const files = (dir = folder): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap((f) => f.isDirectory() ? files(path.join(dir, f.name)) : [path.relative(folder, path.join(dir, f.name)).replaceAll("\\", "/")]);
+  const files = () => filesUnder(folder);
 
   try {
     const status = await connectMcp(app, conf, { timeoutMs: 120_000 });

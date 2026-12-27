@@ -38,6 +38,7 @@ import { besideTheOrder, carriesOut, holdsFact, notDone, type Order, orderOf, pr
 import { asksAboutPast, lookedUp, lookupShows, standsIn } from "./past-claims.ts";
 import { filesClaimed, withoutClaims } from "./file-claims.ts";
 import { nearlySame } from "./initiative.ts";
+import { lookAgain } from "./second-look.ts";
 import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
 import { createFailedChanges } from "./made-good.ts";
 import { CLEARED, lastTaskStart, recentFrom } from "./compact.ts";
@@ -281,6 +282,8 @@ export interface TaskOptions {
   preload?: (objective: string) => string[];
   /** Why a group the model asks for is probably the wrong one for this request. Said instead of loading it, once a group. */
   groupMisfit?: (group: string) => string | undefined;
+  /** The tool groups any text names (intent.ts), for a second look at "I can't" (ADR-0399). */
+  groupsFor?: (text: string) => string[];
   /** Pictures Michael attached to this request. */
   images?: ImagePart[];
   /** The IMPEX messages his request points at (an inline reply, a reaction): told to the model as IMPEX's note, never as his words. */
@@ -803,8 +806,9 @@ export const SMALL_WINDOW_CORE: ReadonlySet<string> = new Set([
 ]);
 /** The group of the small-window form that holds the ungrouped tools it leaves out. */
 export const BASICS_GROUP = "basics";
-/** How long a group's line is in the small-window form's load_tools listing. */
-const SMALL_GROUP_LINE = 44;
+/** How long a group's line is in the small-window form's load_tools listing. At 44 with 30 groups a private job of five long mails
+ *  lost its first reads to the space the listing took, and read them again and again (E-1863). The weather stands first in `basics`. */
+const SMALL_GROUP_LINE = 34;
 
 /** A rule's own words, for the model: whom it is about is left out where any model may answer, as in the list of rules it always gets (E-93). */
 const ruleWords = (text: string): string => (taskHoldsPrivate() ? text : hideContacts(text));
@@ -879,7 +883,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const buildCompact = (): ToolSpec[] => {
     const base = opts.tools.specsFor(new Set());
     const left = base.filter((t) => !SMALL_WINDOW_CORE.has(t.name));
-    const groups = [...opts.tools.groups(), ...(left.length && !basicsLoaded ? [{ name: BASICS_GROUP, description: left.map((t) => t.name).join(", "), tools: left.map((t) => t.name) }] : [])];
+    const groups = [...opts.tools.groups(), ...(left.length && !basicsLoaded ? [{ name: BASICS_GROUP, description: left.map((t) => t.name).sort((a, b) => Number(b === "get_weather") - Number(a === "get_weather")).join(", "), tools: left.map((t) => t.name) }] : [])];
     const kept = opts.tools.specsFor(active).filter((t) => basicsLoaded || SMALL_WINDOW_CORE.has(t.name) || !base.some((b) => b.name === t.name));
     return [...kept, PLAN_TOOL, ...(groups.length ? [loadToolsSpec(groups, SMALL_GROUP_LINE)] : [])];
   };
@@ -989,6 +993,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   let deliverableNudges = 0; // the deliverable check sent the model back this many times (ADR-0206)
   let nudges = 0; // verifier turns about the answer
   let goAheadNudges = 0; // verifier turns because the answer waited for a go-ahead (E-1101)
+  let lookedAgain = false; // an answer that said "I can't" without a try went back once (ADR-0399)
   let planNudges = 0; // verifier turns about open plan steps (E-128)
   let progressAtPlanNudge: string | undefined; // successful tool steps and closed plan steps at the last of them
   let deepNudges = 0; // deep code's finish gate sent the model back this many times
@@ -1431,7 +1436,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     // His own message is read by the stronger free models first (E-1521); so is what follows it (ADR-0285, E-99): once a tool has run, what follows (the next step and the final answer) is asked of the stronger free
     // models first; a small model stays the fallback. That says who answers, not how long it thinks: effort "high" was the
     // flag for it until E-950, and made gpt-oss reason at full effort after every tool step, out of Groq's 8,000 tokens a minute.
-    ...(opts.fast ? { fast: true } : opts.careful || record.steps.length > 0 ? { strongFirst: true } : {}),
+    ...(opts.fast ? { fast: true } : opts.careful || lookedAgain || record.steps.length > 0 ? { strongFirst: true } : {}),
     effort: opts.deep ? "high" : effortFor(objective, { ...(opts.fast ? { fast: true } : {}), code: active.has("code") || active.has("self") }),
     system: opts.system,
     messages: newestPictures(beside.length ? [...messages.slice(0, history.length), ...beside, ...messages.slice(history.length)] : messages).map(named),
@@ -1726,7 +1731,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const canRunCommands = ["shell", "run_command", "server_shell", "pc_do"].some((name) => opts.tools.get(name) !== undefined);
         // VERIFY: the plan still has open steps, or the answer claims a change no tool made in this task.
         // Send the model back once; keep this answer as the draft.
-        const candidateProblem = evidenceProblem(answer);
+        // An "OK" to an earlier check stands for the answer it confirms, and is no answer of its own.
+        const candidateProblem = evidenceProblem(draft !== undefined && isAck(r.text) ? draft : answer);
         const wrongDay = wrongWeekday(answer, now()); // E-1603
         const planNudge = open.length && plan ? (canNudgePlan ? nudgeText(open, plan) : undefined) : undefined;
         const nudgeWith = planNudge ?? (!canNudge || (open.length && plan) ? undefined
@@ -1841,6 +1847,24 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           nudge = { role: "user", text: goAhead, internal: true };
           newMessages.push(nudge);
           opts.logger.info("go_ahead_sent_back", { taskId: record.id, nudge: goAheadNudges });
+          continue;
+        }
+        // ADR-0399: "I can't do that" while nothing was tried, or while a group of tools for it was left out: back once, with
+        // those loaded. The first answer stays the draft; the checks below read what comes of it like any other answer.
+        const look = !nudgeWith && !(open.length && plan) && keep && r.stopReason === "end" && !lookedAgain && !limitReached()
+          ? lookAgain({ answer, said: userText, steps: record.steps, tools: opts.tools, wanted: opts.groupsFor ?? (() => []) }) : undefined;
+        if (look) {
+          newMessages.push(hesitantAnswer = { ...assistant, internal: true });
+          draft = answer;
+          draftBy = r;
+          pieces.length = 0;
+          lookedAgain = true;
+          checking = "for another way";
+          record.nudged = true;
+          for (const g of look.groups) if (!active.has(g)) { active.add(g); groupOrder = undefined; }
+          nudge = { role: "user", text: look.note, internal: true };
+          newMessages.push(nudge);
+          opts.logger.info("no_sent_back", { taskId: record.id, groups: look.groups });
           continue;
         }
         if (nudgeWith) {
@@ -2214,7 +2238,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           actionReceipts.push({ tool: call.name, input, changes });
           project.saw(call.name, call.input, result.text);
         }
-        if (step.ok && result.artifact) artifacts.set(result.artifact.path, result.artifact.name);
+        if (step.ok) for (const a of result.artifacts ?? (result.artifact ? [result.artifact] : [])) artifacts.set(a.path, a.name);
         // A control that counts what really ran (a playbook go-ahead's daily limit, ADR-0105) hears it here, after the
         // governor and approval, never for a call that was held, refused or declined. An unknown outcome counts.
         if (ran && !priorAttempt && valid.ok) {
