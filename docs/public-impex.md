@@ -58,7 +58,7 @@ Set `IMPEX_PUBLIC_TRUST_PROXY=1` behind Caddy: proxied requests are refused with
 Under load (ADR-0305): 12 turns at once, first come first served; a message waits up to 150 s for a free model; at most 16 MB of
 attachments in memory; 15 messages a minute and 150 an hour per person; what a killed run had not started is answered by the next one.
 Memory: install `deploy/impex-public-memory.conf` as `/etc/systemd/system/<unit>.service.d/90-memory.conf` for this line's unit and for
-`impex-public`, then `daemon-reload` and restart; without it a few files at once can end the service, and it says so at its start (ADR-0375).
+`impex-public`, then `daemon-reload` and restart (ADR-0375). The service takes the same memory settings by itself when its unit lacks them; `OOMPolicy` only the unit can set (E-2244).
 Free day (ADR-0376): one person gets what they need until three quarters of a provider's day are gone; the rest is for people who used less than
 a tenth. Listening is counted by length, about 90 sentences or voice notes a day for everybody together; then people are asked to type.
 Test it with simulated people: `npm run load:imessage -- steady kill --users 25` (local, fake model, $0; numbers in `docs/capacity-report.md`).

@@ -42,6 +42,13 @@ Format:
 - Verified: `later-mail` (12), `followups` (13), 1,684 tests of the related files, the seven evals. Scripted models and mailbox.
 - Not verified: a real mailbox and its limits, a real model choosing `at`.
 - Open: E-2231 (public mailboxes, off by default). An older version turns both kinds of job into plain reminders, so going back loses no order but sends no mail.
+## 2026-12-27: the public line keeps inside its 180 MB (Claude Code, branch claude/project-thread-yx0ody; E-2244, ADR-0375 point 8)
+- Changed: `src/shared/room.ts` (new), `src/shared/convert.ts`, `src/tools/builtin/program.ts`, `src/public/{index,platform,media,saved}.ts`, `deploy/impex-public-memory.conf` (one value).
+- Why: with PR 254 joined it needed more memory; 25 voice notes at once could restart it. Main cause: V8 took 21 MB for a moment to translate two word patterns in `promises.ts`.
+- Verified, simulated only: the load test under 180 MB (numbers in the PR), new tests fail without the change. Not verified: the real server, a phone.
+- Found in review: switching V8's `--no-regexp-tier-up` in the running process ended it with a segmentation fault once a pattern had been used before (80 of 80). It is now part of the service's new beginning; a test keeps `src/` free of such a switch.
+- Open: `OOMPolicy=continue` is the one line the unit still has to have by hand; the memory values the service sets itself.
+
 ## 2026-12-27: standing rules: one job, one kind, business workers (Claude Code, branch claude/project-thread-5vph5f; E-2280..E-2283)
 - Changed: `src/directives/` (`once`, `narrow`, `holds`), `src/business-os/` (`policy.ts`, `support.ts`, `index.ts`), `orderedIn` in `src/playbooks/gate.ts`, wiring in `src/app.ts`, ADR-0090; Dive reads the rules like every other prompt (E-2284).
 - Verified, all mocked: sixteen new tests, the tests around the rules and the Business OS, an independent review with 593 new wordings (its changes are in), the evals playbooks, business and reliability. The whole suite is left to GitHub's check.

@@ -4,7 +4,7 @@
 // every marker it was shown, so loss, duplicates, order and one person's data reaching another are counted, not guessed.
 //
 // Run: node scripts/load-imessage.ts [scenario ...] [--users 100] [--seconds 60] [--rate 1] [--model-ms 1500] [--limit-mb 180 [--bare]] [--json file]
-// Scenarios: steady burst flood slowfile bigfiles badfiles voicenotes faults kill ratelimit broker soak (default: all but soak). Exit code 1 when
+// Scenarios: steady burst flood slowfile bigfiles badfiles voicenotes scans faults kill ratelimit broker soak (default: all but soak). Exit code 1 when
 // a text was lost in silence, answered twice or out of order, or reached another person. What it cannot show: Photon's and
 // the free models' real speed and limits, a real phone, the 1 GB server's disk and CPU (--limit-mb sets its memory limit; --bare leaves out
 // the settings of deploy/impex-public-memory.conf).
@@ -18,6 +18,8 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { deflateSync } from "node:zlib";
 import { isEntryPoint } from "../src/shared/entry.ts";
+import { SMALL_FLAGS } from "../src/shared/room.ts";
+import { imagePdf } from "../test/unit/scan-kit.ts";
 import { zipStore } from "../test/unit/zip-helper.ts";
 import type { ServerConfig } from "./load-imessage-server.ts";
 
@@ -137,7 +139,7 @@ export class LoadWorld {
 
   async boot() {
     const config: ServerConfig = { dir: this.dir, port: this.port, photonPort: (this.photon.address() as { port: number }).port, accountKey: this.accountKey, projectId: PROJECT, secret: `whsec_${this.key.toString("base64")}`, seats: this.o.users, modelMs: this.o.modelMs, models: this.o.models ?? 3, modelRpm: this.o.modelRpm ?? 0, providers: this.o.providers ?? 1, atOnce: this.o.atOnce ?? 0, clock: this.clock, verbose: this.o.verbose };
-    const args = [...(this.o.gc ? ["--expose-gc"] : []), fileURLToPath(new URL("./load-imessage-server.ts", import.meta.url))];
+    const args = [...(this.o.limitMb && !this.o.bare ? SMALL_FLAGS : []), ...(this.o.gc ? ["--expose-gc"] : []), fileURLToPath(new URL("./load-imessage-server.ts", import.meta.url))];
     const env = { PATH: process.env.PATH, TMPDIR: process.env.TMPDIR, LOAD_SERVER: JSON.stringify(config), ...(this.o.limitMb && !this.o.bare ? SERVICE_ENV : {}) };
     const group = memoryGroup(this.o.limitMb ?? 0);
     this.child = group ? spawn("/bin/sh", ["-c", `${group}exec "$0" "$@"`, process.execPath, ...args], { env, stdio: ["ignore", "inherit", "inherit", "ipc"] })
@@ -382,6 +384,17 @@ async function result(name: string, w: LoadWorld, extra: Row = {}, who?: readonl
 }
 
 /** One page that holds `words` words, all of them where they can be seen: small as a file, a few hundred megabytes when it is read. */
+/** A scanned PDF of A4 pages, each one picture with fine noise like paper has. `jp2`: in the kind of picture that takes the most memory to draw. */
+function scannedPdf(dir: string, pages: number, width: number, height: number, jp2 = false): Buffer {
+  const to = join(dir, jp2 ? "page.j2k" : "page.jpg");
+  const made = spawnSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", `testsrc2=size=${width}x${height}:rate=1${jp2 ? "" : ",noise=alls=12"}`, "-frames:v", "1", ...(jp2 ? ["-c:v", "jpeg2000", "-pix_fmt", "rgb24", "-f", "image2"] : ["-c:v", "mjpeg", "-pix_fmt", "yuvj420p", "-q:v", "8", "-f", "image2"]), "-y", to], { encoding: "utf8" });
+  if (made.status !== 0) throw new Error(`ffmpeg could not make the scan: ${made.stderr || made.error}`);
+  const pdf = imagePdf(Array.from({ length: pages }, () => readFileSync(to)), width, height);
+  if (!jp2) return pdf;
+  for (let at = pdf.indexOf("/DCTDecode"); at >= 0; at = pdf.indexOf("/DCTDecode", at)) pdf.write("/JPXDecode", at, "latin1");
+  return pdf;
+}
+
 function crowdedPdf(words: number): Buffer {
   const text = deflateSync(Buffer.from(`BT /F1 4 Tf ${Array.from({ length: words }, (_, i) => `1 0 0 1 ${10 + (i % 50) * 11} ${10 + (i % 700)} Tm (ABCDEFGH) Tj`).join(" ")} ET`));
   const objects = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [5 0 R] /Count 1 >>", `<< /Length ${text.length} /Filter /FlateDecode >>\nstream\n${text.toString("latin1")}\nendstream`,
@@ -445,7 +458,7 @@ const SCENARIOS: Record<string, (c: Cli) => Promise<Row>> = {
     } finally { await w.close(); }
   },
   /**
-   * Five people each send a small file made to use up the memory when it is opened, twice over; the others text. None may end the
+   * Six people each send a small file made to use up the memory when it is opened, twice over; the others text. None may end the
    * line (E-1500, E-1501). Only meaningful with --limit-mb 180; needs pdftotext and ffmpeg in the PATH.
    */
   async badfiles(c) {
@@ -463,11 +476,25 @@ const SCENARIOS: Record<string, (c: Cli) => Promise<Row>> = {
       w.files.set("letter", office("a.docx", { "word/document.xml": much("&#65;") }));
       w.files.set("page", { name: "a.pdf", type: "application/pdf", bytes: crowdedPdf(300_000) });
       w.files.set("picture", { name: "a.heic", type: "image/heic", bytes: picture });
+      w.files.set("scan", { name: "scan.pdf", type: "application/pdf", bytes: scannedPdf(w.dir, 2, 3000, 4200, true) });
       const [bad, calm] = [w.people.slice(0, w.files.size), w.people.slice(w.files.size)];
       for (let round = 0; round < 2; round++) for (const [i, word] of [...w.files.keys()].entries()) void w.hook(bad[i]!, { type: "attachment", attachmentId: `pho_att_own_${word}` });
       await chatter(w, calm, Math.min(c.seconds, 40), c.rate * 2);
       await w.settle(90_000);
       return await result("badfiles", w, { counted: `${calm.length} others`, lineEnded: w.died.length, toldTheSenders: bad.map((p) => p.bubbles.at(-1)!.text.slice(0, 90)) }, calm);
+    } finally { await w.close(); }
+  },
+  /** Everyone sends a scan of two pages at once: how many are read, and does the line stay? Needs ffmpeg and pdftoppm (E-2226). */
+  async scans(c) {
+    const w = await world({ users: Math.min(c.users, 25), modelMs: c.modelMs, verbose: c.verbose });
+    try {
+      w.files.set("scan", { name: "scan.pdf", type: "application/pdf", bytes: scannedPdf(w.dir, 2, 2480, 3508) });
+      for (const p of w.people) void w.hook(p, { type: "attachment", attachmentId: "pho_att_own_scan" });
+      await sleep(500);
+      for (const p of w.people) w.say(p, "about this scan");
+      await w.settle(240_000);
+      const refused = w.people.filter((p) => p.bubbles.some((b) => /no text in it|can't read PDFs/i.test(b.text))).length;
+      return await result("scans", w, { scanMb: mb(w.files.get("scan")!.bytes.length), scansRefused: refused, lineEnded: w.died.length });
     } finally { await w.close(); }
   },
   /** Everyone sends one five-minute voice note as an iPhone records it: small to download, 9.6 MB of sound once it is opened. Needs ffmpeg. */

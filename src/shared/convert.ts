@@ -5,18 +5,23 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { freeBeside, roomBeside } from "./room.ts";
 
 export const CONVERT_LIMITS = { convertMs: 30_000, maxPixels: 25_000_000,
-  /** Megabytes for a program that opens a stranger's file: the most it may have, as prlimit counts it (ffmpeg's libraries alone are 53), and what an ordinary file really uses (measured 2026-12-22). */
+  /** Megabytes for a program that opens a stranger's file: the most it may have, as prlimit counts it (ffmpeg's libraries alone are 53), and what an ordinary file really uses (measured 2026-12-22).
+   *  A PDF's program gets no more than is free (E-2244). */
   pdf: [24, 12], voice: [80, 14], picture: [96, 58] } as const;
 const [prlimit, choom] = ["prlimit", "choom"].map((name) => existsSync(`/usr/bin/${name}`));
 
-// One program at a time, whether for a picture, a voice note or a PDF (E-1501): two would not fit beside the line in its 180 MB. At most
-// 4 wait, more get "couldn't open" rather than piling up in memory.
+// One program at a time, whether for a picture, a voice note or a PDF (E-1501): two would not fit beside the line in its 180 MB. As
+// many wait as messages are answered at once (12, ADR-0305): each holds its file anyway, and turning them away at four waiting left 7 of 25
+// scans unread (E-2244). More get "couldn't open".
 let chain: Promise<unknown> = Promise.resolve();
 let waiting = 0;
+const AT_ONCE = 12;
 export function inTurn<T>(work: () => Promise<T | undefined>): Promise<T | undefined> {
-  if (waiting >= 5) return Promise.resolve(undefined);
+  if (waiting >= AT_ONCE) return Promise.resolve(undefined);
   waiting++;
   const next = chain.then(work).finally(() => { waiting--; });
   chain = next.catch(() => undefined);
@@ -24,19 +29,23 @@ export function inTurn<T>(work: () => Promise<T | undefined>): Promise<T | undef
 }
 
 /**
- * Whether a program that uses `mb` fits beside this service in the memory both may have together (systemd's MemoryMax); true where
+ * Whether something that takes `mb` fits beside this service in the memory both may have together (systemd's MemoryMax); true where
  * that is not known. When it runs out, the kernel ends a program or the line itself, and systemd may stop the service for either (E-1502).
  */
-function fits(mb: number): boolean {
-  try {
-    const may = process.constrainedMemory(), own = Number(/^RssAnon:\s+(\d+)/m.exec(readFileSync("/proc/self/status", "utf8"))![1]) * 1024;
-    return !may || own + (mb + 4) * 1024 * 1024 <= may; // 4: what the kernel itself keeps for them
-  } catch { return true; }
+export function fits(mb: number): boolean {
+  const may = limit();
+  return !may || roomBeside(mb * 1024 * 1024, may);
 }
+const limit = () => process.platform === "linux" ? process.constrainedMemory() : 0;
 
-/** Named at the start: without these settings the C library keeps what the program has given back, and a few files fill a small service (E-1502). */
-export const memoryWarnings = (env: Record<string, string | undefined>, may = process.constrainedMemory()): string[] =>
-  may > 0 && may < 300 * 1024 * 1024 && !env.MALLOC_ARENA_MAX ? ["This service has little memory and runs without the settings of deploy/impex-public-memory.conf: a few files at once can end it. Install that file for its unit."] : [];
+/** How long a file waits for room: the messages being answered at the moment go, and what they held with them (E-2244). */
+export const ROOM_WAIT = { ms: 6_000, look: 500 };
+async function room(mb: number, ms: number): Promise<boolean> {
+  for (const until = Date.now() + Math.min(ROOM_WAIT.ms, ms); ; await sleep(ROOM_WAIT.look)) {
+    if (fits(mb)) return true;
+    if (Date.now() + ROOM_WAIT.look > until) return false;
+  }
+}
 
 /**
  * Runs a program that opens a stranger's file (E-1501). It has the memory ordinary files need and no more (a prepared PDF of 74 KB
@@ -45,10 +54,13 @@ export const memoryWarnings = (env: Record<string, string | undefined>, may = pr
  * -1 for a crash, undefined when it did not run or was ended.
  */
 export async function runOnFile(program: "ffmpeg" | "pdftotext" | "pdftoppm", args: string[], [data, used]: readonly [number, number], run: typeof spawn, ms: number = CONVERT_LIMITS.convertMs): Promise<number | undefined> {
-  if (!fits(used)) return undefined;
+  if (!(await room(used, ms))) return undefined;
+  // pdftotext touches nearly all it may have, so what is free now is its limit; ffmpeg counts 53 MB of libraries it does not touch.
+  const free = limit() && program === "pdftotext" ? Math.floor(freeBeside(limit()) / 1024 / 1024) : data;
+  const most = Math.max(used, Math.min(data, free));
   // --data counts what the program writes to; --as, used before, also counted what its threads only reserve, so an ordinary file
   // could fail on a busy machine. Small stacks: each thread's counts in full. --fsize: a small file can unpack to more than the disk has.
-  const command = [...(choom ? ["choom", "-n", "1000", "--"] : []), ...(prlimit ? ["prlimit", `--data=${data * 1024 * 1024}`, "--stack=1048576", "--fsize=16777216", "--"] : []), program, ...args];
+  const command = [...(choom ? ["choom", "-n", "1000", "--"] : []), ...(prlimit ? ["prlimit", `--data=${most * 1024 * 1024}`, "--stack=1048576", "--fsize=16777216", "--"] : []), program, ...args];
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(?:PATH|TMPDIR|TMP|TEMP|LANG|LC_\w+|SYSTEMROOT|PATHEXT)$/i.test(k)));
   return await new Promise((resolve) => {
     const p = run(command[0]!, command.slice(1), { stdio: "ignore", timeout: ms, killSignal: "SIGKILL", env });
