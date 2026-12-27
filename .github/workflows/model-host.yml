@@ -48,7 +48,7 @@ jobs:
       - name: No answer is cut off on the way
         run: |
           printf 'header = "authorization: Bearer %s"\n' "$(cat "$RUNNER_TEMP/key")" > "$RUNNER_TEMP/curl"
-          whole="$(seq 600 | xargs -P 20 -I{} curl -sk -K "$RUNNER_TEMP/curl" -d '{"model":"no-such-model"}' -w '\n' https://localhost/api/chat | grep -c "is not on this server's list")"
+          whole="$(seq 600 | xargs -P 20 -I{} curl -sk -K "$RUNNER_TEMP/curl" -d '{"model":"no-such-model"}' -w '\n' https://localhost/api/chat | grep -o "is not on this server's list" | wc -l)"
           echo "$whole of 600 whole"; test "$whole" = 600
       - name: The kept models answer through HTTPS, the password and IMPEX's own adapter
         run: |
