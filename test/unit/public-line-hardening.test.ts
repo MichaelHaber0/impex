@@ -296,5 +296,5 @@ test("a fault after an answer has begun breaks that answer off, and nothing else
   await assert.rejects(post("/api/half"), "the caller sees that it is not whole");
   assert.equal(await post("/api/after"), "ok");
   assert.equal(await post("/api/whole"), "ok");
-  assert.deepEqual(logged, ["Public IMPEX broke off an answer."]);
+  assert.deepEqual(logged, ["Public IMPEX broke off an answer.", "Public IMPEX met a fault after an answer."]);
 });

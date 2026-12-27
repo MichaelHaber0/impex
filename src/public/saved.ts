@@ -199,7 +199,8 @@ export function savedBoxes(accounts: Accounts) {
           if (!row) { res.writeHead(204).end(); return; }
           res.writeHead(200, { "content-type": "application/octet-stream", "content-length": Number(row.bytes), "x-impex-rev": String(row.rev) });
           const piece = db.prepare("SELECT bytes FROM saved_pieces WHERE account = ? AND rev = ? AND n = ?");
-          for (let n = 0, left = Number(row.bytes); left > 0; n++) { // not one look more than there are pieces: the caller may be done by then
+          let left = Number(row.bytes);
+          for (let n = 0; left > 0; n++) { // not one look more than there are pieces: the caller may be done by then
             const p = piece.get(account, Number(row.rev), n)?.bytes as Uint8Array<ArrayBuffer> | undefined;
             if (!p || res.destroyed) break;
             await new Promise<void>((done) => { res.once("close", done); res.write(p, () => { res.off("close", done); done(); }); });
@@ -208,7 +209,7 @@ export function savedBoxes(accounts: Accounts) {
             if (!res.destroyed) p.buffer.transfer(0); // given back at once
             took(size);
           }
-          res.end();
+          if (left > 0) res.destroy(); else res.end(); // a piece is missing: ended short of its length, the caller would wait for the rest
         });
       }
       case "/api/saved/put": {

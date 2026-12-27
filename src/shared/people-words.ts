@@ -2,4 +2,5 @@
 export const DAY_WORDS = /\b(?:birth ?days?|b-?days?|born on|anniversar(?:y|ies)|name ?days?|every year|yearly|annual(?:ly)?|renewals?|renews|important dates?|(?:mother|father|valentine)['’]?s day)\b/i;
 export const TOUCH_WORDS = /\b(?:in touch|touch base|catch(?:ing)? up|caught up|check(?:ed|ing)? in (?:with|on)|reach(?:ed|ing)? out|(?:talk(?:ed)?|spoke|spoken|chatted) (?:to|with)|(?:had|having) (?:an? )?(?:lunch|dinner|breakfast|brunch|coffee|drinks?|call|chat) with|(?:have ?n['’]?o?t|not) (?:\w+ )?(?:talked|spoken|called|seen|texted|heard)|lost contact|(?:just )?(?:called|texted|saw|met) (?:my )?[\w'’-]+(?: for (?:an? )?(?:quick )?(?:lunch|coffee|dinner|breakfast|brunch|drinks?))?(?: (?:today|yesterday|last night|this morning))?[.!]?$)/i;
 /** A day of the year: "Dana: March 9", "remember 9/3 for Bob". */
-export const DAY_OF_YEAR = /\b(?:jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec)[a-z]*\.? \d|\b\d{1,2}(?:st|nd|rd|th)?(?: of)? (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\b\d{1,2}[/.-]\d{1,2}\b/i;
+const MONTH = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
+export const DAY_OF_YEAR = new RegExp(`\\b${MONTH}\\.? (?:the )?\\d|\\b\\d{1,2}(?:st|nd|rd|th)?(?: of)? ${MONTH}\\b|\\b\\d{1,2}[/-]\\d{1,2}\\b`, "i");

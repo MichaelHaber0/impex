@@ -337,7 +337,7 @@ export function publicServer(o: Options) {
       throw new HttpError(404, "Not found.");
     } catch (error) {
       // The answer is on its way already: a second one cannot be written, and trying ended in an unhandled error (E-2327). Cut off, the caller sees that it is not whole.
-      if (res.headersSent) { if (!res.writableEnded) { log("Public IMPEX broke off an answer."); res.destroy(); } return; }
+      if (res.headersSent) { log(res.writableEnded ? "Public IMPEX met a fault after an answer." : "Public IMPEX broke off an answer."); if (!res.writableEnded) res.destroy(); return; }
       if (error instanceof HttpError) return send(res, error.status, { error: error.message });
       if (error instanceof ChatConflict || error instanceof AccountConflict) return send(res, 409, { error: error.message });
       log("Public IMPEX could not handle a request.");
