@@ -43,7 +43,7 @@ const shape = z.looseObject({ id: z.string(), session: z.string(), at: z.number(
 
 // ---- His words ----
 
-const NOT_ONE = /\b(?:no|not|skip|without|stop|never mind|forget) (?:an? |the |another |any )?(?:dry[- ]?run|rehearsal)\b/i;
+const NOT_ONE = /\b(?:(?:no|not|skip|without|stop|never mind|forget)|(?:do\s?n['’]?t|dont|do not|did\s?n['’]?t|did not|no need|never) (?:(?:do|run|make|start|need|want|ask for|bother with|for)|(?:need|want|have)?(?: ?(?:you|us|me))? ?to (?:do|run|make|start))) (?:an? |the |another |any )?(?:dry[- ]?run|rehearsal)\b/i;
 // A rehearsal is also something in a theatre or before a wedding: the word counts where nothing follows that makes it one.
 const LEAD = String.raw`^\W*(?:(?:please|can you|could you|do|run|make|give me|start with|first) )*(?:an? |the )?`, SHOWN = String.raw`(?=\s*(?:$|[:.,;!]|(?:please|first|only|now|mode|of (?:it|this|that|what|everything))\b))`;
 const IT = "(?:it|that|this|them)", ACTS = "(?:do|change|send|delete|touch|move|run|execute|make|save|write|start)";
@@ -78,15 +78,16 @@ const ONE = String.raw`(?:(?:number|step|no\.?|#)s?\s*)?\d{1,2}(?:\s*(?:-|–|to
 const PART = new RegExp(String.raw`^(.*?)[,;.]?\s*\b(but (?:skip|leave out|not|without)|except(?: for)?|skip|without|only|just)\s+${SOME}\W*$`, "i");
 const NUMBERS = new RegExp(String.raw`^\W*(?:(?:ok(?:ay)?|yes|please)\W+)*(?:only |just )?(?:do|run|go ahead with|go with) (?:only |just )?${SOME}(?: only)?\W*$`, "i");
 /** "Go ahead", "go ahead but skip 2", "do only 1 and 3", "do 1-3": which steps he wants. Undefined: he said something else. `asked`: the list ended with a question of its own, which a plain "yes" answers. */
-export function goesAhead(text: string, asked = false): ((n: number) => boolean) | undefined {
+export function goesAhead(text: string, asked = false, last = Infinity): ((n: number) => boolean) | undefined {
   const t = text.trim(); if (t.length > 120 || t.includes("?")) return undefined;
-  const nums = (s: string) => { const out = new Set<number>(); for (const m of s.matchAll(/(\d+)(?:\s*(?:-|–|to|through)\s*#?\s*(\d+))?/gi)) for (let n = Number(m[1]); n <= Number(m[2] ?? m[1]); n++) out.add(n); return out; };
+  const nums = (s: string) => { const out = new Set<number>(); for (const m of s.matchAll(/(\d+)(?:\s*(?:-|–|to|through)\s*#?\s*(\d+))?/gi)) { const a = Number(m[1]), b = Number(m[2] ?? m[1]); for (let n = Math.min(a, b); n <= Math.max(a, b); n++) out.add(n); } return out; };
   const only = NUMBERS.exec(t);
   if (only) { const s = nums(only[1]!); return (n) => s.has(n); }
   if (GO.test(t) || (!asked && YES.test(t))) return () => true;
   const part = PART.exec(t);
   if (!part || !(GO.test(part[1]!) || (!part[1]!.trim() && /^(?:only|just)$/i.test(part[2]!)))) return undefined;
   const s = nums(part[3]!), these = /^(?:only|just)$/i.test(part[2]!);
+  if (!these && [...s].some((n) => n < 1 || n > last)) return undefined; // "skip 5" of three: he means another one, so the list is shown again
   return (n) => s.has(n) === these;
 }
 
