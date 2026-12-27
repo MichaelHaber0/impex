@@ -98,6 +98,12 @@ export class PlanDesk {
     return { ...Object.fromEntries([...["keep-in-touch", "contact"].map((n) => [listName(n), touch] as const), ...["birthday", "birthdays", "important dates", "dates"].map((n) => [listName(n), dates] as const)]), ...this.lists(account) };
   }
 
+  /** Whether a text names somebody who stands there: "Eve's birthday is saved" is true without a look. */
+  keeps(account: string, text: string): boolean {
+    const p = this.people(account), said = ` ${plain(text.replace(/['’]s\b/g, ""))} `;
+    return [...p.dates.map((d) => d.who ?? d.label ?? ""), ...p.touch.map((t) => t.name)].some((n) => { const w = plain(n.replace(/['’]s\b/g, "")); return w !== "" && said.includes(` ${w} `); });
+  }
+
   /** Everything that will be said, soonest first. */
   upcoming(account: string): { id: string; at: number; text: string }[] {
     const p = this.read(account), zone = this.dayZone(account) ?? "UTC", n = this.nudges(account), ask = n && nextNudge(n.book, this.now(), n.zone);

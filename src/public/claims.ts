@@ -56,8 +56,10 @@ const NO_FILE = "To be clear: no file was made. Text “make the file” and I'l
 
 /** A question about a day ("when is Mother's Day?", "did I save Eve's birthday?") asks for nothing to be written down. */
 const ASKS_OF_IT = /^\W*(?:(?:hey|hi|ok(?:ay)?|so|and|impex)\W+)*(?:when|what|who|whom|whose|which|how|why|where|is|are|was|were|do|does|did|have|has)\b/i;
+/** "Mom's birthday is June 3", "remember our anniversary", but not "plan a birthday party". */
+const TELLS_OR_ORDERS = /\b(?:jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec)[a-z]*\.? \d|\b\d{1,2}(?:st|nd|rd|th)?(?: of)? (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\b\d{1,2}[/.-]\d{1,2}\b|\b(?:remember|forget|save|add|note|put|keep|track|change|update|delete|remove)\b/i;
 /** A message about what is kept by day, or one that tells a yearly day or whom they are in touch with (E-2325). */
-const aboutKept = (text: string, claim: string): boolean => aboutRecords(text) || (!ASKS_OF_IT.test(text) && (DAY_WORDS.test(text) || (TOUCH_WORDS.test(text) && TOUCH_WORDS.test(claim)))); // "Noted." to "my dog is called Rex" claims nothing
+const aboutKept = (text: string, claim: string): boolean => aboutRecords(text) || (!ASKS_OF_IT.test(text) && ((DAY_WORDS.test(text) && (DAY_WORDS.test(claim) || TELLS_OR_ORDERS.test(text))) || (TOUCH_WORDS.test(text) && TOUCH_WORDS.test(claim)))); // "Noted." to "my dog is called Rex" claims nothing
 /** Something was put on one of the person's lists or taken off it. */
 export const LIST_CLAIM = /(?:\bI(?:['’]ve| have)? (?:just |now |also )*|^\W*)(?:added|put|crossed|ticked|checked|removed|took|taken)\b[^.!?\n]{0,80}?\b(?:to|on|onto|off|from) (?:your|the) (?:[\w-]+ ){0,2}lists?\b(?! of)|\b(?:(?:is|are) now (?:on|off)|(?:is|are|has been|have been) (?:now |both |all )?(?:added to|put on|crossed off|ticked off|removed from|taken off)) (?:your|the) (?:[\w-]+ ){0,2}lists?\b|\b(?:is|are) on your (?:[\w-]+ ){0,2}list\W*$/i;
 
@@ -68,11 +70,11 @@ const OPENS = "^\\W*(?:(?:ok(?:ay)?|done|sure|got it|great|nice(?: work| one)?|g
 const WRITTEN = new RegExp([
   `${I_DID_NOW}(?:(?:logged|recorded|noted|marked|jotted|tracked(?! down))\\b(?! (?:in|out)\\b)|(?:written|wrote) (?:it |that |this |them )?down\\b|(?:added|put|saved)\\b[^.!?\\n]{0,60}\\b(?:to|in|into|under) your ${BOOK})`,
   `${I_DID_NOW}(?:saved|bookmarked|settled|updated|changed|set|started|stopped|paused) (?:(?:it|that|this|them|those|your|the)\\b|[$€£¥₪₹]?\\d)`, "\\bI(?:['’]ll| will) keep track of (?:it|that|this|them)\\b|\\bI(?:['’]m| am) (?:now )?(?:tracking|timing)\\b",
-  `${OPENS}(?:all )?(?:${KEPT}|added|updated|started|stopped|paused)\\b(?=\\W*$|\\s*[:!.,–—-]| (?:it|that|this|them|your|the|as|for|to your|[$€£¥₪₹]?\\d))`,
-  `${I_DID_NOW}(?:${KEPT}|added|updated|changed|set up) (?:[\\p{L}'’-]+ ){0,3}(?:birthdays?|anniversar(?:y|ies)|name days?)\\b`, // of a person by name (E-2325)
+  `${OPENS}(?:all )?(?:${KEPT}|added|updated|started|stopped|paused)\\b(?=\\W*$|\\s*[:!.,–—-]| (?:it|that|this|them|your|the|as|for|to your|[$€£¥₪₹]?\\d|[\\p{L}-]{1,30}['’]s\\b))`,
+  `${I_DID_NOW}(?:${KEPT}|added|updated|changed|set up) (?:[\\p{L}'’-]{1,30} ){0,3}(?:birthdays?|anniversar(?:y|ies)|name days?)\\b`, // of a person by name (E-2325)
   `${OPENS}marked (?:[^\\s.!?]+ ){1,5}(?:as )?(?:done|paid|read|unread|completed?|settled)\\b`, `${OPENS}(?:✅ ?[$€£¥₪₹]?\\d|started tracking\\b)`,
   // "Link saved!", "Budget set: $400", "Gas, $30: recorded."
-  `^\\W*(?:[^\\s!?]+ ){1,4}(?<!\\b(?:is|are|was|were|be|been|gets?|not|no|have|has|you|how|to|nothing|what|when) )(?:${KEPT}|added|updated|set)(?=\\W*$|\\s*[:!–—-])`,
+  `^\\W*(?:[^\\s!?]{1,40} ){1,4}(?<!\\b(?:is|are|was|were|be|been|gets?|not|no|have|has|you|how|to|nothing|what|when) )(?:${KEPT}|added|updated|set)(?=\\W*$|\\s*[:!–—-])`,
 ].join("|"), "iu");
 /** "Your lunch is logged", "the timer is running": said of how it stands, so a look may have found it so. */
 const STANDS = new RegExp([
@@ -82,8 +84,8 @@ const STANDS = new RegExp([
 ].join("|"), "i");
 /** And one that went. */
 const ENTRY_GONE = new RegExp([
-  `${I_DID_NOW}${WENT} (?:it|that|this|them|those|your|the|all|[$€£¥₪₹]?\\d|[\\p{L}'’-]+['’]s\\b)`, `${OPENS}(?:all )?${WENT}\\b(?=\\W*$|\\s*[:!.,–—-]| (?:it|that|this|them|your|the|all|[$€£¥₪₹]?\\d|[\\p{L}'’-]+['’]s\\b))`,
-  `^\\W*(?:[^\\s!?]+ ){1,4}(?<!\\b(?:is|are|was|were|be|been|gets?|not|no|have|has|you|how|to|nothing|what|when) )${WENT}(?=\\W*$|\\s*[:!–—-])`,
+  `${I_DID_NOW}${WENT} (?:it|that|this|them|those|your|the|all|[$€£¥₪₹]?\\d|[\\p{L}-]{1,30}['’]s\\b)`, `${OPENS}(?:all )?${WENT}\\b(?=\\W*$|\\s*[:!.,–—-]| (?:it|that|this|them|your|the|all|[$€£¥₪₹]?\\d|[\\p{L}-]{1,30}['’]s\\b))`,
+  `^\\W*(?:[^\\s!?]{1,40} ){1,4}(?<!\\b(?:is|are|was|were|be|been|gets?|not|no|have|has|you|how|to|nothing|what|when) )${WENT}(?=\\W*$|\\s*[:!–—-])`,
   `(?:\\b(?:is|are|has been|have been|was|were)|['’]s) (?:now |all |also |both )?${WENT}\\b(?! (?:by|at|from|during|with|as|if|when|after|of)\\b)`,
 ].join("|"), "iu");
 export const NOTHING_DELETED = "To be clear: nothing was deleted just now.";

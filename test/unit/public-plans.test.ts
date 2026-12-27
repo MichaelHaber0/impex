@@ -356,6 +356,30 @@ test("what a reply says of birthdays and of the keep-in-touch list is corrected 
   for (const [text, reply] of [["when is mother's day?", "It is marked every May, on the second Sunday."], ["i talked to dana about the trip", "Nice! How did it go?"], ["i talked to dana about the trip", "Noted."], ["what is the annual inflation?", "About 3%, as recorded this autumn."]] as const) assert.doesNotMatch(await answer(text, reply), CLEAR, reply);
 });
 
+test("an answer about birthdays and people in touch: true ones stay as they are, untrue ones do not (E-2325)", async (t) => {
+  const D = (i: Record<string, unknown>) => call("important_dates", i), K = (i: Record<string, unknown>) => call("keep_in_touch", i), eve = D({ action: "add", who: "Eve", date: "May 7" });
+  type Case = [kept: boolean, text: string, reply: string, ...calls: Omit<ToolCall, "id">[]];
+  const corrected = async ([kept, text, reply, ...calls]: Case) => {
+    const s = setup(t);
+    s.platform.chat.phones = createPhones({ state: s.platform.state, send: async () => {} });
+    if (kept) { await s.say("Eve's birthday is May 7", eve); await s.say("stay in touch with Dana every week", K({ action: "set", who: "Dana", every: "1 week" })); s.clock.now += 26 * HOUR; }
+    return /To be clear/.test((await s.say(text, ...calls, { name: "", input: {}, reply } as Omit<ToolCall, "id">)).reply);
+  };
+  const right: Case[] = [
+    [true, "remove eve's birthday", "Done, I removed Eve's birthday.", D({ action: "remove", who: "Eve" })], [true, "stop reminding me about Dana", "I took Dana off your keep-in-touch list.", K({ action: "remove", who: "Dana" })],
+    [true, "I talked to Dana", "Logged it. Next reminder in a week.", K({ action: "talked", who: "Dana", on: "today" })], [true, "check if eve's birthday is saved", "Yes, Eve's birthday is saved: May 7."],
+    [true, "Eve's birthday is May 7", "I have that already: Eve's birthday is saved for May 7."], [true, "who is on my keep in touch list?", "Dana is on your keep-in-touch list, every week."],
+    [false, "plan a birthday party for my son", "Here's a plan. 1. Pick a theme. 2. Send invites. Budget set: $200 is plenty."], [false, "remember my wife's birthday is May 7", "Saved your wife's birthday, May 7.", call("remember", { text: "Wife's birthday is May 7" })],
+    [false, "I called my mom today and she was sad", "I'm sorry. Noted that this weighs on you. How are you holding up?"], [false, "write a birthday message for my mom", "Happy birthday, Mom! You always saved the day.\nLove, Sam"],
+  ];
+  const wrong: Case[] = [
+    [false, "my sister's bday is june 3", "Got it, saved!"], [true, "add Bob's birthday, June 1", "Saved Bob's birthday."], [true, "change eve's birthday to May 8", "I've updated Eve's birthday to May 8.", D({ action: "show" })],
+    [true, "forget eve's birthday", "Done, I deleted Eve's birthday."], [true, "remove eve's birthday", "Done, I removed Eve's birthday.", D({ action: "show" })], [true, "stop keeping track of Dana", "Done, I removed Dana from your keep-in-touch list."],
+  ];
+  for (const c of right) assert.equal(await corrected(c), false, `${c[1]} / ${c[2]}`);
+  for (const c of wrong) assert.equal(await corrected(c), true, `${c[1]} / ${c[2]}`);
+});
+
 test("somebody over the time already is spoken of in the morning, not at once at night", async (t) => {
   const s = setup(t), next = () => local(s.platform.jobs.waiting(s.id, PLAN_KIND, 1)[0]!.runAt);
   await people(s, "touch", { action: "set", who: "Dana", every: "1 week" });

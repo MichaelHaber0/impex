@@ -840,7 +840,7 @@ export class PlatformChat {
         if (bg || only || forgot.lines.length || steps.some((x) => x.call.name === "forget_memory")) return undefined;
         const left = there === null ? (there = forgot.undone?.()) : there;
         // What went from the book of dated entries (ADR-0430) went: it is neither denied nor sent to forget_memory.
-        return left && !left.all && steps.some((x) => /^(?:forget|cancel)_/.test(x.call.name) || (!x.failed && (RECORD_TOOLS as readonly string[]).includes(x.call.name) && /^(?:remove|stop)$/.test(String((x.call.input as { action?: unknown }).action)))) ? undefined : left;
+        return left && !left.all && steps.some((x) => /^(?:forget|cancel)_/.test(x.call.name) || (!x.failed && ((RECORD_TOOLS as readonly string[]).includes(x.call.name) || x.call.name === "important_dates" || x.call.name === "keep_in_touch") && /^(?:remove|stop)$/.test(String((x.call.input as { action?: unknown }).action)))) ? undefined : left;
       };
       // Of one thing the answer says how the model read the words: only a claim, a nod or an excuse took them for that order.
       const standing = (left: Undone, answer: string) => (left.order ? claimsDeleted(answer, true) || (left.sure ? !asksBack(answer) : tookTheOrder(answer)) : left.all ? saysAllGone(answer) : saysIDeleted(answer));
@@ -1032,7 +1032,7 @@ export class PlatformChat {
             const day = wrongWeekday(reply, this.now()); // E-1884
             const can = (name: string) => !plainOnly && offered.some((x) => x.name === name), left = held || closing || written || !can("forget_memory") ? undefined : unheard(reply), missing = can("make_document") ? fileMissing(reply) : undefined;
             const c = held || closing || written ? undefined : checked(reply);
-            const back = !c ? "" : [c.nudge, can("set_reminder") && promised(reply)?.nudge, left && callItNow(left, aboutRecords(request)), missing && makeItNow(missing), day && fitTheDates(day)].filter(Boolean).join("\n\n");
+            const back = !c ? "" : [c.nudge, can("set_reminder") && promised(reply)?.nudge, left && callItNow(left, aboutRecords(request) || Boolean(this.plans?.keeps(account, request))), missing && makeItNow(missing), day && fitTheDates(day)].filter(Boolean).join("\n\n");
             const again = back || held || closing || written || no || askedBack || bg || plainOnly || o.voice === true || o.voice === "line" ? undefined : secondLook(reply);
             if (again) {
               no = { reply, sentence: again.sentence, by: `${choice.candidate.provider}/${choice.candidate.model}`, done: did.size };
@@ -1084,7 +1084,7 @@ export class PlatformChat {
       unfinished ||= Boolean(written) && !reply;
       reply = `${written}${reply}`.trim();
       // "Yes, milk is on your list" of an earlier day is judged by the list itself.
-      const bears = (r: string): ReadonlySet<string> => new Set([...did, ...(this.plans && listsBear(this.plans.allLists(account), r) ? ["todo"] : []), ...(wish.result && "id" in wish.result ? ["submit_feedback"] : [])]);
+      const bears = (r: string): ReadonlySet<string> => new Set([...did, ...(this.plans && listsBear(this.plans.allLists(account), r) ? ["todo"] : []), ...(this.plans?.keeps(account, r) ? ["important_dates_seen"] : []), ...(wish.result && "id" in wish.result ? ["submit_feedback"] : [])]);
       if (no) {
         const nothing = !reply || saysOk(reply);
         if (did.size > no.done) reply = nothing ? "" : reply;
