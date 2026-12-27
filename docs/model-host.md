@@ -26,6 +26,21 @@ The server then downloads its models by itself for about an hour.
 at a time), `models.json` (the checked list). Decision and limits: [ADR-0416](decisions/0416-own-open-models-on-oracle.md). Test results:
 [own-models-2026-12-27.md](evals/own-models-2026-12-27.md).
 
+## What Oracle gives for free, and what is used
+Oracle's list, read 2026-12-27: [Always Free Resources](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm).
+
+| Free | Used for |
+|-|-|
+| 2 Arm cores, 12 GB of memory | all of it: the model server, once Oracle has one free |
+| 200 GB of disk | all of it: the running server, and whatever is left (150 GB at most) for the models |
+| 5 copies of a disk | up to 4: the same line lets Oracle copy the running server's disk every night (one a day kept a day, one a week kept eight days) |
+| 2 small servers (1 GB each) | one runs IMPEX. A second one would take 50 GB of disk from the models and is too small to run one |
+| 2 databases, 20 GB of file storage, a load balancer, 3,000 mails a month | nothing: IMPEX keeps its data in files on its own server, and none of these would make it better or faster |
+
+To get the running server back from a copy: Oracle page, Storage, Boot Volume Backups, pick the newest, **Create boot volume**, then make a small server
+(VM.Standard.E2.1.Micro) from it. A copy is a whole disk, so it needs free room in the 200 GB: remove the broken disk or the model server first.
+The new server has a new public address: set it at duckdns.org for IMPEX's names.
+
 ## When something is wrong
 - "in use already": the account has an Arm server. "only N GB are left": old disks take up the 200 free GB. Nothing was made in either case.
 - The Models page cannot reach it after 20 minutes: in Cloud Shell, `ssh -i ~/.ssh/impex-models ubuntu@<address>` and `sudo tail -50 /var/log/impex-models-install.log`.
