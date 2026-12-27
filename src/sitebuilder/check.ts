@@ -130,6 +130,19 @@ function browserError(e: string, fix: string): Omit<Finding, "page" | "viewport"
   return { id: "console-error", severity: "major", category: "functional", message: e.slice(0, 220), fix };
 }
 
+/** A request to the preview that ended without any answer (a missing file answers 404, a policy says "blocked"): a busy computer
+ * loses one now and then, and that is no fault of the site. The page is opened again; what never comes stays a finding (E-2172). */
+async function visitSettled(visit: () => Promise<Visit>, halt: () => void): Promise<Visit> {
+  let v = await visit();
+  for (const pause of [250, 1_000]) {
+    if (!v.capture.failed.some((f) => f.url.startsWith("/") && !/^HTTP \d|BLOCKED/.test(f.why))) break;
+    await new Promise((r) => setTimeout(r, pause));
+    halt();
+    v = await visit();
+  }
+  return v;
+}
+
 /** Audit numbers of one visit become findings. */
 /** What to write (E-2064). The grey of a hint in a field is mostly the browser's own: no style of the site names it. */
 export function contrastFix(c: { sel: string; bg: string; min: number }, dark: boolean): string {
@@ -281,7 +294,7 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
         for (const vp of viewports) {
           halt();
           const first = vp === viewports[0];
-          const v = await page.visit(url, vp, { throttle: vp.mobile && first, shots: { viewport: true, full: vp.name === "mobile" || vp.name === "desktop" } });
+          const v = await visitSettled(() => page.visit(url, vp, { throttle: vp.mobile && first, shots: { viewport: true, full: vp.name === "mobile" || vp.name === "desktop" } }), halt);
           pr.status ||= v.status;
           visitFindings(v, file, vp, onPages, { isHome, notes: noted });
           save(`${slug(file)}-${vp.name}-${vp.width}`, v.shot, file, viewportLabel(vp), "viewport");
@@ -293,7 +306,7 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
         halt();
         // dark mode, desktop: text contrast and a picture
         const dk = viewports.find((x) => x.name === "desktop") ?? viewports[viewports.length - 1]!;
-        const dv = await page.visit(url, dk, { dark: true, shots: { viewport: isHome } });
+        const dv = await visitSettled(() => page.visit(url, dk, { dark: true, shots: { viewport: isHome } }), halt);
         visitFindings(dv, file, dk, onPages, { dark: true });
         if (isHome) save(`${slug(file)}-dark-${dk.width}`, dv.shot, file, `${viewportLabel(dk)} dark`, "viewport");
         halt();
