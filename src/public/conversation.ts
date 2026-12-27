@@ -757,6 +757,7 @@ export class PlatformChat {
       const forgot: Forgot = { conversation, mine, lines: [] };
       // A picture or a file can carry instructions too: from here the web rules apply (no planted memories or reminders).
       if (images.length || fileTexts.length || plan?.outside) web.tainted = true;
+      if (images.length || new Set(fileTexts.map((f) => f.name)).size < fileTexts.length) web.seen("a picture or a second file of the same name");
       for (const f of fileTexts) messages.push({ role: "user", text: web.wrapFile(f.name, f.text) });
       if (bg?.earlier) { web.goOnFrom(bg.earlier); web.tainted = true; messages.push({ role: "user", text: web.wrap("the earlier steps of this job", bg.earlier) }); }
       const files = new TurnFiles(fileTexts), made: MadeShortcut[] = [];

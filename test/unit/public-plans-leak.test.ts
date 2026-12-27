@@ -65,3 +65,20 @@ test("a second file or an email counts as somebody else too, and what the person
   const typed = withFile("is a salary of 185000 good"); typed.wrap("web search", "x");
   assert.equal(typed.leaks("salary 185000 average"), undefined);
 });
+test("a long number stays in the file however it is written, and ordinary look-ups go on", () => {
+  const read = (said: string, text: string) => { const web = new WebTurn(said, ""); web.tainted = true; web.wrapFile("f.pdf", text); web.wrap("web search", "x"); return web; };
+  const card = read("sum this up", "Rosalind, card 4111 1111 1111 1111, phone (555) 014-2233, salary 185,000, born 1953, signed 2024-05-12.");
+  for (const q of ["card 4111 1111 1111 1111", "4111-1111-1111-1111", "4111111111111111", "4111", "phone 555 014 2233", "salary 185 000"]) assert.match(card.leaks(q) ?? `${q} goes out`, /a number or a code/);
+  assert.equal(card.leaks("events 1953 2024"), undefined);
+  assert.equal(read("is 185 000 a good salary", "Salary 185,000").leaks("salary 185,000 average"), undefined, "typed by the person");
+  const names = ["Northwind Robotics", "Fabrikam Logistics", "Contoso Dental", "Tailspin Aviation", "Wingtip Bakery", "Litware Security", "Adatum Farming"];
+  const many = read("look up what each of these companies does", names.join(", "));
+  for (const n of names) assert.equal(many.leaks(`${n} company reviews`), undefined);
+  const looking = read("what does it say", "diagnosis epilepsy landlord pemberton sister rosalind clinic lenox");
+  assert.equal(looking.leaks("diagnosis epilepsy landlord pemberton sister rosalind", false), undefined);
+  assert.equal(looking.leaks("clinic lenox epilepsy"), undefined, "words that only chose what was shown took no room");
+});
+test("a picture beside a file counts as somebody else", () => {
+  const web = withFile(); web.seen("a picture");
+  assert.match(web.leaks("salary 185000") ?? "goes out", /a number or a code/);
+});
