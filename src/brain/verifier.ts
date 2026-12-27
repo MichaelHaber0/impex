@@ -47,7 +47,7 @@ export function acknowledged(draft: string, ack: string): string {
 const SENT = /^(?:email_send|send_email|iphone_(?:send_text|setup)|(?:.+__)?send_(?:mail|message))$/;
 const actionPatterns: Array<{ claim: RegExp; tool: RegExp }> = [
   { claim: /\bemailed\b/i, tool: /^(?:email_send|send_email|(?:.+__)?send_(?:mail|message))$/ },
-  { claim: /\b(?:scheduled|set (?:a |the )?reminder)\b/i, tool: /^schedule_task$|^email_later$|^iphone_(?:reminder|event|alarm)$/ },
+  { claim: /\b(?:scheduled|set (?:a |the )?reminder)\b/i, tool: /^schedule_task$|^email_later$|^followup_later$|^iphone_(?:reminder|event|alarm)$/ },
   { claim: /\bremembered\b|\bsaved\b.*\bin memory\b/i, tool: /^remember$/ },
   { claim: /\b(?:booked|reserved)\b/i, tool: /(?:^|__)(?:book|reserve)(?:_|$)/ },
   { claim: /\bdeployed\b/i, tool: /(?:^|__)(?:deploy|publish_site)(?:_|$)/ },
@@ -57,13 +57,14 @@ const actionPatterns: Array<{ claim: RegExp; tool: RegExp }> = [
 /** What a step did, by name: iphone_do is thirteen actions in one tool, so "alarm" proves an alarm and nothing else (ADR-0316). */
 const did = (step: { tool: string; input: unknown }): string => {
   const action = step.tool === "iphone_do" ? (step.input as { action?: unknown } | undefined)?.action : undefined;
+  if (step.tool === "followup_set" && /^(?:later|morning_check_on)$/.test(String((step.input as { as?: unknown } | undefined)?.as))) return "followup_later"; // E-2230
   const at = step.tool === "email_send" ? (step.input as { at?: unknown } | undefined)?.at : undefined; // a mail for later has not gone out (E-2229)
   return typeof action === "string" ? `iphone_${action}` : typeof at === "string" && !isNow(at) ? "email_later" : step.tool;
 };
 
 /** "I've set your alarm for 7", "I added a reminder to call Dana": not "the timer interval" or "a timer component" (E-1190). */
 const CLOCK_CLAIM = /\b(?:I|we)(?:['’]ve| have)?\s+(?:(?:just|now|already|also|successfully)\s+)*(?:set|added|created|made)\s+(?:you\s+)?(?:up\s+)?(?:an?\s+|the\s+|your\s+)?(?:[\w:.'’-]+\s+){0,3}?(?:(?:alarm|reminder)s?(?=\s+(?:for|at|to|on|called|labell?ed)\b|\s*(?:[.!,;:)]|$))|timers?(?=\s+for\s+(?:\d|an?\s|half|one|two|three|five|ten|fifteen|twenty|thirty)))/i;
-const CLOCK_TOOL = /^schedule_task$|^iphone_(?:reminder|event|alarm|timer)$|remind|alarm|timer|calendar|event/i;
+const CLOCK_TOOL = /^schedule_task$|^followup_later$|^iphone_(?:reminder|event|alarm|timer)$|remind|alarm|timer|calendar|event/i;
 
 /**
  * `facts`: he only asked to know something, so "the first email was sent in 1971" and "the event was cancelled in 1916" are the answer, and nobody's
@@ -120,7 +121,7 @@ const NOT_DONE_WORDS = /\b(?:not|never|no|unable|cannot|failed|haven['’]t|hasn
 const askedActions: Array<{ ask: RegExp; tool: RegExp }> = [
   { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:e-?mail|mail)\b(?! for\b)|\b(?:send|write|shoot|fire off)\s+(?:an?\s+|the\s+|my\s+)?(?:e-?mail|mail)\b/i, tool: /^(?:email_send|email_later|send_email|(?:.+__)?send_(?:mail|message))$/ },
   { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:message|text|dm|whatsapp|sms|telegram)\b(?! (?:for|to|from)\b)|\bsend\s+(?:\w+\s+){0,2}(?:a\s+)?(?:message|text|sms|whatsapp|dm)\b/i, tool: /(?:^|__|_)(?:send|reply|notify|message|post)(?:_|$)|email_send|email_later|telegram|whatsapp|sms/i },
-  { ask: /\b(?:remind me|set (?:a |an )?(?:reminder|alarm)|schedule (?:a |an |the )?(?:task|reminder|job))\b/i, tool: /^schedule_task$|remind|alarm/i },
+  { ask: /\b(?:remind me|set (?:a |an )?(?:reminder|alarm)|schedule (?:a |an |the )?(?:task|reminder|job))\b/i, tool: /^schedule_task$|^followup_later$|remind|alarm/i },
   { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:book|reserve)\b/i, tool: actionPatterns[3]!.tool },
   // Any tool whose name says deploy or publish counts (site_publish, cloudflare_pages_publish, an MCP deploy tool); an unpublish is the opposite action and does not.
   { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:deploy|publish)\b/i, tool: /(?<!un)(?:deploy|publish)/i },

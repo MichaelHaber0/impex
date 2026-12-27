@@ -59,6 +59,10 @@ export interface Mail extends Omit<MailSummary, "snippet"> {
   labels: string[];
 }
 
+/** A message of a conversation without its text: whose word it was, and its first words. */
+export interface ThreadMail { id: string; from: string; to: string; cc: string; subject: string; snippet: string; at: number; labels: string[]; automated?: true }
+export interface MailThread { id: string; messages: ThreadMail[] }
+
 export interface OutgoingMail {
   from?: string; // e.g. "IMPEX <michael@gmail.com>" (the account's own address)
   replyToAddress?: string; // Reply-To header
@@ -76,6 +80,9 @@ export interface GmailClient {
   listIds(query: string, max: number, signal?: AbortSignal): Promise<string[]>;
   search(query: string, max: number, signal?: AbortSignal): Promise<MailSummary[]>;
   read(id: string, signal?: AbortSignal): Promise<Mail>;
+  /** Conversations with a matching message, newest first, each with all its messages (headers and first words only). */
+  threads(query: string, max: number, signal?: AbortSignal): Promise<MailThread[]>;
+  thread(id: string, signal?: AbortSignal): Promise<MailThread>;
   /** The bytes of one of a message's files (`Mail.files`). */
   attachment(id: string, file: MailFile, signal?: AbortSignal): Promise<Buffer>;
   send(mail: OutgoingMail, signal?: AbortSignal): Promise<{ id: string; threadId: string }>;
@@ -128,6 +135,16 @@ export function extractText(payload: GmailPart): { text: string; attachments: st
   if (invite && !found.files.some((f) => f.type.startsWith("text/calendar") || /\.ics$/i.test(f.name))) add(invite, "invite.ics");
   return { text: found.plain ?? (found.html !== undefined ? htmlToText(found.html, { lines: true }) : ""), attachments: found.files.map((f) => f.name), files: found.files };
 }
+
+/** Written by a program: a list, a notice, an answering machine. */
+const automatic = (p: GmailPart | undefined): boolean => {
+  const auto = header(p, "Auto-Submitted");
+  return (auto !== undefined && auto.toLowerCase() !== "no") || /^(bulk|list|junk)$/i.test(header(p, "Precedence") ?? "") || Boolean(header(p, "List-Id"));
+};
+
+/** Gmail escapes the first words of a message for a web page. */
+const unescaped = (s: string): string => s.replace(/&(?:#(\d{1,6})|(amp|lt|gt|quot));/g, (all, n: string | undefined, name: string | undefined) =>
+  n ? (Number(n) <= 0x10ffff && Number(n) > 0 ? String.fromCodePoint(Number(n)) : all) : { amp: "&", lt: "<", gt: ">", quot: '"' }[name!] ?? all);
 
 // --- Writing RFC 5322 ---
 
@@ -273,6 +290,29 @@ export function createGmailClient(creds: GmailCredentials, opts: GmailOptions = 
 
   const msgPath = (id: string) => `/messages/${encodeURIComponent(id)}`;
 
+  const threadHeaders = new URLSearchParams([["format", "metadata"], ...["From", "To", "Cc", "Subject", "Auto-Submitted", "Precedence", "List-Id", "List-Unsubscribe"].map((h): [string, string] => ["metadataHeaders", h])]);
+  // A conversation costs 40 of the 6,000 units Gmail allows a minute; one that has not changed since is not fetched again.
+  const seenThreads = new Map<string, { historyId: string; thread: MailThread }>();
+  async function fetchThread(id: string, signal?: AbortSignal): Promise<MailThread> {
+    const t = await api<{ id: string; historyId?: string; messages?: GmailMessage[] }>("thread", "GET", `/threads/${encodeURIComponent(id)}`, threadHeaders, undefined, signal);
+    const thread: MailThread = {
+      id: t.id,
+      messages: (t.messages ?? []).map((m) => {
+        const h = (name: string) => header(m.payload, name) ?? "", at = Number(m.internalDate);
+        return {
+          id: m.id, from: h("From"), to: h("To"), cc: h("Cc"), subject: h("Subject"), snippet: unescaped(m.snippet ?? ""), at: Number.isFinite(at) ? at : 0, labels: m.labelIds ?? [],
+          ...(automatic(m.payload) || h("List-Unsubscribe") ? { automated: true as const } : {}),
+        };
+      }),
+    };
+    if (t.historyId) {
+      seenThreads.delete(id);
+      seenThreads.set(id, { historyId: t.historyId, thread });
+      if (seenThreads.size > 400) seenThreads.delete(seenThreads.keys().next().value!);
+    }
+    return thread;
+  }
+
   return {
     token: accessToken,
     async listIds(query, max, signal) {
@@ -314,9 +354,26 @@ export function createGmailClient(creds: GmailCredentials, opts: GmailOptions = 
         ...(opt("Authentication-Results") ? { authResults: opt("Authentication-Results")! } : {}),
         ...(m.internalDate && /^\d+$/.test(m.internalDate) ? { receivedAt: Number(m.internalDate) } : {}),
         ...(opt(IMPEX_HEADER) !== undefined ? { fromImpex: true } : {}),
-        ...(opt("Auto-Submitted") && opt("Auto-Submitted")!.toLowerCase() !== "no" || /^(bulk|list|junk)$/i.test(opt("Precedence") ?? "") || opt("List-Id") ? { automated: true } : {}),
+        ...(automatic(p) ? { automated: true } : {}),
         text, attachments, ...(files.length ? { files } : {}), unread: m.labelIds?.includes("UNREAD") ?? false, labels: m.labelIds ?? [],
       };
+    },
+
+    thread: fetchThread,
+    async threads(query, max, signal) {
+      const page = await api<{ threads?: Array<{ id: string; historyId?: string }> }>("threads", "GET", "/threads", new URLSearchParams({ q: query, maxResults: String(max) }), undefined, signal);
+      const list = (page.threads ?? []).slice(0, max), out: Array<MailThread | undefined> = [];
+      for (let i = 0; i < list.length; i += 8) {
+        out.push(...await Promise.all(list.slice(i, i + 8).map(async ({ id, historyId }) => {
+          const known = seenThreads.get(id);
+          if (known && known.historyId === historyId) return known.thread;
+          try { return await fetchThread(id, signal); } catch (e) {
+            if (/failed: HTTP 404\b/.test(why(e))) return undefined; // deleted in between
+            throw e;
+          }
+        })));
+      }
+      return out.filter((t) => t !== undefined);
     },
 
     async attachment(id, file, signal) {

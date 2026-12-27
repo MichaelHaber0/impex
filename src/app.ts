@@ -45,6 +45,7 @@ import { groupsFor, wantsOwnFolder } from "./brain/intent.ts";
 import { makerGroups } from "./brain/deliverables.ts";
 import { isCorrection, proposeLesson, worthPostmortem } from "./brain/postmortem.ts";
 import { createSchedule, type Schedule } from "./scheduler/store.ts";
+import { nextCron } from "./scheduler/cron.ts";
 import { calendarApi, freeSlotsTool, googleSource, icsSource } from "./tools/builtin/google-calendar.ts";
 import { cameFrom, sayDueTodos, withTodos } from "./scheduler/reschedule.ts";
 import { SCHEDULE_DESCRIPTION, SCHEDULE_GRANTED, SCHEDULE_GROUP } from "./scheduler/tools.ts";
@@ -107,6 +108,7 @@ import { SONG_DESCRIPTION, SONG_GROUP, songCall, songCheck, SongDesk, songTool }
 import { LIBRARY_DESCRIPTION, LIBRARY_GROUP, libraryTools } from "./tools/builtin/library.ts";
 import { imageTools } from "./tools/builtin/image.ts";
 import { officeTools } from "./tools/builtin/office.ts";
+import { createFollowUps, createFollowUpStore, followUpTools, MORNING_LOOK, type FollowUpOptions, type FollowUps } from "./email/followups.ts";
 import { deliverLater, isNow, laterLabel, type LaterMail, type LaterResult } from "./email/later.ts";
 import { createScans } from "./tools/scan.ts";
 import { DATA_DESCRIPTION, DATA_GROUP, dataTools } from "./tools/builtin/data.ts";
@@ -333,6 +335,8 @@ export interface App {
   dueTodos?(): void;
   /** Sends a mail he ordered for later, when its time has come (E-2229). */
   sendLater?(m: LaterMail, o: { ordered: number; signal: AbortSignal; look?: boolean }): Promise<LaterResult | undefined>;
+  /** The look at mails that wait for an answer, for its scheduled jobs (E-2230). */
+  followUps?: FollowUps;
   /** Pop-up questions for Michael that a task is waiting on (ADR-0051). */
   prompts: Prompts;
   /** A Google access token (Gmail, Drive, Calendar) when Michael's Google account is connected. */
@@ -1080,7 +1084,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     if (!t) return localScheduleService(schedule, cameHere);
     return remoteScheduleService({
       local: schedule, send: sshTransport(t), logger, now,
-      keepLocal: (j) => j.mail !== undefined || workflows.list().some((w) => w.scheduleId === j.id), // workflows are this PC's (data/workflows.json)
+      keepLocal: (j) => j.mail !== undefined || j.check !== undefined || workflows.list().some((w) => w.scheduleId === j.id), // workflows are this PC's (data/workflows.json)
     });
   })();
   const vault = createSecretVault(path.join(config.dataDir, "vault.json"), { seal: overrides.vaultSeal ?? windowsSealer() ?? serverKeySealer() });
@@ -1171,6 +1175,30 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     try { recordEmail(contacts, [m.mail.to, m.mail.cc].filter(Boolean).join(", "), m.mail.subject, config.email.address, false); } catch (e) { logger.warn("contact_record_failed", { detail: e instanceof Error ? e.message : String(e) }); }
     return r;
   };
+  // Who waits for an answer, by mail (E-2230): its morning look is off until he switches it on.
+  const morningLook = () => schedule.list().find((j) => j.check && !j.check.thread);
+  const followUpOptions: FollowUpOptions = {
+    accounts: mailAccounts, now,
+    store: createFollowUpStore(path.join(config.dataDir, "followups.json"), now, (detail) => logger.warn("followups_damaged", { detail })),
+    nameFor: (email) => contacts.resolve(email)?.name,
+    own: () => [...config.email.owner, ...(config.email.address ? [config.email.address] : []), ...mailAccounts.list().flatMap((a) => (a.address ? [a.address] : []))],
+    muted: (from) => Boolean(mutes.muted(from)),
+    jobs: {
+      morning(hour) {
+        const cron = `0 ${hour} * * 1-5`, on = morningLook();
+        if (on?.cron === cron) return { at: Date.parse(on.nextRunAt), already: true };
+        if (on) schedule.cancel(on.id);
+        const at = nextCron(cron, now());
+        schedule.add({ objective: MORNING_LOOK, message: MORNING_LOOK, check: { kind: "followups" }, at, repeat: "none", cron, private: true });
+        return { at, already: false };
+      },
+      stopMorning() { const on = morningLook(); return on !== undefined && schedule.cancel(on.id); },
+      again: (at, w) => void schedule.add({ objective: w.words, message: w.words, check: w.check, at, repeat: "none", private: true }),
+      forget(thread, account) { for (const j of schedule.list()) if (j.check?.thread?.id === thread && j.check.thread.account === account) schedule.cancel(j.id); },
+      ...(schedules.remote ? { note: "This computer does it, so it must be on then." } : {}),
+    },
+  };
+  const followUps = createFollowUps(followUpOptions);
   function googleTools(client: GmailClient, access = { gmail: true, driveRead: true, driveFile: true, calendar: true }) {
     // Everyone IMPEX emails becomes a contact, with the last contact recorded (ADR-0077).
     // Sent emails are remembered (hashes only) so no later task, retry or restart sends the same one again (audit P8).
@@ -1185,9 +1213,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     }) : [];
     const drive = driveTools((signal) => client.token(signal), { backupFile: path.join(config.dataDir, "vault.json"), ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })
       .filter((t) => t.name === "drive_vault_backup" ? access.driveFile : access.driveRead);
-    return [...mail, ...drive, ...(access.calendar ? googleCalendarTools((signal) => client.token(signal), overrides.fetch) : [])];
+    return [...mail, ...(access.gmail ? followUpTools(followUps, followUpOptions).map(restrain) : []), ...drive, ...(access.calendar ? googleCalendarTools((signal) => client.token(signal), overrides.fetch) : [])];
   }
-  const legacyGoogleTools = legacyGmail ? googleTools(legacyGmail) : [];
   // Work IMPEX would give itself (ADR-0086): a reminder, task, goal or list item Michael did not ask for needs his yes
   // at every autonomy level, a run nobody watches cannot create one, and each of IMPEX's own ideas is counted and told.
   const ownIdeas = createInitiativeLedger(path.join(config.dataDir, "initiative.json"), now);
@@ -1199,6 +1226,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const DESCRIBE: Record<string, { kind: InitiativeKind; describe: (i: Record<string, unknown>) => string }> = {
     schedule_task: { kind: "schedule", describe: (i) => `${i.cron || i.repeat || i.every_minutes || i.trigger ? "a repeating task" : "a reminder"}: ${String(i.message ?? i.objective ?? "")}` },
     start_goal: { kind: "goal", describe: (i) => `a background goal "${String(i.title ?? "")}"` },
+    followup_set: { kind: "schedule", describe: (i) => (i.as === "later" ? "a later look at an email" : i.as === "morning_check_on" ? "a morning check of emails that wait" : `mark emails as ${String(i.as)}`) },
     list_add: { kind: "list", describe: (i) => `add to the ${String(i.list ?? "to-do")} list: ${Array.isArray(i.items) ? i.items.join(", ") : ""}` },
   };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1214,6 +1242,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       },
     }) : t;
   };
+  const legacyGoogleTools = legacyGmail ? googleTools(legacyGmail) : [];
   // Michael's standing rules (ADR-0090): kept in data/, enforced in the agent loop and the Business OS.
   const directives = createDirectiveStore({ dataDir: config.dataDir, now });
   const recovery = createRecovery({ dataDir: config.dataDir, now, redact: (t) => logger.redact(t), warn: (d) => logger.warn("recovery_file", { detail: d }) });
@@ -1976,7 +2005,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
 
   const app: App = {
     dive, config, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workspaces: workspaceStore.forTenant("owner"), workspaceOutputs, halt, workflows, vault, tools, modelPlan, grants,
-    get providers() { return registry.ids(); }, inbox, notifier, quiet, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, sendLater, dueTodos: () => sayDueTodos(lists, schedule, now()), webPush, approvals, askMichael, settings, autonomy, voice, calls, browser, connections, connectionSetup, observer,
+    get providers() { return registry.ids(); }, inbox, notifier, quiet, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, sendLater, followUps, dueTodos: () => sayDueTodos(lists, schedule, now()), webPush, approvals, askMichael, settings, autonomy, voice, calls, browser, connections, connectionSetup, observer,
     mailAccounts, processes, hands, contactNamed: (name) => contacts.resolve(name), contactPhoneConfirmed: (id, number) => contacts.confirmPhone(id, number),
     ...(pcControl ? { pcControl } : {}),
     pcScopes: { set: (sessionId, scopes) => void (scopes ? sessionScopes.set(sessionId, scopes) : sessionScopes.delete(sessionId)) },

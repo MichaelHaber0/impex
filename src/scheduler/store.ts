@@ -8,6 +8,7 @@ import { describeCron, nextCron } from "./cron.ts";
 import { localZone, wallToInstant, zoneOffsetMin } from "./time.ts";
 import { keptPrivate } from "../models/private-data.ts";
 import type { LaterMail } from "../email/later.ts";
+import type { FollowUpCheck } from "../email/followups.ts";
 import type { Trigger, TriggerState } from "./triggers.ts";
 
 export const REPEATS = ["none", "hourly", "daily", "weekly"] as const;
@@ -21,6 +22,8 @@ export interface Job {
   message?: string;
   /** An email that goes out at this time by code (E-2229). `message` then names it, so a version without this only reminds him of it. */
   mail?: LaterMail;
+  /** A look by plain code, told only when it finds something (E-2230). `message` then names it, as for a mail. */
+  check?: FollowUpCheck;
   repeat: Repeat;
   nextRunAt: string;
   chatId?: number; // where to deliver results (Telegram); default: the first allowed chat
@@ -94,7 +97,7 @@ export const newJobId = () => `j_${randomBytes(4).toString("hex")}`;
 
 export interface Schedule {
   /** With `id` (minted by the caller), adding the same id again returns the job already there instead of a copy. */
-  add(job: { id?: string; objective: string; message?: string; mail?: LaterMail; at: number; repeat: Repeat; chatId?: number; everyMs?: number; quiet?: boolean; cron?: string; trigger?: Trigger; private?: true; outside?: true; said?: string }): Job;
+  add(job: { id?: string; objective: string; message?: string; mail?: LaterMail; check?: FollowUpCheck; at: number; repeat: Repeat; chatId?: number; everyMs?: number; quiet?: boolean; cron?: string; trigger?: Trigger; private?: true; outside?: true; said?: string }): Job;
   list(): Job[];
   due(): Job[];
   /** Advance a repeating job, remove a one-off. With `dueAt` (the `nextRunAt` a pass saw), only that occurrence: false,
@@ -174,7 +177,7 @@ export function createSchedule(file: string, now: () => number = Date.now, warn?
   };
 
   const store: Schedule = {
-    add({ id, objective, message, mail, at, repeat, chatId, everyMs, quiet, cron, trigger, private: priv, outside, said }) {
+    add({ id, objective, message, mail, check, at, repeat, chatId, everyMs, quiet, cron, trigger, private: priv, outside, said }) {
       load();
       if (id !== undefined && !JOB_ID.test(id)) throw new Error(`Not a job id: ${id}`);
       const already = id === undefined ? undefined : jobs.find((j) => j.id === id);
@@ -184,6 +187,7 @@ export function createSchedule(file: string, now: () => number = Date.now, warn?
         objective,
         ...(message ? { message } : {}),
         ...(mail ? { mail } : {}),
+        ...(check ? { check } : {}),
         repeat,
         nextRunAt: new Date(at).toISOString(),
         ...(chatId !== undefined ? { chatId } : {}),

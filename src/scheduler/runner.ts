@@ -138,7 +138,7 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
     if (opts.signal.aborted) break;
     // Michael's emergency stop (ADR-0200): a plain reminder is only a message and still goes out; anything that needs the
     // model, a trigger check or a tool waits, still due, and runs after the resume.
-    if (app.halt?.refusal("background") && (reminderText(job) === undefined || job.mail)) continue;
+    if (app.halt?.refusal("background") && (reminderText(job) === undefined || job.mail || job.check)) continue;
     if (!claim(job.id)) continue;
     // Advance first: a crash or failure never causes a tight retry loop. A one-off model run is kept instead, a few
     // minutes on, and removed once it has run or has failed for good (below).
@@ -216,6 +216,31 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
         await send(`Not sent: ${it}. ${app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 300)}${text}`, undefined, undefined, undefined, "problem");
       }
       schedule.complete(job.id);
+      continue;
+    }
+    if (job.check) {
+      // Mails that wait for an answer (E-2230): read by code, told as they are, silent when there is nothing.
+      isPrivate = true;
+      try {
+        if (!app.followUps) throw new Error("No Gmail account is connected.");
+        const found = await app.followUps.check(job.check, opts.signal);
+        app.recovery?.ok(`job:${job.id}`);
+        app.logger.info("followups_checked", { job: job.id, told: found !== undefined });
+        if (found) { await send(found.text, undefined, found.text, true); found.said(); }
+        if (oneOffReminder) schedule.complete(job.id);
+      } catch (e) {
+        if (opts.signal.aborted) { if (oneOffReminder) schedule.interrupted(job.id); continue; }
+        app.logger.warn("followups_check_failed", { job: job.id, detail: app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });
+        if (oneOffReminder) {
+          if (tries <= MAX_REMINDER_TRIES) continue; // tried again in a few minutes
+          await send(`${job.message} (I could not see whether it is still open: ${plainReason(e)})`, undefined, undefined, true);
+          schedule.complete(job.id);
+          continue;
+        }
+        const d = app.recovery?.fail(`job:${job.id}`, e, short(job.objective));
+        if (d?.action === "retry") schedule.retryLater(job.id, (opts.now ?? Date.now)() + d.retryInMs);
+        else if (d?.text) { await send(d.text, undefined, undefined, undefined, "problem"); app.recovery.markReported(`job:${job.id}`); }
+      }
       continue;
     }
     // A plain reminder needs no model: a model run took 3-10 s, invented details, and failed when models were down.

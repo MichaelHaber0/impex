@@ -489,7 +489,7 @@
   {
    "id": "mail-tools",
    "area": "tools",
-   "name": "Gmail and mail tools: search, attachments, scans, draft, send, several accounts",
+   "name": "Gmail and mail tools: search, attachments, scans, draft, send now or later, who waits for an answer, several accounts",
    "status": "partially-verified",
    "paths": [
     "src/email",
@@ -500,7 +500,9 @@
      "test/unit/gmail.test.ts",
      "test/unit/email-tools.test.ts",
      "test/unit/email-attachments.test.ts",
-     "test/unit/read-scan.test.ts"
+     "test/unit/read-scan.test.ts",
+     "test/unit/later-mail.test.ts",
+     "test/unit/followups.test.ts"
     ]
    },
    "gaps": "Mock mailbox only; test/live/gmail.live.test.ts is opt-in and needs a real account."

@@ -17,6 +17,13 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-27: emails for later, and who waits for an answer (Claude Code, branch claude/project-thread-yj3luv; GitHub 332, 217; E-2229, E-2230)
+- Changed: `email_send` takes `at` (`src/email/later.ts`; the mail is frozen in the schedule and sent by code); `followups`, `followup_set` and the weekday look (`src/email/followups.ts`, `Job.check`, preset `waiting-emails`); `GmailClient.threads`/`thread`; `tinyTools` leaves text lengths out of the small-window form.
+- The word "email" alone no longer loads the Drive tools; "my drive" and words about waiting do.
+- Verified: `later-mail` (12), `followups` (13), 1,684 tests of the related files, the seven evals. Scripted models and mailbox.
+- Not verified: a real mailbox and its limits, a real model choosing `at`.
+- Open: E-2231 (public mailboxes, off by default). An older version turns both kinds of job into plain reminders, so going back loses no order but sends no mail.
+
 ## 2026-12-27: attachments, scans and photos of paper are read (Claude Code, branch claude/project-thread-yj3luv; GitHub 214, 215; E-2225, E-2226)
 - Changed: `email_read` opens an attachment (`src/email/files.ts`, `gmail.ts`); `read_document` reads scans and pictures (`src/tools/scan.ts`); public number: the first two pages of a scanned PDF (`src/public/media.ts`, `conversation.ts`); `ModelRequest.mustSee`: the router asks only a model that sees, or says there is none.
 - Verified: `email-attachments`, `read-scan` (real pdftotext and pdftoppm, stand-in models); the whole suite in the PR's check.
@@ -221,11 +228,3 @@ Next release: name a green commit of main in `deploy/live-pc.json`; do it after 
 - Verified: update logic 261 checks, one with a real Sigstore proof; the rest on a Windows runner in PR 270 (its checks say what passed).
 - Not verified: a person's own PC, the Windows warning, a model's answer in an installed copy.
 - Owner said yes 2026-12-24 23:15Z. Open: the first release BEFORE the page goes on the site, or the button leads nowhere.
-
-## 2026-12-24: the paid Claude help after its independent review (Claude Code, branch claude/project-thread-4ky1uc, PR 253; E-1900..E-1909)
-- Why: the reviewer found rare cases in which the total could be passed, and unclear rules about whose words count and how the key is kept. No key was ever entered.
-- Changed: `src/models/paid/{spend,claude,key,lock}.ts` (pairs stay pairs, compare after every start, locked key), `src/brain/paid-words.ts` (his words, his no), `src/bridge.ts`, `src/goals/`, `src/maintenance/`, `src/cli/` (the no goes along).
-- Verified: tests for every finding, new lines broken on purpose, the reviewer's scripts again; all mocked. Not verified: anything live, Windows' lock by hand.
-- Deploy: never delete `data/claude-spend.jsonl` or `data/claude-spend.json`; `IMPEX_PC_TOKEN` on the server must be the PC's `IMPEX_API_TOKEN`, it also opens the key.
-- Open: E-1905 (needs ADR-0408 on main, before any key is entered), E-1892. Free here: E-1896..E-1899, ADR 0403.
-

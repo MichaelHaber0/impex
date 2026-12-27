@@ -1768,6 +1768,7 @@ async function renderView(view) {
       ["evening-recap", "Evening recap", "Every day at 21:00: what is waiting on you and what runs tomorrow. Silent when there is nothing.", "Evening recap for Michael"],
       ["weekly-improve", "Weekly self-improvement", "Once a week at 3:00: IMPEX studies its mistakes and other agents, then upgrades its skills and lessons.", "Improve yourself"],
       ["news-watch", "News watch", "Every day at 12:00: only stories that are new on the topics you follow. Silent when there is nothing new.", "News watch for Michael"],
+      ["waiting-emails", "Waiting emails", "Weekdays at 8:00: who waits for your answer by email, and who has not answered you for three days. Each one once; silent when there is nothing.", "Emails that wait for an answer"],
       ["model-health", "Model health", "Every day at 9:00: tells you when too few free models are working and what to do.", "Model health check"],
     ];
     const grid = el("div", "grid");

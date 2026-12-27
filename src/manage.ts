@@ -13,7 +13,7 @@ export const manage = z
     kind: z.enum(["goal", "schedule", "workflow", "memory", "skill", "lesson", "connection", "tool", "vault"]),
     action: z.enum(["cancel", "resume", "delete", "add", "update", "remove", "reconnect", "setup", "status", "remember", "forget", "confirm"]),
     id: z.string().min(1).max(100).optional(),
-    preset: z.enum(["morning-briefing", "evening-recap", "weekly-improve", "news-watch", "model-health"]).optional(),
+    preset: z.enum(["morning-briefing", "evening-recap", "weekly-improve", "news-watch", "model-health", "waiting-emails"]).optional(),
     hour: z.number().int().min(0).max(23).optional(),
     sessions: z.number().int().min(1).max(500).optional(),
     hours: z.number().int().min(1).max(720).optional(),
@@ -88,6 +88,11 @@ export async function manageAction(app: App, m: Manage, now: () => number = Date
         return done(app.schedule.cancel(id), "No such scheduled task.");
       }
       if (m.action === "add") {
+        if (m.preset === "waiting-emails") { // done by plain code, not by a model (E-2230)
+          if (!app.mailAccounts?.list().length || !app.followUps) return { status: 400, data: { error: "Connect a Gmail account first." } };
+          const { at, already } = app.followUps.morning(m.hour ?? 8);
+          return { status: 200, data: { ok: true, ...(already ? { already: true } : { next: new Date(at).toISOString() }) } };
+        }
         const p = PRESETS[need(m.preset, "preset") as keyof typeof PRESETS];
         // A job that moved to the server is no longer in the PC's list: check both, or the panel can add it twice.
         let already = app.schedule.list().some((j) => j.objective === p.objective);
