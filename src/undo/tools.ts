@@ -6,7 +6,7 @@ import type { Tool } from "../tools/registry.ts";
 import type { Change, Changes } from "./changes.ts";
 
 export const UNDO_GROUP = "undo";
-export const UNDO_DESCRIPTION = "take back what you changed";
+export const UNDO_DESCRIPTION = "what you did, and undo it";
 
 const TAIL = "(?:\\s+(?:please|pls|thanks|thank you|now|again|back))*\\s*[.!]*$", HEAD = "^\\W*(?:(?:please|pls|no|oops|wait|sorry|actually|ok|okay)[\\s,.!]+)*(?:(?:can|could) you )?";
 const ANYWAY = new RegExp(`${HEAD}undo (?:it|that|this) anyway${TAIL}`, "i");

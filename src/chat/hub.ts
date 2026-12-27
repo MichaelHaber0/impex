@@ -10,7 +10,7 @@ import type { App } from "../app.ts";
 import { formatError } from "../cli/commands.ts";
 import { plainFailure } from "../models/errors.ts";
 import { dayAt, isLate, type Due } from "../shared/due.ts";
-import { localZone } from "../shared/local-time.ts";
+import { localWhen, localZone } from "../shared/local-time.ts";
 import { plainNotes } from "../shared/plain-notes.ts";
 import type { ApprovalRequest } from "../orchestrator.ts";
 import type { FullAccessTask } from "../override/gate.ts";
@@ -106,6 +106,8 @@ const HELP = [
   "Send text, voice notes, photos (I can see them) or files (I save and use them).",
   "/new  start a fresh conversation",
   "/chats  your recent conversations; /switch 2 to continue one",
+  "/deleted  conversations you deleted; /restore 1 brings one back",
+  "/history  what I did today; also /history yesterday, /history week sent",
   "/automations  what I run on a schedule for you",
   "/list  your lists (to-do, groceries...); just say \"add eggs to groceries\"",
   "/today  Michael's day at a glance",
@@ -522,6 +524,16 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       saveMap();
       return send(chat, `Continuing "${s.title || "(untitled)"}".`);
     }
+    // Deleted in the window, and wanted back (GitHub 301).
+    const back = /^\/(?:deleted|restore(?:\s+(\d+))?)$/.exec(cmd);
+    if (back) {
+      const list = app.sessions.deleted(10), s = back[1] ? list[Number(back[1]) - 1] : undefined;
+      if (!s) return send(chat, list.length ? `${back[1] ? "No deleted conversation with that number. " : ""}Deleted conversations (reply /restore N):\n${list.map((x, n) => `${n + 1}. ${x.title}  ·  deleted ${localWhen(Date.parse(x.deletedAt), localZone())}`).join("\n")}` : "No deleted conversations.");
+      const r = app.sessions.restore(s.key);
+      return send(chat, typeof r === "object" ? `"${r.title}" is back. /chats shows it.` : r === "taken" ? `"${s.title}" is there already.` : `"${s.title}" cannot be read any more, so it cannot come back.`);
+    }
+    const history = /^\/history(?:\s+(.*))?$/s.exec(cmd);
+    if (history) return send(chat, app.activity.command(history[1]));
     const id = item.side ? undefined : sessionOf[key];
     const existing = id ? app.sessions.load(id) : undefined;
     const session = existing ?? app.orchestrator.createSession(); // a side task gets a conversation of its own ...

@@ -215,6 +215,7 @@ import { hiddenInput, hiddenPath } from "./shell/hidden.ts";
 import { setOpenCheck, setWriteWatch } from "./shell/opened.ts";
 import { createChanges, type Changes } from "./undo/changes.ts";
 import { recordStores, TOUCHES } from "./undo/stores.ts";
+import { type ActivityLog, activityTool, createActivityLog } from "./tools/builtin/activity.ts";
 import { backupTools } from "./tools/builtin/backup.ts";
 import { undoCommand, undoTools, UNDO_DESCRIPTION, UNDO_GROUP } from "./undo/tools.ts";
 import { BRIDGE_PORT, OWN_CODE_REFUSAL, editsOwnCode, pcBridgeTool, pcFetch, serverShellTool, tellPc } from "./bridge.ts";
@@ -263,6 +264,8 @@ export interface App {
   insights: InsightStore;
   /** Task history, newest first (data/tasks.jsonl). */
   recentTasks(limit: number): TaskRecord[];
+  /** What IMPEX did, from its records (GitHub 304). */
+  activity: ActivityLog;
   schedule: Schedule;
   /** Where scheduled tasks live: on the PC this is the server's schedule (so they run while the PC is off), with
    * this PC's own file as the fallback; on the server, its own. The tools and the Scheduled panel use it. */
@@ -1212,6 +1215,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     const r = await deliverLater(m, { accounts: mailAccounts, ledger: sentLedger, now, held: () => { const h = gate.check(call); return h?.his ? `It is held, because ${h.his}.` : h?.text; } }, o);
     if (r?.state !== "sent") return r;
     gate.ran?.(call, true);
+    const at = new Date(now()).toISOString(); // no model and no task sent it, so it is written down here (E-2300)
+    appendTask(tasksFile, { id: randomUUID(), sessionId: "schedule", objective: laterLabel(m), status: "done", startedAt: at, endedAt: at, modelCalls: 0, tokens: { input: 0, output: 0 }, costUsd: 0, unattended: "schedule",
+      steps: [{ tool: "email_send", input: { to: m.mail.to, ...(m.mail.cc ? { cc: m.mail.cc } : {}), subject: m.mail.subject }, ok: true, output: "Sent at its time.", latencyMs: 0, risk: "consequential" }] }, (t) => logger.redact(t));
     try { recordEmail(contacts, [m.mail.to, m.mail.cc].filter(Boolean).join(", "), m.mail.subject, config.email.address, false); } catch (e) { logger.warn("contact_record_failed", { detail: e instanceof Error ? e.message : String(e) }); }
     return r;
   };
@@ -1419,6 +1425,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     warn: (event, detail) => logger.warn(event, { detail: logger.redact(detail).slice(0, 200) }),
   });
   setWriteWatch((file) => changes.writing(file));
+  const activity = createActivityLog({ file: tasksFile, now, changes: () => changes.list(), redact: (t) => logger.redact(t) });
   const tools = createToolRegistry([
     ...ruleTools(directives, { now, businesses: () => businessIds() }),
     ...research.tools,
@@ -1461,7 +1468,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...pc.map(guardFolder), ...code.map(guardFolder), ...(selfOn ? selfEdit : []), ...(customTools?.tools ?? []), ...(adapterStore ? adapterTools(adapterStore) : []), ...(overrides.extraTools ?? []),
     ...workspace.map((t) => inItsDescription(t, (id) => workspaceStore.forTenant("owner").get(id))), ...webTools, ...siteBuilder, ...bizops, ...maintenanceTools(maintenance, { onChange: () => maintenanceJob.wake() }).map(restrain),
     ...executionTools({ machines, mode: executionMode, ...(cloudRunner ? { cloud: cloudRunner } : {}) }),
-    ...undoTools(changes, { now, inside: (file) => isInside(ownFolder, file) && !isSensitivePath(file) }),
+    activityTool(activity, UNDO_GROUP), ...undoTools(changes, { now, inside: (file) => isInside(ownFolder, file) && !isSensitivePath(file) }),
   ], { guard: placed, hooks: scopedHooks, paid: paidAllowed, conceal: (text) => hideOwnSecrets(text, protect), around: (tool, run) => changes.around(tool, run) });
   tools.describeGroup(EXECUTION_GROUP, EXECUTION_DESCRIPTION);
   tools.describeGroup(WORKSPACE_GROUP, WORKSPACE_DESCRIPTION);
@@ -1854,6 +1861,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       return [...wanted, ...makerGroups(objective, wanted, tools.groups())];
     },
     command: async (text, { freeOnly, sessionId }) => goalCommand(goals, text, { now, freeOnly, halted: () => Boolean(halt.refusal("background")) })
+      ?? activity.answer(text)
       // After an email or anything else that left the computer, "undo that" may mean that: the model says what can be done.
       ?? (halt.refusal("background") ? undefined : undoCommand(changes, sessionId, text, (recorded) => lastRecord.get(sessionId)?.steps.some((s) =>
         s.ok && (!recorded.has(s.tool) || (s.tool === "email_send" && isNow((s.input as { at?: string } | undefined)?.at ?? ""))) && tools.get(s.tool)?.risk === "consequential") === true)),
@@ -2199,7 +2207,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     settled: async () => {
       while (reflecting.size) await Promise.all(reflecting);
     },
-    recentTasks: (limit) => recentTasks(tasksFile, limit),
+    recentTasks: (limit) => recentTasks(tasksFile, limit), activity,
     setLocalUrl: (url) => void (localUrl = url),
     localUrl: () => localUrl,
     windowSeen: () => void (windowSeenAt = now()),

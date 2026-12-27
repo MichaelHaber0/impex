@@ -526,10 +526,13 @@ kbd { border: 1px solid var(--line) !important; background: #141414 !important; 
 }
 
 /* Conversations as threads (ADR-0095): search, archived view, and the row menu. */
-.chat-tools { display: flex; gap: 6px; padding: 2px 8px 6px; }
-.chat-search { flex: 1; min-width: 0; height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: var(--text); font: inherit; font-size: 13px; }
+.chat-tools { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 8px 6px; }
+.chat-search { flex: 1 0 100%; min-width: 0; height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: var(--text); font: inherit; font-size: 13px; }
 .chat-search:focus { outline: none; border-color: var(--line-2); }
 .chat-archived { height: 30px; padding: 0 9px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: var(--dim); font: inherit; font-size: 12px; cursor: pointer; }
+.chat-older { align-self: center; margin: 6px 0; flex: none; }
+.chat-none { padding: 8px 12px; color: var(--dim); font-size: 13px; }
+.toast-act { margin-left: 12px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; pointer-events: auto; }
 .chat-archived[aria-pressed="true"] { background: var(--raised); color: var(--text); border-color: var(--line-2); }
 .chat-row .chat-more { flex: none; width: 26px; height: 26px; margin-right: 4px; border: 0; border-radius: 6px; background: transparent; color: var(--dim); cursor: pointer; opacity: 0; pointer-events: none; }
 .chat-row:is(:hover, :focus-within) .chat-more { opacity: 1; pointer-events: auto; }
