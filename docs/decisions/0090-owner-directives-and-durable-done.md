@@ -55,5 +55,15 @@ tell it stuff, it remembers, doesn't go against it, and follows up with me about
   so every window restart on the PC left IMPEX down until the desktop app's own check started it. `installHelper` now
   copies the helper's whole import closure (`helperFiles`), and a test runs the installed copy on its own.
 
+## One business let out of a rule about everything (2026-12-27, E-2029)
+- "Resume emails for Saunders" opens "don't email anyone" for that business only (`allows` on the rule); "lift rule 1" ends it for all, and the same
+  rule said again closes it for everybody. "... but not for Saunders" opens nothing.
+- A call counts as the business's when its own sending says so, when the tool carries its name, or when both the input and Michael's words for
+  the running task name it. The input alone is written by a model, so it opens nothing, and neither does a run nobody sent. His words are what he wrote for
+  this task and the question of IMPEX he says yes to; the whole name has to be there ("Sun" is not "Sunday", "On Call Plumbing" is "on-call-plumbing").
+- Ending a rule, or opening it for a business, takes an order that starts by allowing what it forbids and, for a business, then leads to its name. "Go ahead and
+  check my email", a question, a report, a later time, "Saunders stays paused" and a name IMPEX does not know open nothing.
+- "Don't email anyone except Saunders" is a rule about everybody else.
+
 ## Not done
 - Rules are read from Michael's words with a word list; unusual wording falls to the model and the checked tools.

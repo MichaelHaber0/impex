@@ -11,7 +11,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { inspectAttachment } from "../../src/photon/attachments.ts";
-import { documentText, MEDIA_LIMITS, memoryWarnings, toJpeg, toVoiceNote } from "../../src/public/media.ts";
+import { documentText, MEDIA_LIMITS, toJpeg, toVoiceNote } from "../../src/public/media.ts";
+import { memoryWarnings } from "../../src/shared/convert.ts";
 import { zipStore } from "./zip-helper.ts";
 
 const media = pathToFileURL(join(import.meta.dirname, "../../src/public/media.ts")).href;

@@ -36,3 +36,6 @@ dist/
 
 # What scripts/build-pc-app.ts makes
 dist/
+
+# A package downloaded to try something out is never part of IMPEX (E-1855).
+*.whl

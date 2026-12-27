@@ -13,11 +13,15 @@ import { OpenAiCompatProvider } from "./models/providers/openai-compat.ts";
 import { OllamaProvider } from "./models/providers/ollama.ts";
 import { AGGREGATORS, FREE_PROVIDERS, GROQ_BASE_URL, KEY_NAMES, PROVIDER_TERMS, eligibleModel, resolveBaseUrl, freeProvider, groqChatModels, isClaudeModel, keyRefused, listModelRecords, modelVision, pickModels, secondNames, strength, type FreeProviderId } from "./models/free-providers.ts";
 import { createLedger, type Ledger, type Limits } from "./models/limits.ts";
-import { classifyError } from "./models/errors.ts";
-import { BUDGETS, emptyState, runScout, scoutChoice, summarize, type ProbeCall, type ScoutReport, type ScoutSource, type ScoutState } from "./models/scout.ts";
+import { askOne } from "./models/ask-one.ts";
+import { CALL_TIMEOUT_MS, STRESS_TOOL } from "./models/stress.ts";
+import { createStressDesk, type StressAnswer, type StressRunOptions } from "./models/stress-desk.ts";
+import { BUDGETS, emptyState, runScout, scoutChoice, summarize, type ScoutReport, type ScoutSource, type ScoutState } from "./models/scout.ts";
 import { storeKey } from "./config/keys.ts";
 import { DASHBOARD_DESCRIPTION, DASHBOARD_GRANTED, DASHBOARD_GROUP, dashboardTools } from "./tools/builtin/dashboard.ts";
 import { MODELS_DESCRIPTION, MODELS_GRANTED, MODELS_GROUP, modelTools } from "./models/tools.ts";
+import { asksForModelTest } from "./shared/model-test-words.ts";
+import { directTurn } from "./brain/direct-turn.ts";
 import { createRegistry } from "./models/registry.ts";
 import { OPEN_MODELS } from "./models/open-models.ts";
 import { installedAt } from "./setup/installed.ts";
@@ -28,7 +32,7 @@ import { hideClaudeKeys } from "./models/paid/key.ts";
 import { keepClaudeKeysOut } from "./chat/claude-key.ts";
 import { createRouter, type ModelState, type Router } from "./models/router.ts";
 import { createUsageTracker, type UsageTracker } from "./models/usage.ts";
-import { CODING_PROMPT, createOrchestrator, MEMORY_IN_PROMPT, SELF_CODE_PROMPT, type ApprovalRequest, type Asked, type HandleOptions, type Orchestrator } from "./orchestrator.ts";
+import { CODING_PROMPT, createOrchestrator, MEMORY_IN_PROMPT, SELF_CODE_PROMPT, type ApprovalRequest, type Asked, type HandleOptions, type Orchestrator, type Session } from "./orchestrator.ts";
 import { createMemoryStore, type MemoryStore } from "./memory/store.ts";
 import { createPreferenceLearner } from "./memory/learn.ts";
 import { CONTACTS_DESCRIPTION, CONTACTS_GROUP, contactTools, createContactStore, recordEmail, type Contact } from "./memory/contacts.ts";
@@ -37,8 +41,8 @@ import { savedForm } from "./memory/saved-form.ts";
 import { createSessionStore, type SessionStore } from "./memory/sessions.ts";
 import { deriveRecoveries } from "./memory/corrections.ts";
 import { createExperience, type Experience } from "./memory/experience.ts";
-import { createInsightStore, insightTools, LEARNING_DESCRIPTION, LEARNING_GROUP, type InsightStore } from "./memory/insights.ts";
-import { recentTasks } from "./memory/tasks.ts";
+import { createInsightStore, insightTools, keywords, LEARNING_DESCRIPTION, LEARNING_GROUP, type InsightStore } from "./memory/insights.ts";
+import { appendTask, recentTasks } from "./memory/tasks.ts";
 import { PROVIDER_NAMES, type TaskRecord } from "./brain/agent.ts";
 import { groupsFor, wantsOwnFolder } from "./brain/intent.ts";
 import { makerGroups } from "./brain/deliverables.ts";
@@ -92,6 +96,7 @@ import { createInternalBrowser, preferRemote, useInternalBrowser, type InternalB
 import { preferLocalInstall } from "./mcp/local-install.ts";
 import { mcpTools } from "./mcp/tools.ts";
 import { createArtifactTool } from "./tools/builtin/artifacts.ts";
+import { CARDS_DESCRIPTION, CARDS_GROUP, MOVING_DESCRIPTION, MOVING_GROUP, ownerMakers, PROGRAM_DESCRIPTION, PROGRAM_GROUP } from "./tools/builtin/makers.ts";
 import { dateMath, getDatetime } from "./tools/builtin/datetime.ts";
 import { egressProxy, fetchUrl } from "./tools/builtin/fetch-url.ts";
 import { createWebSearch, searchUrls } from "./tools/builtin/web-search.ts";
@@ -101,7 +106,7 @@ import { getWeather } from "./tools/builtin/weather.ts";
 import { PC_GRANTED, PC_GROUP, PC_GROUP_DESCRIPTION, SERVER_GROUP_DESCRIPTION, pcTools, type PcExec, runProcess } from "./tools/builtin/pc.ts";
 import { createHands, type Hands } from "./tools/builtin/hands.ts";
 import { WORLD_DESCRIPTION, WORLD_GROUP, worldTools } from "./tools/builtin/world.ts";
-import { LOOKUP_DESCRIPTION, LOOKUP_GROUP, lookupTools } from "./tools/builtin/lookup.ts";
+import { LINKS_DESCRIPTION, LINKS_GROUP, LOOKUP_DESCRIPTION, LOOKUP_GROUP, lookupTools } from "./tools/builtin/lookup.ts";
 import { SONG_DESCRIPTION, SONG_GROUP, songCall, songCheck, SongDesk, songTool } from "./tools/builtin/song.ts";
 import { LIBRARY_DESCRIPTION, LIBRARY_GROUP, libraryTools } from "./tools/builtin/library.ts";
 import { imageTools } from "./tools/builtin/image.ts";
@@ -182,6 +187,7 @@ import { connectProviders } from "./business-os/connect.ts";
 import type { Providers as BusinessProviders } from "./business-os/runtime.ts";
 import { currentTaskOrigin, fullAccessOpen, requestWords } from "./brain/initiative.ts";
 import { handOn } from "./brain/paid-words.ts";
+import { withoutSteer } from "./brain/steer.ts";
 import type { DirectiveGate } from "./directives/store.ts";
 import { emailAccountTools } from "./email/account-tools.ts";
 import { createInbox, type Inbox } from "./notify/inbox.ts";
@@ -279,6 +285,11 @@ export interface App {
   runModelScout(opts?: { sweep?: boolean; trial?: "skip" | "keep" }): Promise<ScoutReport & { summary: string }>;
   /** The two paid Claude models on his organization's key (ADR-0401): the key, the switch, what was spent. Off until he enters a key. */
   claude: PaidClaude;
+  /**
+   * The stress test of every free model in the rotation (ADR-0398): real work at once, checked, at $0. A result of the last
+   * hour is given again unless `again`; one test at a time, a second caller waits for the one under way.
+   */
+  stressTest(opts?: StressRunOptions): Promise<StressAnswer>;
   /** What IMPEX has learned about each model's allowance (data/model-limits.json). */
   ledger: Ledger;
   /** Every model in the rotation with its state, limits and use, in the order they are tried. */
@@ -1197,7 +1208,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     }) : t;
   };
   // Michael's standing rules (ADR-0090): kept in data/, enforced in the agent loop and the Business OS.
-  const directives = createDirectiveStore({ dataDir: config.dataDir, now });
+  const directives = createDirectiveStore({ dataDir: config.dataDir, now, asked: () => {
+    // His own words for this task and, when he says yes to it, the question IMPEX asked; never the rest of its message or what he said before.
+    const task = currentTaskOrigin(), question = /[^.!?\n]*\?\s*$/.exec(task?.answered?.slice(-600) ?? "")?.[0];
+    return task && !task.unattended ? [...(task.request?.() ?? []), ...(question && task.said.slice(1).some((s) => s.endsWith(question)) ? [question] : [])] : undefined;
+  } });
   const recovery = createRecovery({ dataDir: config.dataDir, now, redact: (t) => logger.redact(t), warn: (d) => logger.warn("recovery_file", { detail: d }) });
   const standing = createStandingStore({ dataDir: config.dataDir, now, warn: (d) => logger.warn("authorizations_file", { detail: d }) });
   const mutes = createMuteStore({ dataDir: config.dataDir, now, env: process.env.IMPEX_ALERT_MUTE });
@@ -1297,6 +1312,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // A background goal's shell command with no cwd may not write build files or git history into the engine's own checkout (E-373).
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const guardFolder = (t: Tool<any>): Tool<any> => guardEngineFolder(t, { selfRoot, unattended: () => currentTaskOrigin()?.unattended, goalRun: GOAL_RUN });
+  // What he wrote for the task that runs now (a program works on it, ADR-0400).
+  const hisWords = (): string => { const o = currentTaskOrigin(); return withoutSteer(o?.unattended ? o.objective ?? "" : o?.said[0] ?? ""); };
   // Research ledger (ADR-0256): sources read, claims checked against their quotes, one ledger per conversation.
   const research = researchTools({ cache: createResearchCache({ file: path.join(config.dataDir, "research-cache.json"), now, warn: (detail) => logger.warn("research_cache", { detail }) }), now });
   const songs = new SongDesk(); // the song each conversation is about, for "continue" and "no" (ADR-0378)
@@ -1313,12 +1330,12 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   };
   const webSearch = createWebSearch(searchService);
   const tools = createToolRegistry([
-    ...ruleTools(directives, { now }),
+    ...ruleTools(directives, { now, businesses: () => businessIds() }),
     ...research.tools,
     ...authzTools(standing, { now, knows: (kind, id) => (kind === "mission" ? goalsRef?.get(id)?.title : kind === "job" && id.startsWith("maint-") ? maintenance.get(id.slice(6))?.name : schedule.list().find((j) => j.id === id)?.objective) }),
     ...muteTools(mutes, RULES_GROUP),
     ...businessTools(businessOs, { origin: () => (currentTaskOrigin()?.unattended ? "agent" : "owner") }),
-    getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), getWeather, createWebSearch({ agentSearch: true, encyclopedia: true, ...searchService }), fetchUrl,
+    getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), ...ownerMakers({ dataDir: config.dataDir, said: hisWords }), getWeather, createWebSearch({ agentSearch: true, encyclopedia: true, ...searchService }), fetchUrl,
     ...memoryTools(memory, undefined, { crossProject: () => config.crossProjectLinks, talk, privateOpen: () => settings.get().privateRouting === "off" }), ...contactTools(contacts), ...skillTools(skills), ...notifyTools(notifier, quiet),
     ...serviceScheduleTools(schedule, schedules).map((t) => withTodos(t, lists, schedule, cameHere)).map(restrain), freeSlotsTool(() => (tools.get("google_calendar_events") && activeGoogleClient ? googleSource(calendarApi((signal) => activeGoogleClient!.token(signal), overrides.fetch)) : config.calendarIcs ? icsSource(config.calendarIcs, overrides.fetch) : undefined)), ...goalTools(goals, { maxRounds: config.goals.maxRounds, maxHours: config.goals.maxHours }, herePlace === "computer" && cloudRunner ? cloudGoals(cloudRunner, executionMode) : undefined).map(restrain), ...worldTools(), ...lookupTools(path.resolve("workspace"), keepsHere), songTool(songs, { keepsHere: (words) => keepsHere() && keptPrivate(words).private === true }),
     ...imageTools(path.resolve("workspace"), {
@@ -1384,11 +1401,15 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(SCHEDULE_GROUP, SCHEDULE_DESCRIPTION);
   tools.describeGroup(DELEGATION_GROUP, DELEGATION_DESCRIPTION);
   tools.describeGroup(DATA_GROUP, DATA_DESCRIPTION);
+  tools.describeGroup(PROGRAM_GROUP, PROGRAM_DESCRIPTION);
+  tools.describeGroup(MOVING_GROUP, MOVING_DESCRIPTION);
+  tools.describeGroup(CARDS_GROUP, CARDS_DESCRIPTION);
   tools.describeGroup(CONTACTS_GROUP, CONTACTS_DESCRIPTION);
   tools.describeGroup(GOALS_GROUP, GOALS_DESCRIPTION);
   tools.describeGroup(WORLD_GROUP, WORLD_DESCRIPTION);
   tools.describeGroup(LOOKUP_GROUP, LOOKUP_DESCRIPTION);
   tools.describeGroup(SONG_GROUP, SONG_DESCRIPTION);
+  tools.describeGroup(LINKS_GROUP, LINKS_DESCRIPTION);
   tools.describeGroup(LIBRARY_GROUP, LIBRARY_DESCRIPTION);
   tools.describeGroup(LEARNING_GROUP, LEARNING_DESCRIPTION);
   tools.describeGroup(RULES_GROUP, RULES_DESCRIPTION);
@@ -1639,7 +1660,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     const revoked = applyAuthMessage(standing, text);
     if (revoked) logger.info("authorization_revoked", { count: revoked.items.length });
     const change = applyOwnerMessage(directives, text, { businesses: businessIds(), now: now() });
-    if (change) logger.info("directive_changed", { kind: change.kind, rules: change.kind === "set" ? [change.rule.n] : change.rules.map((d) => d.n) });
+    if (change) logger.info("directive_changed", { kind: change.kind, rules: change.kind === "set" ? [change.rule.n] : [...change.rules, ...(change.opened ?? [])].map((d) => d.n) });
     // A message that set a rule is not also read as a go-ahead ("never send on your own" must not let anything go).
     const go = change?.kind === "set" ? undefined : applyGoAheadMessage(goAheads, text, { now: now() });
     if (go) logger.info("go_ahead_changed", { kind: go.kind, n: go.kind === "set" ? [go.goAhead.n] : go.goAheads.map((g) => g.n) });
@@ -1653,7 +1674,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const workspaceLine = `Your workspace folder, where "your workspace" and new projects live: ${path.resolve("workspace")}. Use absolute paths under it.`;
   const workspaceFor = (objective: string) => hostOn && /\bworkspace\b/i.test(objective) && !groupsFor(objective, tools.groups()).some((g) => g === CODE_GROUP || g === SELF_GROUP) ? workspaceLine : "";
   const inner = createOrchestrator({
-    router, tools, logger, maxTokens: config.maxTokens, limits: config.limits, paid: claude.lane,
+    router, tools, logger, maxTokens: config.maxTokens, limits: config.limits, paid: claude.lane, ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
     tasksFile,
     ...(config.ownerName ? { ownerName: config.ownerName } : {}),
     standing: standingGate(standing, (mission, call) => repairSubject(mission, call)),
@@ -1773,12 +1794,32 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...(h.onPlan ? { onPlan: (plan) => { if (taskHoldsPrivate()) for (const s of plan.steps) privateWords.name(s.title); h.onPlan!(plan); } } : {}),
   });
   const handle = keepClaudeKeysOut((s, text, h) => inner.handle(s, text, h), { save: (s) => sessions.save(savedForm(s, (t) => logger.redact(t), (t) => redactCode(t, secrets))), logger, now, copy: Boolean(config.ownerName) });
+  const testModels = (session: Session, text: string, test: { again: boolean }, h: HandleOptions = {}) => directTurn(session, text, {
+    tool: STRESS_TOOL, input: { ...test },
+    run: async () => {
+      const r = await app.stressTest({
+        again: test.again, ...(h.signal ? { signal: h.signal } : {}),
+        onProgress: ({ services }) => h.onPlan?.({ steps: services.map((s) => ({ title: `Test ${s.total} ${s.service} ${s.total === 1 ? "model" : "models"}`, status: s.done === s.total ? "done" : "in_progress" })) }),
+      });
+      return { text: r.text, modelCalls: r.reused ? 0 : r.report.calls };
+    },
+  }, {
+    now, save: (s) => sessions.save(savedForm(s, (t) => logger.redact(t), (t) => redactCode(t, secrets))), ...(h.onStep ? { onStep: h.onStep } : {}),
+    record: (r) => {
+      appendTask(tasksFile, r, (t) => logger.redact(t));
+      experience.add(r);
+      lastRecord.set(r.sessionId, r);
+    },
+  });
   // Counted so a restart can wait for the task that asked for it to finish its reply.
   const orchestrator: Orchestrator = {
     createSession: () => inner.createSession(),
     async handle(session, text, h) {
       inFlight++;
       try {
+        // A test of his models is run by IMPEX itself: a model that is asked for it may be the one that is down (E-1840).
+        const test = h?.unattended || h?.resume || h?.images?.length ? undefined : asksForModelTest(text);
+        if (test) return await testModels(session, text, test, h);
         // The last place his safeword is taken out, whichever way the text came (ADR-0404); the chats did it before.
         const reply = await handle(session, safeword.clean(text), h && remembering(h.inbox ? { ...h, inbox: () => h.inbox!().map(safeword.clean) } : h));
         if (reply.private) privateWords.note(reply.text);
@@ -1877,6 +1918,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     search: (query) => searchUrls(webSearch, query, 8, { signal: AbortSignal.timeout(25_000), fetch: overrides.fetch ?? fetch, now }),
   });
 
+  const askSingle = askOne({ registry, ledger, now, timeoutMs: CALL_TIMEOUT_MS });
+  const stressDesk = createStressDesk({
+    rows: () => app.models(), registry, ledger, call: askSingle, file: path.join(config.dataDir, "model-stress.json"), logger, now, timeZone: localZone,
+    ...(overrides.sleep ? { sleep: overrides.sleep } : {}),
+  });
   let scoutRun: Promise<ScoutReport & { summary: string }> | undefined;
   async function scoutOnce(opts: { sweep?: boolean; trial?: "skip" | "keep" }): Promise<ScoutReport & { summary: string }> {
     const sources: ScoutSource[] = [];
@@ -1888,32 +1934,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     const groqKey = groqKeyAdded ?? config.secrets.groqApiKey;
     if (groqKey) add("groq", GROQ_BASE_URL, groqKey);
     for (const p of freeOn) if (!p.model || AGGREGATORS.has(p.id)) add(p.id, p.baseUrl, p.apiKey);
-    // One call to exactly this model, outside the router (no fallback), counted in the ledger like any other.
-    const call: ProbeCall = async (provider, model, req) => {
-      const key = `${provider}/${model}`;
-      // A second lock on the door: OpenRouter bills its other models to the account (Kilo is used without one), and
-      // neither gateway's routers or nvidia/ endpoints are ever called (E-43).
-      if (!eligibleModel(provider, model)) {
-        return { ok: false, kind: "CONFIG", message: provider === "openrouter" && !model.endsWith(":free") ? "not a free model" : "not a model IMPEX may use there", ms: 0 };
-      }
-      const timeout = AbortSignal.timeout(60_000);
-      const started = now();
-      const begun = ledger.begin(key, 400);
-      try {
-        const r = await registry.get(provider as ProviderId).complete({
-          model: { provider: provider as ProviderId, id: model, maxOutputTokens: req.maxTokens, priceUsdPerMTok: FREE_PRICE, pricesCheckedOn: "free tier" },
-          system: req.system, messages: req.messages, maxTokens: req.maxTokens, signal: timeout, tools: req.tools, effort: "low",
-        });
-        ledger.settled(key, { call: begun, tokens: r.tokens.input + r.tokens.output, promptTokens: r.tokens.input, ...(r.rate ? { rate: r.rate } : {}) });
-        return { ok: true, text: r.text, ms: now() - started, native: r.native, ...(r.toolCalls ? { toolCalls: r.toolCalls } : {}), ...(r.rate ? { rate: r.rate } : {}) };
-      } catch (e) {
-        const me = classifyError(e, provider as ProviderId, { timeout });
-        if (me.kind === "RATE_LIMIT") ledger.limited(key, { call: begun, message: me.message, ...(me.retryAfterMs !== undefined ? { retryAfterMs: me.retryAfterMs } : {}), ...(me.rate ? { rate: me.rate } : {}) });
-        return { ok: false, kind: me.kind, message: me.message, ms: now() - started, ...(me.status !== undefined ? { status: me.status } : {}), ...(me.rate ? { rate: me.rate } : {}) };
-      }
-    };
     const { state, report } = await runScout({
-      sources, call, state: readScout() ?? emptyState(), trial: opts.trial ?? config.scoutTrial, now, ...(opts.sweep ? { retryBusy: true } : {}),
+      sources, call: askSingle, state: readScout() ?? emptyState(), trial: opts.trial ?? config.scoutTrial, now, ...(opts.sweep ? { retryBusy: true } : {}),
       ...(overrides.sleep ? { sleep: overrides.sleep } : {}),
     });
     fs.mkdirSync(config.dataDir, { recursive: true });
@@ -1939,7 +1961,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const dive = createDive({
     store: createDiveStore(config.dataDir, { now, warn: (detail) => logger.warn("dive_file", { detail }) }),
     logger, now, autonomy, halted: () => halt.refusal("tool"), unsaid: (text) => safeword.clean(text),
-    rules: () => directives.active().filter((d) => !d.business).map((d) => d.said),
+    rules: () => directives.active().filter((d) => !d.business).map((d) => (d.allows?.length ? `${d.said} (except for ${d.allows.join(" and ")})` : d.said)),
     rule: standingRule({ gate, directives }),
     noLive: () => (liveKey() ? undefined : "there is no Gemini key (free at aistudio.google.com/apikey; paste it on the Models page)"),
     noHands, hears: voice.canTranscribe(),
@@ -1995,6 +2017,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       scoutRun ??= scoutOnce(opts).finally(() => (scoutRun = undefined));
       return scoutRun;
     },
+    stressTest: (opts) => stressDesk.run(opts),
     models() {
       const used = new Map(ledger.snapshot().map((u) => [u.key, u]));
       return router.models().map((m) => {
@@ -2114,7 +2137,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     },
   })]);
   tools.add(dashboardTools(app));
-  tools.add(modelTools({ models: () => app.models(), providers: () => app.modelProviders(), refresh: () => app.discoverModels(), addKey: (p, k) => app.addKey(p, k), maxWaitMs: config.maxWaitMs, claude: () => claude.line() }));
+  tools.add(modelTools({ models: () => app.models(), providers: () => app.modelProviders(), refresh: () => app.discoverModels(), addKey: (p, k) => app.addKey(p, k), maxWaitMs: config.maxWaitMs, claude: () => claude.line(), stress: (o) => app.stressTest(o) }));
   return app;
 }
 

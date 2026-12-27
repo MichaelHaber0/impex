@@ -83,6 +83,7 @@ const DOES: Record<string, readonly [does: string, text?: string]> = {
   download_file: ["download {url}"],
   install_repo: ["download and install the GitHub project {repo}"],
   qr_code: ["make a QR code"],
+  run_program: ["run this small program in a closed box", "code"], stress_test_models: ["stress test all my own free AI models"],
   generate_image: ["make this picture", "prompt"],
   open_app: ["open {target} {where}"],
   focus_window: ['bring the window "{title}" to the front'],
