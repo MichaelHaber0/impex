@@ -86,6 +86,8 @@ const ANSWERS: Record<Exclude<Answer, "yes">, string> = {
 const SAY = `Say in effect what this press itself does (${EFFECTS.join(", ")}), as you see it in the picture, and do it again.`;
 /** Here a line with the button down would press, choose or move something. */
 const NO_CANVAS = /^(?:Button|SplitButton|Hyperlink|MenuItem|Menu|MenuBar|ListItem|DataItem|TreeItem|TabItem|CheckBox|RadioButton|ComboBox|Edit|Slider|ScrollBar|Thumb|ToolBar|TitleBar|Header|HeaderItem|Spinner)$/i;
+/** What to do with strokes that went wrong. The canvas may hold the user's own picture beside them. */
+const CLEAN = "If the picture was empty before, empty it (in Paint keys ctrl+a, then delete). If anything else is on it, never empty it: take the strokes back with ctrl+z, or open a new, empty picture without saving over the old one.";
 /** A picture drawn with thicker lines becomes one dark blot (Paint begins with a brush of 5 points). */
 const THICK = 3;
 /** Strokes between two looks at the user, and after how many it is looked whether the canvas takes them. */
@@ -465,11 +467,11 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
     if (typeof did === "string") return { why: did };
     if (thick > THICK) {
       w.draft.drawing = undefined;
-      return { why: `The line is about ${Math.round(thick)} points thick, and the picture would become one dark blot, so I stopped after ${done} strokes. Empty the canvas first (in Paint keys ctrl+a, then delete), then choose the Pencil or the thinnest size and black, and draw again.` };
+      return { why: `The line is about ${Math.round(thick)} points thick, and the picture would become one dark blot, so I stopped after ${done} strokes. ${CLEAN} Then choose the Pencil or the thinnest size and black, and draw again.` };
     }
     if (bad) {
       w.draft.drawing = undefined;
-      return { why: `Only ${Math.round(share1 * 100)}% of the first ${done - from} strokes can be seen, so I stopped. The canvas does not take them: choose the pencil or a thin brush and black, zoom to 100%, empty the canvas, then draw again.` };
+      return { why: `Only ${Math.round(share1 * 100)}% of the first ${done - from} strokes can be seen, so I stopped. The canvas does not take them. ${CLEAN} Then choose the Pencil or a thin brush and black, zoom to 100%, and draw again.` };
     }
     return `: done. ${strokes.length} strokes, ${Math.round(share1 * 100)}% of them can be seen on the canvas. Compare it with what the user wants.`;
   }

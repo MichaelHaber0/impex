@@ -1246,7 +1246,7 @@ test("the wrong tool is noticed after a few strokes, and only a canvas is drawn 
   d.brains[0]!.ev.ready();
   d.session.from({ t: "text", text: "draw a person in Paint" });
   const step = { do: "draw", x: 500, y: 500, text: "a young woman" };
-  assert.match(String((await d.act(step)).error), /Only 0% of the first 80 strokes .*pencil/);
+  assert.match(String((await d.act(step)).error), /Only 0% of the first 80 strokes .*never empty it.*Pencil/);
   for (const [under, front] of [[{ name: "Delete", type: "Button" }], [{ name: "taxes.pdf", type: "ListItem" }], [{ name: "", type: "Pane" }, { app: "explorer", title: "Pictures" }], [{ name: "", type: "Pane" }, { app: "windowsterminal", title: "PowerShell" }]] as const) {
     d.world.under = under; if (front) d.world.front = { ...front, win: 5 };
     assert.match(String((await d.act(step)).error), /not an empty canvas/, under.type);
@@ -1359,7 +1359,7 @@ test("a brush that is too thick for a picture is noticed after 40 strokes, with 
   d.brains[0]!.ev.ready();
   d.session.from({ t: "text", text: "draw a woman" });
   canvas.brush = 5;
-  assert.match(String((await d.act(step)).error), /about \d points thick.*Empty the canvas first.*Pencil/);
+  assert.match(String((await d.act(step)).error), /about \d points thick.*If anything else is on it, never empty it.*Pencil/);
   assert.equal(canvas.lines, 40);
   canvas.clear();
   canvas.brush = 1;
