@@ -1,6 +1,6 @@
 // When a message is about the book of dated entries (ADR-0430): read on both lines, to offer its tools. A tool offered for nothing
 // costs a few tokens; one that is missing gets "written down" by a model that has nowhere to write, so these words are wide.
-const PEOPLE = String.raw`(?:me|us|him|her|them|you|\p{Lu}\w+)`, MONEY = String.raw`(?:[$€£¥₪₹] ?\d[\d.,]*|\d[\d.,]* ?(?:[$€£¥₪₹]|dollars?|bucks?|euros?|pounds?|quid|shekels?|nis|usd|eur|gbp|pesos?|rupees?|yen))`;
+const PEOPLE = String.raw`(?:me|us|him|her|them|you|\p{Lu}\w+)`, MONEY = String.raw`(?:[$€£¥₪₹] ?\d[\d.,]{0,15}|\d[\d.,]{0,15} ?(?:[$€£¥₪₹]|dollars?|bucks?|euros?|pounds?|quid|shekels?|nis|usd|eur|gbp|pesos?|rupees?|yen))`;
 const words = (parts: readonly string[]) => new RegExp(parts.join("|"), "iu");
 export const RECORD_WORDS = {
   owed: words([

@@ -268,3 +268,10 @@ test("the words that load the tools, and words that must not", () => {
   for (const t of ["what's the weather tomorrow", "write a poem about the sea", "remind me to call Bob at 5", "email Jane the report", "who won the game last night", "translate hello into French", "set a timer for 10 minutes", "what is 18% of 84"]) assert.equal(aboutRecords(t), false, `${t}: ${on(t)}`);
   for (const w of Object.values(RECORD_WORDS)) for (const long of ["save ".repeat(4_000), "paid me ".repeat(3_000), "I i we ".repeat(3_000), "x".repeat(20_000), "https://".repeat(3_000)]) { const t0 = performance.now(); w.test(long); assert.ok(performance.now() - t0 < 1_000, "a long text is read at once"); }
 });
+
+test("the words that offer the tools are looked for in a moment, whatever a message is made of", () => {
+  for (const part of ["\n", "1", "a ", "done\n", "$1 ", "https://", "I paid "]) for (const [tool, words] of Object.entries(RECORD_WORDS)) {
+    const began = performance.now(); words.test(part.repeat(40_000));
+    assert.ok(performance.now() - began < 1_000, `${tool} on ${JSON.stringify(part)}`);
+  }
+});

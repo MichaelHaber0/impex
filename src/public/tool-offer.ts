@@ -81,7 +81,7 @@ const TOPICS: { tools: readonly string[]; words: RegExp | ((text: string) => boo
   { tools: ["one_tap_link"], words: LINK_WORDS },
   { tools: ["todo"], words: LIST_WORDS },
   // The book of dated entries (ADR-0430). "Done" may answer the question IMPEX asked about a habit.
-  ...RECORD_TOOLS.map((name) => ({ tools: [name], words: name === "habit" ? new RegExp(`${RECORD_WORDS.habit.source}|\\bhave you done “|^not done yet today:`, "imu") : RECORD_WORDS[name] })),
+  ...RECORD_TOOLS.map((name) => ({ tools: [name], words: name === "habit" ? new RegExp(`${RECORD_WORDS.habit.source}|\\bhave you done “|\\bnot done yet today:`, "iu") : RECORD_WORDS[name] })),
   { tools: ["exchange_rate"], words: MONEY_WORDS },
   { tools: ["news"], words: NEWS_WORDS },
   { tools: [STRESS_TOOL], words: aboutModelTest },
