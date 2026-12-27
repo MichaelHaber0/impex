@@ -11,6 +11,7 @@ import { NotAttempted } from "../tools/outcome.ts";
 import { currentTaskOrigin } from "../brain/initiative.ts";
 import { addressSpelledIn, mailboxAddress } from "../shared/address.ts";
 import { sameNumber, writtenNumber } from "../shared/phone-number.ts";
+import type { FileContact } from "./contact-files.ts";
 import { alike, insteadOf } from "../shared/typos.ts";
 
 export interface Contact {
@@ -37,6 +38,8 @@ export interface Contact {
   unsurePhones?: string[];
   links: Array<{ id: string; relation: string }>;
   lastContact?: { at: string; how: string; about: string };
+  /** The import that added it (ADR-0434): `contact_import` with undo takes away those nobody has touched since. */
+  imported?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -76,9 +79,15 @@ export interface ContactStore {
   /** He said yes to these addresses: whoever has them, they are no longer in question. */
   confirmEmails(addresses: readonly string[]): void;
   remove(id: string): boolean;
+  /** People out of a file: merged into who is there, by email, then number, then name; nothing that is there is replaced. `dry`: only counted. */
+  importAll(from: readonly FileContact[], o: { outside: boolean; tag?: string | undefined; dry?: boolean | undefined }): Imported;
+  /** Takes away what the last import added, as far as nothing was changed there since. */
+  undoImport(): { gone: number; kept: number; ids: string[] } | undefined;
   /** Puts a contact back as it was (undo, E-2232). */
   putBack(c: Contact): void;
 }
+
+export interface Imported { added: number; merged: number; same: number; /** Who each card is now, in the order of the file. */ who: { id: string; name: string }[]; fresh: string[] }
 
 export const CONTACTS_GROUP = "contacts";
 export const CONTACTS_DESCRIPTION = "people and companies he knows: emails, phones, notes, last contact";
@@ -214,6 +223,46 @@ export function createContactStore(file: string, now: () => number = Date.now, w
         touch(c);
       }
       if (theirs.length) save();
+    },
+    importAll(from, { outside, tag, dry }) {
+      const all = dry ? structuredClone(contacts) : contacts, at = stamp(), digits = (n: string) => n.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
+      const byMail = new Map<string, Contact>(), byPhone = new Map<string, Contact[]>(), byName = new Map<string, Contact>();
+      const enter = (c: Contact) => {
+        for (const e of c.emails) if (!byMail.has(low(e))) byMail.set(low(e), c);
+        for (const p of c.phones) { const d = digits(p), there = byPhone.get(d) ?? []; if (d.length >= 7 && !there.includes(c)) byPhone.set(d, [...there, c]); }
+        const n = `${c.kind} ${low(c.name)}`; if (!byName.has(n)) byName.set(n, c);
+      };
+      for (const c of all) enter(c);
+      const out: Imported = { added: 0, merged: 0, same: 0, who: [], fresh: [] };
+      const add = (list: string[] | undefined, x: string) => [...(list ?? []), x];
+      for (const f of from) {
+        const words = new Set(inWords(f.name)), tags = uniq([...f.tags, ...(tag ? [tag] : [])]);
+        // A house shares one number: by number it is the same person only when a word of the name is the same too.
+        const there = f.emails.map((e) => byMail.get(low(e))).find(Boolean) ?? f.phones.flatMap((p) => byPhone.get(digits(p)) ?? []).find((c) => inWords(c.name).some((w) => words.has(w))) ?? byName.get(`${f.kind} ${low(f.name)}`);
+        const c: Contact = there ?? { id: `c_${randomBytes(4).toString("hex")}`, name: f.name, kind: f.kind, emails: [], phones: [], tags: [], notes: [], links: [], imported: at, createdAt: at, updatedAt: at };
+        let changed = false;
+        for (const e of f.emails) if (!c.emails.some((x) => low(x) === low(e))) { c.emails = add(c.emails, e); if (outside) c.outsideEmails = add(c.outsideEmails, e); changed = true; }
+        for (const p of f.phones) if (!c.phones.some((x) => x === p || sameNumber(x, p))) { c.phones = add(c.phones, p); if (outside) c.outsidePhones = add(c.outsidePhones, p); changed = true; }
+        if (f.company && !c.company && c.kind === "person") { c.company = f.company; changed = true; }
+        if (f.role && !c.role) { c.role = f.role; changed = true; }
+        const more = tags.filter((t) => !c.tags.some((x) => low(x) === low(t)));
+        if (more.length) { c.tags = [...c.tags, ...more]; changed = true; }
+        if (f.note && !c.notes.some((n) => n.text === f.note)) { c.notes = [...c.notes, { at, text: f.note, ...(outside ? { outside: true } : {}) }].slice(-NOTES_MAX); changed = true; }
+        if (!there) { all.push(c); out.added++; out.fresh.push(c.id); } else if (changed && !out.fresh.includes(c.id)) { c.updatedAt = at; out.merged++; } else out.same++;
+        out.who.push({ id: c.id, name: c.name });
+        enter(c);
+      }
+      if (!dry && out.added + out.merged) save();
+      return out;
+    },
+    undoImport() {
+      const last = contacts.reduce((m, c) => (c.imported && c.imported > m ? c.imported : m), "");
+      if (!last) return undefined;
+      const mine = contacts.filter((c) => c.imported === last), gone = new Set(mine.filter((c) => c.updatedAt === last).map((c) => c.id));
+      contacts = contacts.filter((c) => !gone.has(c.id));
+      for (const c of contacts) { if (c.links.some((l) => gone.has(l.id))) c.links = c.links.filter((l) => !gone.has(l.id)); if (c.imported === last) delete c.imported; }
+      save();
+      return { gone: gone.size, kept: mine.length - gone.size, ids: [...gone] };
     },
     putBack(c) {
       const known = new Set([...contacts.map((x) => x.id), c.id]);

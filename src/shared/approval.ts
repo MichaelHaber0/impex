@@ -33,6 +33,8 @@ const DOES: Record<string, readonly [does: string, text?: string]> = {
   contact_save: ["save {name} in your contacts"],
   important_dates: ["change the birthdays and yearly days IMPEX keeps"],
   keep_in_touch: ["change whom IMPEX reminds you to stay in touch with"],
+  contact_import: ['add the contacts in {file} to yours | take the last import of contacts away again'],
+  contact_export: ["make a file of your contacts"],
   contact_note: ["add this note to {who} in your contacts", "note"],
   contact_link: ["note how {a} and {b} are connected"],
   contact_forget: ["delete the contact {who}"],
