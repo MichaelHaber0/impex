@@ -1,8 +1,9 @@
 // E-2226 (GitHub 215): scans and photos of paper are read by a free model that can see. Mocked: the model. Two cases run the real
 // pdftoppm and pdftotext and are skipped where they are not installed.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { type spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -14,14 +15,14 @@ import { createRouter } from "../../src/models/router.ts";
 import type { AdapterRequest, CatalogEntry, ImagePart, ModelRequest } from "../../src/models/types.ts";
 import { createUsageTracker } from "../../src/models/usage.ts";
 import { Accounts } from "../../src/public/accounts.ts";
-import { pdfPages } from "../../src/public/media.ts";
+import { pdfPages, type DrawnPage } from "../../src/public/media.ts";
 import { hashPasswordSync } from "../../src/public/passwords.ts";
 import { createPlatform } from "../../src/public/platform.ts";
 import { createLogger } from "../../src/shared/logger.ts";
 import { officeTools } from "../../src/tools/builtin/office.ts";
 import { createToolRegistry } from "../../src/tools/registry.ts";
 import { createScans, SCAN_PAGES } from "../../src/tools/scan.ts";
-import { GREY, imagePdf } from "./scan-kit.ts";
+import { GREY, imagePdf, PRINT } from "./scan-kit.ts";
 
 const noPdf = spawnSync("pdftoppm", ["-v"]).error !== undefined && "pdftoppm is not installed";
 const temp = (t: { after(f: () => void): void }) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "impex-scan-")); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
@@ -77,12 +78,68 @@ test("pictures: a small one goes as it is, a HEIC or big one is made a JPEG firs
 });
 
 test("pdfPages draws the pages of a scan and ends where the document ends", { skip: noPdf }, async () => {
-  const pdf = imagePdf([GREY, GREY, GREY], 16, 16);
+  const pdf = imagePdf([PRINT, PRINT, PRINT], 16, 16);
   const two = (await pdfPages(pdf, 2, 5))!;
   assert.equal(two.length, 2);
-  assert.deepEqual([...Buffer.from(two[0]!.data, "base64").subarray(0, 3)], [0xff, 0xd8, 0xff]);
+  assert.deepEqual([...Buffer.from((two[0] as ImagePart).data, "base64").subarray(0, 3)], [0xff, 0xd8, 0xff]);
   assert.deepEqual(await pdfPages(pdf, 4, 1), []);
   assert.equal(await pdfPages(Buffer.from("%PDF-1.4 broken"), 1, 1), undefined);
+});
+
+/** pdftoppm as a test wants it: `page` says what becomes of page n at its so-manieth try: a full page, a few words on it, an empty one, or the exit code when there is none. */
+function drawing(page: (n: number, tryNo: number) => "print" | "words" | "blank" | number, ms = 0) {
+  const tries: Array<{ page: number; timeout: number }> = [];
+  const run = ((_c: string, args: string[], o: { timeout: number }) => {
+    const p = new EventEmitter(), n = Number(args[args.indexOf("-f") + 1]), jpeg = args.includes("-jpeg");
+    if (jpeg) tries.push({ page: n, timeout: o.timeout });
+    const got = page(n, tries.filter((t) => t.page === n).length);
+    // Without -jpeg it writes plain dots: here four of them, white, but for one on a page with something on it.
+    if (typeof got === "string") fs.writeFileSync(`${args.at(-1)}.${jpeg ? "jpg" : "ppm"}`, jpeg ? Buffer.concat([PRINT, Buffer.alloc(got === "print" ? 60_000 : 0)]) : Buffer.concat([Buffer.from("P6\n2 2\n255\n"), Buffer.alloc(9, 255), Buffer.alloc(3, got === "blank" ? 254 : 0)]));
+    setTimeout(() => p.emit("close", typeof got === "number" ? got : 0), ms);
+    return p;
+  }) as unknown as typeof spawn;
+  return { run, tries };
+}
+const kinds = (pages: DrawnPage[] | undefined) => pages?.map((p) => (typeof p === "string" ? p : "picture"));
+
+test("a page that comes out all but empty is drawn again with more memory; one that stays empty is said to be, and the next ones follow", async () => {
+  const more = drawing((_n, tryNo) => (tryNo === 1 ? "blank" : "print"));
+  assert.deepEqual(kinds(await pdfPages(Buffer.from("x"), 1, 2, more.run)), ["picture", "picture"]);
+  assert.deepEqual(more.tries.map((t) => t.page), [1, 1, 2, 2]);
+  const stamp = drawing(() => "words"); // a stamp on a scan that was not drawn, or a page with a few words
+  assert.deepEqual(kinds(await pdfPages(Buffer.from("x"), 1, 1, stamp.run)), ["picture"]);
+  assert.equal(stamp.tries.length, 3);
+  const blank = drawing((n) => (n === 2 ? "blank" : n === 4 ? 99 : "print"));
+  assert.deepEqual(kinds(await pdfPages(Buffer.from("x"), 1, 9, blank.run)), ["picture", "empty", "picture"]);
+});
+
+test("a page that cannot be drawn is not taken for the end of the document, and all pages together have one time limit", async () => {
+  const of = async (from: number, page: (n: number) => "print" | number) => kinds(await pdfPages(Buffer.from("x"), from, 5, drawing(page).run));
+  assert.deepEqual(await of(1, (n) => (n === 2 ? 1 : "print")), ["picture", "lost"]);
+  assert.deepEqual(await of(1, (n) => (n === 3 ? 99 : "print")), ["picture", "picture"], "99: there is no such page");
+  assert.deepEqual(await of(11, () => 1), ["lost"]);
+  assert.deepEqual(await of(11, () => 99), []);
+  assert.equal(await of(1, () => 1), undefined);
+  const slow = drawing(() => "print", 60);
+  await pdfPages(Buffer.from("x"), 1, 3, slow.run);
+  assert.ok(slow.tries[2]!.timeout <= slow.tries[0]!.timeout - 100, JSON.stringify(slow.tries));
+});
+
+test("a scan says which page is empty and which could not be drawn, and asks no model about them", async () => {
+  const m = model(), read = (pages: DrawnPage[], from = 1) => createScans(m.ask, { pages: async () => pages }).pdf(Buffer.from("x"), { from, signal });
+  const out = await read(["empty", page(2), "lost"]);
+  assert.match(out, /== Page 1\n\[Nothing is on this page, or its picture could not be drawn here\.\]\n\n== Page 2\ntext 1\n\[Page 3 could not be drawn here[\s\S]*go on with from_page 4; from_page 3 would try it once more\.\]$/);
+  assert.equal(m.asked.length, 1);
+  await assert.rejects(read(["lost"], 11), /Page 11 of this PDF could not be drawn/);
+  await assert.rejects(read(["empty", "empty"]), /came out empty/);
+  assert.equal(m.asked.length, 1);
+});
+
+test("a slow reading stops in time to keep what it has, and says where to go on", async () => {
+  let now = 0;
+  const m = model(() => { now += 4 * 60_000; return "words"; });
+  const out = await createScans(m.ask, { pages: doc(9), now: () => now }).pdf(Buffer.from("x"), { signal });
+  assert.match(out, /== Page 3\nwords\n\[Stopped before page 4[\s\S]*go on with from_page 4\.\]$/);
 });
 
 test("read_document: a scanned PDF and a photo are looked at, marked private; a PDF with text asks no model", { skip: noPdf }, async (t) => {
@@ -91,7 +148,7 @@ test("read_document: a scanned PDF and a photo are looked at, marked private; a 
   const tools = createToolRegistry(officeTools({ exec: async () => ({ code: 0, stdout: text, stderr: "" }), platform: "linux", scans: createScans(m.ask) }));
   const run = (input: object) => tools.execute({ id: "1", name: "read_document", input }, { signal, now: () => 0, fetch: globalThis.fetch });
   const scan = path.join(dir, "scan.pdf"), photo = path.join(dir, "photo.JPG");
-  fs.writeFileSync(scan, imagePdf([GREY, GREY], 16, 16));
+  fs.writeFileSync(scan, imagePdf([PRINT, PRINT], 16, 16));
   fs.writeFileSync(photo, GREY);
   for (const [file, pages] of [[scan, 2], [photo, 1]] as const) {
     m.asked.length = 0;
@@ -142,7 +199,7 @@ test("the public number: a scanned PDF is looked at like pictures, its first pag
     const id = accounts.createPasswordAccount("a@example.test", hashPasswordSync("correct horse battery"), Date.now())!;
     platform.store.provision(id);
     const conv = platform.store.tenant(id).conversations()[0]!.id;
-    return { requests, send: (pages: number) => platform.chat.turn(id, conv, "what does this say?", { attachments: [{ kind: "file", mime: "application/pdf", name: "letter.pdf", bytes: imagePdf(Array(pages).fill(GREY), 16, 16) }] }) };
+    return { requests, send: (pages: number, more: Buffer[] = []) => platform.chat.turn(id, conv, "what does this say?", { attachments: [{ kind: "file", mime: "application/pdf", name: "letter.pdf", bytes: imagePdf([...Array(pages).fill(PRINT), ...more], 16, 16) }] }) };
   };
   const line = setup(true);
   const long = await line.send(3);
@@ -151,6 +208,9 @@ test("the public number: a scanned PDF is looked at like pictures, its first pag
   const short = await line.send(1);
   assert.equal(line.requests.at(-1)!.messages.at(-1)!.images?.length, 1);
   assert.doesNotMatch(short.reply, /only/);
+  const half = await line.send(1, [Buffer.from("no picture")]);
+  assert.equal(line.requests.at(-1)!.messages.at(-1)!.images?.length, 1, "an empty page is not shown to the model");
+  assert.match(half.reply, /first page only/);
   const blind = setup(false);
   assert.match((await blind.send(1)).reply, /has no text in it that I can read/);
   assert.equal(blind.requests[0]?.messages.at(-1)!.images, undefined);

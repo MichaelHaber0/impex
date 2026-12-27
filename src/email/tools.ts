@@ -9,6 +9,7 @@ import type { GmailClient, OutgoingMail } from "./gmail.ts";
 import { DUPLICATE_WINDOW_MS, mailKey, UNCLEAR_FOR_MS, type SentLedger } from "./sent-ledger.ts";
 import { currentTaskOrigin } from "../brain/initiative.ts";
 import { NotAttempted } from "../tools/outcome.ts";
+import { markPrivateFile } from "../models/private-files.ts";
 import { fetchFile, fileLine, keepFile, pickFile, plain, readMailFile } from "./files.ts";
 import type { Scans } from "../tools/scan.ts";
 
@@ -120,6 +121,7 @@ export function emailTools(source: GmailClient | MailAccounts, opts: { selfAddre
         const file = pickFile(m.files ?? [], attachment);
         const bytes = await fetchFile(account.client, m.id, file, ctx.signal);
         const kept = save ? keepFile(bytes, file, opts.saveIn) : undefined;
+        if (kept) markPrivateFile(kept);
         let text: string;
         try { text = await readMailFile(bytes, file, { signal: ctx.signal, now: ctx.now(), ...(opts.scans ? { scans: opts.scans } : {}) }); } catch (e) {
           if (!kept || ctx.signal.aborted) throw e;

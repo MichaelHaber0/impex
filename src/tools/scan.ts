@@ -7,6 +7,8 @@ import { inspectAttachment, type AttachmentKind } from "../photon/attachments.ts
 
 /** Pages read in one call: each is a request out of a free daily allowance. */
 export const SCAN_PAGES = 10;
+/** No page is begun later than this: the call ends after 15 minutes, and what was read by then would be lost with it. */
+const LAST_START_MS = 10 * 60_000;
 /** A picture up to this size goes as it is; a larger one is made smaller first. */
 const AS_IT_IS = 1_500_000, MOST = 4 * 1024 * 1024;
 const SEEN: Partial<Record<AttachmentKind, ImagePart["mediaType"]>> = { png: "image/png", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif" };
@@ -27,8 +29,8 @@ export interface Scans {
   picture(bytes: Buffer, name: string, signal: AbortSignal): Promise<string>;
 }
 
-export function createScans(ask: AskModel, deps: { pages?: typeof pdfPages; smaller?: typeof toJpeg } = {}): Scans {
-  const pages = deps.pages ?? pdfPages, smaller = deps.smaller ?? toJpeg;
+export function createScans(ask: AskModel, deps: { pages?: typeof pdfPages; smaller?: typeof toJpeg; now?: () => number } = {}): Scans {
+  const pages = deps.pages ?? pdfPages, smaller = deps.smaller ?? toJpeg, now = deps.now ?? Date.now;
   async function look(image: ImagePart, signal: AbortSignal): Promise<{ words: string; by: string }> {
     const r = await ask({ system: SYSTEM, messages: [{ role: "user", text: "Copy out this page.", images: [image] }], maxTokens: 4_000, sessionId: "read-scan", effort: "low", signal, mustSee: true, freeOnly: true, privateData: true });
     const words = r.text.trim();
@@ -52,22 +54,31 @@ export function createScans(ask: AskModel, deps: { pages?: typeof pdfPages; smal
       return `[Read from a picture by ${by}: check numbers; [?] is unreadable]\n${words}`;
     },
     async pdf(bytes, { from = 1, signal, goOn = "go on with" }) {
-      const images = await pages(bytes, from, SCAN_PAGES + 1);
+      const began = now(), images = await pages(bytes, from, SCAN_PAGES + 1);
       if (!images) throw new Error("This PDF is a scan: it holds pictures of pages and no text. To look at those I need pdftoppm (part of poppler, like pdftotext), and a file that is not damaged or locked. A photo of the page works without it.");
       if (!images.length) throw new Error(from > 1 ? `This PDF has no page ${from}.` : "This PDF has no page that can be shown.");
       const out: string[] = [];
       let by = "", stopped = "";
       for (const [i, image] of images.slice(0, SCAN_PAGES).entries()) {
+        const n = from + i;
+        if (image === "empty") { out.push(`== Page ${n}\n[Nothing is on this page, or its picture could not be drawn here.]`); continue; }
+        if (image === "lost") {
+          if (!out.length) throw new Error(`Page ${n} of this PDF could not be drawn here: it is damaged, or too large or slow for this machine. Try from_page ${n + 1} for the pages after it.`);
+          stopped = `\n[Page ${n} could not be drawn here: it is damaged, or it took too long. For the pages after it ${goOn} from_page ${n + 1}; from_page ${n} would try it once more.]`;
+          break;
+        }
+        if (by && now() - began > LAST_START_MS) { stopped = `\n[Stopped before page ${n}: this took long enough. For the rest ${goOn} from_page ${n}.]`; break; }
         try {
           const page = await look(image, signal);
           by = page.by;
-          out.push(`== Page ${from + i}\n${page.words}`);
+          out.push(`== Page ${n}\n${page.words}`);
         } catch (e) {
-          if (!out.length || signal.aborted) throw e;
-          stopped = `\n[Stopped before page ${from + i}: ${why(e).slice(0, 300)}]`;
+          if (!by || signal.aborted) throw e;
+          stopped = `\n[Stopped before page ${n}: ${why(e).slice(0, 300)}]`;
           break;
         }
       }
+      if (!by) throw new Error("The pages of this PDF came out empty here: nothing is on them, or their pictures are of a kind that could not be drawn. A photo of the page works.");
       const next = from + out.length;
       const more = !stopped && images.length > SCAN_PAGES ? `\n[There are more pages: ${goOn} from_page ${next}.]` : "";
       return `[A scan, read from pictures of its pages by ${by}: check numbers; [?] is unreadable]\n${out.join("\n\n")}${stopped}${more}`;
