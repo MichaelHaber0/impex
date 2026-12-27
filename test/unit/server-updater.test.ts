@@ -735,7 +735,7 @@ test("before the merge: GitHub's check says what the server would refuse", posix
   w.commit({ "deploy/live.json": JSON.stringify({ updater: { commit: old }, line: { commit: old } }) }, "live before");
   let title = "[live] x", run = { event: "pull_request", conclusion: "success" };
   const api = async (p: string) => p.includes("/pulls/") ? { title } : { workflow_runs: [{ run_number: 1, status: "completed", head_repository: { full_name: "o/r" }, ...run }] };
-  const ask = () => checkLive({ git: async (...a: string[]) => w.git(...a), api, repository: "o/r", pull: "1" });
+  const ask = (main?: string) => checkLive({ main, git: async (...a: string[]) => w.git(...a), api, repository: "o/r", pull: "1" });
   // A branch that names its own commit, merged as GitHub does it; `behind`: main moved on after the branch began.
   const pull = (live: (own: string) => unknown, behind = false) => {
     w.git("checkout", "-q", "-B", "work", "main");
@@ -758,6 +758,16 @@ test("before the merge: GitHub's check says what the server would refuse", posix
   // The way back to a commit that main named before.
   title = "[live] x"; pull(both); w.git("checkout", "-q", "-B", "main", "merge");
   pull(() => both(old)); assert.deepEqual(await ask(), []);
+  // Run again by the button: the merge commit is the old one, main has moved on.
+  pull(both); w.git("checkout", "-q", "main"); w.commit({ "later.txt": "x" }, "main moves on"); w.git("checkout", "-q", "merge");
+  assert.deepEqual(await ask(), []); assert.match((await ask("main")).join(), /does not hold main \(1 files, first later\.txt\)/);
+  w.git("rm", "-q", "deploy/live.json"); w.commit({}, "gone"); assert.match((await ask()).join(), /gone or empty/);
+  // A broken file on main stops only the pull requests that touch it.
+  w.git("checkout", "-q", "main"); w.commit({ "deploy/live.json": "{ broken" }, "broken"); w.commit({ "unrelated.txt": "x" }, "other work"); assert.deepEqual(await ask(), []);
+  // The server judges these workflows as a whole: with this check in one of them, a commit that still names an older one never gets green there.
+  const real = JSON.parse(fs.readFileSync(path.join(path.dirname(file), "server.json"), "utf8")) as { workflows: { file: string }[] }, dir = path.join(import.meta.dirname, "..", "..", ".github", "workflows");
+  for (const f of real.workflows) assert.ok(!fs.readFileSync(path.join(dir, f.file), "utf8").includes("check-live"), f.file);
+  assert.match(fs.readFileSync(path.join(dir, "live.yml"), "utf8"), /node deploy\/updater\/check-live\.mjs/);
 });
 
 test("the parts: a typing error is no approval, only the newest run of this repository counts, a drop-in names one release", () => {

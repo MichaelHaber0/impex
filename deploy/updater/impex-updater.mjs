@@ -38,12 +38,12 @@ function writeWhole(file, text, mode = 0o644) {
 }
 
 /**
- * The files that `main` had when the change was merged and that `commit` does not hold. A pull request is checked together with the main
+ * The files that `main` had (when the change was merged: its first parent) and that `commit` does not hold. A pull request is checked together with the main
  * of that time: only a commit that holds that main is what was checked. Earlier changes of live.json alone do not matter: a yes may be
  * given again for the same commit. Also asked before the merge (check-live.mjs).
  */
-export async function notHeld(git, commit, change) {
-  return (await git("diff", "--name-only", `${commit}...${change}^1`)).split("\n").filter((f) => f && f !== FILE);
+export async function notHeld(git, commit, main) {
+  return (await git("diff", "--name-only", `${commit}...${main}`)).split("\n").filter((f) => f && f !== FILE);
 }
 
 /** What `deploy/live.json` asks for: { target: { commit, hands? } }. Unknown fields are refused, so a typing error never reads as a yes. */
@@ -365,7 +365,7 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
         if (judgeRun(runs, w, cfg.repository)?.event === "push" && w.always) pushed = true;
       }
       if (!seen) state.green[name] = { commit, at: now(), pushed };
-      const missing = await notHeld(git, commit, change);
+      const missing = await notHeld(git, commit, `${change}^1`);
       if (!pushed && !state.lived.includes(commit) && missing.length) throw new Error("the commit does not hold the main it was merged into, so it was never checked as it is");
       if (target.self) { await ownFiles(cfg, target, commit, git); done("live", "the updater itself, on trial"); save(); break; }
       let need = (cfg.minFreeMb ?? 1500) * 1048576;

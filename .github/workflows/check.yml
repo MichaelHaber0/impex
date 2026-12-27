@@ -11,29 +11,12 @@ on:
 
 permissions:
   contents: read
-  actions: read # `live` looks up the runs of the commit that is to go live
-  pull-requests: read # and the title
 
 concurrency:
   group: check-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  live: # would the server take what deploy/live.json names? Seconds, and before the merge instead of after it (ADR-0409)
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v5
-        with:
-          node-version: "24"
-      - run: node deploy/updater/check-live.mjs
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          PULL: ${{ github.event.pull_request.number }}
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 70 # 43 minutes on Windows on 2026-12-27; before, 19 to 25 minutes at the end of 2026-12; at 15 and at 25 a green run was cut off (E-2135, E-2049)
