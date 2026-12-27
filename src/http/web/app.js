@@ -546,11 +546,13 @@ function addAssistant(opts = {}) {
   else work.hidden = true;
   toBottom(true);
   let count = 0;
+  let waitOver;
 
   const api_ = {
     el: m,
     step(s) {
       count++;
+      wait.textContent = "";
       trace.hidden = false;
       const row = el("div", "step " + (s.ok ? "ok" : "bad"));
       const arg = typeof s.input === "object" && s.input ? JSON.stringify(s.input) : String(s.input ?? "");
@@ -562,6 +564,7 @@ function addAssistant(opts = {}) {
       toBottom();
     },
     plan(p) {
+      wait.textContent = "";
       plan.hidden = false;
       plan.textContent = "";
       if (p.goal) plan.appendChild(el("div", "goal", p.goal));
@@ -579,8 +582,10 @@ function addAssistant(opts = {}) {
       toBottom();
     },
     wait(provider, ms) {
-      wait.textContent = " · " + provider + " is busy, waiting " + Math.ceil(ms / 1000) + "s";
-      setTimeout(() => { wait.textContent = ""; }, ms);
+      const s = Math.ceil(ms / 1000);
+      wait.textContent = " · " + provider + " is busy, waiting " + (s < 120 ? s + "s" : s < 7200 ? Math.ceil(s / 60) + " min" : Math.round(s / 3600) + " h");
+      clearTimeout(waitOver);
+      waitOver = setTimeout(() => { wait.textContent = ""; }, ms);
     },
     async finish(reply, o = {}) {
       orb.classList.remove("is-busy");

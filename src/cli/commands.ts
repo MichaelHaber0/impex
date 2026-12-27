@@ -85,7 +85,8 @@ export function formatFooter(r: Reply): string {
 }
 
 export function formatWait(provider: ProviderId, ms: number): string {
-  return `  ... ${PROVIDER_NAMES[provider]} is rate-limited; waiting ${Math.ceil(ms / 1000)}s (Ctrl+C to cancel)`;
+  const s = Math.ceil(ms / 1000), time = s < 120 ? `${s}s` : s < 7200 ? `${Math.ceil(s / 60)} min` : `${Math.round(s / 3600)} h`;
+  return `  ... ${PROVIDER_NAMES[provider]} is rate-limited; waiting ${time} (Ctrl+C to cancel)`;
 }
 
 const PLAN_MARK: Record<PlanStep["status"], string> = { pending: " ", in_progress: ">", done: "x", skipped: "-", failed: "!", superseded: "~" };
