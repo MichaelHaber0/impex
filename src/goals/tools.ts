@@ -7,6 +7,7 @@ import { OWN_LINE } from "../governor-recipients.ts";
 import { marksFrom } from "../execution/handover.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import { notInBrief, piecesOf } from "./asked.ts";
+import { wantsFull } from "./full.ts";
 import { missionState, STATE_WORDS } from "../missions/state.ts";
 import { showsKept } from "../models/private-data.ts";
 import { own } from "../shared/owner.ts";
@@ -22,7 +23,7 @@ export function describeGoal(g: Goal, now: number = Date.now(), halted = false):
   const m = missionState(g, { now, halted });
   const stage = STATE_WORDS[m.state];
   const extra = stage !== g.status && stage !== "completed" && stage !== "executing" ? `, ${stage}${m.why && g.status === "active" ? ` (${m.why})` : ""}` : "";
-  return `[${g.id}] ${g.title} (${state}, session ${g.rounds}/${g.maxRounds}, $${g.costUsd.toFixed(2)}${extra}${g.dueAt ? `, due ${g.dueAt.slice(0, 10)}` : ""})`;
+  return `[${g.id}] ${g.title} (${state}, session ${g.full ? `${g.rounds}, until it is done` : `${g.rounds}/${g.maxRounds}`}, $${g.costUsd.toFixed(2)}${extra}${g.dueAt ? `, due ${g.dueAt.slice(0, 10)}` : ""})`;
 }
 
 /** What the model that starts or resumes a goal must know: told only "Resumed goal", it went on to do the goal's work in the chat, beside the goal's own session (E-1799). */
@@ -40,13 +41,13 @@ function brief(objective: string): string {
   return o && (handOn(o).freeOnly || whoseIdea("goal").by === "impex") ? withoutPaid(objective) : objective;
 }
 /** The brief of a goal that no paid model may help. */
-export const withoutPaid = (objective: string): string => (declinesHelp(objective) ? objective : `${objective.slice(0, MOST_CHARS - FREE_ONLY.length - 1)}\n${FREE_ONLY}`);
+export const withoutPaid = (objective: string, most = MOST_CHARS): string => (declinesHelp(objective) ? objective : `${objective.slice(0, most - FREE_ONLY.length - 1)}\n${FREE_ONLY}`);
 
 /**
  * Adds a goal unless the same one is already open; the one place both start_goal and the cloud server's owner API
  * (a goal handed over from the PC, ADR-0100) create goals, so both keep the same rules.
  */
-export function addGoal(store: GoalStore, g: { title: string; objective: string; ask?: string; outside?: boolean; maxRounds: number; maxHours?: number; parentSession?: string; dueAt?: string }): string {
+export function addGoal(store: GoalStore, g: { title: string; objective: string; ask?: string; outside?: boolean; maxRounds: number; maxHours?: number; parentSession?: string; dueAt?: string; full?: boolean }): string {
   // The same goal again (ADR-0086): the one already running or waiting is enough.
   const twin = store.list().find((x) => (x.status === "active" || x.status === "blocked") && (nearlySame(x.title, g.title) || nearlySame(x.objective, g.objective)));
   if (twin) {
@@ -64,7 +65,7 @@ export function addGoal(store: GoalStore, g: { title: string; objective: string;
  * running while the PC is off; it cannot use the PC's apps, files, screen or signed-in browser.
  */
 export interface CloudGoals {
-  add(g: { title: string; objective: string; maxRounds: number; maxHours?: number; outside?: true; said?: string }): Promise<string>;
+  add(g: { title: string; objective: string; maxRounds: number; maxHours?: number; outside?: true; said?: string; full?: true }): Promise<string>;
   list(): Promise<string>;
   /** Michael's "Where work runs" setting. */
   mode(): "both" | "computer" | "cloud";
@@ -90,13 +91,13 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number; maxHour
     name: "start_goal",
     description:
       "Start a background goal: work that is too long for this conversation (research across many sources, a multi-part build, anything Michael wants done while he is away). " +
-      "You then work on it by yourself in sessions, each under the normal limits and approval rules, and message Michael when it is done or you need him. Michael is asked to approve each new goal.",
+      "You then work on it by yourself in sessions, each under the normal limits and approval rules, and message Michael when it is done or you need him. Michael is asked to approve each new goal. A message of his that begins with /goal asks for one.",
     risk: "reversible", // not granted: like a schedule, it creates future autonomous work
     keepsText: true,
     input: startInput,
     async run({ title, objective: asked, max_sessions, max_hours, due, where }, ctx) {
       const objective = brief(asked);
-      const maxRounds = max_sessions ?? limits.maxRounds;
+      const maxRounds = max_sessions ?? limits.maxRounds, full = wantsFull(ctx?.said) ? { full: true as const } : {};
       const marks = marksFrom(ctx); // after outside text, its text is not his: what he wrote goes with it (E-1696)
       // The brief is all the goal and its final check ever see of the request. What it leaves out of his message is named, once: the model knows what belongs to the goal (E-1998).
       const his = marks.outside ? "" : ctx?.said ?? "", key = `${ctx?.sessionId ?? ""} ${his}`;
@@ -109,13 +110,13 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number; maxHour
         if (place === "cloud") {
           if (mode === "computer") throw new Error("Michael chose to run work on his computer only, so the goal is not sent to the cloud server. Start it here instead (where: here).");
           let out: string;
-          try { out = await cloud.add({ title, objective, maxRounds, ...(max_hours ? { maxHours: max_hours } : {}), ...marks }); } catch (e) {
+          try { out = await cloud.add({ title, objective, maxRounds, ...(max_hours ? { maxHours: max_hours } : {}), ...marks, ...full }); } catch (e) {
             throw new Error(`The cloud server could not take the goal, so nothing was started there: ${e instanceof Error ? e.message : String(e)}`);
           }
           return `On the cloud server: ${out}`;
         }
       }
-      return addGoal(store, { title, objective, maxRounds, ...(max_hours ? { maxHours: max_hours } : {}), ...(due ? { dueAt: new Date(due.length === 10 ? `${due}T23:59:00` : due).toISOString() } : {}), ...(ctx?.sessionId ? { parentSession: ctx.sessionId } : {}), ...(marks.outside ? { outside: true, ask: marks.said } : {}) });
+      return addGoal(store, { title, objective, maxRounds, ...full, ...(max_hours ? { maxHours: max_hours } : {}), ...(due ? { dueAt: new Date(due.length === 10 ? `${due}T23:59:00` : due).toISOString() } : {}), ...(ctx?.sessionId ? { parentSession: ctx.sessionId } : {}), ...(marks.outside ? { outside: true, ask: marks.said } : {}) });
     },
   };
 

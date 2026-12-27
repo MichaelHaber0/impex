@@ -114,6 +114,7 @@ const HELP = [
   "\"stress test your models\"  every free one gets a real job; you hear which work, for $0",
   "ultracode <job>  a team of sub-agents investigates in parallel, findings are checked, then I build it",
   "deepcode <job>  one long run on the best coding models until it is built, tested and bug-checked",
+  "/goal <what>  I keep at it until the whole of it is done well; /goal shows how far, /goal stop holds it",
   "/stop  stop what I'm doing now",
   "/halt [why]  emergency stop: nothing that changes anything runs until /unhalt",
   "/ops  missions, queue, what waits for you, cost and the stop",

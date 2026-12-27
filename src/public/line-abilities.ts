@@ -11,14 +11,18 @@ import { spoken } from "./call.ts";
 import type { PublicCalls } from "./calls.ts";
 import type { PlatformChat, TurnResult } from "./conversation.ts";
 import type { TurnAnswer, TurnFile, TurnInput } from "./imessage-os.ts";
-import { namesHelpLine } from "./help-line.ts";
+import { helpLine, namesHelpLine } from "./help-line.ts";
+import { afterSlash, pointsBack } from "../goals/full.ts";
 import { toVoiceNote } from "./media.ts";
 import type { ModelTest } from "./model-test.ts";
+import { urlsIn } from "./web.ts";
 import type { WorkDesk } from "./work.ts";
 
 const STATUS = /^(?:\/status|\/jobs|status(?: update)?|progress|(?:my|list(?: my)?) jobs|what'?s running|what are you (?:doing|working on)(?: now| right now)?|how(?:'s| is) (?:it|the job|my job) (?:going|coming(?: along)?))\s*[?!.]*$/i;
 /** These are a greeting when nothing is going on (E-1445). */
 const SMALL_TALK = /^(?:what are you|how(?:'s| is) it)\b/i;
+const GOAL_HOW = "Send /goal and what you want done, all in one message: research, a plan, a text, sums, a document. I keep at it until all of it is done well.";
+const GOAL_CHARS = 4_000;
 const WAITS = "Your last message is waiting for a free AI model. I'll answer it as soon as one is free.";
 /** Asked for the list in the ways people ask (E-1458): a model's own list took 18 seconds and left half of it out. */
 const HELP = /^(?:\/help|\/commands|(?:(?:hey|hi|ok(?:ay)?|so|and|cool|wait)[, ]+)*(?:what (?:all |else )?(?:can|do) (?:you|u|ya) do(?: for me)?|what can i (?:do (?:with (?:this|it|you|u)|here)|ask(?: (?:you|u))?)|how can (?:you|u) help(?: me)?|what are (?:you|u) (?:capable of|good (?:at|for))))\s*[?!.]*$/i;
@@ -34,7 +38,7 @@ export const lineHelp = (can: { calls: boolean; voice: boolean }) => [
   "• \"Draw a fox in the snow\" for a picture; also GIFs, short clips, tunes and ringtones.",
   "• \"Pharmacy open late near Times Square\", \"how long is the drive to Boston\", \"250 dollars in euros\", \"what's in the news\".",
   "• \"Track my package\", \"get me an Uber to JFK\", \"flights from Boston to Miami\": a link that opens filled in, the last tap is yours.",
-  "• Bigger jobs run in the background: I text you progress and the result. Text status or stop any time. \"Every weekday at 8, send me the news about…\" or \"Tell me when the price drops below $50\" works too.",
+  "• Bigger jobs run in the background: I text you progress and the result. Text status or stop any time. \"Every weekday at 8, send me the news about…\" or \"Tell me when the price drops below $50\" works too. /goal and what you want: I don't stop until all of it is done well.",
   "• Reminders (answer \"snooze 20 min\" to one), the weather, what you send me (photos, voice notes, PDFs, Word and Excel files), things to remember. \"Forget that\" deletes them.",
   "• To-dos with a due date, a shopping list, your calendar, when you are free. \"Link my calendar\" lets me read the one you have.",
   "• \"Spent 12 on lunch\", \"Ben owes me 40\", \"track my reading\", \"start the timer for Acme\", links for later, a journal: I keep it and add it up.",
@@ -70,12 +74,23 @@ export function lineAbilities(o: {
   }
 
   return {
+    /** "/goal ..." (ADR-0448): what follows the word, carried out without a model. */
+    goal(account: string, words: string): string {
+      if (!words || /^status[\s.!]*$/i.test(words)) return o.work.goalStatus(account) ?? `No goal is running. ${GOAL_HOW}`;
+      if (/^(?:stop|cancel|end|pause)(?: it| (?:the|my) goal)?[\s.!]*$/i.test(words)) return o.work.stopGoal(account) ? "Stopped your goal." : "No goal is running.";
+      if (pointsBack(words) || words.length < 10) return `I start a goal from what you write after /goal. ${GOAL_HOW}`;
+      if (words.length > GOAL_CHARS) return `That is too long for one goal: keep it under ${GOAL_CHARS.toLocaleString("en-US")} letters.`;
+      if (!o.work.startGoal(account, words, urlsIn(words))) return `${o.work.goalStatus(account)} One goal at a time: /goal stop ends it.`;
+      return "Goal started. I keep at it until the whole of it is done and has passed a separate check, then I text you the result. The models are free and shared, so a big one can take until tomorrow. /goal shows how far it is, /goal stop ends it.";
+    },
     async intercept(account: string, raw: string, on: { busy: boolean; kept?: number }): Promise<{ handled: boolean; reply?: string }> {
       const text = raw.trim(), done = (reply: string) => ({ handled: true, reply });
       if (text === "stop") { // the line's own word for any plain stop
         const n = on.busy ? 0 : o.work.stopJobs(account);
         return n ? done(n === 1 ? "Stopped that job." : `Stopped ${n} jobs.`) : { handled: false };
       }
+      const goal = afterSlash(text);
+      if (goal !== undefined && !helpLine(goal)) return done(this.goal(account, goal));
       if (asksForCall(text)) return done(o.calls ? o.calls.invite(account) : "Calls are switched off right now. Send me a voice note instead.");
       const background = parseBackgroundCommand(text);
       if (background) return done(background === "help" ? BACKGROUND_HELP : await o.background(account, background) ? "Done. It can take a moment to show." : "Apple's side refused the background change. Try again later.");

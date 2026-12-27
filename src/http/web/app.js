@@ -1770,12 +1770,12 @@ async function renderView(view) {
         if (g.status !== "done") acts.push(["Resume", "", () => manage({ kind: "goal", action: "resume", id: g.id }, "Goal resumed")]);
         acts.push(["Remove", "", (node) => leave(node, () => manage({ kind: "goal", action: "delete", id: g.id }))]);
       }
-      list.appendChild(item(g.title, g.status === "blocked" && g.needs ? g.needs : clip(g.notes || g.objective, 320), "Session " + g.rounds + " of " + g.maxRounds + " · $" + g.costUsd.toFixed(2) + " · updated " + when(g.updatedAt), tone, acts));
+      list.appendChild(item(g.title, g.status === "blocked" && g.needs ? g.needs : clip(g.notes || g.objective, 320), "Session " + g.rounds + (g.full ? ", until it is done" : " of " + g.maxRounds) + " · $" + g.costUsd.toFixed(2) + " · updated " + when(g.updatedAt), tone, acts));
     }
-    page.appendChild(o.goals.length ? list : el("div", "empty", "No goals yet. Give IMPEX something big and tell it to keep working in the background."));
+    page.appendChild(o.goals.length ? list : el("div", "empty", "No goals yet. Type /goal and what you want done: IMPEX keeps at it until all of it is done well."));
     const start = el("button", "btn go", "Start a goal");
     start.type = "button";
-    start.onclick = () => { show("chat"); box.value = "Work on this in the background until it is done: "; grow(); box.focus(); };
+    start.onclick = () => { show("chat"); box.value = "/goal "; grow(); box.focus(); };
     page.appendChild(el("h3", "", "New"));
     page.appendChild(start);
   }
