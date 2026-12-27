@@ -1,7 +1,7 @@
 // Reading Michael's own message for standing rules (ADR-0090). Plain code, run before any model sees the message, so a
 // rule he texts is saved even when the model is a small free one that would only have said "OK". Only clear cases are
 // handled here; anything else is left to the rule tools, which check his words the same way.
-import { ACTIONS, isActive, nameOf, plain, type Directive, type DirectiveAction, type DirectiveStore } from "./store.ts";
+import { ACTIONS, ACTION_WORDS, isActive, nameOf, plain, type Directive, type DirectiveAction, type DirectiveStore } from "./store.ts";
 import { ownerName } from "../shared/owner.ts";
 
 /** He forbids something. "Never mind" takes back one request and forbids nothing (E-2213). */
@@ -91,6 +91,28 @@ export function namesRule(text: string, d: Directive): boolean {
   return covers || Boolean(d.business && RULE_WORD.test(text)) || (d.tools ?? []).some((x) => t.includes(x));
 }
 
+/** Words that say "everybody" or nothing about whom and what: "you can email people again". Anything else names one job (E-2281): "you can email Kim now". */
+const FOR_ALL = /^(?:\W|§\d+;(?:['’]s?\b)?|\b(?:again|now|please|pls|thanks?|out|back|up|and|or|to|for|from|on|the|my|our|your|all|any|me|us|as|like|before|usual|normal|normally|freely|too|also|just|only|both|daily|weekly|regular|bulk|mass|cold|e-?mails?|e-?mailing|mails?|mailing|texts|texting|sms|dms|messages|messaging|posts|posting|newsletters?|campaigns?|outreach|orders|things|stuff|files|photos|people|customers|clients|leads|prospects|stores|shops|retailers|buyers|suppliers|vendors|members|subscribers|business(?:es)?|every(?:one|body|thing)|any(?:one|body|thing)|whoever|sending|send)\b)*$/i;
+
+/** "You can email people again without asking me": a group and "again" say it is for all, whatever else follows; "but don't write to Kim" takes that back. */
+const GROUP_AGAIN = /^\s*(?:(?:to|the|my|our|all|any|out)\s+)*(?:people|folks|them|customers|clients|leads|prospects|stores|shops|retailers|buyers|suppliers|vendors|members|subscribers|every(?:one|body)|any(?:one|body)|whoever)\b(?=.*\bagain\b)(?!.*\bbut (?:do|not|never|no)\b)/i;
+/** One thing lying there: "you can send the email", "go ahead with that text". */
+const ONE_THING = /\b(?:the|that|this|my|your|our|his|her|their)\s+(?:e-?mail|mail|text|message|sms|dm|post|tweet|newsletter|campaign|order|payment|file|draft)\b(?!\s+(?:rules?|again|campaigns?|customers|clients|people|list))/i;
+/** His words are about a mail's text, an inbox filter or alerts, not about IMPEX's rule; or he takes them back in the same breath. */
+const NOT_THE_RULE = /\b(?:in|from|of|inside) (?:that|this|the|my|his|her|their|your) (?:\w+ )?(?:e-?mail|mail|inbox|message|text|letter|file|doc(?:ument)?|draft|attachment|pdf|page)\b|\b(?:notifications?|alerts?)\b|\brule ?book\b/i;
+const TAKEN_BACK = /\b(?:hold on|hang on|never ?mind(?=\W*$)|scratch that|(?:and|then) (?:pause|stop|hold|block)\b.*\b(?:again|at|after)|at (?:noon|midnight))\b/i;
+
+/** The kinds this rule forbids that his words name. Bulk mail and mail stand for each other here, as in namesRule. */
+const namedOf = (text: string, d: Directive): DirectiveAction[] => {
+  const named = actionsIn(text), mail = named.includes("email") || named.includes("bulk_email");
+  return d.actions.filter((a) => named.includes(a) || (mail && (a === "email" || a === "bulk_email")));
+};
+/** The kinds that stay forbidden: "resume emails" says nothing about texts (E-2282). Ending "the rule" or "rule 1" ends all of it. */
+const staysOf = (text: string, d: Directive): DirectiveAction[] => {
+  const named = namedOf(text, d);
+  return !named.length || RULE_WORD.test(text) || new RegExp(`#${d.n}\\b`).test(text) ? [] : d.actions.filter((a) => !named.includes(a));
+};
+
 /** Can these words lift that rule? Read by plain code from Michael's own message only. */
 export function liftsRule(said: string, d: Directive): boolean {
   const text = (d.business && resumedFor(said, d.business)) || saidToImpex(said).replace(MAYBE_DICTATED, " ");
@@ -116,6 +138,9 @@ const STAYS = /^(?:§\d+;)*(?:['’]s?)?\s*(?:(?!and\b)\w+\s+){0,2}?(?:stays?|is
 const NOT = /\b(?:not|never|no|none|nothing|nope|cannot|except\w*|exclud\w*|excl|without|besides|minus|outside|other than|apart from|aside from|rather than|instead|but(?! (?:only|just)\b))\b|\b(?:do|does|did|is|are|was|were|wo|ca|could|should|would|have|has|had)n['’]?t\b|\bw\/o\b/i;
 const NOT_NOW = /\b(?:tomorrow|tonight|later|soon|eventually|next (?:week|month|year|time)|(?:mon|tues|wednes|thurs|fri|satur|sun)days?|when|once|if|after|before|unless|until|till|wait|yet|maybe|might|in (?:a|an|\d+|a few|two|three) (?:min|hour|day|week|month)\w*|at \d+)\b/i;
 const NOBODY_ELSE = /[,.]?\s*\b(?:and |but )?(?:not (?:for |to )?(?:anyone|anybody)|nobody|no one) else\b/gi;
+/** He stops it once more: "stop the emails again", "pause the Saunders emails again". Not "stop asking me again about the email". */
+const AGAIN = new RegExp(`\\b(?:stop|pause)(?! (?:asking|telling|reminding|nagging|bothering))(?: (?!me\\b)[\\w'’-]+){0,4} ${KIND}(?! me\\b)[^.!?\\n]{0,40}\\bagain\\b`, "i");
+const SHUTS = new RegExp(`^\\W*(?:${POLITE}\\b\\W*)*(?:stop|pause)\\b`, "i");
 /** "You can email again, but not for Kim": somebody no rule can hold, so the whole rule stays. */
 const BUT_ONE = new RegExp(`\\b(?:except\\w*|exclud\\w*|besides|apart from|aside from|other than|all but|(?:every|any) ?(?:one|body) but|skip|leave (?:\\w+ ){1,3}out|never(?! ?mind)|(?:just|but) not|not (?:for|to|the|my|at|with)|without (?!\\w+ing\\b)\\w+|off limits)\\b|n['’]?t (?:bulk |cold |mass )?${KIND}`, "i");
 /** "Resume emails for Kim", or for a business whose name IMPEX does not know: not for everybody. */
@@ -125,7 +150,8 @@ const FOR_ONE = new RegExp(`\\b(?:${KIND}|spending|rule(?: \\d+)?|again|on|resum
  * What his words open of this rule: all of it, or, when they name a business and the rule is about everything, those businesses only (E-2029:
  * "resume emails for Saunders" had let mail to everybody out). Undefined: nothing, also when the business is what he leaves out.
  */
-export function opens(said: string, d: Directive, businesses: readonly string[]): "all" | string[] | undefined {
+export function opens(said: string, d: Directive, businesses: readonly string[]): "all" | "once" | string[] | undefined {
+  if (TAKEN_BACK.test(said)) return undefined;
   const ordered = (d.business ? [d.business] : businesses).filter((b) => namesRule(resumedFor(said, b) ?? "", d));
   if (ordered.length) return d.business ? "all" : ordered;
   if (!liftsRule(said, d)) return undefined;
@@ -137,8 +163,16 @@ export function opens(said: string, d: Directive, businesses: readonly string[])
   const clauses = text.split(/(?<=[.!?])(?=\s|$)|(?<=\n)|(?<!§\d+);|[,()]|\s[–—-]\s/);
   /** Where the clause orders something this rule forbids: the end of those words. */
   const starts = (clause: string): number | undefined => { const m = ALLOWS.exec(clause); return m && (!actionsIn(m[1] ?? "").length || namesRule(`${m[1]} ${d.business ?? ""}`, d)) ? m[0].length : undefined; };
-  if (NOT_NOW.test(text)) return undefined;
-  if (!text.includes("§")) return FOR_ONE.test(text) || BUT_ONE.test(text) || !clauses.some((c) => starts(c) !== undefined) ? undefined : "all";
+  if (NOT_NOW.test(text) || NOT_THE_RULE.test(text)) return undefined;
+  /** "Go ahead and email Bob the invoice": an order for one job, not the end of the rule. For posts, money and files "again" is enough. */
+  const oneJob = (clause: string): boolean => {
+    const m = ALLOWS.exec(clause);
+    if (!m || (!m[1] && !clause.slice(m[0].length).startsWith("§"))) return false;
+    if (ONE_THING.test(clause)) return true;
+    const rest = clause.slice(m[0].length), writes = !m[1] || !/^(?:post|publish|tweet|spend|buy|pay|order|purchas|charg|delet|remov|trash|wip)/i.test(m[1]);
+    return !FOR_ALL.test(rest) && !GROUP_AGAIN.test(rest) && (writes || !/\bagain\b/i.test(rest));
+  };
+  if (!text.includes("§")) return FOR_ONE.test(text) || BUT_ONE.test(text) || !clauses.some((c) => starts(c) !== undefined) ? undefined : clauses.some((c) => starts(c) !== undefined && !oneJob(c)) ? "all" : "once";
   if (NOT.test(text)) return undefined;
   const allowed = (clause: string, name: string): boolean => {
     const at = clause.indexOf(name), after = clause.slice(at), from = starts(clause);
@@ -160,8 +194,19 @@ export function setsRule(text: string, business?: string): boolean {
 
 export type OwnerChange =
   | { kind: "set"; rule: Directive }
-  /** `rules`: ended. `opened`: still in force, except for the businesses it now allows. */
-  | { kind: "lift"; rules: Directive[]; opened?: Directive[] };
+  /** `rules`: ended. `opened`: still in force, except for the businesses it now allows. `narrowed`: still in force for the kinds he did not name.
+   *  `once`: in force, with one action let through. */
+  | { kind: "lift"; rules: Directive[]; opened?: Directive[]; narrowed?: Directive[]; once?: Directive[] };
+
+/** Carries out what `opens` read. */
+export function applyOpening(store: DirectiveStore, d: Directive, words: string, open: "all" | "once" | string[]): { kind: "all" | "once" | "narrowed" | "opened"; rule: Directive } | undefined {
+  const result = <K extends string>(kind: K, rule: Directive | undefined) => (rule ? { kind, rule } : undefined);
+  if (open === "once") return result("once", store.allowOnce(d.id, namedOf(words, d).filter((x) => x !== "bulk_email" || actionsIn(plain(words)).includes(x))));
+  const named = staysOf(words, d).length ? namedOf(words, d) : undefined;
+  if (open === "all") return named ? result("narrowed", store.narrow(d.id, named, false)) : result("all", store.lift(d.id, words));
+  const own = named ? store.narrow(d.id, named, true) : d;
+  return result("opened", own && store.allow(own.id, open));
+}
 
 /**
  * Michael's message, before the task runs: a clear new rule is saved, a clear lift is applied. Returns what changed, or
@@ -171,15 +216,20 @@ export function applyOwnerMessage(store: DirectiveStore, text: string, o: { busi
   const words = text.trim();
   if (!words || words.length > 600) return undefined;
   const active = store.active().filter((d) => isActive(d, o.now));
-  const rules: Directive[] = [], opened: Directive[] = [];
+  const rules: Directive[] = [], opened: Directive[] = [], narrowed: Directive[] = [], once: Directive[] = [];
   for (const d of active) {
     const open = opens(words, d, o.businesses);
-    const done = open === "all" ? store.lift(d.id, words) : open && store.allow(d.id, open);
-    if (done) (open === "all" ? rules : opened).push(done);
+    if (!open) continue;
+    const done = applyOpening(store, d, words, open);
+    if (done) (done.kind === "all" ? rules : done.kind === "narrowed" ? narrowed : done.kind === "once" ? once : opened).push(done.rule);
   }
-  if (rules.length || opened.length) return { kind: "lift", rules, ...(opened.length ? { opened } : {}) };
+  if (rules.length || opened.length || narrowed.length || once.length) {
+    return { kind: "lift", rules, ...(opened.length ? { opened } : {}), ...(narrowed.length ? { narrowed } : {}), ...(once.length ? { once } : {}) };
+  }
   const own = saidToImpex(words, o.businesses);
-  if (!FORBIDS.test(own) || !STANDING.test(own)) return undefined;
+  // "Stop the Saunders emails again", or without "again" where he had let that business out of a rule (E-2283): the block is back.
+  const back = AGAIN.test(own) || (SHUTS.test(own) && active.some((d) => d.allows?.some((b) => nameOf(b).test(plain(own)))));
+  if (!FORBIDS.test(own) || !(STANDING.test(own) || back)) return undefined;
   const actions = actionsIn(own);
   if (!actions.length) return undefined; // the rule tools can still record it with the model's help
   const spared = sparedIn(own, o.businesses), business = businessIn(words, o.businesses.filter((b) => !spared.includes(b)));
@@ -195,6 +245,10 @@ export function applyOwnerMessage(store: DirectiveStore, text: string, o: { busi
 export const openedNote = (d: Directive): string =>
   `Standing rule ${d.n} is open only for ${(d.allows ?? []).join(" and ")} now and stays in force for everybody else; "lift rule ${d.n}" ends it for all.`;
 
+/** He ordered one job a rule forbids: it goes, the rule stays. */
+export const onceNote = (d: Directive): string =>
+  `Standing rule ${d.n} stays in force; his message lets one action through it now, the one he ordered. "Lift rule ${d.n}" ends the rule.`;
+
 /** What the task is told about the change, so the reply confirms it (Michael's own words, and rule numbers only). */
 export function changeNote(c: OwnerChange): string {
   if (c.kind === "set") {
@@ -202,8 +256,11 @@ export function changeNote(c: OwnerChange): string {
       `(blocks ${c.rule.actions.join(", ")}${c.rule.business ? ` for ${c.rule.business}` : ""}${c.rule.allows?.length ? `, except for ${c.rule.allows.join(" and ")},` : ""}${c.rule.until ? ` until ${c.rule.until.slice(0, 10)}` : " until he lifts it"}). ` +
       `Confirm it to him in one short line, and say he can lift it any time with "lift rule ${c.rule.n}".`;
   }
+  const kinds = (d: Directive) => d.actions.map((a) => ACTION_WORDS[a]).join(" and ");
+  const part = [...(c.narrowed ?? []).map((d) => `Standing rule ${d.n} still blocks ${kinds(d)}; "lift rule ${d.n}" ends that too. `),
+    ...(c.once ?? []).map((d) => `${onceNote(d)} `)].join("");
   const ended = c.rules.length ? `lifted standing rule ${c.rules.map((d) => d.n).join(" and ")}. What it held back may go ahead now. ` : "";
-  const open = (c.opened ?? []).map((d) => `${openedNote(d)} `).join("");
+  const open = (c.opened ?? []).map((d) => `${openedNote(d)} `).join("") + part;
   return `[IMPEX rules - automatic note] ${ownerName()}'s message ${ended || "opened a standing rule in part. "}${open}Confirm it to him in one short line${open ? ", with what stays shut" : ""}.`;
 }
 

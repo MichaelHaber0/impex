@@ -10,7 +10,7 @@ import { Constitution, constitutionRuleIn, describePolicy, withoutNames, type Ru
 import { BusinessRegistry, type BusinessProfile, type OwnerProof } from "./registry.ts";
 import { EmergencyStop } from "./stop.ts";
 import { PolicyEngine, policyGate, type Origin } from "./policy.ts";
-import type { DirectiveGate } from "../directives/store.ts";
+import { createDirectiveStore, describeRule, type DirectiveGate } from "../directives/store.ts";
 
 export interface BusinessContext {
   id: string;
@@ -67,6 +67,7 @@ export function createBusinessOs(o: { dataDir: string; now?: () => number }): Bu
   const constitution = new Constitution(o.dataDir, now);
   const stop = new EmergencyStop(o.dataDir, now);
   const contexts = new Map<string, BusinessContext>();
+  const directives = createDirectiveStore({ dataDir: o.dataDir, now }); // the same file the chat writes, read anew each time
 
   const open = (id: string): BusinessContext => {
     const found = contexts.get(id);
@@ -87,6 +88,7 @@ export function createBusinessOs(o: { dataDir: string; now?: () => number }): Bu
   const policy = new PolicyEngine({
     registry, constitution, stop,
     unsafe: () => os.unsafe(),
+    standing: (call, count) => { const d = count ? directives.check(call)?.directive : directives.holds(call); return d && describeRule(d); },
     suppressed: (business, email) => { try { return open(business).crm.isSuppressed(email); } catch { return false; } },
     audit: (business, event, detail) => { if (business) try { open(business).db.audit(now(), event, String(detail.tool ?? ""), detail); } catch { /* an unknown business has no audit */ } },
   });

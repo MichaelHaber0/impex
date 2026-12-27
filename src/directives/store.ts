@@ -33,6 +33,8 @@ export interface Directive {
   business?: string;
   /** Businesses he allowed again under a rule about everything ("resume emails for Saunders", E-2029): it holds for the rest. */
   allows?: string[];
+  /** "Go ahead and email Bob the invoice" (E-2281): one such action may go in a task of his, until then; the rule itself stands. */
+  once?: { actions: DirectiveAction[]; until: string };
   /** ISO time it ends by itself. Absent: until Michael lifts it. */
   until?: string;
   status: "active" | "lifted" | "expired";
@@ -135,7 +137,8 @@ const allowedFor = (d: Directive, call: ActionCall, asked: readonly string[] | u
 
 const inScope = (d: Directive, call: ActionCall, asked?: readonly string[]): boolean => {
   if (!d.business) return !allowedFor(d, call, asked);
-  if (call.business) return call.business.toLowerCase() === d.business;
+  // The rule may carry the name as he said it ("saunders") where the business is "saunders-wholesale", and the other way round.
+  if (call.business) return call.business.toLowerCase() === d.business || nameOf(d.business).test(call.business) || nameOf(call.business).test(d.business);
   let text = "";
   try { text = saidIn(call.input).toLowerCase(); } catch { return true; } // unreadable input: assume it is
   return text.includes(d.business) || nameOf(d.business).test(text) || call.tool.toLowerCase().includes(d.business);
@@ -143,11 +146,16 @@ const inScope = (d: Directive, call: ActionCall, asked?: readonly string[]): boo
 
 export const isActive = (d: Directive, now: number): boolean => d.status === "active" && (!d.until || Date.parse(d.until) > now);
 
+/** The one action he let through a rule that stands: his own task, one step of the kinds he named, never a send of the Business OS. */
+const letOnce = (d: Directive, call: ActionCall, acts: ReadonlySet<DirectiveAction>, now: number, asked?: readonly string[]): boolean =>
+  Boolean(d.once && asked && !call.kind && !call.business && Date.parse(d.once.until) > now && !d.tools?.includes(call.tool.toLowerCase())
+    && (!acts.has("bulk_email") || d.once.actions.includes("bulk_email")) && d.actions.every((a) => !acts.has(a) || d.once!.actions.includes(a)));
+
 /** The first active rule this call would break. `asked`: what he wrote for the running task himself, if he did. */
 export function breaks(list: readonly Directive[], call: ActionCall, now: number, asked?: readonly string[]): Directive | undefined {
   const acts = actionsOf(call);
   const tool = call.tool.toLowerCase();
-  return list.find((d) => isActive(d, now) && inScope(d, call, asked) && (d.tools?.includes(tool) || d.actions.some((a) => acts.has(a))));
+  return list.find((d) => isActive(d, now) && inScope(d, call, asked) && (d.tools?.includes(tool) || d.actions.some((a) => acts.has(a))) && !letOnce(d, call, acts, now, asked));
 }
 
 const day = (iso: string) => iso.slice(0, 10);
@@ -165,9 +173,15 @@ export interface DirectiveStore extends DirectiveGate {
   active(): Directive[];
   get(ref: string | number): Directive | undefined;
   add(rule: { said: string; actions: DirectiveAction[]; tools?: string[]; business?: string; until?: string }): Directive;
+  /** The rule this call would break, only looked up: for a preview, nothing is counted as held back. */
+  holds(call: ActionCall): Directive | undefined;
   lift(id: string, said: string): Directive | undefined;
   /** Lets these businesses (more of them) out of a rule about everything; with none, the rule holds for everybody again. */
   allow(id: string, businesses: readonly string[]): Directive | undefined;
+  /** Lets one action of these kinds through; the rule stands. Used up by the first that runs, or after an hour. */
+  allowOnce(id: string, actions: readonly DirectiveAction[]): Directive | undefined;
+  /** Takes these kinds out of a rule that forbids more. `apart`: as a rule of their own with the same words, which is returned; else they are free. */
+  narrow(id: string, actions: readonly DirectiveAction[], apart: boolean): Directive | undefined;
   /** Messages for Michael: rules that ran out, and rules holding things back (first time, then at most weekly). */
   followUps(): string[];
   /** The rules for the system prompt: Michael's own words, and that code enforces them. */
@@ -176,6 +190,9 @@ export interface DirectiveStore extends DirectiveGate {
   onChange(fn: () => void): void;
 }
 
+const outreachOf = (business?: string): string => (business ? `a${/^[aeiou]/i.test(business) ? "n" : ""} ${business[0]!.toUpperCase()}${business.slice(1)} outreach email` : "an outreach email");
+/** How long "go ahead and email Bob" waits for its mail: a question about the address fits in, tomorrow's mail does not. */
+const ONCE_MS = 3_600_000;
 const FOLLOW_UP_EVERY_MS = 7 * 86_400_000;
 
 /** `asked`: his own words for the running task; undefined when nobody sent it (a scheduled or background run). */
@@ -258,6 +275,35 @@ export function createDirectiveStore(o: { dataDir: string; asked?: () => readonl
       save(all);
       return d;
     },
+    allowOnce(id, actions) {
+      const all = loadForChange();
+      const d = all.find((x) => x.id === id);
+      if (!d || d.status !== "active" || !actions.length) return undefined;
+      Object.assign(d, { once: { actions: [...actions], until: new Date(now() + ONCE_MS).toISOString() }, updatedAt: stamp() });
+      save(all);
+      return d;
+    },
+    narrow(id, actions, apart) {
+      const all = loadForChange();
+      const d = all.find((x) => x.id === id), kept = d?.actions.filter((a) => !actions.includes(a)) ?? [];
+      if (!d || d.status !== "active" || !kept.length) return undefined;
+      const { tools: _tools, once: _once, ...same } = d;
+      const own: Directive = { ...same, id: `d_${randomBytes(4).toString("hex")}`, n: all.reduce((m, x) => Math.max(m, x.n), 0) + 1, actions: d.actions.filter((a) => actions.includes(a)), updatedAt: stamp() };
+      Object.assign(d, { actions: kept, updatedAt: stamp() });
+      save(apart ? [...all, own] : all);
+      return apart ? own : d;
+    },
+    ran(call, done) {
+      const asked = o.asked?.();
+      if (!done || !asked) return;
+      const acts = actionsOf(call);
+      const used = load().filter((d) => d.once && isActive(d, now()) && inScope(d, call, asked) && d.once.actions.some((a) => acts.has(a)));
+      if (!used.length) return;
+      const all = loadForChange();
+      for (const d of all) if (used.some((u) => u.id === d.id)) { delete d.once; d.updatedAt = stamp(); }
+      save(all);
+    },
+    holds: (call) => breaks(load(), call, now(), o.asked?.()),
     check(call) {
       const d = breaks(load(), call, now(), o.asked?.());
       if (!d) return undefined;
@@ -267,7 +313,7 @@ export function createDirectiveStore(o: { dataDir: string; asked?: () => readonl
         const held = heldDisk.read();
         const h = held[d.id];
         const t = stamp();
-        held[d.id] = { ...(h ?? { first: t, count: 0 }), count: (h?.count ?? 0) + 1, last: t, what: call.kind === "bulk_email" ? "a Saunders outreach email" : call.tool } as Held;
+        held[d.id] = { ...(h ?? { first: t, count: 0 }), count: (h?.count ?? 0) + 1, last: t, what: call.kind === "bulk_email" ? outreachOf(call.business ?? d.business) : call.tool } as Held;
         heldDisk.write(held);
       } catch { /* counting is for the follow-up only: never in the way of the hold itself */ }
       return hold;

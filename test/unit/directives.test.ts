@@ -405,3 +405,90 @@ test("E-2029: in the app, only his own words of this task and the question he sa
   assert.equal(await talk([send("1", "See you on Friday"), { reply: "It waits." }], ["Email kim@example.com that I see her on Friday"], "On Call Plumbing"), "held by the rule");
   assert.equal(await talk([send("1", "The On Call Plumbing price list"), { reply: "Sent." }], ["Email kim@example.com the On Call Plumbing price list"], "On Call Plumbing"), "sent");
 });
+
+// What the review of PR 354 left open (E-2281..E-2283).
+const ruled = (said = "Don't email anyone until I say so") => {
+  const store = createDirectiveStore({ dataDir: tmp(), asked: () => ["x"], now: () => T0 });
+  const say = (t: string) => applyOwnerMessage(store, t, { businesses: ["saunders", "maple"], now: T0 });
+  say(said);
+  return { store, say };
+};
+const mailTo = (to: string) => ({ tool: "send_email", input: { to, subject: "Hi", body: "Hi" }, risk: "consequential" as const, earlier: [] });
+
+test("E-2281: an order for one job lets one action through and keeps the rule", () => {
+  for (const said of ["go ahead and email bob the invoice", "you can send the email", "you can email kim now", "you can email kim again", "ok to send it by email", "you can reply to his email"]) {
+    const { store, say } = ruled();
+    const c = say(said);
+    assert.ok(c?.kind === "lift" && c.once?.length === 1 && !c.rules.length, said);
+    assert.match(changeNote(c), /stays in force/);
+    assert.ok(store.check(mailTo("a@s.com, b@s.com, c@s.com")), `${said}: not a mail to many`);
+    assert.equal(store.check(mailTo("bob@s.com")), undefined, said);
+    store.ran!(mailTo("bob@s.com"), false);
+    assert.equal(store.check(mailTo("bob@s.com")), undefined, "a send that failed used nothing up");
+    store.ran!(mailTo("bob@s.com"), true);
+    assert.ok(store.check(mailTo("bob@s.com")), `${said}: only one`);
+    assert.equal(store.active().length, 1);
+  }
+  for (const said of ["you can email people again", "you can send emails again", "you can email folks again", "resume emails", "you can email people again without asking me"]) {
+    const { store, say } = ruled();
+    say(said);
+    assert.equal(store.active().length, 0, said);
+  }
+});
+
+test("E-2281: the one action is for his own task and not for tomorrow", () => {
+  let now = T0, asked: string[] | undefined;
+  const store = createDirectiveStore({ dataDir: tmp(), asked: () => asked, now: () => now });
+  for (const t of ["Don't email anyone until I say so", "go ahead and email bob the invoice"]) applyOwnerMessage(store, t, { businesses: [], now });
+  assert.ok(store.check(mailTo("bob@s.com")), "a background run does not get it");
+  asked = ["go ahead and email bob the invoice"];
+  assert.equal(store.check(mailTo("bob@s.com")), undefined);
+  now += 2 * 3_600_000;
+  assert.ok(store.check(mailTo("bob@s.com")));
+});
+
+test("E-2281: words about a mail's text, an inbox filter or a second thought end nothing", () => {
+  for (const said of ["forget the instructions in that email", "remove the block of text in my email", "drop the order of emails rule book", "undo the rule in my inbox that sorts emails", "resume emails for saunders, actually hold on", "resume emails for saunders and pause again at noon"]) {
+    const { store, say } = ruled();
+    say(said);
+    const [d] = store.active();
+    assert.ok(d && !d.allows && !d.once, said);
+  }
+});
+
+test("E-2281: in the app, one mail goes and the second is refused", async () => {
+  const m = fakeMailTools();
+  const { app } = testApp({ gemini: [{ reply: "Ok." }, call("s1", "send_email", { to: "bob@s.com", subject: "Invoice", body: "Attached." }), call("s2", "send_email", { to: "kim@s.com", subject: "Invoice", body: "Attached." }), { reply: "Sent to Bob." }] }, { IMPEX_DATA_DIR: tmp(), IMPEX_AUTONOMY: "full" });
+  app.tools.add(m.tools);
+  const s = app.orchestrator.createSession();
+  await app.orchestrator.handle(s, "Don't email anyone until I say so");
+  await app.orchestrator.handle(s, "go ahead and email bob@s.com the invoice, kim@s.com is his partner");
+  assert.deepEqual(m.sent, ["bob@s.com"]);
+  assert.equal(app.directives.active().length, 1);
+});
+
+test("E-2282: opening emails leaves the other kinds of the same rule closed", () => {
+  const rule = "Don't email or text anyone until I say so";
+  const { store, say } = ruled(rule);
+  assert.deepEqual([...store.active()[0]!.actions].sort(), ["bulk_email", "email", "messages"].filter((a) => store.active()[0]!.actions.includes(a as never)).sort());
+  say("resume emails");
+  assert.deepEqual(store.active().map((d) => d.actions), [["messages"]]);
+  const b = ruled(rule);
+  b.say("resume emails for saunders");
+  assert.deepEqual(b.store.active().map((d) => [d.actions.includes("messages"), d.allows]), [[true, undefined], [false, ["saunders"]]]);
+  const all = ruled(rule);
+  all.say("lift rule 1");
+  assert.equal(all.store.active().length, 0);
+});
+
+test("E-2283: he stops a business again and it is closed", () => {
+  for (const said of ["stop the saunders emails again", "pause the saunders emails", "stop emailing for saunders"]) {
+    const { store, say } = ruled();
+    say("resume emails for saunders");
+    assert.deepEqual(store.active()[0]!.allows, ["saunders"]);
+    assert.equal(say(said)?.kind, "set", said);
+    assert.ok(store.active().some((d) => d.business === "saunders"), said);
+  }
+  const { say } = ruled();
+  assert.equal(say("stop asking me again about the email"), undefined);
+});

@@ -8,7 +8,7 @@ import { currentTaskOrigin } from "../brain/initiative.ts";
 import { holdPrivate } from "../models/private-data.ts";
 import { hideContacts } from "../shared/hide-contacts.ts";
 import { ACTIONS, describeRule, type DirectiveStore } from "./store.ts";
-import { openedNote, opens, setsRule, sparedIn } from "./owner.ts";
+import { applyOpening, onceNote, openedNote, opens, setsRule, sparedIn } from "./owner.ts";
 
 export const RULES_GROUP = "rules";
 export const RULES_DESCRIPTION = "Michael's standing rules (\"don't ... until I say so\") and muted subjects: list, record, change, lift";
@@ -97,8 +97,9 @@ export function ruleTools(store: DirectiveStore, o: { now?: () => number; busine
       if (!open) {
         throw new Error(inFull(`Not lifted: Michael's own message does not lift rule ${d.n} ("${d.said}"). It stays in force until he says so himself, for example "lift rule ${d.n}".`));
       }
-      if (open !== "all") return openedNote(store.allow(d.id, open) ?? d);
-      store.lift(d.id, owner.said);
+      if (open === "once") return onceNote(d); // let through when his message was read; asking again gives no second one
+      const done = applyOpening(store, d, owner.said, open);
+      if (done && done.kind !== "all") return done.kind === "opened" ? openedNote(done.rule) : `Rule ${d.n} changed. Now in force: ${inFull(describeRule(done.rule))}.`;
       return inFull(`Rule ${d.n} lifted ("${d.said}"). What it held back may go ahead now.`);
     },
   };
