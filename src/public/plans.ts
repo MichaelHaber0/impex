@@ -9,7 +9,7 @@ import { addDays, dayAt, dueNotice, isLate, minuteOf, momentOn, momentsOf, onlyH
 import { clashes, freeWindows, nearestStarts, overlaps, parseBetween, sayWindows } from "../shared/free-time.ts";
 import { readFeed, type FeedEvent } from "../shared/ics.ts";
 import { parseLocal } from "../shared/local-time.ts";
-import { wordsHeAllows } from "../shared/forbids.ts";
+import { heAsksTo, heAsksToUnlink } from "../shared/asks-change.ts";
 import { meantBy, plainWords as plain } from "../shared/which-one.ts";
 import { readCapped } from "../tools/builtin/fetch-url.ts";
 import { NotAttempted } from "../tools/outcome.ts";
@@ -19,7 +19,6 @@ import { momentOf, sayWhen, span } from "./clock.ts";
 import { aside } from "./closing.ts";
 import type { JobQueue } from "./jobs.ts";
 import { inUsersWords } from "./own-words.ts";
-import { asksToCancel } from "./reminders.ts";
 import type { WebTurn } from "./web.ts";
 
 export const PLAN_KIND = "plan";
@@ -153,11 +152,23 @@ export class PlanDesk {
   forget(account: string): void { this.feeds.delete(account); }
 }
 
-const CALENDAR_LINK = /(?<![^\s<("'])(?:webcals?:\/\/[^\s<>"']+|https:\/\/(?:calendar\.google\.com\/calendar\/ical\/|p\d+-(?:caldav|calendars)\.icloud\.com\/published\/|outlook\.(?:live|office|office365)\.com\/(?:owa\/)?calendar\/)[^\s<>"']+|https:\/\/[^\s<>"'?#]+\.ics(?:[?#][^\s<>"']*)?)(?=[\s>)"']|$)/i;
-/** The private address of a calendar in a message. Whoever has it can read the calendar, so no model gets to see it and the chat does not keep it. */
-export function calendarLinkIn(text: string): { url: string; without: string } | undefined {
-  const m = CALENDAR_LINK.exec(text), url = m && URL.parse(m[0].replace(/^webcals?:/i, "https:").replace(/[.,;!]+$/, ""));
-  return url ? { url: url.href, without: `${text.slice(0, m.index)}[the private address of my calendar]${text.slice(m.index + m[0].length)}` } : undefined;
+/** An address with its scheme, wherever it stands ("calendar:https://…", "[https://…]"), or one that names a calendar without it. */
+const ADDRESS = /(?:https?|webcals?):\/\/[^\s<>"'`“”]+|(?<![\w@./-])(?:[a-z0-9-]{1,63}\.){1,6}[a-z]{2,24}\/[^\s<>"'`“”]+/gi;
+/** The feeds of Google, iCloud, Outlook, Yahoo and Proton, any .ics, and an address that says "ical" and carries a key. */
+const KNOWN_FEED = /^(?:calendar\.google\.com\/calendar\/ical\/|p\d+-(?:caldav|calendars)\.icloud\.com\/published\/|outlook\.(?:live|office|office365)\.com\/(?:owa\/)?calendar\/|calendar\.yahoo\.com\/|calendar\.proton\.me\/api\/)/i;
+const SAYS_ICAL = /[/?&=_.-](?:ical|icalendar|caldav|webcal)(?![a-z])/i, CARRIES_KEY = /[?&][\w-]+=[^&#\s]{6,}|\/(?=[\w-]*\d)[\w-]{20,}(?=[/?#]|$)/;
+/** The private addresses of calendars in a message. Whoever has one can read that calendar, so no model gets to see any and the chat does not keep them. `url`: the first. */
+export function calendarLinkIn(text: string): { url: string; without: string; more: boolean } | undefined {
+  const urls = new Set<string>();
+  const without = text.replace(ADDRESS, (run) => {
+    // The whole run is taken out; the address ends before a bracket or the end of the sentence.
+    const said = run.split(/[[\]()<>{}|\\]/).find((x) => x.includes("/") && x.length > 8)?.replace(/[.,;:!?*_~-]+$/, "") ?? run, bare = said.replace(/^[a-z]+:\/\//i, "");
+    if (!/^webcal/i.test(said) && !KNOWN_FEED.test(bare) && !/\.ics(?![a-z0-9])/i.test(bare) && !(SAYS_ICAL.test(bare.slice(bare.indexOf("/"))) && CARRIES_KEY.test(bare))) return run;
+    const url = URL.parse(`https://${bare}`)?.href;
+    if (url) urls.add(url);
+    return "[the private address of my calendar]";
+  });
+  return without === text ? undefined : { url: [...urls][0] ?? "", without, more: urls.size > 1 };
 }
 /** Links it and says how that went, in words for the person. Never the address itself, and nothing of what the calendar's host wrote. */
 export async function linkCalendar(desk: PlanDesk, account: string, url: string, signal: AbortSignal): Promise<{ ok: boolean; say: string }> {
@@ -201,12 +212,13 @@ const freeInput = z.object({
 const idOf = (id: string) => aside(`id ${id}. It needs no reminder of its own.`);
 const quoted = (all: readonly string[]) => all.map((t) => `“${t}”`).join(", ");
 const listName = (said: string | undefined): string => { const n = plain(said ?? "to-do").replace(/ list$/, ""); return /^(?:to ?do|todos|tasks?|)$/.test(n) ? "to-do" : /^(?:grocery|shopping|groceries)$/.test(n) ? "groceries" : n; };
-const CHANGES = /\b(?:move|push|shift|reschedul\w*|postpone|change|make|bring|put|rename|switch|earlier|later|instead|longer|shorter)\b/i;
 
 export function planTools(o: { account: string; desk: PlanDesk; userText: string; web: Pick<WebTurn, "tainted" | "wrap"> }) {
   const { desk, account } = o, now = () => desk.now();
   const NO_CITY = "the user's time zone is not known, so a clock time would be a guess. Ask which city they are in and call set_timezone.";
   const mine = (words: string, what: string) => { if (o.web.tainted && !inUsersWords(words, o.userText)) throw new NotAttempted(`Not ${what}: after reading web pages, mail or files I only write down the user's own words.`); };
+  /** After text from outside a thing that is there changes only when the user's own message asks for it, by its name or as "it". */
+  const asked = (act: "change" | "end" | "done", names: readonly string[]) => { const not = o.web.tainted ? names.find((n) => !heAsksTo(act, o.userText, n)) : undefined; if (not !== undefined) throw new NotAttempted(`Nothing changed: I read web pages, mail or files in this message, and in it the user did not ask for this about “${not}”. Say that they can ask for it.`); };
 
   const todo: Tool<z.infer<typeof todoInput>> = {
     name: "todo",
@@ -233,6 +245,7 @@ export function planTools(o: { account: string; desk: PlanDesk; userText: string
           else fresh.push({ id: randomUUID().slice(0, 8), text, list: name, added: now(), ...when, ...(lead === undefined ? {} : { lead }) });
         }
         if (!fresh.length && !again.length) return `Already on the ${name} list: ${quoted(items)}.`;
+        asked("change", again.map((t) => t.text));
         if (open.length + fresh.length > LIMITS.todos) throw new NotAttempted(`Not added: the lists hold ${LIMITS.todos} things. Tick some off first.`);
         desk.write(account, { ...p, todos: [...p.todos.map((t) => again.find((x) => x.id === t.id) ?? t), ...fresh] });
         const one = [...fresh, ...again][0]!, d = dated(one), moments = d ? momentsOf(d, zone!).filter((at) => dayAt(at, zone!) <= d.due.day) : [];
@@ -241,7 +254,6 @@ export function planTools(o: { account: string; desk: PlanDesk; userText: string
       }
       // Ticked off or deleted: what they name, or what IMPEX has just written about.
       const last = desk.lastNotice(account)?.todos ?? [], gone: Todo[] = [];
-      if (o.web.tainted && action === "remove" && !asksToCancel(o.userText)) throw new NotAttempted("Not removed: I read web pages, mail or files in this message, and in it the user did not ask to remove anything.");
       if (!items.length) {
         if (last.length !== 1) throw new NotAttempted(last.length ? `Nothing changed: which of these: ${quoted(last.map((t) => t.text))}?` : "Nothing changed: say which one.");
         gone.push(open.find((t) => t.id === last[0]!.id)!);
@@ -253,6 +265,7 @@ export function planTools(o: { account: string; desk: PlanDesk; userText: string
         if (fits[0]) gone.push(fits[0]); else missing.push(i);
       }
       if (!gone.length) throw new NotAttempted(`Nothing changed: ${quoted(missing)} is not on the lists.${open.length ? ` On them: ${quoted(open.slice(0, 15).map((t) => t.text))}.` : " They are empty."}`);
+      asked(action === "remove" ? "end" : "done", gone.map((t) => t.text));
       const ids = new Set(gone.map((t) => t.id));
       desk.write(account, { ...p, todos: action === "remove" ? p.todos.filter((t) => !ids.has(t.id)) : p.todos.map((t) => (ids.has(t.id) ? { ...t, done: now() } : t)) });
       return `${action === "remove" ? "Removed" : "Done"}: ${quoted(gone.map((t) => t.text))}.${missing.length ? ` Not on the lists: ${quoted(missing)}.` : ""}`;
@@ -288,14 +301,17 @@ export function planTools(o: { account: string; desk: PlanDesk; userText: string
     risk: "reversible", input: calendarInput,
     async run(i, ctx): Promise<ToolOutput | string> {
       if (i.action === "link") return desk.linked(account) ? `Their calendar is linked already. For another one: ${HOW_TO_LINK}` : HOW_TO_LINK;
+      if (i.action === "unlink" && o.web.tainted && !heAsksToUnlink(o.userText)) throw new NotAttempted("Not unlinked: I read web pages, mail or files in this message, and in it the user did not ask for that.");
       if (i.action === "unlink") return desk.unlink(account) ? "Done: I no longer read your linked calendar." : "No calendar is linked.";
       const zone = desk.zone(account), p = desk.read(account);
       if (!zone) throw new NotAttempted(`Nothing changed: ${NO_CITY}`);
+      // It is read back later as the user's own data, so a place out of a page is not kept.
+      const foreign = o.web.tainted && Boolean(i.where) && !inUsersWords(i.where!, o.userText), place = foreign ? undefined : i.where, left = foreign ? " I left the place out: it is not in the user's own words. They can tell me it." : "";
       if (i.action === "show") {
         const to = momentOn(addDays(dayAt(now(), zone), i.days ?? 7), 0, zone), own = p.events.filter((e) => e.end > now() && e.start < to), f = await desk.feed(account, to, ctx.signal);
         const row = (e: { title: string; start: number; end: number; allDay?: boolean | undefined; where?: string | undefined }) => `- ${e.allDay ? `${sayDue({ day: dayAt(e.start, zone) }, now(), zone)}, all day` : `${sayWhen(e.start, now(), zone)}, ${span(e.end - e.start)}`}: ${e.title}${e.where ? ` (${e.where})` : ""}`;
         const all = own.sort((a, b) => a.start - b.start).map(row).join("\n"), theirs = f.events.slice(0, 80).map(row).join("\n");
-        const notes = [f.trouble ? `Your linked calendar could not be read: ${f.trouble}.` : "", f.unsure ? "Some repeating events in the linked calendar have a rule I can't read, so they may be missing." : "", !desk.linked(account) ? "No calendar is linked (action link says how)." : ""].filter(Boolean).join(" ");
+        const notes = [f.trouble ? `Your linked calendar could not be read: ${f.trouble}.` : "", f.unsure ? "Some events in the linked calendar could not be worked out (a rule I can't read, or too many), so they may be missing." : "", !desk.linked(account) ? "No calendar is linked (action link says how)." : ""].filter(Boolean).join(" ");
         const text = [all || (theirs ? "" : `Nothing in the next ${i.days ?? 7} days.`), theirs && o.web.wrap("the user's linked calendar", theirs), notes].filter(Boolean).join("\n");
         if (theirs) o.web.tainted = true; // invitations are written by other people
         return text;
@@ -308,12 +324,11 @@ export function planTools(o: { account: string; desk: PlanDesk; userText: string
         const had = p.events.find((e) => plain(e.title) === plain(i.title!) && e.start === at);
         if (had) return `Already on the calendar: ${about(had, zone)}.`;
         if (p.events.length >= LIMITS.events) throw new NotAttempted(`Not added: the calendar holds ${LIMITS.events} events.`);
-        const remind = allDay && i.remind_minutes === undefined ? undefined : i.remind_minutes ?? 30, e: Entry = { id: randomUUID().slice(0, 8), title: i.title, start: at, end, ...(allDay ? { allDay } : {}), ...(i.where ? { where: i.where } : {}), ...(remind === undefined ? {} : { remind }) };
+        const remind = allDay && i.remind_minutes === undefined ? undefined : i.remind_minutes ?? 30, e: Entry = { id: randomUUID().slice(0, 8), title: i.title, start: at, end, ...(allDay ? { allDay } : {}), ...(place ? { where: place } : {}), ...(remind === undefined ? {} : { remind }) };
         if (remind !== undefined && at - remind * MINUTE <= now()) delete e.remind;
         desk.write(account, { ...p, events: [...p.events, e] });
-        return `On the calendar: ${about(e, zone)}${allDay ? "" : `, ${span(end - at)}`}.${e.remind === undefined ? "" : e.remind ? ` I'll text you ${span(e.remind * MINUTE)} before.` : " I'll text you when it starts."}${await beside(e, zone, ctx.signal)}\n${idOf(e.id)}`;
+        return `On the calendar: ${about(e, zone)}${allDay ? "" : `, ${span(end - at)}`}.${e.remind === undefined ? "" : e.remind ? ` I'll text you ${span(e.remind * MINUTE)} before.` : " I'll text you when it starts."}${left}${await beside(e, zone, ctx.signal)}\n${idOf(e.id)}`;
       }
-      if (o.web.tainted && !(i.action === "remove" ? asksToCancel(o.userText) : CHANGES.test(wordsHeAllows(o.userText)))) throw new NotAttempted("Nothing changed: I read web pages, mail or files in this message, and in it the user did not ask for this.");
       const coming = p.events.filter((e) => e.end > now()).sort((a, b) => a.start - b.start), on = i.on ? parseDue(i.on, now(), zone) : undefined;
       const onlyTime = on?.time !== undefined && onlyHour(i.on!);
       const fits = <T extends { title: string; start: number; allDay?: boolean | undefined }>(all: readonly T[]): T[] => (i.title ? meantBy(i.title, all, (e) => e.title) : [...all])
@@ -325,6 +340,7 @@ export function planTools(o: { account: string; desk: PlanDesk; userText: string
         throw new NotAttempted(`Nothing changed: ${i.title || on ? "no such event is on the calendar" : "say which event"}.${coming.length ? ` On it: ${coming.slice(0, 8).map((e) => about(e, zone)).join("; ")}.` : ""}`);
       }
       const old = found[0]!;
+      asked(i.action === "remove" ? "end" : "change", [old.title]);
       if (i.action === "remove") { desk.write(account, { ...p, events: p.events.filter((e) => e.id !== old.id) }); return `Off the calendar: ${about(old, zone)}.`; }
       if (i.start === undefined && i.shift_minutes === undefined && i.minutes === undefined && !i.new_title && i.where === undefined && i.remind_minutes === undefined) throw new NotAttempted("Nothing changed: say what it should be instead.");
       let start = old.start, allDay = old.allDay === true;
@@ -337,10 +353,10 @@ export function planTools(o: { account: string; desk: PlanDesk; userText: string
       const end = start + (i.minutes !== undefined ? i.minutes * MINUTE : allDay === (old.allDay === true) ? old.end - old.start : 60 * MINUTE);
       if (start !== old.start && end <= now()) throw new NotAttempted("Not moved: that time is over. Ask which day they mean.");
       const { told: _told, allDay: _all, remind: _remind, ...kept } = old, remind = i.remind_minutes ?? (allDay ? undefined : old.remind ?? (old.allDay ? undefined : 30));
-      const e: Entry = { ...kept, start, end, title: i.new_title ?? old.title, ...(i.where === undefined ? {} : { where: i.where }), ...(allDay ? { allDay } : {}), ...(remind === undefined || start - remind * MINUTE <= now() ? {} : { remind }) };
+      const e: Entry = { ...kept, start, end, title: i.new_title ?? old.title, ...(place === undefined ? {} : { where: place }), ...(allDay ? { allDay } : {}), ...(remind === undefined || start - remind * MINUTE <= now() ? {} : { remind }) };
       if (i.new_title) mine(i.new_title, "changed");
       desk.write(account, { ...p, events: p.events.map((x) => (x.id === old.id ? e : x)) });
-      return `${start === old.start ? "Changed" : "Moved"}: ${about(e, zone)}${allDay ? "" : `, ${span(end - start)}`}${start === old.start ? "" : ` (before: ${old.allDay ? sayDue({ day: dayAt(old.start, zone) }, now(), zone) : sayWhen(old.start, now(), zone)})`}.${start === old.start && end === old.end ? "" : await beside(e, zone, ctx.signal)}\n${idOf(e.id)}`;
+      return `${start === old.start ? "Changed" : "Moved"}: ${about(e, zone)}${allDay ? "" : `, ${span(end - start)}`}${start === old.start ? "" : ` (before: ${old.allDay ? sayDue({ day: dayAt(old.start, zone) }, now(), zone) : sayWhen(old.start, now(), zone)})`}.${left}${start === old.start && end === old.end ? "" : await beside(e, zone, ctx.signal)}\n${idOf(e.id)}`;
     },
   };
 
@@ -365,7 +381,7 @@ export function planTools(o: { account: string; desk: PlanDesk; userText: string
         windows.length ? `Free for at least ${span(minutes * MINUTE)}:\n${sayWindows(windows, zone, between, 31)}` : `No free ${span(minutes * MINUTE)} in that time.`,
         both.length ? `At the same time: ${both.slice(0, 5).map(([a, b]) => `${a.name} and ${b.name}, ${sayWhen(b.start, now(), zone)}`).join("; ")}.` : "",
         whole ? `${whole} all-day event${whole > 1 ? "s are" : " is"} not counted as busy.` : "",
-        f.trouble ? `Your linked calendar could not be read (${f.trouble}), so only what I keep is counted.` : f.unsure ? "Some repeating events in the linked calendar have a rule I can't read, so they are not counted." : !desk.linked(account) ? "This counts only the calendar I keep here; no other one is linked." : "",
+        f.trouble ? `Your linked calendar could not be read (${f.trouble}), so only what I keep is counted.` : f.unsure ? "Some events in the linked calendar could not be worked out (a rule I can't read, or too many), so they are not counted." : !desk.linked(account) ? "This counts only the calendar I keep here; no other one is linked." : "",
       ].filter(Boolean).join("\n");
     },
   };

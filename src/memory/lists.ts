@@ -11,6 +11,7 @@ import { currentTaskOrigin } from "../brain/initiative.ts";
 import { alike, nearest } from "../shared/typos.ts";
 import { dayAt, dueNotice, isLate, momentsOf, parseDue, sayDue, type Dated, type Due } from "../shared/due.ts";
 import { localWhen, localZone } from "../shared/local-time.ts";
+import { heAsksTo } from "../shared/asks-change.ts";
 import { meantBy as whichOne } from "../shared/which-one.ts";
 
 export interface ListItem { text: string; done: boolean; added: string; due?: string; /** Written by a task that held his private business data (E-1498). */ private?: true;
@@ -75,6 +76,8 @@ export function createLists(file: string, warn?: (detail: string) => void) {
     /** Nothing is said about these before `at`. */
     putOff(items: readonly ListItem[], at: number): void { for (const i of items) i.again = at; save(); },
     late: (i: ListItem, now: number): boolean => { const d = dated(i, now, localZone()); return d !== undefined && isLate(d.due, now, localZone()); },
+    /** Is this item open on that list, with a day? */
+    dated: (name: string, text: string): boolean => (lists[meantBy(name)] ?? []).some((i) => !i.done && i.due !== undefined && i.text.toLowerCase() === text.trim().toLowerCase()),
     add(name: string, items: string[], due?: string, how: { on?: Due | null; lead?: number } = {}) {
       const k = meantBy(name), fresh = !Object.hasOwn(lists, k);
       const list = (lists[k] ??= []);
@@ -163,6 +166,9 @@ export function listTools(store: ListStore): Tool<any>[] {
         const others = store.names().length, now = ctx.now?.() ?? Date.now(), zone = localZone(), own = !ctx.tainted || Boolean(ctx.said && i.due && ctx.said.toLowerCase().includes(i.due.toLowerCase()));
         const on = i.due ? parseDue(i.due, now, zone) ?? null : undefined;
         if (on && isLate(on, now, zone)) throw new NotAttempted(`Not added: ${sayDue(on, now, zone)} is over. Ask which day he means.`);
+        // One that has a day already: a page does not move or silence it (review of PR 347).
+        const kept = !ctx.tainted || !i.due ? undefined : i.items.find((x) => store.dated(i.list, x) && !(own && heAsksTo("change", ctx.said, x)));
+        if (kept) throw new NotAttempted(`Not changed: this task read what others wrote, and Michael did not ask for another day for "${kept}" himself.`);
         const r = store.add(i.list, i.items, i.due, on === undefined ? {} : { on: own ? on : null, ...(i.remind_days_before === undefined ? {} : { lead: i.remind_days_before }) });
         if (!r.added.length) return `Already on ${r.list}.`;
         const item = store.items(r.list).findLast((x) => x.text.toLowerCase() === r.added[0]!.toLowerCase())!, at = store.moments(item, now, zone);

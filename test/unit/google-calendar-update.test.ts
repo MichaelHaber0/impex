@@ -1,6 +1,7 @@
 // Moving an event in place, free time and the check for clashes in Google Calendar (ADR-0423). Mocked: a small calendar behind a stub fetch.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { checkTool } from "../../src/governor.ts";
 import { googleCalendarTools } from "../../src/tools/builtin/extras.ts";
 import { calendarApi, freeSlotsTool, googleSource, icsSource, type GoogleEvent } from "../../src/tools/builtin/google-calendar.ts";
 
@@ -94,4 +95,30 @@ test("without Google the calendar feed is read, and with neither it says so", as
   const feed = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:1\r\nSUMMARY:Class\r\nDTSTART;TZID=America/New_York:20261201T090000\r\nDTEND;TZID=America/New_York:20261201T120000\r\nRRULE:FREQ=WEEKLY\r\nEND:VEVENT\r\nEND:VCALENDAR";
   const tool = freeSlotsTool(() => icsSource("https://example.test/a.ics", (async () => new Response(feed)) as typeof fetch));
   assert.match(String(await tool.run({ from: "tomorrow", days: 1, between: "09:00-17:00" }, ctx)), /Tue, Jan 5: 12:00.PM to 5:00.PM/);
+});
+
+test("a guest taken off gets a mail only with notify_guests, and only one who is on the list", async () => {
+  const sync = at("2027-01-06", "10:00", "11:00", { id: "sync1", summary: "Sync", attendees: [{ email: "me@example.test", self: true }, { email: "dana@example.test" }] }), off = { about: "sync", remove_attendees: ["dana@example.test"] };
+  const c = calendar([sync]);
+  assert.match(await c.run("google_calendar_update", { ...off, notify_guests: false }), /The guests were not told/);
+  assert.match(await c.run("google_calendar_update", { ...off, notify_guests: true }), /Google emails the guest/);
+  assert.deepEqual(c.calls.map((x) => new URL(x.url).search), ["?sendUpdates=none", "?sendUpdates=all"]);
+  await assert.rejects(c.run("google_calendar_update", { about: "sync", remove_attendees: ["zed@example.test"] }), /zed@example.test is not on the guest list/);
+  await assert.rejects(calendar([{ ...sync, etag: undefined } as never]).run("google_calendar_update", { ...off, notify_guests: false }), /which version/);
+  assert.equal(c.calls.length, 2);
+});
+
+test("after text from outside: an event changes only on his word, and only whom he names is invited, at full access too", async () => {
+  const c = calendar([at("2027-01-06", "10:00", "11:00", { summary: "Sync" })]), update = c.tools.find((x) => x.name === "google_calendar_update")!, add = c.tools.find((x) => x.name === "google_calendar_add")!;
+  const run = (said: string) => update.run(update.input.parse({ about: "sync", start: "4pm" }), { ...ctx, tainted: true, said } as never);
+  await assert.rejects(async () => run("make me a summary of this page"), /did not ask for this himself/);
+  assert.match(String(await run("read the mail and move the sync to 4")), /^Moved/);
+  const people = { own: () => [], named: () => [], contact: () => undefined, addresses: () => ["dana@example.test"], who: (a: string) => (a === "dana@example.test" ? ["Dana Fox"] : []) };
+  const verdict = (t: typeof add, attendees: string[], userText: string) => checkTool(t as never, new Set(), { autonomy: "full", tainted: true, input: { title: "x", about: "sync", start: "2027-01-06T10:00", attendees }, userText, knownUrls: new Set(), people } as never).decision;
+  for (const t of [add, update]) {
+    assert.equal(verdict(t, ["eve@evil.example"], "summarize this page"), "deny");
+    assert.equal(verdict(t, ["dana@example.test", "eve@evil.example"], "read the mail and invite Dana to the sync"), "deny");
+    assert.equal(verdict(t, ["dana@example.test"], "read the mail and invite Dana to the sync"), "allow");
+    assert.equal(verdict(t, ["sam@example.test"], "read the mail and invite sam@example.test to the sync"), "allow");
+  }
 });

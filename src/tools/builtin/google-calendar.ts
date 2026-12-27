@@ -7,6 +7,7 @@ import { clashes, freeWindows, nearestStarts, overlaps, parseBetween, sayWindows
 import { localWhen, localZone, parseLocal } from "../../shared/local-time.ts";
 import { readFeed } from "../../shared/ics.ts";
 import { alike } from "../../shared/typos.ts";
+import { heAsksTo } from "../../shared/asks-change.ts";
 import { meantBy } from "../../shared/which-one.ts";
 import { NotAttempted } from "../outcome.ts";
 import type { Tool } from "../registry.ts";
@@ -113,6 +114,7 @@ export function calendarUpdateTool(api: CalendarApi): Tool<Update> {
     group: "schedule", untrustedOutput: true, privateOutput: true, input: updateInput,
     async run(i, ctx) {
       const now = ctx.now(), found = await find(i, now, ctx.signal), had = takenBy(found, zone);
+      if (ctx.tainted && !heAsksTo("change", ctx.said, had.title)) throw new NotAttempted(`Nothing changed: this task read what others wrote, and Michael did not ask for this himself about "${had.title}".`);
       const moves = i.start !== undefined || i.shift_minutes !== undefined || i.minutes !== undefined;
       if (!moves && !i.title && i.location === undefined && i.description === undefined && !i.attendees?.length && !i.remove_attendees?.length) throw new NotAttempted("Nothing changed: say what it should be instead.");
       const series = i.scope === "series" && found.recurringEventId !== undefined;
@@ -122,6 +124,9 @@ export function calendarUpdateTool(api: CalendarApi): Tool<Update> {
         throw new NotAttempted(`Nothing changed: ${who} organizes "${had.title}", so only they can change it. Offer to draft a note that asks them.`);
       }
       const guests = others(target), gone = new Set((i.remove_attendees ?? []).map((a) => a.toLowerCase())), fresh = (i.attendees ?? []).filter((a) => !guests.some((g) => g.email!.toLowerCase() === a.toLowerCase()));
+      const unknown = [...gone].filter((a) => !guests.some((g) => g.email!.toLowerCase() === a));
+      if (unknown.length) throw new NotAttempted(`Nothing changed: ${unknown.join(", ")} ${unknown.length > 1 ? "are" : "is"} not on the guest list of "${had.title}".${guests.length ? ` On it: ${guests.map((g) => g.email).join(", ")}.` : " It has no guests."}`);
+      if (!target.etag) throw new NotAttempted("Nothing changed: Google did not say which version of the event this is, so a change could overwrite somebody else's. Try again.");
       if ((fresh.length || gone.size) && target.attendeesOmitted) throw new NotAttempted("Nothing changed: Google does not show the whole guest list of this event, so a change would drop guests. He can do it in Google Calendar.");
 
       // The new time, counted in moments; a day alone keeps the hour, an hour alone the day.
@@ -161,7 +166,7 @@ export function calendarUpdateTool(api: CalendarApi): Tool<Update> {
         throw new NotAttempted(`Nothing changed yet: "${had.title}" has ${told} guest${told > 1 ? "s" : ""}.${clash ? ` ${clash} Tell Michael before anybody is written to; allow_overlap true if he wants it anyway.` : ""}${i.notify_guests === undefined ? " Call again with notify_guests: true emails them the change, false does not." : ""}`);
       }
       const notify = told > 0 && i.notify_guests !== false;
-      const done: GoogleEvent = await api(`/${target.id}?sendUpdates=${notify || gone.size ? "all" : "none"}`, ctx.signal, { method: "PATCH", body: JSON.stringify(body), ...(target.etag ? { headers: { "if-match": target.etag } } : {}) })
+      const done: GoogleEvent = await api(`/${target.id}?sendUpdates=${notify ? "all" : "none"}`, ctx.signal, { method: "PATCH", body: JSON.stringify(body), headers: { "if-match": target.etag } })
         .catch((e: unknown) => { throw e instanceof CalendarAnswer && e.status === 412 ? new NotAttempted("Nothing changed: the event was changed somewhere else at this moment. Look at it again and repeat the change if it still fits.") : e; });
       const name = i.title ?? had.title, span = Math.round((end - start) / MINUTE);
       const what = moved ? `Moved "${name}"${series ? " (every one)" : found.recurringEventId ? " (only this one)" : ""} from ${had.allDay ? `${dayAt(had.start, zone)} (all day)` : localWhen(had.start, zone)} to ${allDay ? `${dayAt(start, zone)} (all day)` : `${localWhen(start, zone)}, ${span} min`}` : `Changed "${name}"${series ? " (every one)" : ""}: ${Object.keys(body).map((k) => (k === "summary" ? "title" : k === "attendees" ? "guests" : k)).join(", ")}`;
@@ -197,7 +202,7 @@ export function freeSlotsTool(source: () => CalendarSource | undefined): Tool<z.
         windows.length ? `Free for at least ${minutes} minutes:\n${sayWindows(windows, zone, between, 31)}` : `No free ${minutes} minutes in that time.`,
         both.length ? `At the same time: ${both.slice(0, 8).map(([a, b]) => `"${a.title}" and "${b.title}", ${localWhen(b.start, zone)}`).join("; ")}.` : "",
         whole.length ? `All day, not counted as busy: ${whole.slice(0, 8).map((e) => `"${e.title}" ${dayAt(e.start, zone)}`).join("; ")}.` : "",
-        got.unsure ? "Some repeating events have a rule I can't read, so they may be missing here." : "",
+        got.unsure ? "Some events could not be worked out (a rule I can't read, or too many), so they may be missing here." : "",
       ].filter(Boolean).join("\n");
     },
   };

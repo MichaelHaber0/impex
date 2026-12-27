@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { addDays, dayAt, minuteOf, momentOn, momentSaid, weekdayOf } from "../shared/due.ts";
+import { heAsksTo } from "../shared/asks-change.ts";
 import { meantBy, namesNone } from "../shared/which-one.ts";
 import { showsKept } from "../models/private-data.ts";
 import { NotAttempted } from "../tools/outcome.ts";
@@ -32,8 +33,11 @@ export const rescheduleInput = z.object({
 }).strict();
 type Input = z.infer<typeof rescheduleInput>;
 
-/** He asked for it himself, when the task has read what others wrote. */
-export const asksToMove = (said: string | undefined): boolean => /\b(?:snooze|remind|reminders?|move|push|postpone|resched\w+|shift|later|again|delay|put off|bump)\b/i.test(said ?? "");
+/** When the task has read what others wrote, he must have asked for it himself, by its name or as "it". */
+function hisWish(ctx: { tainted?: boolean; said?: string }, names: readonly string[]): void {
+  const not = ctx.tainted ? names.find((n) => !heAsksTo("change", ctx.said, n)) : undefined;
+  if (not !== undefined) throw new NotAttempted(`Nothing moved: this task read what others wrote, and Michael did not ask for this himself about "${not.slice(0, 100)}".`);
+}
 
 /** The new moment; `had`: the time it had, and whether it still waits for it. None: a to-do, which comes in the morning. */
 export function whenTo(i: Pick<Input, "at" | "in_minutes">, now: number, zone: string, had: { at: number; waits: boolean } | undefined): number {
@@ -87,8 +91,9 @@ export function rescheduleTool(schedule: Schedule, came: () => readonly Came[] =
     description: "Snooze or move a reminder or scheduled task in place: the one that just came, one that waits, or the next turn of a repeating one. Never cancel and set it anew for that.",
     risk: "reversible", noReplay: true, keepsText: true, input: rescheduleInput,
     async run(i, ctx) {
-      if (ctx.tainted && !asksToMove(ctx.said)) throw new NotAttempted("Nothing moved: this task read what others wrote, and Michael did not ask for this himself.");
-      const now = ctx.now(), t = meant(i.which, now), had = "id" in t ? Date.parse(t.nextRunAt) : t.at, to = whenTo(i, now, zone, { at: had, waits: "id" in t });
+      const now = ctx.now(), t = meant(i.which, now);
+      hisWish(ctx, ["id" in t ? words(t) : t.text]);
+      const had = "id" in t ? Date.parse(t.nextRunAt) : t.at, to = whenTo(i, now, zone, { at: had, waits: "id" in t });
       const say = (at: number) => `${localWhen(at, zone)} (${localIso(at, zone)}, ${relative(at - now)})`;
       showsKept(t);
       if (!("id" in t)) {
@@ -129,7 +134,7 @@ export function withTodos(tool: Tool<any>, lists: ListStore, schedule: Schedule,
       const now = ctx.now(), which = i.which && !namesNone(i.which) ? i.which : undefined, told = lists.lastTold(now), newest = Math.max(0, ...lately().map((c) => c.at));
       const jobs = which ? meantBy(which, schedule.list(), (j) => reminderWords(j) ?? j.objective) : [], todos = which ? (jobs.length ? [] : lists.datedAs(which, now)) : told && told.at > newest ? told.items : [];
       if (!todos.length || (which && todos.length > 1)) return tool.run(i, ctx);
-      if (ctx.tainted && !asksToMove(ctx.said)) throw new NotAttempted("Nothing moved: this task read what others wrote, and Michael did not ask for this himself.");
+      hisWish(ctx, todos.map((t) => t.text));
       const zone = localZone(), at = whenTo(i, now, zone, undefined);
       lists.putOff(todos, at);
       showsKept(...todos);

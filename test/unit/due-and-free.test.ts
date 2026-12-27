@@ -75,3 +75,15 @@ test("a calendar feed gives its events with the repeating ones, by the clock of 
   assert.ok(many.unsure > 0, "what was not worked out is counted");
   assert.ok(Date.now() - began < 3_000, `${Date.now() - began} ms`);
 });
+
+test("no feed holds the process: a person can send any, and it answers everybody", () => {
+  const now = Date.parse("2026-12-28T15:00:00Z"), rep = (n: number, f: (i: number) => string) => Array.from({ length: n }, (_, i) => f(i)).join(""), ev = (i: number, x: string) => `BEGIN:VEVENT\nUID:${i}\nSUMMARY:x\n${x}\nEND:VEVENT\n`;
+  const read = (body: string) => { const at = performance.now(), f = readFeed(`BEGIN:VCALENDAR\n${body}`.slice(0, 2_000_000), now - 86_400_000, now + 60 * 86_400_000, "America/New_York"); return { f, ms: performance.now() - at }; };
+  for (const [name, body] of Object.entries({
+    "lines of one name": `BEGIN:VEVENT\nDTSTART:20261201T100000Z\n${rep(300_000, () => "EXDATE:1\n")}END:VEVENT`, "daily events": rep(20_000, (i) => ev(i, "DTSTART;TZID=America/New_York:20261201T100000\nRRULE:FREQ=DAILY")), "old rules with a count": rep(300, (i) => ev(i, "DTSTART;TZID=America/New_York:19700101T100000\nRRULE:FREQ=DAILY;COUNT=99999")),
+    "rules that never fit": rep(20_000, (i) => ev(i, "DTSTART:20260201T100000Z\nRRULE:FREQ=MONTHLY;BYMONTHDAY=31;INTERVAL=12")), "a day that never comes": ev(1, "DTSTART:20261201T100000Z\nRRULE:FREQ=DAILY;INTERVAL=7;BYDAY=MO"), "unknown zones": rep(20_000, (i) => ev(i, `DTSTART;TZID=Zone${i} Standard:20261228T100000`)),
+    "one weekday 200 times": rep(1_000, (i) => ev(i, `DTSTART:19000101T100000Z\nRRULE:FREQ=MONTHLY;COUNT=99999;BYDAY=${Array(200).fill("1MO").join(",")}`)), "a long line": `BEGIN:VEVENT\nDTSTART${";A=b".repeat(400_000)}`,
+  })) { const { ms } = read(body); assert.ok(ms < 1_500, `${name}: ${Math.round(ms)} ms`); }
+  assert.ok(read(rep(20_000, (i) => ev(i, "DTSTART;TZID=America/New_York:20261201T100000\nRRULE:FREQ=DAILY"))).f.unsure > 0, "what is left out is counted");
+  assert.deepEqual(read(ev(1, "DTSTART:20261228T100000Z\nRRULE:FREQ=WEEKLY;BYDAY=MO,MO;COUNT=2")).f.events.map((e) => new Date(e.start).toISOString().slice(0, 10)), ["2026-12-28", "2027-01-04"]);
+});

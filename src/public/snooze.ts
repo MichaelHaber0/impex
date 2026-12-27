@@ -3,6 +3,7 @@
 // just today. Here code finds which one is meant, among what waits, what came lately and what repeats; when several fit, it asks.
 import { z } from "zod";
 import { addDays, dayAt, minuteOf, momentOn, momentSaid } from "../shared/due.ts";
+import { heAsksTo } from "../shared/asks-change.ts";
 import { meantBy, namesNone } from "../shared/which-one.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool } from "../tools/registry.ts";
@@ -25,7 +26,7 @@ const input = z.object({
   every: z.boolean().optional().describe("true: a repeating one comes at the new time from now on. Without it only its next time moves."),
 }).strict();
 
-type Target = { id: string; text: string; at: number } & ({ kind: "waiting" | "came" | "repeats" | "came-again" } | { kind: "todos"; ids: string[] });
+type Target = { id: string; text: string; at: number } & ({ kind: "waiting" | "came" | "repeats" | "came-again" } | { kind: "todos"; ids: string[]; names: string[] });
 
 const ASK = "(?:(?:hey|hi|ok|okay|please|pls|plz|impex|can you|could you|no|not now|not yet)[,.!]? )*";
 const SNOOZE = new RegExp(`^${ASK}(?:snooze|remind me again|again|later)(?: (?:it|that|this|(?:the|that|this) (?:reminder|one)))?(?:,? (?:for |in )?(?:(?<span>${SPAN})|(?<days>\\d{1,2}|an?|one|two|three) (?<unit>day|week)s?|(?:until |till |to |at )?(?<until>(?:tomorrow|tonight|noon|(?:mon|tues|wednes|thurs|fri|satur|sun)day)(?: (?:morning|afternoon|evening|night))?(?: at \\d{1,2}(?::\\d\\d)?(?: ?[ap]\\.?m\\.?)?)?|(?:at )?\\d{1,2}(?::\\d\\d)? ?[ap]\\.?m\\.?)))?(?: (?:please|pls|plz|thanks|thank you|thx|ty))*[.!]*$`, "i");
@@ -56,7 +57,7 @@ function came(o: SnoozeOptions): Target[] {
   return [
     ...o.jobs.recent<ReminderPayload>(o.account, REMINDER_KIND, since).map((r): Target => ({ kind: "came", id: r.id, text: r.payload.text, at: r.at })),
     ...o.jobs.recent<{ id: string }>(o.account, ROUTINE_KIND, since).flatMap((r): Target[] => { const own = routines.find((x) => x.id === r.payload.id && x.say); return own ? [{ kind: "came-again", id: own.id, text: own.text, at: r.at }] : []; }),
-    ...(last?.todos.length ? [{ kind: "todos" as const, id: last.todos[0]!.id, ids: last.todos.map((t) => t.id), text: last.todos.map((t) => t.text).join(", "), at: last.at }] : []),
+    ...(last?.todos.length ? [{ kind: "todos" as const, id: last.todos[0]!.id, ids: last.todos.map((t) => t.id), names: last.todos.map((t) => t.text), text: last.todos.map((t) => t.text).join(", "), at: last.at }] : []),
     ...(last?.events ?? []).map((e): Target => ({ kind: "came", id: e.id, text: e.text, at: last!.at })),
   ].sort((a, b) => b.at - a.at);
 }
@@ -81,7 +82,7 @@ export function moveReminderTool(o: SnoozeOptions): Tool<z.infer<typeof input>> 
       const ahead = meantBy(about, waiting, (t) => t.text);
       if (ahead.length) return pick(ahead);
       const todo = meantBy(about, o.desk.read(o.account).todos.filter((t) => !t.done && t.due), (t) => t.text);
-      if (todo.length === 1) return { kind: "todos", id: todo[0]!.id, ids: [todo[0]!.id], text: todo[0]!.text, at: o.now() };
+      if (todo.length === 1) return { kind: "todos", id: todo[0]!.id, ids: [todo[0]!.id], names: [todo[0]!.text], text: todo[0]!.text, at: o.now() };
       const back = meantBy(about, before, (t) => t.text).filter((t, i, all) => all.findIndex((x) => x.text === t.text) === i);
       if (back.length) return pick(back);
       if (!namesNone(about)) throw new NotAttempted(`Nothing moved: no reminder about “${about}” waits or came lately.${waiting.length ? ` Waiting: ${waiting.slice(0, 8).map(one).join("; ")}.` : ""}`);
@@ -114,8 +115,9 @@ export function moveReminderTool(o: SnoozeOptions): Tool<z.infer<typeof input>> 
     description: "Snooze or move a reminder: the one that just came, one that waits, or the next time of a repeating one. Never set a new one for that.",
     risk: "reversible", noReplay: true, input,
     async run({ about, in_minutes, at, every }) {
-      if (o.tainted() && !/\b(?:snooze|remind|reminders?|move|push|postpone|reschedule|later|again)\b/i.test(o.userText)) throw new NotAttempted("Nothing moved: I read web pages, mail or files in this message, and in it the user did not ask for this.");
-      const t = meant(about), to = when(at, in_minutes, t), now = o.now();
+      const t = meant(about), not = o.tainted() ? (t.kind === "todos" ? t.names : [t.text]).find((n) => !heAsksTo("change", o.userText, n)) : undefined;
+      if (not !== undefined) throw new NotAttempted(`Nothing moved: I read web pages, mail or files in this message, and in it the user did not ask for this about “${not}”. Say that they can ask for it.`);
+      const to = when(at, in_minutes, t), now = o.now();
       if (to <= now + 5_000) throw new NotAttempted("Nothing moved: that time is over. Pick a later one.");
       if (to > now + YEAR) throw new NotAttempted("Nothing moved: at most a year ahead.");
       const id = (x: string) => aside(`id ${x.slice(0, 8)}, for move_reminder and cancel_reminder.`);

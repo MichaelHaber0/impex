@@ -121,7 +121,7 @@ export function officeTools(opts: { exec?: PcExec; calendarIcs?: string; platfor
         if (!res.ok) throw new Error(`The calendar address answered HTTP ${res.status}.`);
         const zone = localZone(), now = ctx.now(), days = i.days ?? 7, from = momentOn(dayAt(now, zone), 0, zone);
         const { events, unsure } = readFeed(await res.text(), from, momentOn(addDays(dayAt(now, zone), days), 0, zone), zone); // with the repeating ones (#251)
-        const note = unsure ? "\n(Some repeating events have a rule I can't read: only their first day is known.)" : "";
+        const note = unsure ? "\n(Some events could not be worked out: a rule I can't read, or too many.)" : "";
         if (!events.length) return `No events in the next ${days} days.${note}`;
         return events.slice(0, 80).map((e) => `- ${e.allDay ? `${sayDue({ day: dayAt(e.start, zone) }, now, zone)} (all day)` : `${localWhen(e.start, zone)} to ${clockWords(minuteOf(e.end, zone))}`}: ${e.title}${e.where ? ` @ ${e.where}` : ""}`).join("\n") + note;
       },

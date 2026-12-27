@@ -13,10 +13,12 @@ Status: accepted (2026-12-26, feature request #252, built on the owner's word). 
    rewritten: he is told to cancel it and set it anew.
 5. **The hour a series is meant for is kept** over the spring clock change (`Job.meant`, E-2223), also when that turn was moved by hand.
 6. **One writer at a time.** `data/schedule.json` is read, changed and written under a lock file (`src/shared/file-lock.ts`). Before, the window and the server
-   process lost each other's reminders: 29 of 100 were left in the test (E-2241). A lock whose owner died is taken over.
+   process lost each other's reminders: 29 of 100 were left in the test (E-2241). A lock whose process has ended is taken over at once,
+   one that nobody can tell about after 5 seconds.
 7. On the public number "snooze", "snooze 20 min" and the like need no model.
 
-After a text from outside (mail, web) the owner's tool moves something only if he asked for a move himself.
+After text from outside (mail, web) nothing that is there moves, is ticked off, dated anew or deleted, on either line, unless his own words ask for it
+(`src/shared/asks-change.ts`): a verb of moving together with the thing's name, or with "it" or "my reminder" and nothing else named.
 
 ## Limits
 On the owner's own line a snooze goes through the model. No live run with a free model or a phone.

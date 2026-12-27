@@ -7,6 +7,7 @@ Status: accepted (2026-12-26, feature requests #331, #251, built on the owner's 
    it in between, Google refuses (412) and nothing is overwritten. An event somebody else organizes is not touched.
 2. **Which event** is found by the code: id, his words, or its time ("my 3pm"). If several fit, nothing changes and they are named.
 3. **Guests are never written to by surprise.** With guests `notify_guests` must be said; then, and with new guests, the call is `consequential` and asks.
+   After text from outside only people of his own words can be invited, also at full access, and with `google_calendar_add`.
 4. **A repeating event** changes for one turn unless he said every one. Another weekday for a whole series is refused, because the rule would contradict it.
 5. **Clash.** Making or moving an event looks at what is there. His own entry is made anyway and the answer names the clash and free times, since it can be
    undone and a question would hold him up. With guests it is held until `allow_overlap`, since a mail cannot be taken back. Request #251 wanted a stop

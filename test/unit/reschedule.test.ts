@@ -77,7 +77,7 @@ test("a repeating one: only the next turn moves, or every one from now on", asyn
 test("what others wrote moves nothing; his own words do", async () => {
   const s = setup();
   s.schedule.add(remind("pay the invoice", T0 + DAY));
-  await assert.rejects(s.move({ which: "invoice", at: "2027-06-01T09:00" }, { tainted: true, said: "summarize this mail" }), /did not ask for this himself/);
+  for (const said of ["summarize this mail", "read that page again", "look at it later", "summarize this and push the main points", "move the dentist to June"]) await assert.rejects(s.move({ which: "invoice", at: "2027-06-01T09:00" }, { tainted: true, said }), /did not ask for this himself/, said);
   assert.match(await s.move({ which: "invoice", at: "Friday" }, { tainted: true, said: "read the mail and move my invoice reminder to friday" }), /^Moved/);
 });
 
@@ -108,7 +108,10 @@ test("E-2241: reminders added by several processes at the same moment are all ke
   await Promise.all(["a", "b", "c", "d"].map(run));
   assert.equal(createSchedule(file).list().length, 100);
   assert.ok(!fs.existsSync(`${file}.lock`));
-  // A process that died with the lock does not stop the next one for good.
+  // A process that has just died with the lock is not waited for; one that nobody knows holds it for seconds, not for good.
+  const gone = spawn(process.execPath, ["-e", ""]); await new Promise((r) => gone.on("close", r));
+  fs.writeFileSync(`${file}.lock`, `${gone.pid} x`);
+  const began = Date.now(); createSchedule(file).cancel("nothing"); assert.ok(Date.now() - began < 1_000 && !fs.existsSync(`${file}.lock`));
   fs.writeFileSync(`${file}.lock`, ""); fs.utimesSync(`${file}.lock`, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
   createSchedule(file).add({ objective: "after", at: Date.now() + 1e8, repeat: "none" });
   assert.equal(createSchedule(file).list().length, 101);
@@ -139,6 +142,11 @@ test("dates: unreadable ones are said, past ones refused, others' words set noth
   assert.match(await s.add({ list: "to-do", items: ["clean the garage"], due: "when it stops raining" }), /names no day I can tell, so I will not remind him/);
   await assert.rejects(s.add({ list: "to-do", items: ["taxes"], due: "2026-12-01" }), /is over/);
   assert.match(await s.add({ list: "to-do", items: ["wire the money"], due: "tomorrow" }, { tainted: true, said: "add what the mail asks to my list" }), /No reminder: the date came from what others wrote/);
+  // One with a day is neither moved nor silenced by a page.
+  await s.add({ list: "to-do", items: ["rent"], due: "Friday" });
+  await assert.rejects(s.add({ list: "to-do", items: ["rent"], due: "5" }, { tainted: true, said: "what does this page say about the 5 o'clock dentist" }), /did not ask for another day for "rent"/);
+  assert.deepEqual(s.lists.items("to-do").find((i) => i.text === "rent")!.on, { day: "2027-01-01" });
+  s.lists.done("to-do", "rent");
   const file = path.join(dir(), "lists.json");
   fs.writeFileSync(file, JSON.stringify({ "to-do": [{ text: "long over", done: false, added: "2026-11-01T12:00:00.000Z", due: "Friday" }, { text: "still ahead", done: false, added: "2026-12-27T12:00:00.000Z", due: "Dec 30" }] }));
   const old = createLists(file);

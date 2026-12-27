@@ -486,6 +486,7 @@ export class PlatformChat {
       if (address) {
         text = address.without;
         const linked = await linkCalendar(this.plans!, account, address.url, AbortSignal.any([AbortSignal.timeout(25_000), ...(o.signal ? [o.signal] : [])]));
+        if (address.more) linked.say += " I can read one calendar, so I took the first of the addresses.";
         // More than the address and a few words around it is a question of its own, and goes on.
         if (!linked.ok || !/\?|\b(?:when|what|find|am i|free|busy|move|add|remind)\b/i.test(text)) { store("user", text); store("assistant", linked.say); return { reply: linked.say }; }
         notes.push(linked.say);
