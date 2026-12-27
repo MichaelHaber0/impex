@@ -175,3 +175,11 @@ export function disturbed(before: Grey, after: Grey, drawn: Uint8Array): boolean
   }
   return other > Math.max(12, free * 0.005);
 }
+
+/** How thick the lines came out, in points: what got dark there against lines of one point. For the first few strokes, before they lie on each other. */
+export function thickness(before: Grey, after: Grey, strokes: readonly Stroke[], w: number, h: number): number {
+  const fine = inked(strokes, w, h, w, h).reduce((n, v) => n + v, 0), cell = (w / before.w) * (h / before.h);
+  let dark = 0;
+  for (let i = 0; i < before.d.length; i++) dark += Math.max(0, before.d[i]! - after.d[i]!) / Math.max(1, before.d[i]!);
+  return fine ? (dark * cell) / fine : 0;
+}

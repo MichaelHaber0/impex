@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { paper, sheet } from "../src/dive/draw.ts";
-import { arrived, disturbed, gridFor, inked, sketch } from "../src/dive/sketch.ts";
+import { arrived, disturbed, gridFor, inked, sketch, thickness } from "../src/dive/sketch.ts";
 import { HandsError, startHands, was, type HandsEvent } from "../src/dive/hands.ts";
 
 if (process.platform !== "win32" || !process.env.CI) {
@@ -574,7 +574,19 @@ while ((Get-Date) -lt $end) { $f = New-Object Windows.Forms.Form; $f.TopMost = $
     expect(Boolean(free), `no paper in ${front.title} (${front.app}); ${bounds}`);
     const on = sheet(free!), size = gridFor(on.w, on.h), strokes = sketch(await hands.picture(fs.readFileSync(file), size.w, size.h), on.w, on.h);
     const shot = () => hands.grey(on, Math.ceil(on.w / 4), Math.ceil(on.h / 4));
+    // As Dive does it: Paint begins with a thick brush, that is noticed after 40 strokes, the canvas is emptied and the pencil taken.
+    const empty = await shot();
+    await hands.strokes({ x: on.x, y: on.y }, front.win, strokes.slice(0, 40));
+    await sleep(500);
+    const brush = thickness(empty, await shot(), strokes.slice(0, 40), on.w, on.h);
+    await hands.keys([["ctrl", "a"], ["delete"]]);
+    const pencil = (await hands.controls(all, "pencil")).items.find((c) => /^pencil$/i.test(c.name));
+    expect(Boolean(pencil), `no pencil: ${bounds}`);
+    await hands.click({ x: pencil!.x, y: pencil!.y }, "left", 1);
+    await hands.move({ x: 900, y: 660 });
+    await sleep(500);
     const before = await shot(), t = Date.now();
+    let fine = 0;
     const there = await hands.at({ x: on.x + 60, y: on.y + 60 }), inside = (await hands.controls(on)).items.filter((c) => c.x >= on.x && c.x <= on.x + on.w && c.y >= on.y && c.y <= on.y + on.h).map((c) => `${c.type} ${c.name}`);
     let guards = 0, other = 0;
     for (let i = 0; i < strokes.length; i += 40) {
@@ -583,14 +595,15 @@ while ((Get-Date) -lt $end) { $f = New-Object Windows.Forms.Form; $f.TopMost = $
       await hands.at({ x: on.x + strokes[i]![0]!, y: on.y + strokes[i]![1]! });
       if (disturbed(before, await shot(), inked(strokes.slice(0, i + 40), on.w, on.h, before.w, before.h))) other++;
       guards += Date.now() - g;
+      if (i === 0) { await sleep(300); fine = thickness(before, await shot(), strokes.slice(0, 40), on.w, on.h); }
     }
     const ms = Date.now() - t;
     await sleep(500);
     const share = arrived(before, await shot(), inked(strokes, on.w, on.h, before.w, before.h));
     fs.mkdirSync("dive-pictures", { recursive: true });
     await theUser(`shot ${path.resolve("dive-pictures", "paint.png")}`);
-    const said = `${front.app}: ${strokes.length} strokes in ${ms} ms on ${on.w} x ${on.h}, ${Math.round(share * 100)}% arrived, looking between them ${guards} ms, "something else" ${other} times; there: ${there.type} "${there.name}", "${there.front.title}"; in the part: ${inside.join(", ") || "nothing"}; ${bounds}`;
-    expect(share > 0.85 && other === 0 && !inside.length, said);
+    const said = `${front.app}: ${strokes.length} strokes in ${ms} ms on ${on.w} x ${on.h}, ${Math.round(share * 100)}% arrived, lines ${brush.toFixed(1)} points thick with the brush, ${fine.toFixed(1)} with the pencil, looking between them ${guards} ms, "something else" ${other} times; there: ${there.type} "${there.name}", "${there.front.title}"; in the part: ${inside.join(", ") || "nothing"}; ${bounds}`;
+    expect(share > 0.85 && brush > 3 && fine > 0.5 && fine < 2 && other === 0 && !inside.length, said);
     const wrong = await code(hands.strokes({ x: on.x, y: on.y }, 1, [[1, 1, 9, 9]]));
     expect(wrong === "failed", `a drawing in another window: ${wrong}`);
     const running = code(hands.strokes({ x: on.x, y: on.y }, front.win, strokes.slice(0, 400)));

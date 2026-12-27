@@ -35,7 +35,10 @@ class Canvas {
     for (let y = 0; y < p.h; y++) for (let x = 0; x < p.w; x++) { const i = Math.floor((y / p.h) * rows) * cols + Math.floor((x / p.w) * cols); out[i]! += this.d[(p.y + y) * 1001 + p.x + x]!; n[i]!++; }
     return { w: cols, h: rows, d: Uint8Array.from(out, (v, i) => v / Math.max(1, n[i]!)) };
   }
+  /** How thick its lines are. */
+  brush = 1;
   draw(at: { x: number; y: number }, lines: readonly number[][]) {
+    if (this.brush > 1) { const b = this.brush; this.brush = 1; for (let i = 0; i < b * b; i++) this.draw({ x: at.x + (i % b), y: at.y + Math.floor(i / b) }, lines); this.brush = b; this.lines -= lines.length * (b * b - 1); return; }
     for (const l of lines) { this.lines++; for (let i = 0; i + 3 < l.length; i += 2) { const n = Math.max(1, Math.abs(l[i + 2]! - l[i]!), Math.abs(l[i + 3]! - l[i + 1]!)); for (let k = 0; k <= n; k++) this.d[(at.y + Math.round(l[i + 1]! + ((l[i + 3]! - l[i + 1]!) * k) / n)) * 1001 + at.x + Math.round(l[i]! + ((l[i + 2]! - l[i]!) * k) / n)] = 0; } }
   }
 }
@@ -1349,4 +1352,16 @@ test("before the user has chosen between Live and Private, a how-to is asked as 
   session.from({ t: "text", text: "draw a person" });
   await ev!.call({ id: "l", name: "learn", args: { task: "draw a person" } });
   assert.equal(secret, true);
+});
+test("a brush that is too thick for a picture is noticed after 40 strokes, with what to change; the pencil draws on to the end", async (t) => {
+  const canvas = new Canvas(), step = { do: "draw", x: 500, y: 500, text: "a young woman" };
+  const d = start(t, { settings: { asks: false }, world: paint(canvas), parts: { picture: async () => Buffer.from("jpeg") } });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "draw a woman" });
+  canvas.brush = 5;
+  assert.match(String((await d.act(step)).error), /about \d points thick.*Empty the canvas first.*Pencil/);
+  assert.equal(canvas.lines, 40);
+  canvas.clear();
+  canvas.brush = 1;
+  assert.match(String((await d.act(step)).result), /strokes, 9\d%|strokes, 100%/);
 });

@@ -6,7 +6,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import type { Autonomy } from "../governor.ts";
 import { EFFECTS, parseKeys, toPixel, toShare, type Point, type Rect, type Step } from "./actions.ts";
 import { COARSE, ends, isPress, overlap, paper, readLines, sheet } from "./draw.ts";
-import { arrived, disturbed, gridFor, inked, sketch, type Grey, type Stroke } from "./sketch.ts";
+import { arrived, disturbed, gridFor, inked, sketch, thickness, type Grey, type Stroke } from "./sketch.ts";
 import type { PictureMaker } from "./picture.ts";
 import { HandsError, was, type Hands, type Was } from "./hands.ts";
 import { BUTTON, changesLine, copiesHere, copiesSecret, enterSends, isLauncher, isPasswordWindow, isTerminal, judge, LOOKUP_FIELD, mayBeNamed, moves, mustSay, notWritten, presses, takesLines, writes, type Control, type Decision, type Front, type Kind, type Lacking, type RuleOf } from "./policy.ts";
@@ -86,6 +86,8 @@ const ANSWERS: Record<Exclude<Answer, "yes">, string> = {
 const SAY = `Say in effect what this press itself does (${EFFECTS.join(", ")}), as you see it in the picture, and do it again.`;
 /** Here a line with the button down would press, choose or move something. */
 const NO_CANVAS = /^(?:Button|SplitButton|Hyperlink|MenuItem|Menu|MenuBar|ListItem|DataItem|TreeItem|TabItem|CheckBox|RadioButton|ComboBox|Edit|Slider|ScrollBar|Thumb|ToolBar|TitleBar|Header|HeaderItem|Spinner)$/i;
+/** A picture drawn with thicker lines becomes one dark blot (Paint begins with a brush of 5 points). */
+const THICK = 3;
 /** Strokes between two looks at the user, and after how many it is looked whether the canvas takes them. */
 const AT_ONCE = 40, TRIAL = 80;
 const WRITTEN_IN = /^(?:Edit|ComboBox|Group|Custom|Pane|Text)$/i;
@@ -430,7 +432,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
       if (a.front.win !== first.front.win || b.front.win !== first.front.win) throw new Error(CHANGED);
       return { ...a, end: b.at!, to: { control: b.control!, front: b.front } };
     };
-    let share1 = 0, bad = false;
+    let share1 = 0, bad = false, thick = 0;
     const did = await safely({ ...step, do: "drag" }, look, async () => {
       const before = job!.before && from > 0 ? job!.before : await shot(on);
       job!.before = before;
@@ -448,6 +450,11 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
         done += some.length;
         job!.done = done;
         job!.at = Date.now();
+        if (!own && done === AT_ONCE) {
+          await sleep(300);
+          thick = thickness(before, await shot(on), strokes.slice(0, done), on.w, on.h);
+          if (thick > THICK) return;
+        }
         if (done - from === TRIAL || done >= strokes.length) {
           await sleep(300);
           share1 = await share(before, on, strokes.slice(from, done));
@@ -456,6 +463,10 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
       }
     });
     if (typeof did === "string") return { why: did };
+    if (thick > THICK) {
+      w.draft.drawing = undefined;
+      return { why: `The line is about ${Math.round(thick)} points thick, and the picture would become one dark blot, so I stopped after ${done} strokes. Empty the canvas first (in Paint keys ctrl+a, then delete), then choose the Pencil or the thinnest size and black, and draw again.` };
+    }
     if (bad) {
       w.draft.drawing = undefined;
       return { why: `Only ${Math.round(share1 * 100)}% of the first ${done - from} strokes can be seen, so I stopped. The canvas does not take them: choose the pencil or a thin brush and black, zoom to 100%, empty the canvas, then draw again.` };
