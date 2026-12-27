@@ -5,6 +5,7 @@ import { jsonFile, objectOf } from "../shared/json-store.ts";
 import path from "node:path";
 import { z } from "zod";
 import { keptPrivate, showsKept } from "../models/private-data.ts";
+import { whichItem } from "../shared/lists.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool, ToolContext } from "../tools/registry.ts";
 import { currentTaskOrigin } from "../brain/initiative.ts";
@@ -36,13 +37,6 @@ export function createLists(file: string, warn?: (detail: string) => void) {
     return !due || (!i.on && i.told === undefined && isLate(due, now, zone)) ? undefined : { due, since, ...(i.told === undefined ? {} : { told: i.told }), ...(i.again === undefined ? {} : { again: i.again }), ...(i.lead === undefined ? {} : { lead: i.lead }) };
   };
   const open = (now: number, zone: string) => Object.values(lists).flat().flatMap((item) => { const d = dated(item, now, zone); return d ? [{ item, d }] : []; });
-  const find = (items: ListItem[], what: string) => {
-    const w = what.trim().toLowerCase();
-    const n = Number(w);
-    if (Number.isInteger(n) && n >= 1 && n <= items.length) return n - 1;
-    const exact = items.findIndex((i) => i.text.toLowerCase() === w);
-    return exact >= 0 ? exact : items.findIndex((i) => i.text.toLowerCase().includes(w));
-  };
   /** The list he means: a mistyped name is the list that is there ("grocreies"), not a second one (E-1534). */
   const meantBy = (name: string): string => {
     const k = key(name);
@@ -87,6 +81,9 @@ export function createLists(file: string, warn?: (detail: string) => void) {
         // The same thing with a day now, or another one: that one is changed.
         if (there && due && due !== there.due) { delete there.told; delete there.again; delete there.lead; Object.assign(there, { due, added: new Date().toISOString(), ...how }); added.push(t); }
         if (there) continue;
+        // Ticked off earlier and needed again: it is on the list once.
+        const old = list.findIndex((i) => i.text.toLowerCase() === t.toLowerCase());
+        if (old >= 0) list.splice(old, 1);
         list.push({ text: t, done: false, added: new Date().toISOString(), ...(due ? { due, ...how } : {}), ...keptPrivate(t) });
         added.push(t);
       }
@@ -95,7 +92,7 @@ export function createLists(file: string, warn?: (detail: string) => void) {
     },
     done(name: string, what: string, remove = false) {
       const list = lists[remove ? key(name) : meantBy(name)] ?? [];
-      let at = find(list, what);
+      let at = whichItem(list, what);
       // "Got the mlik" ticks off the milk. What is deleted is only what he named.
       if (at < 0 && !remove) { const near = nearest(what, list.filter((i) => !i.done).map((i) => i.text)); at = near === undefined ? -1 : list.findIndex((i) => !i.done && i.text === near); }
       if (at < 0) return undefined;

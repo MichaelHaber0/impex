@@ -55,7 +55,7 @@ export const LEFT_OUT: Readonly<Record<string, string>> = {
   "dive.key": "IMPEX's window writes it anew at each start, from its own process (ADR-0393); put back, Dive would refuse its own window",
   "log.jsonl": "record", "usage.jsonl": "record", "tasks.jsonl": "record", "strategy.jsonl": "record", "pc-audit.jsonl": "record", "safeword-audit.jsonl": "record", "notify-history.json": "record",
   "claude-spend.jsonl": "a count that only grows, checked against its second copy and the other computer", "claude-spend.json": "the same",
-  "code-scores.json": "measured", "model-limits.json": "measured", "model-rotation.json": "measured", "model-scout.json": "measured", "model-speed.json": "measured",
+  "code-scores.json": "measured", "model-limits.json": "measured", "model-stress.json": "measured", "model-rotation.json": "measured", "model-scout.json": "measured", "model-speed.json": "measured",
   "health.json": "last run", "automations.json": "last run", "telegram-offset.json": "last seen", "second-opinion.json": "count of a day", "photon-welcomed.json": "said once",
   "research-cache.json": "text from outside, read as such", "observer-hooks": "text from outside, read as such",
   "voice-replies.json": "how an answer is spoken", "window-look.json": "how the window looks", "account-before": "copies of what a login replaced; nothing reads them back", "pet.json": "shown or not",

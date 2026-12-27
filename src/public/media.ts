@@ -8,6 +8,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ImagePart } from "../models/types.ts";
+import { convert, CONVERT_LIMITS, inTurn, runOnFile } from "../shared/convert.ts";
 import { officeWords } from "../shared/office-text.ts";
 import { checkWav } from "./call.ts";
 
@@ -25,77 +26,11 @@ export interface Speech {
   synthesize?(text: string, signal?: AbortSignal, o?: { private?: boolean }): Promise<{ audio: Buffer; mime: string }>;
 }
 
-export const MEDIA_LIMITS = { audioBytes: 10 * 1024 * 1024, audioSeconds: 300, imageBytes: 4 * 1024 * 1024, images: 2, textFileChars: 100_000, convertMs: 30_000, maxPixels: 25_000_000,
-  /** Megabytes for a program that opens a stranger's file: the most it may have, as prlimit counts it (ffmpeg's libraries alone are 53), and what an ordinary file really uses (measured 2026-12-22). */
-  pdf: [24, 12], voice: [80, 14], picture: [96, 58] } as const;
-const [prlimit, choom] = ["prlimit", "choom"].map((name) => existsSync(`/usr/bin/${name}`));
+export const MEDIA_LIMITS = { audioBytes: 10 * 1024 * 1024, audioSeconds: 300, imageBytes: 4 * 1024 * 1024, images: 2, textFileChars: 100_000, ...CONVERT_LIMITS };
 
 /** Audio formats the speech engines read as they are; anything else (iPhone's .caf voice notes) is converted first. */
 const SPEECH_READY = new Set(["audio/mpeg", "audio/mp3", "audio/mp4", "audio/m4a", "audio/x-m4a", "audio/wav", "audio/x-wav", "audio/ogg", "audio/webm", "audio/flac"]);
 const VISION_READY = new Set<ImagePart["mediaType"]>(["image/png", "image/jpeg", "image/webp", "image/gif"]);
-
-// One program at a time, whether for a picture, a voice note or a PDF (E-1501): two would not fit beside the line in its 180 MB. At most
-// 4 wait, more get "couldn't open" rather than piling up in memory.
-let chain: Promise<unknown> = Promise.resolve();
-let waiting = 0;
-function inTurn<T>(work: () => Promise<T | undefined>): Promise<T | undefined> {
-  if (waiting >= 5) return Promise.resolve(undefined);
-  waiting++;
-  const next = chain.then(work).finally(() => { waiting--; });
-  chain = next.catch(() => undefined);
-  return next;
-}
-
-/**
- * Whether a program that uses `mb` fits beside this service in the memory both may have together (systemd's MemoryMax); true where
- * that is not known. When it runs out, the kernel ends a program or the line itself, and systemd may stop the service for either (E-1502).
- */
-function fits(mb: number): boolean {
-  try {
-    const may = process.constrainedMemory(), own = Number(/^RssAnon:\s+(\d+)/m.exec(readFileSync("/proc/self/status", "utf8"))![1]) * 1024;
-    return !may || own + (mb + 4) * 1024 * 1024 <= may; // 4: what the kernel itself keeps for them
-  } catch { return true; }
-}
-
-/** Named at the start: without these settings the C library keeps what the program has given back, and a few files fill a small service (E-1502). */
-export const memoryWarnings = (env: Record<string, string | undefined>, may = process.constrainedMemory()): string[] =>
-  may > 0 && may < 300 * 1024 * 1024 && !env.MALLOC_ARENA_MAX ? ["This service has little memory and runs without the settings of deploy/impex-public-memory.conf: a few files at once can end it. Install that file for its unit."] : [];
-
-/**
- * Runs a program that opens a stranger's file (E-1501). It has the memory ordinary files need and no more (a prepared PDF of 74 KB
- * took 380 MB and ended the line for everybody); should memory run out all the same, it goes and the line stays; it is ended
- * for good when its time is over; and it is told nothing of this service's environment, which holds keys. Gives back its exit code,
- * -1 for a crash, undefined when it did not run or was ended.
- */
-async function runOnFile(program: "ffmpeg" | "pdftotext" | "pdftoppm", args: string[], [data, used]: readonly [number, number], run: typeof spawn, ms: number = MEDIA_LIMITS.convertMs): Promise<number | undefined> {
-  if (!fits(used)) return undefined;
-  // --data counts what the program writes to; --as, used before, also counted what its threads only reserve, so an ordinary file
-  // could fail on a busy machine. Small stacks: each thread's counts in full. --fsize: a small file can unpack to more than the disk has.
-  const command = [...(choom ? ["choom", "-n", "1000", "--"] : []), ...(prlimit ? ["prlimit", `--data=${data * 1024 * 1024}`, "--stack=1048576", "--fsize=16777216", "--"] : []), program, ...args];
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(?:PATH|TMPDIR|TMP|TEMP|LANG|LC_\w+|SYSTEMROOT|PATHEXT)$/i.test(k)));
-  return await new Promise((resolve) => {
-    const p = run(command[0]!, command.slice(1), { stdio: "ignore", timeout: ms, killSignal: "SIGKILL", env });
-    p.on("error", () => resolve(undefined));
-    p.on("close", (code, signal) => resolve(code ?? (signal === "SIGKILL" ? undefined : -1)));
-  });
-}
-
-/** Runs ffmpeg on the bytes with fixed arguments; undefined when it is not installed, overloaded or fails. */
-export function convert(bytes: Buffer, out: { ext: "wav" | "m4a" | "jpg"; args: string[] }, run: typeof spawn = spawn): Promise<Buffer | undefined> {
-  return inTurn(async () => {
-    const dir = mkdtempSync(join(tmpdir(), "impex-media-"));
-    try {
-      const src = join(dir, "in");
-      const dst = join(dir, `out.${out.ext}`);
-      writeFileSync(src, bytes, { mode: 0o600 });
-      // Hardened: local file input only, one thread, at most 25 megapixels decoded (a 731 KB PNG of 16000x16000 took 826 MB in review).
-      // -filter_threads 1 too (E-278): under a memory cap the scale filter's extra threads sometimes failed to start on a
-      // busy machine ("Resource temporarily unavailable"), turning an ordinary picture into "couldn't open".
-      const args = ["-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "1", "-filter_threads", "1", "-protocol_whitelist", "file", "-max_pixels", String(MEDIA_LIMITS.maxPixels), "-i", src, ...out.args, "-y", dst];
-      return await runOnFile("ffmpeg", args, out.ext === "jpg" ? MEDIA_LIMITS.picture : MEDIA_LIMITS.voice, run) === 0 ? readFileSync(dst) : undefined;
-    } catch { return undefined; } finally { rmSync(dir, { recursive: true, force: true }); }
-  });
-}
 
 export const toSpeechWav = (b: Buffer, run?: typeof spawn) => convert(b, { ext: "wav", args: ["-t", String(MEDIA_LIMITS.audioSeconds), "-ac", "1", "-ar", "16000", "-f", "wav"] }, run);
 /** For an engine reached over the network: five minutes are 1.8 MB instead of the WAV's 9.6 MB (E-1302). AAC is built into every ffmpeg. */

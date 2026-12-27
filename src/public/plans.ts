@@ -66,6 +66,13 @@ export class PlanDesk {
     this.sync(account);
   }
 
+  /** All lists with what is on them, for the account's own download and for judging what a reply says of them. */
+  lists(account: string): Record<string, { text: string; done: boolean }[]> {
+    const out: Record<string, { text: string; done: boolean }[]> = {};
+    for (const t of this.read(account).todos) (out[t.list] ??= []).push({ text: t.text, done: Boolean(t.done) });
+    return out;
+  }
+
   /** Everything that will be said, soonest first. */
   upcoming(account: string): { id: string; at: number; text: string }[] {
     const p = this.read(account), zone = this.dayZone(account) ?? "UTC";
@@ -211,11 +218,13 @@ const freeInput = z.object({
 
 const idOf = (id: string) => aside(`id ${id}. It needs no reminder of its own.`);
 const quoted = (all: readonly string[]) => all.map((t) => `“${t}”`).join(", ");
-const listName = (said: string | undefined): string => { const n = plain(said ?? "to-do").replace(/ list$/, ""); return /^(?:to ?do|todos|tasks?|)$/.test(n) ? "to-do" : /^(?:grocery|shopping|groceries)$/.test(n) ? "groceries" : n; };
+export const listName = (said: string | undefined): string => { const n = plain(said ?? "to-do").replace(/ list$/, ""); return /^(?:to ?do|todos|tasks?|)$/.test(n) ? "to-do" : /^(?:grocery|shopping|groceries)$/.test(n) ? "groceries" : n; };
 
-export function planTools(o: { account: string; desk: PlanDesk; userText: string; web: Pick<WebTurn, "tainted" | "wrap"> }) {
+export function planTools(o: { account: string; desk: PlanDesk; userText: string; web: Pick<WebTurn, "tainted" | "wrap" | "addPrivate"> }) {
   const { desk, account } = o, now = () => desk.now();
   const NO_CITY = "the user's time zone is not known, so a clock time would be a guess. Ask which city they are in and call set_timezone.";
+  /** What a result here may name of their lists and calendar: the web tools have to know it (E-2243). */
+  const seen = (events: readonly { title: string; where?: string | undefined }[], todos: readonly { text: string }[] = []) => o.web.addPrivate([...events.map((e) => `${e.title} ${e.where ?? ""}`), ...todos.map((t) => t.text)].join("\n"));
   const mine = (words: string, what: string) => { if (o.web.tainted && !inUsersWords(words, o.userText)) throw new NotAttempted(`Not ${what}: after reading web pages, mail or files I only write down the user's own words.`); };
   /** After text from outside a thing that is there changes only when the user's own message asks for it, by its name or as "it". */
   const asked = (act: "change" | "end" | "done", names: readonly string[]) => { const not = o.web.tainted ? names.find((n) => !heAsksTo(act, o.userText, n)) : undefined; if (not !== undefined) throw new NotAttempted(`Nothing changed: I read web pages, mail or files in this message, and in it the user did not ask for this about “${not}”. Say that they can ask for it.`); };
@@ -226,6 +235,7 @@ export function planTools(o: { account: string; desk: PlanDesk; userText: string
     risk: "reversible", input: todoInput,
     async run({ action, items = [], due, remind_days_before: lead, list }) {
       const p = desk.read(account), name = listName(list), open = p.todos.filter((t) => !t.done), zone = desk.dayZone(account);
+      seen([], open);
       if (action === "show") {
         const shown = (list ? open.filter((t) => t.list === name) : open).sort((a, b) => (a.due?.day ?? "9").localeCompare(b.due?.day ?? "9") || a.added - b.added);
         if (!shown.length) return list ? `Nothing is on the ${name} list.` : "Nothing is on any list.";
@@ -304,11 +314,13 @@ export function planTools(o: { account: string; desk: PlanDesk; userText: string
       if (i.action === "unlink" && o.web.tainted && !heAsksToUnlink(o.userText)) throw new NotAttempted("Not unlinked: I read web pages, mail or files in this message, and in it the user did not ask for that.");
       if (i.action === "unlink") return desk.unlink(account) ? "Done: I no longer read your linked calendar." : "No calendar is linked.";
       const zone = desk.zone(account), p = desk.read(account);
+      seen(p.events);
       if (!zone) throw new NotAttempted(`Nothing changed: ${NO_CITY}`);
       // It is read back later as the user's own data, so a place out of a page is not kept.
       const foreign = o.web.tainted && Boolean(i.where) && !inUsersWords(i.where!, o.userText), place = foreign ? undefined : i.where, left = foreign ? " I left the place out: it is not in the user's own words. They can tell me it." : "";
       if (i.action === "show") {
         const to = momentOn(addDays(dayAt(now(), zone), i.days ?? 7), 0, zone), own = p.events.filter((e) => e.end > now() && e.start < to), f = await desk.feed(account, to, ctx.signal);
+        seen(f.events);
         const row = (e: { title: string; start: number; end: number; allDay?: boolean | undefined; where?: string | undefined }) => `- ${e.allDay ? `${sayDue({ day: dayAt(e.start, zone) }, now(), zone)}, all day` : `${sayWhen(e.start, now(), zone)}, ${span(e.end - e.start)}`}: ${e.title}${e.where ? ` (${e.where})` : ""}`;
         const all = own.sort((a, b) => a.start - b.start).map(row).join("\n"), theirs = f.events.slice(0, 80).map(row).join("\n");
         const notes = [f.trouble ? `Your linked calendar could not be read: ${f.trouble}.` : "", f.unsure ? "Some events in the linked calendar could not be worked out (a rule I can't read, or too many), so they may be missing." : "", !desk.linked(account) ? "No calendar is linked (action link says how)." : ""].filter(Boolean).join(" ");
@@ -372,6 +384,7 @@ export function planTools(o: { account: string; desk: PlanDesk; userText: string
       if (!between) throw new NotAttempted("Not looked up: write between like 13:00-17:00.");
       const from = Math.max(now(), momentOn(first.day, 0, zone)), days = i.days ?? 7, to = momentOn(addDays(dayAt(from, zone), days), 0, zone);
       const own = desk.read(account).events.filter((e) => e.end > from && e.start < to), f = await desk.feed(account, to, ctx.signal), theirs = f.events.filter((e) => e.end > from && !e.free);
+      seen(own);
       if (!own.length && !desk.linked(account)) return `I can't tell yet when you are busy: nothing is on the calendar I keep, and no other is linked. ${HOW_TO_LINK}`;
       if (!own.length && f.trouble) throw new Error(`The linked calendar could not be read (${f.trouble}), so I can't tell when they are free.`);
       const timed = [...own.map((e) => ({ ...e, name: `“${e.title}”` })), ...theirs.map((e) => ({ ...e, name: "something in your linked calendar" }))].filter((e) => !e.allDay);

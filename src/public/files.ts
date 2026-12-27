@@ -15,6 +15,7 @@ export const MIME = {
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   pdf: "application/pdf",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
 } as const;
 
 /** What a name that is cut off must not end in: "30 min dog walk and". */
@@ -27,7 +28,10 @@ export function safeName(raw: string, ext: keyof typeof MIME): string {
 
 export class TurnFiles {
   readonly files: TurnFile[] = [];
+  /** The text of the files the user sent with this message. */
+  readonly sent: readonly { name: string; text: string }[];
   private bytes = 0;
+  constructor(sent: readonly { name: string; text: string }[] = []) { this.sent = sent; }
   add(f: TurnFile): string {
     // Made again under its name, with something changed: the newer one goes (E-1629).
     const at = this.files.findIndex((x) => x.name === f.name), before = this.files[at]?.bytes.length ?? 0;

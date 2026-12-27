@@ -1,7 +1,7 @@
 // What time it is for the user (ADR-0345). A phone number does not say where someone is, so IMPEX asks once and keeps the
 // answer; until then a clock time in a reminder, an alarm or a schedule is a guess, and the prompt says so.
 import { z } from "zod";
-import { localIso, localWhen, zoneOffsetMin } from "../shared/local-time.ts";
+import { localIso, localWhen, parseLocal, zoneOffsetMin } from "../shared/local-time.ts";
 import { zoneSaid } from "../shared/zones.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool } from "../tools/registry.ts";
@@ -19,8 +19,8 @@ export { clocksIn, minutesIn, SPAN } from "../shared/clock-words.ts";
 export function clockLine(now: number, zone: string | undefined, likely?: string, job = false): string {
   const at = (z: string) => `${localWhen(now, z)} (${localIso(now, z)})`;
   if (zone) return `Current time for the user: ${at(zone)}, in ${zone}.${job ? "" : " Every time they say or hear is in that zone."}`;
-  const time = likely ? `Current time for the user, by their phone number: probably ${at(likely)}. "Today", "tonight" and "tomorrow" count from that.` : `Current time: ${new Date(now).toISOString()} (UTC).`;
-  return job ? time : `${time} ${likely ? "Their time zone is not known for sure. It is a guess" : "The user's time zone is not known"}: before anything at a clock time, ask which city they are in and call set_timezone. "In 20 minutes" needs no city: do it at once.`;
+  const time = likely ? `Current time for the user, by their phone number: probably ${at(likely)}. "Today", "tonight" and "tomorrow" count from that.` : `Current time: ${new Date(now).toISOString()} (UTC, a ${new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: "UTC" }).format(now)}).`;
+  return job ? time : `${time} ${likely ? "Their time zone is not known for sure. It is a guess" : "The user's time zone is not known"}: before anything at a clock time, ask which city they are in and call set_timezone, but not for a calendar file: it keeps the time as they said it. "In 20 minutes" needs no city: do it at once.`;
 }
 
 /**
@@ -77,6 +77,34 @@ export function timezoneTool(o: { account: string; state: AccountState; tainted:
       o.state.set(o.account, "zone", known);
       o.changed?.(known);
       return `Time zone saved: it is now ${localWhen(o.now(), known)} in ${known.split("/").at(-1)!.replaceAll("_", " ")}.\n${aside(`${known}, ${localIso(o.now(), known)}. Now do what they asked with that time.`)}`;
+    },
+  };
+}
+
+const cityOf = (zone: string) => zone.split("/").at(-1)!.replaceAll("_", " ");
+const clockInput = z.object({
+  zones: z.array(z.string().max(60)).min(1).max(5).describe("IANA names of the places: Australia/Sydney, America/New_York. The place a given time is in comes first."),
+  at: z.string().max(20).optional().describe("A clock time in the first place, YYYY-MM-DDTHH:MM. Leave out for now."),
+}).strict();
+
+/** The time in other places (E-1850): a small model gets the hours between two places wrong. */
+export function worldClock(o: { now: () => number; zone: () => string | undefined }): Tool<z.infer<typeof clockInput>> {
+  return {
+    name: "world_clock", description: "The exact time in other places, now or for a given clock time, and the hours between them. Use it for every question about the time somewhere else.", risk: "read_only", input: clockInput,
+    async run({ zones, at }) {
+      const places = zones.map((name) => { const zone = validZone(name) ?? validZone(zoneSaid(name).zone ?? ""); if (!zone) throw new NotAttempted(`"${name}" is not a time zone name. Use the IANA name, like America/New_York or Europe/London.`); return { name: cityOf(name), zone }; });
+      const moment = at === undefined ? o.now() : /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d)?$/.test(at) ? parseLocal(at, places[0]!.zone) : NaN, own = o.zone();
+      if (!Number.isFinite(moment)) throw new NotAttempted(`"${at}" is not a date and time. Write it as 2026-12-31T21:00.`);
+      const from = own ? { name: "the user", zone: own } : places.length > 1 ? places[0]! : undefined;
+      const minutes = (zone: string) => zoneOffsetMin(zone, moment);
+      const apart = (p: typeof places[number]) => {
+        if (!from || p === from) return "";
+        const m = minutes(p.zone) - minutes(from.zone), away = Math.abs(m);
+        if (!m) return own ? ", the user's own time" : `, the same as ${from.name}`;
+        return `, ${[[Math.floor(away / 60), "hour"], [away % 60, "minute"]].flatMap(([n, unit]) => (n ? [`${n} ${unit}${n === 1 ? "" : "s"}`] : [])).join(" ")} ${m > 0 ? "ahead of" : "behind"} ${from.name}`;
+      };
+      return [...places.map((p) => `${p.name}: ${localWhen(moment, p.zone)}${apart(p)}`),
+        ...(own && !places.some((p) => p.zone === own) ? [`The user (${cityOf(own)}): ${localWhen(moment, own)}`] : [])].join("\n");
     },
   };
 }
