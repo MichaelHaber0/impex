@@ -228,6 +228,33 @@ test("E-2236: the kept copies stay within 100 MB, because each release copies th
   assert.equal(fs.readFileSync(files[0]!, "utf8"), "short");
 });
 
+test("E-2236: \"undo that\" on large files brings every one of them back, and back and forth again, within the same 100 MB", async () => {
+  const s = setup(), files = [1, 2, 3].map((n) => s.file(`${n}.csv`)), kept = path.join(s.dataDir, "changes");
+  const old = files.map((f, i) => { const b = Buffer.alloc(30 * 1024 * 1024, 65 + i); fs.writeFileSync(f, b); return b; });
+  const back = () => files.map((f, i) => fs.readFileSync(f).equals(old[i]!));
+  await s.write(...files.map((f): [string, object] => ["write_file", { path: f, content: "one more line", append: true }]));
+  for (let i = 0; i < 2; i++) {
+    assert.match(await s.say("undo that"), /^Undone: [^\n]+$/); // each step keeps what it replaces, which may not cost the version that is next
+    assert.deepEqual(back(), [true, true, true]);
+    assert.match(await s.say("redo"), /^Done again: [^\n]+$/);
+    assert.deepEqual(back(), [false, false, false]);
+    assert.ok(fs.readdirSync(kept).reduce((n, f) => n + fs.statSync(path.join(kept, f)).size, 0) <= 100 * 1024 * 1024);
+  }
+});
+
+test("E-2236: an old copy that no longer fits takes no small one with it", async () => {
+  const s = setup(), note = s.file("note.txt");
+  fs.writeFileSync(note, "call the bank");
+  await s.write(["write_file", { path: note, content: "nothing" }]);
+  for (const n of [1, 2, 3]) {
+    fs.writeFileSync(s.file(`${n}.txt`), Buffer.alloc(45 * 1024 * 1024, 65 + n));
+    await s.write(["write_file", { path: s.file(`${n}.txt`), content: "short" }]);
+  }
+  const { failed } = await s.app.changes!.undo(s.app.changes!.list().filter((c) => c.words.includes("note.txt")).map((c) => c.id));
+  assert.deepEqual(failed, []);
+  assert.equal(fs.readFileSync(note, "utf8"), "call the bank");
+});
+
 test("after a message that also did something outside this record, a model answers; another conversation is not meant", async () => {
   const s = setup();
   await s.say("add milk", ["list_add", { list: "groceries", items: ["milk"] }]);

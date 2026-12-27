@@ -63,6 +63,7 @@ export interface ChangesOptions {
 
 interface Scope { turn: string; session?: string; tool: string; undoOf?: string; made: Change[]; /** The stores are compared around this call already. */ compares?: true }
 
+const DROPPED = "its old version was dropped to save space";
 const OFFER = ' (Kept for 30 days: "undo that" brings it back.)';
 /** Tools that write his papers; the code tools change files many times a task and have git. */
 const DOCUMENTS = new Set(["write_file", "write_document", "data_table"]);
@@ -88,13 +89,19 @@ export function createChanges(o: ChangesOptions) {
   /** What a bare "undo that" left as it was, for "undo it anyway". */
   const refused = new Map<string, string[]>();
 
+  /** Undos that are running: each step keeps a copy of what it replaces, and room for it may not cost the old version that is next. */
+  let undoing = 0;
   function save(changes: Change[]): void {
+    if (undoing) return disk.write({ changes });
     let room = MAX_FILES;
-    const kept = changes.slice(-MAX_CHANGES).filter((c) => o.now() - c.at <= KEEP_MS).reverse().map((c) => {
-      const b = c.file?.before;
-      if (!b?.kept || (room -= b.size) >= 0) return c;
-      const { kept: _gone, ...rest } = b; // the oldest copies go first
-      return { ...c, file: { ...c.file!, before: rest as Side, lost: "its old version was dropped to save space" } };
+    const held = new Map<string, string>(); // the same bytes once, so back and forth needs two copies and not one more each time
+    const kept = changes.slice(-MAX_CHANGES).filter((c) => o.now() - c.at <= KEEP_MS).reverse().map((c): Change => {
+      const f = c.file, b = f?.before;
+      if (!f || !b || !(b.kept || f.lost === DROPPED)) return c;
+      const { kept: own, ...side } = b, { lost: _l, ...file } = f, name = held.get(b.sha) ?? (own && b.size <= room ? own : undefined);
+      if (!name) return { ...c, file: { ...file, before: side, lost: DROPPED } }; // the oldest go first; a small one that still fits stays
+      if (!held.has(b.sha)) { held.set(b.sha, name); room -= b.size; }
+      return { ...c, file: { ...file, before: { ...side, kept: name } } };
     }).reverse();
     disk.write({ changes: kept });
     const names = new Set(kept.map((c) => c.file?.before?.kept));
@@ -223,6 +230,10 @@ export function createChanges(o: ChangesOptions) {
   const find = () => disk.read().changes;
   /** Takes these back, newest first. What could not be is said, and the others are taken back all the same. */
   async function undo(ids: readonly string[], how: { force?: boolean } = {}): Promise<{ done: Change[]; failed: string[] }> {
+    undoing++;
+    try { return await takeBack(ids, how); } finally { undoing--; quietly("change_not_recorded", () => save(find())); }
+  }
+  async function takeBack(ids: readonly string[], how: { force?: boolean }): Promise<{ done: Change[]; failed: string[] }> {
     const done: Change[] = [], failed: string[] = [];
     for (const c of find().filter((x) => ids.includes(x.id)).reverse()) {
       if (c.undone) { failed.push(`"${c.words}" was taken back before.`); continue; }
