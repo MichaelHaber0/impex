@@ -34,7 +34,7 @@ const DOES: Record<string, readonly [does: string, text?: string]> = {
   important_dates: ["change the birthdays and yearly days IMPEX keeps"],
   keep_in_touch: ["change whom IMPEX reminds you to stay in touch with"],
   meeting_brief: ["change whether you get a brief before each meeting"],
-  obligation_set: ["change your list of bills ({which}: {as}) | change your list of bills ({as})"],
+  obligation_set: ["change your list of bills ({as}: {which}) | change your list of bills ({as})"],
   contact_import: ['add the contacts in {file} to yours | take the last import of contacts away again'],
   contact_export: ["make a file of your contacts"],
   contact_note: ["add this note to {who} in your contacts", "note"],

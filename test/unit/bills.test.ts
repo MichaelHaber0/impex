@@ -177,11 +177,11 @@ test("the question before a change says which bill and what would happen to it, 
   const questions: string[] = [], calls = (id: string, name: string, input: object): FakeStep => ({ reply: "", stopReason: "tool_use", toolCalls: [{ id, name, input }] });
   const s = setup([FIRM("Your bill", "Your bill of $50.00 is due January 5, 2027.", 3)], { autonomy: "ask", groq: [calls("1", "obligations", {}), calls("2", "obligation_set", { as: "paid", which: ["acme"] }), { reply: "Okay, I left it." }, { reply: "Okay, I left it." }] });
   await s.app.orchestrator.handle(s.app.orchestrator.createSession(), "what bills are due? I paid the gym bill", { approve: async (r) => (questions.push(whatFor(r)), false) });
-  assert.deepEqual(questions, ["OK to change your list of bills (Acme Gym $50.00 due 2027-01-05: mark as paid)?"]);
+  assert.deepEqual(questions, ["OK to change your list of bills (mark as paid: Acme Gym $50.00 due 2027-01-05)?"]);
   const id = idOf(await s.run("obligations"), "Acme"), tool = s.app.tools.get("obligation_set")!;
   const says = (input: object) => whatFor({ tool: "obligation_set", input, risk: "reversible", reason: "", named: tool.inHisWords!(input as never) });
-  assert.match(says({ as: "paid", which: [id] }), /\(Acme Gym \$50\.00 due 2027-01-05: mark as paid\)/);
-  assert.equal(says({ as: "ignore_sender", which: ["acme"] }), "OK to change your list of bills (Acme Gym $50.00 due 2027-01-05: list nothing from this firm any more)?");
-  assert.equal(says({ as: "later", which: ["no such firm"], days: 5 }), "OK to change your list of bills (no such firm: put off for 5 days)?");
+  assert.match(says({ as: "paid", which: [id] }), /\(mark as paid: Acme Gym \$50\.00 due 2027-01-05\)/);
+  assert.equal(says({ as: "ignore_sender", which: ["acme"] }), "OK to change your list of bills (list nothing from this firm any more: Acme Gym $50.00 due 2027-01-05)?");
+  assert.equal(says({ as: "later", which: ["no such firm"], days: 5 }), "OK to change your list of bills (put off for 5 days: no such firm)?");
   assert.equal(says({ as: "reminders_on" }), "OK to change your list of bills (remind you each day at 9:00 AM of what comes due within 3 days)?");
 });
