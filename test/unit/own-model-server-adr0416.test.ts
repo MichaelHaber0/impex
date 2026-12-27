@@ -302,7 +302,7 @@ ${cases}
   *) echo "not expected: $*" >&2; exit 9;;
 esac
 `, { mode: 0o755 });
-  fs.writeFileSync(path.join(dir, "ssh-keygen"), '#!/bin/bash\nwhile [ $# -gt 1 ]; do shift; done; echo key > "$1"; echo pub > "$1.pub"\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, "ssh-keygen"), '#!/bin/bash\n# As the real Cloud Shell did on 2026-12-27.\n[[ "$*" != *ed25519* ]] || { echo "ED25519 keys are not allowed in FIPS mode" >&2; exit 255; }\nwhile [ $# -gt 1 ]; do shift; done; echo key > "$1"; echo pub > "$1.pub"\n', { mode: 0o755 });
   if (o.there) fs.writeFileSync(path.join(dir, ".impex-models-key"), `${KEY}\n`);
   const run = spawnSync("bash", [path.resolve("deploy/model-host/create.sh")], { encoding: "utf8", timeout: 60_000, env: { PATH: `${dir}:${process.env.PATH}`, HOME: dir, OCI_TENANCY: "ocid1.tenancy", MODEL_HOST_PAUSE: "0", MODEL_HOST_TRIES: "3" } });
   const asked = fs.readFileSync(path.join(dir, "asked"), "utf8").split("\n");
