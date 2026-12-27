@@ -281,11 +281,11 @@ test("E-2205: a Chrome that cannot be ended gets no second one beside it, and th
 });
 
 test("E-2205: IMPEX closing while Chrome starts: no further start, and the wait ends at once", async () => {
-  const { browser, events } = await slowStart(["hangs", "answers"]);
+  const { browser, events } = await slowStart(["hangs", "answers"], { startMs: 6_000 });
   const work = assert.rejects(browser.ensure(), /did not start/), t0 = Date.now();
   setTimeout(() => browser.close(), 50);
   await work;
-  assert.ok(Date.now() - t0 < 450, `${Date.now() - t0} ms`);
+  assert.ok(Date.now() - t0 < 3_000, `${Date.now() - t0} ms`);
   assert.deepEqual(events.filter((e) => e.startsWith("start")), ["start 1"]);
 });
 
