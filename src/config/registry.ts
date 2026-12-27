@@ -60,7 +60,7 @@ export interface Setting {
 }
 
 /** The providers IMPEX tries, in this order unless IMPEX_MODEL_ORDER puts some first. */
-export const DEFAULT_MODEL_ORDER: readonly string[] = ["gemini", "cerebras", "custom", "groq", "cloudflare", "mistral", "openrouter", "zai", "aihubmix", "inferaft", "vaaya", "orcarouter", "zro", "meganova", "requesty", "nvidia", "ollama", "kilo", "zen", "ovh", "llm7", "pollinations"];
+export const DEFAULT_MODEL_ORDER: readonly string[] = ["gemini", "cerebras", "custom", "groq", "cloudflare", "mistral", "openrouter", "zai", "vaaya", "orcarouter", "zro", "meganova", "requesty", "nvidia", "ollama", "kilo", "zen", "ovh", "llm7", "pollinations"];
 
 const ON_OFF = "on | off";
 

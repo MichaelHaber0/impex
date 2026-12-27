@@ -12,7 +12,7 @@ export type ProviderId =
   // Added 2026-12-09 (ADR-0175): OpenCode Zen (keyless, its -free models), MegaNova and Requesty (free-quota keys), AI Horde (anonymous, text only).
   | "zen" | "meganova" | "requesty" | "horde"
   // Keyed free tiers without a card, added 2026-12-26 (ADR-0415).
-  | "aihubmix" | "inferaft" | "vaaya" | "orcarouter" | "zro";
+  | "vaaya" | "orcarouter" | "zro";
 
 /** A picture the model can look at (a screenshot, something Michael attached). `data` is base64. */
 export interface ImagePart {

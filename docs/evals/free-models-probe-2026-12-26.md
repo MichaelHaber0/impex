@@ -5,7 +5,7 @@
 
 **34 models answered** (26 also made a tool call). **19 of them can be used day by day**: Kilo 5, AI Horde 13 (public line only, as a last resort), Pollinations 1. The other 15 are
 OVH's, which allows one request per model per year from one address (`x-ratelimit-limit-year: 1`, seen again by hand on this day); they answered
-because the container's address changes. The five providers of ADR-0415 need the owner's keys and are not in this table.
+because the container's address changes. The three providers of ADR-0415 need the owner's keys and are not in this table.
 
 Listed: pollinations 1, zen 145, kilo 483, llm7 78, ovh 33, horde 25.
 

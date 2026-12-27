@@ -52,7 +52,7 @@ export interface FreeProvider {
   probeAlso?: RegExp;
   /** Its terms give the free allowance to one person for his own use: only the owner's agent asks it, never the public line's broker (ADR-0415). */
   ownerOnly?: boolean;
-  /** Its model list answers any key, also a wrong one, so a new key is tried another way (`keyRefused`). */
+  /** Its model list is open, or may be, so reading it does not prove a key: a new key is tried another way as well (`keyRefused`). */
   openList?: boolean;
 }
 
@@ -98,10 +98,8 @@ export const PROVIDER_TERMS: Readonly<Record<ProviderId, ProviderTerms>> = {
   meganova: { verdict: "ok", dataUse: "unknown", note: "Free registration, no card: 50 requests a day per free-quota model, 60 a minute (freellmapihub.com, verified 1 Dec 2026). Its terms on prompts were not read, so unknown and treated as may-train", url: "https://meganova.ai", checked: "2026-12-09" },
   requesty: { verdict: "ok", dataUse: "unknown", note: "Free plan, no card: models listed at $0, 200 requests a day and 20 a minute across all of them together (freellmapihub.com, verified 1 Dec 2026). What its hosts do with prompts was not read, so unknown. NVIDIA's trial-only models there are never used", url: "https://requesty.ai", checked: "2026-12-09" },
   horde: { verdict: "ok", dataUse: "may-train", note: "AI Horde is crowd-sourced: volunteers' machines read every prompt and nothing binds them to keep it private. Anonymous key, no sign-up, queue-based, plain text only (no tool calls). Never for private data; for the public line only if the owner reviewed it", url: "https://aihorde.net/terms", checked: "2026-12-09" },
-  aihubmix: { verdict: "ok", dataUse: "unknown", note: "Terms of Use and Privacy Policy: the gateway keeps no prompts or answers by default, but each request goes to another company's model under that company's terms, which it does not name for the free ones: so unknown. An account may not be shared and access 'for any commercial purpose' needs written consent, so it is for the owner's own agent and never for the public line. Free: models priced 0 (ids ending -free), each 5 requests a minute, 100 to 500 requests and 1M tokens a day; no card", url: "https://aihubmix.com/legal/terms", checked: "2026-12-26" },
-  inferaft: { verdict: "ok", dataUse: "unknown", note: "Prompt and answer bodies are not kept (its home page); its privacy policy does not say 'no training', so unknown. Free: DeepSeek V4.1 Flash only, about 10M tokens a day, two requests at a time, one account per person, no card, Google sign-in", url: "https://inferaft.com/terms", checked: "2026-12-26" },
   vaaya: { verdict: "ok", dataUse: "unknown", note: "Its free page says prompts never train models, but its privacy policy keeps what is sent and answered as long as the account exists, so not treated as private. One account per person, the free allowance may not be shared or resold (never the public line). Free: ids ending :free, 200,000 tokens a day and 30 requests a minute together", url: "https://vaaya.ai/terms", checked: "2026-12-26" },
-  orcarouter: { verdict: "ok", dataUse: "unknown", note: "OrcaRouter itself never trains on prompts; the hosts behind it keep their own terms, which it does not list. Free: ids ending -free, 10 requests a minute and 50 a day together", url: "https://docs.orcarouter.ai/routing/free-models", checked: "2026-12-26" },
+  orcarouter: { verdict: "ok", dataUse: "unknown", note: "OrcaRouter itself never trains on prompts; the hosts behind it keep their own terms, which it does not list. Free: ids ending -free, 10 requests a minute and 50 a day together. Its terms neither forbid nor name business use; its free page advises moving production traffic to the paid model because free is best effort, which is advice, not a ban", url: "https://docs.orcarouter.ai/routing/free-models", checked: "2026-12-26" },
   zro: { verdict: "ok", dataUse: "may-train", note: "Its promise not to keep or train on requests covers paid use only: requests on the Free daily allowance may be retained. Building your own agent on it is allowed, one account per person. Free: DeepSeek V4.1 Flash, a daily allowance it does not publish", url: "https://zro.moonmath.ai/terms", checked: "2026-12-26" },
   custom: { verdict: "no", dataUse: "unknown", note: "An endpoint set in .env: IMPEX does not know its terms", url: "", checked: "" },
 };
@@ -128,14 +126,13 @@ export const GEMINI_PAID = /(?:^|-)pro(?:$|-)|gemini-4-(?:argon|carbon|neon)|omn
 export const GEMINI_RETIRED = /^gemini-(?:[01]\.|2\.[05]-)/i;
 
 /** Gateways that resell other hosts' free endpoints (ADR-0089): the model's own host decides its terms. */
-export const AGGREGATORS: ReadonlySet<string> = new Set(["openrouter", "kilo", "requesty", "aihubmix", "orcarouter", "vaaya"]);
+export const AGGREGATORS: ReadonlySet<string> = new Set(["openrouter", "kilo", "requesty", "orcarouter", "vaaya"]);
 // A gateway's routers pick the model for each request and were seen live answering from NVIDIA's trial-only endpoints
 // (E-43, 2026-12-03): openrouter/free, openrouter/auto, kilo-auto/<tier>, kilo/auto.
 const GATEWAY_ROUTER = /^(?:openrouter\/(?:free|auto)(?:$|:)|kilo-auto\/|kilo\/auto(?:$|[-:/]))/i;
 // NVIDIA's free endpoints are for trial use only (NVIDIA's terms, ADR-0089), also when a gateway resells them, and
 // also behind another gateway's prefix (openrouter/nvidia/...).
-// AIHubMix writes them without the maker's name (nemotron-3-ultra-550b-a55b-free).
-const GATEWAY_TRIAL = /(?:^|\/)nvidia\/|^nemotron/i;
+const GATEWAY_TRIAL = /(?:^|\/)nvidia\//i;
 const GATEWAY_BLOCKED = `${GATEWAY_ROUTER.source}|${GATEWAY_TRIAL.source}`;
 
 /** Why a gateway's model id may never serve production: it is a router, or a trial-only endpoint. */
@@ -147,15 +144,13 @@ export function gatewayRefusal(provider: string, id: string): "router" | "trial"
 
 /**
  * Providers whose key also reaches models that cost money: the only ids that are free there. The end of the id is
- * what the service itself bills by: OrcaRouter's page says that without "-free" the same call "does not fail - it bills",
- * and AIHubMix lists six ":free" ids at a price above zero, so only "-free" counts there (ADR-0415).
+ * what the service itself bills by: OrcaRouter's page says that without "-free" the same call "does not fail - it bills".
+ * Zro has one id for free and paid use, so there only an account without credit keeps it at $0 (ADR-0415).
  */
 const FREE_IDS: Readonly<Record<string, RegExp>> = {
   openrouter: /:free$/,
-  aihubmix: /^[^/:]+-free$/,
   orcarouter: /^[^/]+\/[^/:]+-free$/,
   vaaya: /^[^/]+\/[^/:]+:free$/,
-  inferaft: /^deepseek-v4\.1-flash$/,
   zro: /^deepseek-v4\.1-flash$/,
 };
 
@@ -415,30 +410,6 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     limits: { rpm: 15 },
   },
   // Added 2026-12-26 (ADR-0415): keyed free tiers without a card. Offline-tested; no key was there to call them.
-  // AIHubMix: the largest free list found that day, each model with a day of its own.
-  {
-    id: "aihubmix", name: "AIHubMix", keyEnv: "AIHUBMIX_API_KEY", ownerOnly: true, openList: true,
-    baseUrl: "https://aihubmix.com/v1",
-    keyUrl: "aihubmix.com (free account, no card; the key is made in its console)", free: "free account: about 20 free models that take tools (GLM, MiniMax, MiMo and others), each 5 requests a minute, 100 to 500 requests and 1M tokens a day",
-    fallbackModel: "coding-glm-5.4-free",
-    prefer: [/^coding-glm-[\d.]+-free$/, /^coding-minimax-m[\d.]+-free$/, /^xiaomi-mimo-.*-pro-free$/, /^glm-[\d.]+-free$/, /^intellect-/, /^gemma-4-31b/, /^coding-glm-[\d.]+-flash-free$/],
-    // "-latest-" is a second name of a model that is listed too; the LFM models are under 3B.
-    avoid: new RegExp(`${NOT_CHAT.source}|-latest-|^lfm-|${GATEWAY_BLOCKED}`, "i"),
-    usable: (m) => typeof m.id === "string" && eligibleModel("aihubmix", m.id) && freePricing(m.pricing) && m.tools === true && m.type === "llm" && m.active !== false,
-    count: 30, vision: false, requestChars: 200_000, maxOutputTokens: 8_192, timeoutMs: 60_000,
-    limits: { rpm: 5, rpd: 100, tpd: 1_000_000 },
-  },
-  {
-    id: "inferaft", name: "Inferaft", keyEnv: "INFERAFT_API_KEY", ownerOnly: true,
-    baseUrl: "https://inferaft.com/v1",
-    keyUrl: "inferaft.com (Google sign-in, no card)", free: "free every day: about 10M tokens on DeepSeek V4.1 Flash, two requests at a time (announced until March 2027)",
-    fallbackModel: "deepseek-v4.1-flash",
-    prefer: [/^deepseek-v4\.1-flash$/],
-    avoid: NOT_CHAT,
-    usable: (m) => typeof m.id === "string" && eligibleModel("inferaft", m.id),
-    count: 1, vision: false, requestChars: 200_000, maxOutputTokens: 8_192, timeoutMs: 120_000, // a busy model lets a request wait up to 120 s
-    limits: { rpm: 20, tpd: 5_000_000 }, // two directories say 5M, its own page 10M: the lower one until a reply says more
-  },
   {
     id: "vaaya", name: "Vaaya", keyEnv: "VAAYA_API_KEY", ownerOnly: true, openList: true,
     baseUrl: "https://vaaya.ai/api/llm/v1",
@@ -451,7 +422,7 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     limits: { rpm: 30, tpd: 200_000 },
   },
   {
-    id: "orcarouter", name: "OrcaRouter", keyEnv: "ORCAROUTER_API_KEY", ownerOnly: true,
+    id: "orcarouter", name: "OrcaRouter", keyEnv: "ORCAROUTER_API_KEY", ownerOnly: true, openList: true,
     baseUrl: "https://api.orcarouter.ai/v1",
     keyUrl: "orcarouter.ai (no card; link a GitHub account in the profile)", free: "free models with ids ending -free (two at the time of writing: DeepSeek V4.1 Flash, GLM 5.3 Flash), 50 requests a day for all of them together",
     fallbackModel: "deepseek/deepseek-v4.1-flash-1214-free",
@@ -462,9 +433,9 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     limits: { rpm: 10 }, sharedDay: 50,
   },
   {
-    id: "zro", name: "Zro", keyEnv: "ZRO_API_KEY", ownerOnly: true,
+    id: "zro", name: "Zro", keyEnv: "ZRO_API_KEY", ownerOnly: true, openList: true,
     baseUrl: "https://zro.moonmath.ai/v1",
-    keyUrl: "zro.moonmath.ai (free account, no card)", free: "a daily allowance on DeepSeek V4.1 Flash (its size is not published)",
+    keyUrl: "zro.moonmath.ai (free account, no card, no credit)", free: "a daily allowance on DeepSeek V4.1 Flash (its size is not published); paid use has the same model name, so leave the account without card and credit",
     fallbackModel: "deepseek-v4.1-flash",
     prefer: [/^deepseek-v4\.1-flash$/],
     avoid: NOT_CHAT,
@@ -507,10 +478,16 @@ export function resolveBaseUrl(baseUrl: string, accountId: string | undefined): 
   return id && /^[a-f0-9]{32}$/i.test(id) ? baseUrl.replace(ACCOUNT, id) : undefined;
 }
 
-/** Every price on a model list's entry is zero ("discount" is not a price). */
+/**
+ * Every price on a model list's entry is zero ("discount" is not a price). An entry without a price, or with only one side
+ * of a pair (what goes in, what comes out), says nothing about being free: it is not.
+ */
 export function freePricing(pricing: unknown): boolean {
   const zero = (v: unknown) => v === 0 || (typeof v === "string" && /^0+(?:\.0+)?$/.test(v));
-  return Boolean(pricing) && typeof pricing === "object" && Object.entries(pricing as Record<string, unknown>).every(([unit, price]) => unit === "discount" || zero(price));
+  if (!pricing || typeof pricing !== "object" || Array.isArray(pricing)) return false;
+  const prices = Object.entries(pricing as Record<string, unknown>).filter(([unit]) => unit !== "discount");
+  const has = (unit: string) => prices.some(([u]) => u === unit);
+  return prices.length > 0 && prices.every(([, price]) => zero(price)) && has("prompt") === has("completion") && has("input") === has("output");
 }
 
 export const freeProvider = (id: string): FreeProvider | undefined => FREE_PROVIDERS.find((p) => p.id === id);
@@ -580,7 +557,6 @@ export function pickModel(p: FreeProvider, ids: string[]): string | undefined {
 export async function listModelRecords(baseUrl: string, apiKey: string | undefined, fetchFn: typeof globalThis.fetch = globalThis.fetch, timeoutMs = 15_000): Promise<Array<Record<string, unknown>>> {
   const cloudflare = CLOUDFLARE_AI.exec(baseUrl.replace(/\/+$/, ""));
   if (cloudflare) return listCloudflare(cloudflare[1]!, apiKey, fetchFn, timeoutMs);
-  if (AIHUBMIX.test(baseUrl)) return listAihubmix(fetchFn, timeoutMs);
   const res = await fetchFn(`${baseUrl.replace(/\/+$/, "")}/models`, {
     headers: { accept: "application/json", ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) },
     redirect: "error",
@@ -628,29 +604,6 @@ export async function keyRefused(baseUrl: string, apiKey: string, fetchFn: typeo
   } catch {
     return false;
   }
-}
-
-const AIHUBMIX = /^https:\/\/aihubmix\.com\/v1\/*$/;
-
-/**
- * AIHubMix's `/v1/models` gives names only; its public model list also gives the price, the kind of model and whether it
- * takes tool calls. Only a price of zero read there makes a model free, not its name alone (ADR-0415). No key is sent.
- */
-async function listAihubmix(fetchFn: typeof globalThis.fetch, timeoutMs: number): Promise<Array<Record<string, unknown>>> {
-  const res = await fetchFn("https://aihubmix.com/api/v1/models", { headers: { accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const list = ((await res.json()) as { data?: unknown } | null)?.data;
-  return (Array.isArray(list) ? list : []).flatMap((m: Record<string, unknown> | null): Array<Record<string, unknown>> => {
-    if (typeof m?.model_id !== "string") return [];
-    const context = Number(m.context_length);
-    const modalities = typeof m.input_modalities === "string" ? m.input_modalities.split(",").map((s) => s.trim()) : undefined;
-    return [{
-      id: m.model_id, pricing: m.pricing, type: m.types,
-      tools: m.tool_call === true || /tool_calling|function_calling/.test(String(m.features ?? "")),
-      active: (m.retire_stage === undefined || m.retire_stage === "active") && !/has been removed from the platform/i.test(String(m.desc ?? "")),
-      ...(context > 0 ? { context_length: context } : {}), ...(modalities ? { input_modalities: modalities } : {}),
-    }];
-  });
 }
 
 const CLOUDFLARE_AI = /^(https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/[^/]+\/ai)\/v1$/;

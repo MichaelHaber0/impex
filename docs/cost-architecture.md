@@ -27,7 +27,7 @@ tight shared limits and, for some, terms that allow them to read or train on pro
 (ADR-0109).
 
 **Free with a limited quota (needs a free key or sign-in):** the free model providers with a key: gemini, cerebras, mistral,
-openrouter, nvidia, cloudflare, zai, meganova, requesty, aihubmix, inferaft, vaaya, orcarouter, zro (and ollama when pointed at a cloud host). Each has per-model and
+openrouter, nvidia, cloudflare, zai, meganova, requesty, vaaya, orcarouter, zro (and ollama when pointed at a cloud host). Each has per-model and
 per-day allowances that change; IMPEX learns them from the replies (`src/models/limits.ts`) and rests a model that is used up.
 There is no pool of unlimited free computation: when every free model is resting, a task waits (within `IMPEX_MAX_WAIT_MIN`) or
 fails with the reason. It never falls back to a paid model on its own, but for Sonnet 5.6 in coding or very hard work he waits

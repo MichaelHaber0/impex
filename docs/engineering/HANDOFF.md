@@ -17,13 +17,13 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-26: more free models behind the owner's own keys (Claude Code, branch claude/project-thread-fcrz06; ADR-0415, E-2180..E-2182)
-- Changed: `src/models/free-providers.ts` and what reads it: AIHubMix, InferaFT, Vaaya, OrcaRouter, Zro (31 free models on their lists), for the
+## 2026-12-26: more free models behind the owner's own keys (Claude Code, branch claude/project-thread-fcrz06; ADR-0415, E-2180..E-2183)
+- Changed: `src/models/free-providers.ts` and what reads it: Vaaya, OrcaRouter, Zro (7 free models on their lists), for the
   owner's agent only, never the broker, never private work. Zen's two unusable models left out; a wrong key is noticed on open model lists.
-- Verified live, no key: 34 keyless models answered, 19 usable day by day (`docs/evals/free-models-probe-2026-12-26.md`); the five addresses answer 401.
+- Verified live, no key: 34 keyless models answered, 19 usable day by day (`docs/evals/free-models-probe-2026-12-26.md`); the three addresses answer 401 to a wrong key.
 - Verified mocked: `more-free-models-adr0415.test.ts`; the PR text has the full run. Four tests red on `main` since the calendar passed 12-26 run on their own clock (same lines as PR 314).
-- Not verified: no model of the five was called; that needs the owner's free accounts. Hundreds of free models that answer do not exist.
-- Open: the owner makes the accounts (AIHubMix first), then `npm run models:probe`; hosts are in `deploy/impex-egress.service`; E-2182.
+- Not verified: no model of the three was called; that needs the owner's free accounts. Hundreds of free models that answer do not exist.
+- Open: AIHubMix (23 more) needs its written consent, see the ADR. The owner makes the accounts, then `npm run models:probe`; hosts are in `deploy/impex-egress.service`; E-2182.
 
 ## 2026-12-25: IMPEX for Windows is live (Claude Code, PRs 277, 278; ADR-0412)
 Release 1.0.9 (main 89ecaccf) is on GitHub and the button is on theimpex.duckdns.org. Checked from outside: page on computer and phone
