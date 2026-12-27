@@ -38,7 +38,7 @@ private, and an answer on the days when every free allowance is used up. Hundred
   able to change that. When the server is deleted its address goes to a stranger, so it is disconnected first.
 - The gateway waits half a second after a question before its first byte. Without that, Ubuntu's Caddy 2.6.2 passed on an empty answer as a whole one in one
   of some 30 questions on GitHub's Arm machine, 5 of 20,000 on x86: it drops the line when an answer starts while it still closes the question's body.
-- Caddy starts again by itself after a failed start. Ubuntu's unit does not, and once on GitHub's machine port 443 was taken at that moment (by whom is
-  unknown): the server would have stayed closed for good. The setup job holds the port on purpose now.
+- Caddy starts again by itself after a failed start. Ubuntu's unit does not, and once on GitHub's machine port 443 was taken at that moment (by
+  a program of GitHub's own on 127.0.0.2, found later): the server would have stayed closed for good. The setup job holds the port on purpose now.
 - sslip.io is a public name service: were it to lie about the address, Caddy's certificate could be made elsewhere. A name of the owner's own
   can be used instead (`MODEL_HOST_NAME`).

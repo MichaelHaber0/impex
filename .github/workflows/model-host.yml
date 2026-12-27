@@ -26,6 +26,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
+      # Some of GitHub's machines have a program of their own on 127.0.0.2:443, which a web server on all addresses cannot get past: hence the bind.
       # Port 443 is held until Caddy has failed on it once: the setup has to get over that by itself.
       - name: Set the server up as Oracle's machine does
         run: |
@@ -34,7 +35,7 @@ jobs:
           python3 -m http.server 8099 --bind 127.0.0.1 --directory deploy/model-host >/dev/null 2>&1 &
           sleep 1
           openssl rand -hex 32 > "$RUNNER_TEMP/key"
-          sudo env MODEL_HOST_KEY="$(cat "$RUNNER_TEMP/key")" MODEL_HOST_NAME=localhost MODEL_HOST_FROM=http://127.0.0.1:8099 bash deploy/model-host/install.sh
+          sudo env MODEL_HOST_KEY="$(cat "$RUNNER_TEMP/key")" MODEL_HOST_NAME=localhost MODEL_HOST_BIND=127.0.0.1 MODEL_HOST_FROM=http://127.0.0.1:8099 bash deploy/model-host/install.sh
       - uses: actions/setup-node@v5
         with:
           node-version: "24"
