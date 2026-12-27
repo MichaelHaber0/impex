@@ -34,6 +34,42 @@ const rateOf = (headers: Headers | undefined) => parseRateHeaders(headers, { req
 
 const STOP: Record<string, StopReason> = { stop: "end", length: "max_tokens", content_filter: "refusal", tool_calls: "tool_use" };
 
+/** What one picture weighs, in characters of text: Groq counts 2,048 tokens for each (console.groq.com/docs/vision, read 2026-12-27). */
+const PICTURE_CHARS = 5_600;
+/** It takes no more in one request. */
+const MOST_PICTURES = 3;
+
+type Part = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
+const pictures = (m: ChatMessage): Part[] => (m.images ?? []).map((i) => ({ type: "image_url", image_url: { url: `data:${i.mediaType};base64,${i.data}` } }));
+
+/** The newest pictures there is room for, at least one; where an older one was, it says so. The router sends them only to a model that sees. */
+function fitPictures(messages: ChatMessage[], room: number): { messages: ChatMessage[]; count: number } {
+  let left = Math.max(1, Math.min(MOST_PICTURES, Math.floor(room / PICTURE_CHARS))), count = 0;
+  const out = [...messages].reverse().map((m) => {
+    if (!m.images?.length) return m;
+    const kept = left > 0 ? m.images.slice(-left) : [], { images: _all, ...rest } = m;
+    left -= kept.length;
+    count += kept.length;
+    return { ...rest, ...(kept.length ? { images: kept } : {}), ...(kept.length < m.images.length ? { text: `${m.text}\n[An earlier picture was here.]`.trim() } : {}) };
+  });
+  return { messages: out.reverse(), count };
+}
+
+/** A tool's answer is text only here, so its picture follows as a message of its own, after the answers of all the calls. */
+function toParams(messages: ChatMessage[]): MessageParam[] {
+  const out: MessageParam[] = [];
+  let waiting: Part[] = [];
+  const show = () => { if (waiting.length) out.push({ role: "user", content: [{ type: "text", text: "(The picture returned by the tool call above.)" }, ...waiting] }); waiting = []; };
+  for (const m of messages) {
+    if (m.role !== "tool") show();
+    if (m.role === "user" && m.images?.length) out.push({ role: "user", content: [{ type: "text", text: m.text || "(image)" }, ...pictures(m)] });
+    else out.push(toParam(m));
+    if (m.role === "tool") waiting.push(...pictures(m));
+  }
+  show();
+  return out;
+}
+
 function toParam(m: ChatMessage): MessageParam {
   if (m.role === "tool") return { role: "tool", tool_call_id: m.toolCallId ?? "", content: m.text };
   if (m.role === "assistant" && m.toolCalls?.length) {
@@ -56,6 +92,7 @@ export class GroqProvider implements ProviderAdapter {
   private readonly reasoningEffort: GroqReasoningEffort | undefined;
   private readonly maxHistoryChars: number;
   readonly maxRequestChars: number;
+  readonly pictureChars = PICTURE_CHARS;
 
   constructor(opts: GroqProviderOptions) {
     this.reasoningEffort = opts.reasoningEffort;
@@ -72,11 +109,16 @@ export class GroqProvider implements ProviderAdapter {
   async complete(req: AdapterRequest): Promise<AdapterResult> {
     // The free models have a small allowance per minute: the request is fitted to it, tool list in its short form
     // (ADR-0027). The budget is the one the ledger worked out from this model's own limit, when it knows one (ADR-0028).
-    const fitted = fitToBudget(req.system, req.messages, req.tools, req.budgetChars ?? this.maxRequestChars, this.maxHistoryChars);
+    const budget = req.budgetChars ?? this.maxRequestChars;
+    const shown = fitPictures(req.messages, req.messages.some((m) => m.images?.length) ? budget - req.system.length - (req.tools?.length ? 6_000 : 2_000) : 0);
+    const fitted = fitToBudget(req.system, shown.messages, req.tools, budget - shown.count * PICTURE_CHARS, this.maxHistoryChars);
+    const chars = fitted.chars + shown.count * PICTURE_CHARS;
     const offered = fitted.tools;
-    const messages: MessageParam[] = [{ role: "system", content: req.system }, ...fitted.messages.map(toParam)];
+    const messages: MessageParam[] = [{ role: "system", content: req.system }, ...toParams(fitted.messages)];
     const effort = req.effort ? GROQ_EFFORT[req.effort] : this.reasoningEffort;
-    const reasoning = effort && req.model.id.startsWith("openai/gpt-oss") ? { reasoning_effort: effort } : {};
+    // Copying out a picture needs no thinking, and Qwen's comes out of the same few thousand tokens a minute.
+    const plain = shown.count > 0 && effort === "low" && req.model.id.startsWith("qwen/");
+    const reasoning = effort && req.model.id.startsWith("openai/gpt-oss") ? { reasoning_effort: effort } : plain ? { reasoning_effort: "none" as const } : {};
     const tools = offered.length
       ? { tools: offered.map((t) => ({ type: "function" as const, function: { name: t.name, description: t.description, parameters: t.inputSchema } })) }
       : {};
@@ -97,13 +139,13 @@ export class GroqProvider implements ProviderAdapter {
         ...(STOP[finish] ? {} : { warnings: [`unmapped finish_reason "${finish}" treated as end`] }),
         tokens: { input: Math.max(0, (res.usage?.prompt_tokens ?? 0) - cached), output: res.usage?.completion_tokens ?? 0, cacheRead: cached, cacheWrite: 0 },
         native: choice?.message ?? null,
-        sentChars: fitted.chars,
+        sentChars: chars,
         ...(rate ? { rate } : {}),
       };
     } catch (e) {
       const failure = fromSdkError(e, Groq, rateOf);
       // What was sent, so a 413 can be read against it (how this model counts tokens).
-      if (failure instanceof ProviderFailure) failure.sentChars = fitted.chars;
+      if (failure instanceof ProviderFailure) failure.sentChars = chars;
       throw failure;
     }
   }

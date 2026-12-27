@@ -781,14 +781,14 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       const known = [entry("groq", config.groq.model), ...freeModels("groq").filter((m) => m.id !== config.groq.model)];
       const kept = known.filter((m) => live.some((l) => l.id === m.id));
       const fresh = live.filter((l) => !known.some((m) => m.id === l.id)).sort((x, y) => strength(y.id) - strength(x.id))
-        .map((l): CatalogEntry => ({ provider: "groq", id: l.id, maxOutputTokens: l.maxOutputTokens, priceUsdPerMTok: FREE_PRICE, discovered: true, pricesCheckedOn: "free tier" }));
+        .map((l): CatalogEntry => ({ provider: "groq", id: l.id, maxOutputTokens: l.maxOutputTokens, priceUsdPerMTok: FREE_PRICE, vision: modelVision(l.id), discovered: true, pricesCheckedOn: "free tier" }));
       groqChain = [...kept, ...fresh];
       // The scout's verified Groq models, the configured one first, when it has any that Groq still lists.
       const said = scoutSays("groq")?.filter((id) => live.some((l) => l.id === id));
       if (said?.length) {
         const byId = new Map(groqChain.map((m) => [m.id, m]));
         groqChain = [...said].sort((a, b) => Number(b === config.groq.model) - Number(a === config.groq.model))
-          .map((id) => byId.get(id) ?? { provider: "groq", id, maxOutputTokens: live.find((l) => l.id === id)!.maxOutputTokens, priceUsdPerMTok: FREE_PRICE, discovered: true, pricesCheckedOn: "free tier" });
+          .map((id) => byId.get(id) ?? { provider: "groq", id, maxOutputTokens: live.find((l) => l.id === id)!.maxOutputTokens, priceUsdPerMTok: FREE_PRICE, vision: modelVision(id), discovered: true, pricesCheckedOn: "free tier" });
       }
       logger.info("models_chosen", { provider: "groq", models: groqChain.map((m) => m.id) });
     } catch (e) {

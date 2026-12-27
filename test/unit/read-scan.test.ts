@@ -12,7 +12,6 @@ import { findModel } from "../../src/models/catalog.ts";
 import { FakeProvider } from "../../src/models/providers/fake.ts";
 import { createRegistry } from "../../src/models/registry.ts";
 import { createRouter } from "../../src/models/router.ts";
-import type { AdapterRequest, CatalogEntry, ImagePart, ModelRequest } from "../../src/models/types.ts";
 import { createUsageTracker } from "../../src/models/usage.ts";
 import { Accounts } from "../../src/public/accounts.ts";
 import { pdfPages, type DrawnPage } from "../../src/public/media.ts";
@@ -22,6 +21,10 @@ import { createLogger } from "../../src/shared/logger.ts";
 import { officeTools } from "../../src/tools/builtin/office.ts";
 import { createToolRegistry } from "../../src/tools/registry.ts";
 import { createScans, SCAN_PAGES } from "../../src/tools/scan.ts";
+import { createApp } from "../../src/app.ts";
+import type { AdapterRequest, CatalogEntry, ImagePart, ModelRequest } from "../../src/models/types.ts";
+import { fakeGmail, original } from "./fake-gmail.ts";
+import { testConfig } from "./helpers.ts";
 import { GREY, imagePdf, PRINT } from "./scan-kit.ts";
 
 const noPdf = spawnSync("pdftoppm", ["-v"]).error !== undefined && "pdftoppm is not installed";
@@ -214,4 +217,23 @@ test("the public number: a scanned PDF is looked at like pictures, its first pag
   const blind = setup(false);
   assert.match((await blind.send(1)).reply, /has no text in it that I can read/);
   assert.equal(blind.requests[0]?.messages.at(-1)!.images, undefined);
+});
+
+test("his setup, strict privacy: the photo in a mail goes to Groq's seeing model and to nobody else", async () => {
+  const pics: string[] = [];
+  const config = testConfig({ IMPEX_MAX_WAIT_MIN: "0" });
+  const make = (id: "gemini" | "groq") => ({ id, async complete(req: AdapterRequest) {
+    const shown = req.messages.some((m) => m.images?.length), used = req.messages.some((m) => m.role === "tool");
+    if (shown) pics.push(`${id}/${req.model.id}`);
+    return { model: req.model.id, tokens: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0 }, native: null,
+      ...(shown ? { text: "RECEIPT total 12.40", stopReason: "end" as const } : used || !req.tools?.length ? { text: "The receipt says 12.40.", stopReason: "end" as const }
+        : { text: "", stopReason: "tool_use" as const, toolCalls: [{ id: "c1", name: "email_read", input: { id: "m1", attachment: "1" } }] }) };
+  } });
+  const mail = { ...original, attachments: ["receipt.jpg"], files: [{ name: "receipt.jpg", type: "image/jpeg", size: GREY.length, data: GREY.toString("base64url") }] };
+  const app = createApp(config, { claudeSeal: null, gmail: fakeGmail({ inbox: [mail] }).gmail, adapters: [make("gemini"), make("groq")], stderr: { write: () => true }, sleep: async () => {} });
+  const s = app.orchestrator.createSession();
+  await app.orchestrator.handle(s, "what does the receipt attached to Bob's mail say?");
+  app.close();
+  assert.deepEqual(pics, ["groq/qwen/qwen3.8-27b"]);
+  assert.match(s.messages.find((m) => m.role === "tool")!.text, /Read from a picture by [^\n]*\n[^\n]*RECEIPT total 12\.40/);
 });
