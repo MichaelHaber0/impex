@@ -37,7 +37,7 @@ export interface StepWorld {
   /** What the user said lately and what of it still counts for a step of this kind. */
   words(kind: Kind): string;
   /** A wish of theirs was done by a step of this kind. */
-  used?(kind: Kind, what: string): void;
+  used?(kind: Kind): void;
   /** One of this kind was done for this wish already, and it was IMPEX, not the user, that asked to go on: a second one needs their yes. */
   again?(kind: Kind): boolean;
   autonomy(): Autonomy;
@@ -220,7 +220,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
         continue;
       }
       await copied(stepFor(seen), seen);
-      if (d.do === "review") w.used?.(d.kind, d.what);
+      if (d.do === "review") w.used?.(d.kind);
       if (d.do === "review" && d.kind === "send") w.draft.wrote.delete(windowOf(seen.front));
       return { seen, ...(d.do === "review" ? { reviewed: d.kind } : {}) };
     }

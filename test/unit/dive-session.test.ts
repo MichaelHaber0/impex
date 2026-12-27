@@ -1141,7 +1141,8 @@ test("a long job that is done already: its last words are heard, it is asked ins
   for (let i = 0; i < 8; i++) { clock += 1000; t.mock.timers.tick(1000); await sleep(2); }
   const told = d.brains[0]!.told.at(-1)!;
   assert.match(told, /Is all of it done\?.*do nothing again/);
-  assert.match(told, /never do it a second time: .*Send/);
+  assert.match(told, /So far: One was sent\. Do not do that again\./);
+  assert.doesNotMatch(told, /Press|Outlook/, "no name of a button or a window");
   const second = d.act({ do: "click", x: 5, y: 5, effect: "sends" });
   await tick(t, () => d.of("review").length > 0);
   assert.equal(d.of("review").at(-1)!.hold, true);
@@ -1168,4 +1169,15 @@ test("a question while a payment waits is answered, and so is one while no model
   const p = start(t, { settings: { mode: "private" } }), notes = () => p.of("note").filter((n) => /do not answer/.test(n.text)).length;
   p.brains[0]!.ev.ready();
   for (const n of [1, 2]) { p.session.from({ t: "text", text: "what is this?" }); p.brains[0]!.ev.failed("at the limit"); assert.equal(notes(), n); }
+});
+
+test("a job of many goes on with the rest after the first one (review of PR 401)", async (t) => {
+  let clock = 1_000_000;
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const d = start(t, { autonomy: "full", settings: { asks: false }, parts: { now: () => clock }, world: { front: { app: "outlook", title: "Mail" }, under: { name: "Send", type: "Button" } } });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "/goal answer all the mails from today" });
+  for (let i = 0; i < 2; i++) assert.match(JSON.stringify(await d.act({ do: "click", x: 5, y: 5, effect: "sends" })), /done/);
+  for (let i = 0; i < 8; i++) { clock += 1000; t.mock.timers.tick(1000); await sleep(2); }
+  assert.match(d.brains[0]!.told.at(-1)!, /So far: 2 were sent\. Go on with the rest, none twice\./);
 });

@@ -105,6 +105,8 @@ const BACK_MS = 60_000, BACK_LONGEST_MS = 15 * 60_000;
 const LISTED = 90;
 /** A picture is a moment older than the time it came onto the film. */
 const FILM_MS = 1000;
+/** What cannot be done twice. */
+const DONE: Partial<Record<Kind, string>> = { send: "sent", delete: "deleted", pay: "paid", end: "ended" };
 /** So many steps for one wish are a long job: it becomes a goal, so that nothing ends it halfway. */
 const LONG_JOB = 12;
 /** A sentence is over when nothing was added for so long: Google's words come in pieces, and no piece says that it is the last. */
@@ -174,9 +176,15 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   /** What was asked for before this is no job any more. */
   function over(before?: Said): void { for (const w of said) if (w !== before) w.over = true; cut = false; forWish = 0; }
   /** What cannot be done twice and was done for the wish they have now. */
-  let deeds: { for: Said | undefined; list: Array<{ kind: Kind; what: string }> } = { for: undefined, list: [] };
-  const done = () => { const l = deeds.for === wished() || goal.on ? deeds.list : []; return l.length ? ` Done already, so never do it a second time: ${l.slice(-8).map((x) => x.what.slice(0, 120)).join("; ")}.` : ""; };
-  const twice = (kind: Kind) => ownTry && (goal.byItself || pickedUp) && deeds.list.some((x) => x.kind === kind) && !meansMany(goal.words || wish());
+  let deeds: { for: Said | undefined; list: Kind[] } = { for: undefined, list: [] };
+  /** Only how many of what kind: the name of a button can be a password, or a page's way of giving orders. */
+  function done(): string {
+    const l = deeds.for === wished() || goal.on ? deeds.list : [];
+    const lines = Object.entries(DONE).flatMap(([kind, word]) => { const n = l.filter((k) => k === kind).length; return n ? [`${n === 1 ? "One was" : `${n} were`} ${word}`] : []; });
+    if (!lines.length) return "";
+    return ` So far: ${lines.join("; ")}. ${meansMany(goal.words || wish()) ? "Go on with the rest, none twice." : "Do not do that again."}`;
+  }
+  const twice = (kind: Kind) => ownTry && (goal.byItself || pickedUp) && deeds.list.includes(kind) && !meansMany(goal.words || wish());
   function pursue(text: string, byItself = false): void { const mine = wished(); if (deeds.for !== mine) deeds = { for: mine, list: [] }; goal.set(text, byItself); }
   let pickedUp = false; // a job went on over a new connection
   const refused = new Set<string>(); // what they said no to since the goal began
@@ -191,10 +199,10 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   const from = new Set<string>(); // sentences that were a goal already
   /** What of their words still counts for a step of this kind: "delete that" covers one press, not the next one minutes later. */
   const words = (kind?: Kind) => lately().filter((w) => !(kind && w.used?.has(kind))).map((w) => w.text).join(".\n").slice(-2000);
-  function used(kind: Kind, what: string): void {
+  function used(kind: Kind): void {
     const mine = wished();
     if (deeds.for !== mine && !goal.on) deeds = { for: mine, list: [] };
-    deeds.list.push({ kind, what });
+    deeds.list.push(kind);
     if ((kind === "send" || kind === "delete" || kind === "end") && !meansMany(words(kind))) for (const w of said) (w.used ??= new Set()).add(kind);
   }
 
