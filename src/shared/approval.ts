@@ -34,7 +34,7 @@ const DOES: Record<string, readonly [does: string, text?: string]> = {
   important_dates: ["change the birthdays and yearly days IMPEX keeps"],
   keep_in_touch: ["change whom IMPEX reminds you to stay in touch with"],
   meeting_brief: ["change whether you get a brief before each meeting"],
-  obligation_set: ["change your list of bills and what is due"],
+  obligation_set: ["change your list of bills ({which}: {as}) | change your list of bills ({as})"],
   contact_import: ['add the contacts in {file} to yours | take the last import of contacts away again'],
   contact_export: ["make a file of your contacts"],
   contact_note: ["add this note to {who} in your contacts", "note"],
@@ -207,7 +207,7 @@ function step(i: Record<string, unknown>, controls: readonly string[] | undefine
 /** The question itself, the fields it does not name yet, and the text it is about. */
 function put(req: ApprovalRequest, most = SHOWN): { head: string; rest: string[]; text: string } {
   const on = req.tool.endsWith(ON_PC), tool = on ? req.tool.slice(0, -ON_PC.length) : req.tool;
-  const input = req.input !== null && typeof req.input === "object" && !Array.isArray(req.input) ? req.input as Record<string, unknown> : undefined;
+  const given = req.input !== null && typeof req.input === "object" && !Array.isArray(req.input) ? req.input as Record<string, unknown> : undefined, input = given && req.named ? { ...given, ...req.named } : given;
   const known = Object.hasOwn(DOES, tool) ? DOES[tool] : undefined;
   const used = new Set<string>();
   const filled = (wording: string): string | undefined => {

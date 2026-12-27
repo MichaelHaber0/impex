@@ -8,6 +8,8 @@ import { groupsFor } from "../../src/brain/intent.ts";
 import { askedFor } from "../../src/brain/initiative.ts";
 import type { Mail } from "../../src/email/gmail.ts";
 import { runDueJobs } from "../../src/scheduler/runner.ts";
+import type { FakeStep } from "../../src/models/providers/fake.ts";
+import { whatFor } from "../../src/shared/approval.ts";
 import { fakeGmail } from "./fake-gmail.ts";
 import { testApp } from "./helpers.ts";
 
@@ -17,11 +19,11 @@ let n = 0;
 const mail = (from: string, subject: string, text: string, daysAgo = 1, o: Partial<Mail> = {}): Mail => ({ id: `m${++n}`, threadId: `t${n}`, from, to: "michael@gmail.com", cc: "", subject, date: "", receivedAt: NOW - daysAgo * DAY, text, attachments: [], unread: true, labels: ["INBOX", "UNREAD"], ...o });
 const BILL = () => mail(CONED, "Your electricity bill", "Your bill of $84.20 is due January 5, 2027.");
 
-function setup(inbox: Mail[], o: { dataDir?: string; events?: object[]; autonomy?: string } = {}) {
+function setup(inbox: Mail[], o: { dataDir?: string; events?: object[]; autonomy?: string; groq?: FakeStep[] } = {}) {
   const clock = { t: NOW }, told: string[] = [], asked: string[] = [];
   const g = fakeGmail({ inbox }), changing = new Proxy(g.gmail, { get(t, k) { asked.push(String(k)); return Reflect.get(t, k); } });
   const fetch = (async () => Response.json({ items: o.events ?? [] })) as unknown as typeof globalThis.fetch;
-  const t = testApp({}, { IMPEX_AUTONOMY: o.autonomy ?? "auto", ...(o.dataDir ? { IMPEX_DATA_DIR: o.dataDir } : {}) }, { gmail: changing, now: () => clock.t, fetch } as never);
+  const t = testApp({ groq: o.groq ?? [] }, { IMPEX_AUTONOMY: o.autonomy ?? "auto", ...(o.dataDir ? { IMPEX_DATA_DIR: o.dataDir } : {}) }, { gmail: changing, now: () => clock.t, fetch } as never);
   const ctx = { signal: new AbortController().signal, now: () => clock.t, fetch };
   return {
     ...t, g, inbox, clock, told, asked,
@@ -169,4 +171,17 @@ test("his words bring the tools, and count as asking for the reminders", () => {
   for (const w of ["what's due this week?", "what bills do I have", "when does my subscription renew", "did I pay the electric bill?", "mark the water bill paid", "what do I owe", "any packages coming", "my packages"]) assert.ok(groupsFor(w, groups).includes("bills"), w);
   for (const w of ["remind me tomorrow to call Bob", "write a poem", "email Dana the quote"]) assert.ok(!groupsFor(w, groups).includes("bills"), w);
   for (const w of ["remind me 3 days before bills are due", "brief me 15 minutes before every meeting"]) assert.ok(askedFor("schedule", [w]), w);
+});
+
+test("the question before a change says which bill and what would happen to it, not an id", async () => {
+  const questions: string[] = [], calls = (id: string, name: string, input: object): FakeStep => ({ reply: "", stopReason: "tool_use", toolCalls: [{ id, name, input }] });
+  const s = setup([FIRM("Your bill", "Your bill of $50.00 is due January 5, 2027.", 3)], { autonomy: "ask", groq: [calls("1", "obligations", {}), calls("2", "obligation_set", { as: "paid", which: ["acme"] }), { reply: "Okay, I left it." }, { reply: "Okay, I left it." }] });
+  await s.app.orchestrator.handle(s.app.orchestrator.createSession(), "what bills are due? I paid the gym bill", { approve: async (r) => (questions.push(whatFor(r)), false) });
+  assert.deepEqual(questions, ["OK to change your list of bills (Acme Gym $50.00 due 2027-01-05: mark as paid)?"]);
+  const id = idOf(await s.run("obligations"), "Acme"), tool = s.app.tools.get("obligation_set")!;
+  const says = (input: object) => whatFor({ tool: "obligation_set", input, risk: "reversible", reason: "", named: tool.inHisWords!(input as never) });
+  assert.match(says({ as: "paid", which: [id] }), /\(Acme Gym \$50\.00 due 2027-01-05: mark as paid\)/);
+  assert.equal(says({ as: "ignore_sender", which: ["acme"] }), "OK to change your list of bills (Acme Gym $50.00 due 2027-01-05: list nothing from this firm any more)?");
+  assert.equal(says({ as: "later", which: ["no such firm"], days: 5 }), "OK to change your list of bills (no such firm: put off for 5 days)?");
+  assert.equal(says({ as: "reminders_on" }), "OK to change your list of bills (remind you each day at 9:00 AM of what comes due within 3 days)?");
 });

@@ -241,6 +241,11 @@ export function billTools(b: Bills, o: BillOptions, jobs: { on(days: number, hou
     name: "obligation_set", group: BILLS_GROUP,
     description: "Mark one of the obligations as paid, put it off or set it aside, or switch the reminders for them on or off (off by default). It only changes this list: nothing is paid, cancelled or sent.",
     risk: "reversible", privateOutput: true, input: setInput,
+    inHisWords({ as, which, days = 3, hour = 9 }) {
+      const does = { paid: "mark as paid", set_aside: "set aside", later: days > 1 ? `put off for ${days} days` : "put off for a day", open: "open again", ignore_sender: "list nothing from this firm any more",
+        reminders_on: `remind you each day at ${clockWords(hour * 60)} of what comes due within ${days} days`, reminders_off: "no more reminders" }[as];
+      return { as: does, ...(which && !as.startsWith("reminders_") ? { which: which.map((w) => { const f = b.find(w); return f.length === 1 ? `${f[0]!.merchant}${f[0]!.money ? ` ${sayMoney(f[0]!.money)}` : ""}${f[0]!.due ? ` due ${f[0]!.due}` : ""}` : w; }).join(", ") } : {}) };
+    },
     async run({ as, which, days = 3, hour = 9 }, ctx) {
       if (as === "reminders_off") return jobs.off() ? "Reminders for bills are off." : "Reminders for bills were not on.";
       if (as === "reminders_on") {

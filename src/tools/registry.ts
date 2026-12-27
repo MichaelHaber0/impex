@@ -181,6 +181,8 @@ export interface Tool<I = unknown> {
     /** The tool that looks at the page again and gives today's refs (default browser_snapshot). */
     look?: string;
   };
+  /** For the question he gets before this runs: what a value of the input means to him, by its key ("b_7f2" is the gym's bill). */
+  inHisWords?(input: I): Readonly<Record<string, string>>;
   /** The URLs in this tool's output come from a search engine, not from page content. */
   vouchesForUrls?: boolean;
   /** This tool reads a page and names in `links` what IMPEX listed from its markup. Without it `links` counts for nothing (E-1469). */
