@@ -21,7 +21,7 @@ import { newsTool } from "./news.ts";
 import { placeTools, rateTool } from "./places.ts";
 import type { JobQueue } from "./jobs.ts";
 import { FILES_SYSTEM, firstLook, keptFileTools, NO_FILES_NOW, PICTURE_GONE, plainName } from "./kept-files.ts";
-import { documentText, isDocument, MEDIA_LIMITS, picture, textFile, transcribe, type Speech, type TurnAttachment } from "./media.ts";
+import { documentText, pdfPages, isDocument, MEDIA_LIMITS, picture, textFile, transcribe, type Speech, type TurnAttachment } from "./media.ts";
 import { isPhantom } from "../voice/voice.ts";
 import { MAIL_ALLOWANCES, mailTools } from "./mail/tools.ts";
 import { directNote, offerAgain, offerTools } from "./tool-offer.ts";
@@ -626,6 +626,17 @@ export class PlatformChat {
           }
           const doc = await documentText(a);
           const ft = doc ? ("text" in doc ? doc.text : undefined) : textFile(a);
+          // A scanned PDF holds pictures of its pages: the first ones are looked at like pictures sent here (E-2226).
+          if (doc && "scan" in doc && canSee && images.length < MEDIA_LIMITS.images) {
+            const room = MEDIA_LIMITS.images - images.length, pages = (await pdfPages(a.bytes, 1, room + 1)) ?? [];
+            const seen = pages.slice(0, room).filter((p) => typeof p !== "string").filter(() => this.budget.take(account, "see_image", ALLOWANCES.see_image));
+            if (seen.length) {
+              images.push(...seen);
+              marks.push(`[scan ${plainName(a.name ?? "file")}]`);
+              if (pages.length > seen.length) notes.push(`That PDF is a scan; I looked at ${typeof pages[0] === "string" ? "one of its pages" : `its first ${seen.length === 1 ? "page" : `${seen.length} pages`}`} only. Send the others as pictures.`);
+              continue;
+            }
+          }
           if (doc && "error" in doc) notes.push(doc.error);
           else if (ft === undefined) notes.push(`I can't read ${a.name ? `“${a.name.slice(0, 60)}”` : "that kind of file"} yet; send text, a picture or a voice note.`);
           else fileText(plainName(a.name ?? "file"), ft);

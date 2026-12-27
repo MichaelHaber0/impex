@@ -203,3 +203,39 @@ test("trimming never starts at an internal turn (the verifier's nudge): it keeps
   assert.equal(sent.length, 6);
   assert.ok(!sent.some((m) => "internal" in m));
 });
+
+// E-2226: the one free provider that keeps private data to itself has a model that takes pictures (console.groq.com/docs/vision).
+const QWEN = findModel("groq", "qwen/qwen3.8-27b")!, pic = (n: number) => ({ mediaType: "image/png" as const, data: `p${n}` });
+const urls = (body: Record<string, any>) => (body.messages as Array<{ content: unknown }>).flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((p) => p.type === "image_url").map((p) => p.image_url.url);
+
+test("a picture goes out with its words, without thinking when little effort is asked, and counts in what was sent", async () => {
+  const s = stub(200, okBody());
+  const r = await provider(s.fetch).complete(req({ model: QWEN, effort: "low", messages: [{ role: "user", text: "Copy out this page.", images: [pic(1)] }] }));
+  const { body } = s.captured[0]!;
+  assert.deepEqual(body.messages[1], { role: "user", content: [{ type: "text", text: "Copy out this page." }, { type: "image_url", image_url: { url: "data:image/png;base64,p1" } }] });
+  assert.equal(body.reasoning_effort, "none");
+  assert.ok(r.sentChars! > 5_000, "2,048 tokens for the picture");
+  await provider(s.fetch).complete(req({ model: QWEN, effort: "low" }));
+  assert.equal(s.captured[1]!.body.reasoning_effort, undefined);
+});
+
+test("a tool's picture comes after the answers of all its calls", async () => {
+  const s = stub(200, okBody());
+  await provider(s.fetch).complete(req({ model: QWEN, messages: [
+    { role: "user", text: "look" }, { role: "assistant", text: "", toolCalls: [{ id: "a", name: "x", input: {} }, { id: "b", name: "x", input: {} }] },
+    { role: "tool", toolCallId: "a", text: "done", images: [pic(1)] }, { role: "tool", toolCallId: "b", text: "done" },
+  ] }));
+  const sent = s.captured[0]!.body.messages as Array<{ role: string }>;
+  assert.deepEqual(sent.map((m) => m.role), ["system", "user", "assistant", "tool", "tool", "user"]);
+  assert.deepEqual(urls(s.captured[0]!.body), ["data:image/png;base64,p1"]);
+});
+
+test("only the newest pictures go out, three at most and one when the rest of the request is large", async () => {
+  const s = stub(200, okBody());
+  const messages = [1, 2, 3, 4].map((n) => ({ role: "user" as const, text: `picture ${n}`, images: [pic(n)] }));
+  await provider(s.fetch).complete(req({ model: QWEN, messages, budgetChars: 60_000 }));
+  assert.deepEqual(urls(s.captured[0]!.body).map((u: string) => u.slice(-2)), ["p2", "p3", "p4"]);
+  assert.match(JSON.stringify(s.captured[0]!.body.messages[1]), /picture 1\\n\[An earlier picture was here\.\]/);
+  await provider(s.fetch).complete(req({ model: QWEN, system: "s".repeat(8_000), messages }));
+  assert.deepEqual(urls(s.captured[1]!.body).map((u: string) => u.slice(-2)), ["p4"]);
+});

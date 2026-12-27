@@ -17,6 +17,14 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-27: attachments, scans and photos of paper are read (Claude Code, branch claude/project-thread-yj3luv; GitHub 214, 215; E-2225, E-2226)
+- Changed: `email_read` opens an attachment (`src/email/files.ts`, `gmail.ts`); `read_document` reads scans and pictures (`src/tools/scan.ts`); public number: the first two pages of a scanned PDF (`src/public/media.ts`, `conversation.ts`); `ModelRequest.mustSee`: the router asks only a model that sees, or says there is none.
+- Verified: `email-attachments`, `read-scan` (real pdftotext and pdftoppm, stand-in models); the whole suite in the PR's check.
+- Not verified: a real mailbox, a real model on a real scan (how often it misreads a digit is not measured), Windows.
+- Trap: with one free Groq key the mail tools' text decides how many mails fit in a request; 63 tokens more and `small-window.test.ts` went round in circles. The words were saved elsewhere in the same tools: keep them short.
+- After the independent review: more kinds of scan are drawn (48 and 140 MB where that fits), a page that cannot be drawn is named, large files are looked at in part, and Groq's `qwen/qwen3.8-27b` is marked as seeing and gets the pictures (`groq.ts`): before, no private scan could be read under strict routing.
+- Open: E-2227, E-2228, E-2233; one real try with a made-up page before GitHub 215 is closed. Deploy: poppler on the server has pdftoppm; the PC needs it for scanned PDFs only.
+
 ## 2026-12-27: what the public line's own lists show is known to the web tools (Claude Code, branch claude/project-thread-yx0ody; E-2243)
 - Changed: `src/public/plans.ts`, `reminders.ts`, `snooze.ts`, `work.ts`, wired in `conversation.ts`. PR 254 carries the `plans.ts` part too: the same lines, keep one.
 - Verified, mocked: 668 tests in the 50 files on the public line, iMessage and documents pass; types clean; the whole suite runs at GitHub. Two new tests fail without the change.

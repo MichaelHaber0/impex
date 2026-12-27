@@ -71,6 +71,7 @@ export const CATALOG: readonly CatalogEntry[] = Object.freeze([
   {
     provider: "groq",
     id: "qwen/qwen3.8-27b",
+    vision: true, // console.groq.com/docs/vision, read 2026-12-27
     maxOutputTokens: 16_384,
     priceUsdPerMTok: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     pricesCheckedOn: "2026-11-09",

@@ -37,6 +37,9 @@ export interface MailSummary {
   unread: boolean;
 }
 
+/** One file of a message. `attachmentId` holds only for the answer it came with, so a file is fetched right after its message is read. */
+export interface MailFile { name: string; type: string; size: number; attachmentId?: string; /** A small file can come with the message itself. */ data?: string }
+
 export interface Mail extends Omit<MailSummary, "snippet"> {
   to: string;
   cc: string;
@@ -50,6 +53,8 @@ export interface Mail extends Omit<MailSummary, "snippet"> {
   fromImpex?: boolean;
   text: string;
   attachments: string[];
+  /** The same files with what is needed to fetch them. */
+  files?: MailFile[];
   /** Gmail labels, e.g. SENT for mail the account itself sent (outsiders cannot set it). */
   labels: string[];
 }
@@ -71,6 +76,8 @@ export interface GmailClient {
   listIds(query: string, max: number, signal?: AbortSignal): Promise<string[]>;
   search(query: string, max: number, signal?: AbortSignal): Promise<MailSummary[]>;
   read(id: string, signal?: AbortSignal): Promise<Mail>;
+  /** The bytes of one of a message's files (`Mail.files`). */
+  attachment(id: string, file: MailFile, signal?: AbortSignal): Promise<Buffer>;
   send(mail: OutgoingMail, signal?: AbortSignal): Promise<{ id: string; threadId: string }>;
   createDraft(mail: OutgoingMail, signal?: AbortSignal): Promise<{ id: string }>;
   markRead(id: string, signal?: AbortSignal): Promise<void>;
@@ -88,8 +95,10 @@ function header(part: GmailPart | undefined, name: string): string | undefined {
   return part?.headers?.find((h) => h.name.toLowerCase() === n)?.value;
 }
 
+/** Of a mail's own text, in base64: 4 MB of it. All of a 24 MB web page took 650 to 880 MB of memory, and the server has 600. */
+const MOST_BODY = 5_600_000;
 function decodeBody(part: GmailPart): string {
-  const bytes = Buffer.from(part.body?.data ?? "", "base64url");
+  const bytes = Buffer.from((part.body?.data ?? "").slice(0, MOST_BODY), "base64url");
   const charset = header(part, "Content-Type")?.match(/charset\s*=\s*"?([^";\s]+)/i)?.[1] ?? "utf-8";
   const decoder = (() => {
     try {
@@ -102,20 +111,24 @@ function decodeBody(part: GmailPart): string {
 }
 
 /** The readable text of a message: the first text/plain part, else its HTML reduced to text. */
-export function extractText(payload: GmailPart): { text: string; attachments: string[] } {
-  const found: { plain?: string; html?: string; attachments: string[] } = { attachments: [] };
+export function extractText(payload: GmailPart): { text: string; attachments: string[]; files: MailFile[] } {
+  const found: { plain?: string; html?: string; files: MailFile[] } = { files: [] };
+  const add = (p: GmailPart, name: string) => found.files.push({ name, type: (p.mimeType ?? "").toLowerCase(), size: p.body?.size ?? 0, ...(p.body?.attachmentId ? { attachmentId: p.body.attachmentId } : {}), ...(p.body?.data ? { data: p.body.data } : {}) });
+  let invite: GmailPart | undefined;
   const walk = (p: GmailPart) => {
     if (p.filename) {
-      found.attachments.push(p.filename);
+      add(p, p.filename);
       return;
     }
     if (p.parts?.length) return p.parts.forEach(walk);
     const type = (p.mimeType ?? "").toLowerCase();
     if (type === "text/plain" && found.plain === undefined && p.body?.data !== undefined) found.plain = decodeBody(p);
+    else if (type === "text/calendar") invite ??= p; // an invitation without a file name
     else if (type === "text/html" && found.html === undefined && p.body?.data !== undefined) found.html = decodeBody(p);
   };
   walk(payload);
-  return { text: found.plain ?? (found.html !== undefined ? htmlToText(found.html, { lines: true }) : ""), attachments: found.attachments };
+  if (invite && !found.files.some((f) => f.type.startsWith("text/calendar") || /\.ics$/i.test(f.name))) add(invite, "invite.ics");
+  return { text: found.plain ?? (found.html !== undefined ? htmlToText(found.html, { lines: true }) : ""), attachments: found.files.map((f) => f.name), files: found.files };
 }
 
 // --- Writing RFC 5322 ---
@@ -293,7 +306,7 @@ export function createGmailClient(creds: GmailCredentials, opts: GmailOptions = 
     async read(id, signal) {
       const m = await api<GmailMessage>("read", "GET", msgPath(id), new URLSearchParams({ format: "full" }), undefined, signal);
       const p = m.payload ?? {};
-      const { text, attachments } = extractText(p);
+      const { text, attachments, files } = extractText(p);
       const opt = (name: string) => header(p, name);
       return {
         id: m.id, threadId: m.threadId,
@@ -304,8 +317,16 @@ export function createGmailClient(creds: GmailCredentials, opts: GmailOptions = 
         ...(m.internalDate && /^\d+$/.test(m.internalDate) ? { receivedAt: Number(m.internalDate) } : {}),
         ...(opt(IMPEX_HEADER) !== undefined ? { fromImpex: true } : {}),
         ...(opt("Auto-Submitted") && opt("Auto-Submitted")!.toLowerCase() !== "no" || /^(bulk|list|junk)$/i.test(opt("Precedence") ?? "") || opt("List-Id") ? { automated: true } : {}),
-        text, attachments, unread: m.labelIds?.includes("UNREAD") ?? false, labels: m.labelIds ?? [],
+        text, attachments, ...(files.length ? { files } : {}), unread: m.labelIds?.includes("UNREAD") ?? false, labels: m.labelIds ?? [],
       };
+    },
+
+    async attachment(id, file, signal) {
+      if (file.data !== undefined) return Buffer.from(file.data, "base64url");
+      if (!file.attachmentId) throw new Error(`Gmail gave no way to fetch "${file.name}".`);
+      const r = await api<{ data?: string }>("attachment", "GET", `${msgPath(id)}/attachments/${encodeURIComponent(file.attachmentId)}`, undefined, undefined, signal);
+      if (typeof r.data !== "string") throw new Error(`Gmail returned "${file.name}" without its content.`);
+      return Buffer.from(r.data, "base64url");
     },
 
     async send(mail, signal) {

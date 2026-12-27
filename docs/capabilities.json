@@ -489,7 +489,7 @@
   {
    "id": "mail-tools",
    "area": "tools",
-   "name": "Gmail and mail tools: search, draft, send, several accounts",
+   "name": "Gmail and mail tools: search, attachments, scans, draft, send, several accounts",
    "status": "partially-verified",
    "paths": [
     "src/email",
@@ -498,7 +498,9 @@
    "checks": {
     "units": [
      "test/unit/gmail.test.ts",
-     "test/unit/email-tools.test.ts"
+     "test/unit/email-tools.test.ts",
+     "test/unit/email-attachments.test.ts",
+     "test/unit/read-scan.test.ts"
     ]
    },
    "gaps": "Mock mailbox only; test/live/gmail.live.test.ts is opt-in and needs a real account."

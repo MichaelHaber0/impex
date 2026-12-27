@@ -219,6 +219,10 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - Gmail search/read/draft/send (ADR-0009) over several accounts with an `account` argument, `email_accounts` and sends that
   never guess the account (ADR-0085, `src/email/accounts.ts`); `email_send` keeps a hash-only sent ledger
   (`data/email-sent.json`, ADR-0090); `google_calendar_delete` is consequential (E-26 to E-34).
+- Attachments of his mails (E-2225): `email_read` with `attachment` reads PDF, Office, text, web page and calendar invite, up to 25 MB; `save` keeps the
+  file in `workspace/downloads`; programs are refused. Scans and photos of paper (E-2226): `read_document` and `email_read` have a free model that sees
+  copy each page, always as private data, 10 pages a call; the public number reads the first 2 pages. With strict private
+  routing that is Groq's `qwen/qwen3.8-27b`. Mocked only.
 - PC control tools (`src/tools/builtin/pc.ts`, `IMPEX_PC_CONTROL=on`, Windows) and browser control through the Playwright MCP
   server (ADR-0018); `trustedHosts` for a browser server; browser `target`s written as `link 'Next'` are resolved to snapshot
   refs (`uiControl` in `impex.mcp.json`, ADR-0087).
