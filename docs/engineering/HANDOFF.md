@@ -17,10 +17,38 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-27: what Grok's testing found in mails, "done" and reminders (Claude Code, branch claude/project-thread-yj3luv, PR PRNUM; E-2210..E-2223)
+- Why: Grok files what it finds as GitHub issues; fourteen of them let a taken-back mail go, called something done that nothing did, or stored a reminder for another time.
+- Mails: `playbooks/take-back.ts` (new) reads refusals, take-backs and ruled-out people for `playbooks/gate.ts`; it needs to know what IMPEX asked last (`TaskOrigin.answered`). "Never mind" is no rule.
+- Done: `brain/orders.ts` knows two more orders, "fact" and "forget", and lists with their items; `memory/lists.ts` takes the list and "delete" from his words.
+- Reminders: `scheduler/tools.ts` refuses what contradicts itself and says what to call instead; `scheduler/store.ts` keeps the chosen time over the spring change (`Job.meant`, for that run only); `shared/clock-words.ts` came out of `public/clock.ts`, and the public line's `set_reminder` uses it too.
+- Verified: CHECKS. All with scripted models.
+- Not verified: with a live small model, and on the owner's phone.
+- Open: the 32 feature requests and the other bugs of that list; close the GitHub issues when this is live.
+
+## 2026-12-26: the key box takes the newer Claude keys (Claude Code, branch claude/project-thread-4ky1uc; E-1896)
+- Changed: `src/models/paid/key.ts`, `claude.ts`: every kind of key that may call Claude (not only sk-ant-api), and all of them are taken out of texts; a paste loses spaces, line breaks, hidden signs.
+- Verified: new tests failed before, 323 tests of the paid models and "who asks" pass, types clean. All mocked, with made-up keys.
+- Not verified: the owner's own key (nobody saw it; its kind is concluded from the message he got). Open: deploy on PC and server, both, then E-1892.
+
+## 2026-12-24: a coding task no longer uses up the free models, and "done" and "own" are judged by facts (Claude Code, branch claude/project-thread-bbk8rp, draft PR 201; E-320, E-1540..E-1549, E-1580..E-1589, E-1640..E-1649, E-1990..E-1994)
+- Why: one coding job used up the keyless allowance of an hour, asked for its own scratch files, and called finished work "incomplete". The independent review then found 15 faults in the first version, some of them older than this branch.
+- Requests: `brain/intent.ts` (a coding job loads code tools only), `models/` (a request over a stated size is not sent; models that never answer are asked rarely; a model that is free again is asked before the task gives up, E-1543), `app.ts` (where the workspace is).
+- What is outside text: `shared/command-text.ts` and `shared/powershell-text.ts` read a line as bash and PowerShell read it; `builtin/trust.ts`, `code-reach.ts` and `new-files.ts` judge each program by what it can reach, with the scripts it runs; `scratch.ts` keeps which temporary files are the task's own. What is unknown counts as outside; a program whose file was certainly never there ran nothing (E-1991); a script that the line changes or removes after it ran is judged by what the program got (E-1992).
+- What is done: `shared/exit-codes.ts` asks the shell how every program of a pipe ended, `brain/{code-modes,command-kind,evidence,made-good}.ts` settle a failed step only by what does the same or by the file itself, `playbooks/gate.ts` takes files that the request names and a program worked out as the result (E-1990).
+- Guards: `process_start` is held to the same rules as `shell` (E-1647). Every new file of these checks is on the list of safety code.
+- Verified: numbers of the full run in PR 201. Random commands, random nesting and random jobs in a real bash (5.2, 5.3) and a real PowerShell 7 found every hole that hand-written examples had missed: `command-reading-random.test.ts`, `powershell-reading.test.ts`, the reviewer's scripts in `/mnt/project-files/qa/pr201-review/`.
+- Live (keyless, cloud container, not a rate): `docs/evals/coding-live-2026-12-22.md`, six runs of the four coding jobs: 3 of 4 passed before, with the first version and with the last one, 2 of 4 in the three between. t4 cannot pass without a key; the other misses were a time limit, the router giving up (E-1543) and a model that changed a print format. 28% to 48% fewer characters than before.
+- Live on the owner's PC with main 04699b35 (without this branch): website test PASS, business playbooks 3 of 8 (`docs/evals/playbooks-live-2026-12-23.md`).
+- Not verified: this branch on the PC or the server, any keyed provider.
+- 2026-12-25: joined with main 4c88a41c, plus E-2161 and E-2162. Background programs are now held by main's own guard (ADR-0408); the router's wait for a freed model is main's (E-1431), which covers E-1543.
+- Lessons: let the shell say how a program ended, never a printed summary; a random test needs new seeds after every fix; a file split off from a safety check goes onto the list with it.
+- Open: E-1648 (a program can change permission state without the command naming it; own PR), E-1649 (known limits), E-1585 (a task that asks its own localhost server still asks), E-1586. `eval:coding:live` must never run on the owner's PC: a free model gets a shell.
 ## 2026-12-25: IMPEX for Windows is live (Claude Code, PRs 277, 278; ADR-0412)
 Release 1.0.9 (main 89ecaccf) is on GitHub and the button is on theimpex.duckdns.org. Checked from outside: page on computer and phone
 size, the button gives the published file, a fresh Windows installs and starts it. Not checked: a person's own PC, a model's answer there.
 Next release: name a green commit of main in `deploy/live-pc.json`; do it after every approved release, or the download falls behind.
+1.0.23 (main 4c88a41c) followed on 2026-12-26. The job `try` now also puts the release before it on that Windows and lets it update itself, from the public address.
 
 ## 2026-12-25: public iMessage line on the big release and on df7c4370, and scripts for its moves (Claude Code, branch claude/project-thread-m89wzj, PR #281; E-1306)
 - Changed: `deploy/public-line/` (prepare, try, switch, way back; `README.md`), and `src/public/index.ts`: the line ends when it is asked to stop (E-1306, not on the server yet).
@@ -38,6 +66,7 @@ Next release: name a green commit of main in `deploy/live-pc.json`; do it after 
 - Verified: the fence test with a real kernel fence as an ordinary user, red without the cure.
 - Learned: a program that runs "in the fence" in a test with a stand-in fence proves nothing about the fence; after each deploy run one workspace program on the server.
 - Live as deploy 23: 7c54dacd on the server 20:12Z, 2ad3ae60 on the PC 20:13Z; a workspace program, a test run in the fence and a job for the PC worked there.
+- Live as deploy 24: 273d91a4 (PRs 210, 309, 310, 280, 281; PR 311) on the server 21:40Z. The PC was offline: its update, the look inside the server and a live website are owed. Joined next in PR 314: PRs 201 and 313, E-2048 (a lost request is no dead link) and E-2049 (the Linux check's time limit). A goal test with a fixed date went red by the calendar on 12-26 (its round now gets the test clock).
 - Not changed, looked at: `shut` in `src/app.ts` leaves out a Linux desktop with the Business OS on and no fence. There the Business OS already refuses to run, and his own shell must not stop.
 
 ## 2026-12-25: a long goal tried away from the owner's IMPEX, and four small faults (Claude Code, branch claude/project-thread-gamt8u, after PR 282; E-2145..E-2151)
@@ -87,7 +116,7 @@ Next release: name a green commit of main in `deploy/live-pc.json`; do it after 
 ## 2026-12-25: what was asked is done or said not to be done (Claude Code, branch claude/project-thread-5vph5f, follow-up to PR 204; E-492, E-1495, E-1877..E-1879, E-2010..E-2018)
 - Changed: `src/shared/his-answer.ts` (the fact given after IMPEX's question goes on with the order, both lines), `src/brain/orders.ts` ("done" against the record), `file-claims.ts`, `deliverables.ts` (ordered or perhaps), `src/public/{claims,conversation,files,reminders}.ts` (a missing file goes back once).
 - Verified: whole suite on the joined code (main 390de87e) 5,334 pass, 0 fail, 14 skipped; the seven evals (reliability 54/54). Models mocked.
-- Review of PR 284: "not yet" beside a fact, and "don't send it" with no hold behind it (E-2019..E-2021), fixed. Merged 2026-12-25; E-2022 (three more wordings, a slow check) follows on the same branch: 2,224 tests around it pass.
+- Review of PR 284: "not yet" beside a fact, and "don't send it" with no hold behind it (E-2019..E-2021), fixed. Merged 2026-12-25; E-2022..E-2027 merged after it (PRs 291, 310). E-2018, E-2024 and E-2026 (layout question, swapped shop, dictated rule) are on the same branch; mocked only.
 - Live: one talk of the public line on free models: PDF and weather after a question came, the spreadsheet did not (E-2018). One talk is no rate; the 20 everyday jobs were not run again on this code.
 - Not verified: PC, server, mailbox jobs. Known misses: a request with two orders of which one was done passes.
 
@@ -213,17 +242,3 @@ Next release: name a green commit of main in `deploy/live-pc.json`; do it after 
 - Not verified: the PC and the server, the Wikipedia step of the search (it refused this address), Parallel's limits (once it answered 429 for 47 minutes).
 - Deploy: `deploy/impex-egress.service` names five more hosts; with `IMPEX_EGRESS_PUBLIC=1` they were reachable already. No new setting, no migration. On the server the 8:00 health check, the 3:30 nightly tests and "until tomorrow" go by New York time from then on, no longer by UTC.
 - Open: E-1472 (public line); a look-up step backed by a search about something else, a picture by another picture. PR 201's `wasALook` covers more than the one here (E-1735): take theirs when it comes.
-
-## 2026-12-23: wrong song lyrics, common sense for typos and mixed-up names, and the sweep for bugs like it (Claude Code, branch claude/project-thread-wnx9wf, PR 202; E-1520..E-1539, E-1910..E-1919, ADR-0378, ADR-0379)
-- Why: the owner's chat of 12-22: a line of a song got a wrong song and made-up lines; small free models answered the short messages and nothing looked the words up.
-- Changed: `find_song` on both lines (`tools/builtin/song.ts`, `shared/song-words.ts`, `shared/song-quotes.ts`): the runtime looks a song up before any model, and holds the lines a model quotes
-  against the song. Common sense (`shared/common-sense.ts`, `typos.ts`, `names`): the likely meaning is answered and said; who gets a message, money or a deletion is never guessed. Yes or no questions
-  in plain words (`shared/approval.ts`), short messages to strong models, texts that come in meanwhile stay in the talk, time zones by town (`shared/zones.ts`), near names of files, apps, notes and connections.
-  What IMPEX says it did (`src/brain/{word-work,kept-elsewhere,past-claims,own-words}.ts`, E-1531): one decision, "is the thing in this talk or kept elsewhere", used wherever a claim is judged.
-- Reviewed by another Claude thread: eleven findings (202-1 to 202-11), all confirmed and fixed with a test that was red before (named in the rows). A line somebody only typed stays here, a song is
-  looked up by its name (`shared/song-named.ts`); a plain question gets its answer, and "yes, it was sent" about his own things needs a lookup (`shared/asks.ts`). Its random test tells 1 of 1,528 undone changes as done now (541 on main 04699b35) and refuses 0 of 1,472 real edits (736).
-- Holds PR 207 at 77cef791, so PR 206 and 208 too. Where both touched one line, both behaviours stay; `answersQuestion` (PR 207) decides which question an inline reply answers.
-- Verified: mocked: every row has a test that was red before; the full run is in the PR. Live from a container with keyless free models and the real music services, both lines: `docs/evals/song-lookup-2026-12-22.md`.
-- Not verified: the server, the PC, a phone; whether the server reaches the three music services (public hosts are allowed there, no new line in `impex-egress.service`).
-- After PR 202, own pull request: E-1910 (`not` phrases in `playbooks/library.ts`, asked through `means`) and E-1919 (`asksWhatHeMeant` in `brain/hesitation.ts`).
-- Open: One song and one mistyped reminder on each line from a phone after the deploy. Tests whose old wording changed on purpose are listed in the PR. No setting, no data change; `src/public/` changes, so the public line needs its own release.

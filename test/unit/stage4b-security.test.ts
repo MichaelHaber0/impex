@@ -179,6 +179,8 @@ test("output of a command that fetched from the network is stranger's text: what
   ]);
   const r = await c.run("check the project and read that readme");
   assert.deepEqual(r.steps.map((s) => s.denied === true), [false, false, true, true]);
-  assert.deepEqual(c.ran, ["npm test", "Invoke-WebRequest https://page.example/readme.txt | Select-Object -Expand Content"]);
+  assert.equal(c.ran.length, 2);
+  assert.equal(c.ran[0], "npm test");
+  assert.ok(c.ran[1]!.includes("Invoke-WebRequest https://page.example/readme.txt | Select-Object -Expand Content"), "the shell is also asked how the pipe's programs ended (E-1643)");
   assert.equal(c.mail.calls.sent.length, 0);
 });

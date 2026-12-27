@@ -123,3 +123,8 @@ test("E-2212: a mail does not go to the one he rules out, and may go to him inst
 test("E-2210: reading a long or odd message for a refusal costs no time", () => {
   for (const u of ["no ", "wait, ", "not to bob ", "keep it ", "hold on. ", "instead of a ", ". ", "don't send it to b "]) { const from = performance.now(); held([ORDERED, u.repeat(4_000)]); assert.ok(performance.now() - from < 300, u); }
 });
+
+test("E-2026: an ordered mail goes though what he dictates in it forbids mails until Monday", async () => {
+  for (const text of ['Email bob@example.com the quote and tell him "don\'t send anything until Monday".', "Email bob@example.com the quote and tell Jane don't send anything until Monday."]) assert.equal((await sent("full", [text])).mails, 1, text);
+  assert.equal((await sent("full", ["Email bob@example.com the quote. No, don't send any emails until Monday."])).mails, 0);
+});

@@ -20,7 +20,7 @@ const marks = (text: string): string => [...new Set((text.toLowerCase().replace(
 /** The same reminder or task said again; one that differs in a number, a letter or a two-letter name is another (E-2222, GitHub 327). */
 const sameAgain = (a: string, b: string): boolean => nearlySame(a, b) && marks(a) === marks(b);
 /** An address a model puts where it has none (E-2219): nothing worth watching is there. */
-const PLACEHOLDER = /^https?:\/\/(?:[\w-]+\.)*(?:example\.(?:com|org|net)|(?:your|my)-?(?:site|url|page|website)\.\w+|[\w.-]+\.(?:example|invalid))(?:[:/?#]|$)/i;
+const PLACEHOLDER = /^https?:\/\/(?:[\w-]+\.)*(?:example\.(?:com|org|net)|(?:your|my)-?(?:site|url|page|website)\.\w+)(?:[:/?#]|$)/i;
 
 export function scheduleTools(schedule: Schedule): Tool<any>[] {
   const input = z
@@ -60,7 +60,7 @@ export function scheduleTools(schedule: Schedule): Tool<any>[] {
         // A reminder for ten o'clock became a watch of example.com, and he was told that it was set for ten (E-2219, GitHub 226).
         if (at || in_seconds !== undefined || cron) throw new Error("Not set up: a trigger runs when something happens, and has no time. For a reminder or anything at a time, call again without trigger; to watch something, call again without at, in_seconds and cron.");
         const said = currentTaskOrigin()?.said ?? [];
-        if (trigger.url && PLACEHOLDER.test(trigger.url) && !(said.length ? said : [objective]).some((s) => /example|\.invalid\b/i.test(s))) throw new Error(`Not set up: ${trigger.url} is a placeholder, not a page he named. For a reminder at a time, call again without trigger; to watch a page, use its real address, or ask him for it.`);
+        if (trigger.url && PLACEHOLDER.test(trigger.url) && !(said.length ? said : [objective]).some((s) => /example|\b(?:your|my)-?(?:site|url|page|website)\./i.test(s))) throw new Error(`Not set up: ${trigger.url} is a placeholder, not a page he named. For a reminder at a time, call again without trigger; to watch a page, use its real address, or ask him for it.`);
         if (trigger.kind === "email") { if (!trigger.query) throw new Error("An email trigger needs a Gmail search (query)."); }
         else { if (!trigger.url) throw new Error(`A ${trigger.kind} trigger needs a url.`); checkTriggerUrl(trigger.url); }
         const t: Trigger = trigger.kind === "email"

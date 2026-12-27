@@ -9,7 +9,7 @@ import type { Tool } from "./tools/registry.ts";
 import { programEnv, runProcess } from "./tools/builtin/pc.ts";
 import { holdPrivate, taskHoldsPrivate } from "./models/private-data.ts";
 import { marksFrom } from "./execution/handover.ts";
-import { commandIsThirdParty } from "./tools/builtin/trust.ts";
+import { commandIsThirdParty, keepingScratch } from "./tools/builtin/trust.ts";
 import { runGuarded, type ProtectedOptions } from "./tools/builtin/protected.ts";
 import fs from "node:fs";
 import path from "node:path";
@@ -121,6 +121,8 @@ export interface PcBridgeOptions {
   pollMs?: number;
   /** The running task was started by Michael himself, not by a schedule or a goal (those never ride his consent). */
   attended?: () => boolean;
+  /** It is a scheduled job that repeats often (E-2155): the PC, on the same free accounts, then leaves him his share too (E-2162). */
+  often?: () => "soon" | "today" | undefined;
   /** He said his safeword for the running task (ADR-0404), and the proof of it the PC takes for one job, made with the number it gives out. */
   fullAccess?: () => FullAccessTask | undefined;
   proof?: (job: string, nonce: string) => string | undefined;
@@ -284,7 +286,10 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
           const paid = o.paid?.() ?? {};
           const unknown = async () => res.status === 400 && /unrecognized key/i.test(await res.clone().text().catch(() => ""));
           const fields = proof ? { ...job, fullAccess: proof } : job;
-          res = await send({ ...fields, ...paid });
+          const often = o.often?.();
+          res = await send({ ...fields, ...paid, ...(often ? { often } : {}) });
+          // A PC that does not know this one word gets everything else, his wish about paid models included.
+          if (often && await unknown()) res = await send({ ...fields, ...paid });
           // A PC without the paid models does not know these fields and has nothing to spend: it gets the job as before.
           if (Object.keys(paid).length && await unknown()) res = await send(fields);
           // A PC that has not been updated yet does not know the new fields: it gets the plain request it always did,
@@ -440,11 +445,11 @@ export function serverShellTool(guard: ProtectedOptions = {}): Tool<any> {
     input,
     async run(i, ctx) {
       if (editsOwnCode(i.command)) throw new Error(OWN_CODE_REFUSAL);
-      return runGuarded(i.command, undefined, guard, async () => {
+      return runGuarded(i.command, undefined, guard, () => keepingScratch(i.command, undefined, ctx, async () => {
         const r = await runProcess("bash", ["-lc", i.command], { signal: ctx.signal, timeoutMs: (i.timeout_s ?? 300) * 1000, env: programEnv() });
         const out = `${r.stdout}${r.stderr ? `\n${r.stderr}` : ""}`.trim();
         return { text: `exit ${r.code}\n${out.length > 6000 ? `...${out.slice(-6000)}` : out || "(no output)"}`, failed: r.code !== 0 };
-      }, { tainted: ctx.tainted });
+      }), { tainted: ctx.tainted });
     },
   };
 }

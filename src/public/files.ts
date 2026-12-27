@@ -74,7 +74,7 @@ function sheetOf(table: Table, filename: string): TurnFile {
 }
 
 /** What the model is told when it answered an order for a file with words only (E-2017). What was made decides, not how the answer sounds. */
-export const makeItNow = (kind: FileKind): string => `[IMPEX check, not from the user] No file is attached to your reply, though they ask for one. Call ${kind === "xlsx" ? "make_spreadsheet" : "make_document"} now with everything that belongs in it, then answer in one sentence. If you lack something for it, ask for that in one question; if they did not ask for a file, send your answer again. Do not mention this check.`;
+export const makeItNow = (kind: FileKind): string => `[IMPEX check, not from the user] No file is attached to your reply, though they ask for one. Call ${kind === "xlsx" ? "make_spreadsheet" : "make_document"} now with everything that belongs in it, then answer in one sentence. How it looks (columns, order, headings, name) is yours to decide: never ask about that. If you lack a fact that belongs in it, ask for that in one question; if they did not ask for a file, send your answer again. Do not mention this check.`;
 
 /** A finished text as the file that was asked for, made without a model (E-1617). A text without a table is no spreadsheet: undefined. */
 export function fileFrom(markdown: string, kind: FileKind, called: string): TurnFile | undefined {

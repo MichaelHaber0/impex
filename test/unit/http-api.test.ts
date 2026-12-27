@@ -548,6 +548,16 @@ test("E-1690: a job from the server's scheduled or background work is not Michae
   assert.deepEqual([asked.length, app.directives.active().length], [1, 1], "his own message does both");
 });
 
+test("E-2162: a job from a frequent task of the server counts as one here too, and only as work that is not his own message", async (t) => {
+  const { currentTaskOrigin } = await import("../../src/brain/initiative.ts");
+  const seen: unknown[] = [];
+  const probe = { name: "origin_probe", description: "x", risk: "read_only" as const, input: z.object({}).strict(), async run() { seen.push(currentTaskOrigin()?.often); return "ok"; } };
+  const steps = (): FakeStep[] => [toolCall("1", "origin_probe", {}), { reply: "done" }];
+  const { post } = await server({ gemini: [...steps(), ...steps()] }, t, {}, { extraTools: [probe] });
+  for (const more of [{ unattended: true }, {}]) assert.equal((await post("/v1/messages", { text: "Check the origin", via: "phone", often: "soon", ...more })).status, 200);
+  assert.deepEqual(seen, ["soon", undefined]);
+});
+
 test("E-1691: a job written after outside text sets no rule here, none of it counts as his words, and the task starts marked", async (t) => {
   const { currentTaskOrigin } = await import("../../src/brain/initiative.ts");
   const seen: Array<[boolean | undefined, number, string | undefined]> = [];

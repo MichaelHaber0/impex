@@ -384,3 +384,12 @@ test("E-2037: \"and ron too\" in a whole conversation", async (t) => {
   store.addMessage(c, "assistant", "I've texted +12025550177 for you: “I'm late.”");
   assert.deepEqual(await s.say(alice, "ok and ron too"), ["Done, I've texted Ron too.\n\nTo be clear: no text was sent to anyone just now."]);
 });
+
+test("E-2220: \"tomorrow at 8am\" as 1440 minutes is not set for this time tomorrow", async (t) => {
+  const s = await inNewYork(t, (r, last) => r.messages.at(-1)!.role === "tool" ? (/they named a clock time/.test(r.messages.at(-1)!.text) ? { tools: [["set_reminder", { text: "take out the recycling", at: "2026-12-23T08:00:00-05:00" }]] } : { text: "Reminder set." })
+    : { tools: [["set_reminder", /minutes/.test(last) ? { text: "stretch", in_minutes: 20 } : { text: "take out the recycling", in_minutes: 1_440 }]] });
+  await s.say(alice, "remind me tomorrow at 8am to take out the recycling");
+  assert.deepEqual(s.reminders(), ["take out the recycling 2026-12-23T13:00"]);
+  await s.say(alice, "remind me in 20 minutes to stretch");
+  assert.equal(s.reminders().length, 2);
+});
