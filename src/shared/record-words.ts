@@ -12,7 +12,7 @@ export const RECORD_WORDS = {
     String.raw`\b(?:groceries|gas|lunch|dinner|breakfast|coffee|rent|taxi|uber|tickets?) (?:was|were|cost|came to|for) [^.!?\n]{0,12}\d`, String.raw`\bhow much (?:money )?(?:did|have|do) (?:i|we)\b[^.!?\n]{0,40}\b(?:pa(?:y|id)|us(?:e|ed)|blown|blow)\b`,
   ]),
   habit: words([
-    String.raw`\b(?:habits?|streaks?|days? in a row)\b`, String.raw`\bmark\b[^.!?\n]{1,40}\b(?:done|off|complete)\b`, String.raw`\b(?:start(?:ed)?|keep|kept|stop|been) track(?:ing)?\b|\btrack (?:my|that i|whether i|if i|when i)\b`,
+    String.raw`\b(?:habits?|streaks?|days? in a row)\b`, String.raw`^\W*(?:[\p{L}'’-]{1,30} ){1,3}done\W*$|^\W*done (?:with |my |the ){0,2}(?:[\p{L}'’-]{1,30} ?){1,2}\W*$`, String.raw`\bmark\b[^.!?\n]{1,40}\b(?:done|off|complete)\b`, String.raw`\b(?:start(?:ed)?|keep|kept|stop|been) track(?:ing)?\b|\btrack (?:my|that i|whether i|if i|when i)\b`,
     String.raw`\blog (?:that i|my) (?!hours|time)\w+`, String.raw`\b(?:did i|have i|i) (?:already )?(?:t(?:a|oo)ken?|do|did|done|go|went|meditated?|exercised?|work(?:ed)? out|read|run|ran|stretch(?:ed)?|floss(?:ed)?|journal(?:ed)?)\b[^.!?\n]{0,40}\b(?:today|yesterday|this week|again)\b`,
   ]),
   time_log: words([

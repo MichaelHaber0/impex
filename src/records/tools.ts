@@ -41,7 +41,7 @@ const LINES = 60, TWO_MINUTES = 120_000, TEXT_MOST = 6_000;
 const q = (s: string) => `“${s.replace(/\s+/g, " ").trim().slice(0, 120)}”`;
 const text = (max: number) => z.string().trim().min(1).max(max);
 const dayField = text(40).optional().describe("Only if it is not today: yesterday, last Friday, or 2026-12-24.");
-const whichField = text(120).optional().describe('Which one: "last", or words that are in it.');
+const whichField = text(120).optional().describe('Which one: "last", or words that are in it. "all" with remove: every one.');
 const periodField = text(60).optional().describe("As they said it: this week, last month, November, 2026-12-01 to 2026-12-15, all.");
 
 const owedIn = z.object({
@@ -160,6 +160,16 @@ export function recordTools(k: Keeper): Tool<any>[] { // eslint-disable-line @ty
     throw no(fits.length ? `Nothing changed: ${fits.length} fit. Ask which one, or take the one they clearly mean:\n${some}` : `Nothing changed: none has ${q(which!)}. There is:\n${some}`);
   };
   const of = (b: Book, kind: Kind) => b.entries.filter((e) => e.kind === kind);
+  /** "Delete my whole journal": all of one kind, only when the person said all of it himself. */
+  const every = (ctx: ToolContext, b: Book, kind: Kind, which: string | undefined, what: string): string | undefined => {
+    if (!/^(?:all(?: of (?:it|them))?|everything|every one)$/i.test(which?.trim() ?? "")) return undefined;
+    if (!/\b(?:all|every\w*|entire|whole|complete(?:ly)?)\b/i.test(k.said(ctx))) throw no(`Nothing deleted: ask whether they mean all of ${what}.`);
+    asked(ctx, "end", what);
+    const n = of(b, kind).length;
+    if (!n) throw no(`Nothing changed: there is no entry in ${what}.`);
+    save({ ...b, entries: b.entries.filter((e) => e.kind !== kind) });
+    return `Deleted: all of ${what}, ${n} ${n === 1 ? "entry" : "entries"}.`;
+  };
   const drop = (b: Book, e: Entry): Book => ({ ...b, entries: b.entries.filter((x) => x !== e) });
 
   // ---- Who owes whom ----
@@ -201,6 +211,8 @@ export function recordTools(k: Keeper): Tool<any>[] { // eslint-disable-line @ty
       }
       const near = i.who ? same ?? nearest(i.who, [...new Set(es.filter((e) => owes(e) > 0 || i.action === "remove").map((e) => e.who!))]) : undefined;
       if (i.action === "remove") {
+        const gone = i.who ? undefined : every(ctx, b, "debt", i.about, "what is owed");
+        if (gone) return gone;
         if (i.who && !near) throw no(`Nothing changed: nothing is written down about ${i.who}.`);
         const e = one(ctx, es.filter((x) => !near || x.who === near), i.about ?? (near && es.filter((x) => x.who === near).length > 1 ? undefined : near ? "last" : undefined), debtLine(ctx), "such debt");
         asked(ctx, "end", e);
@@ -275,6 +287,8 @@ export function recordTools(k: Keeper): Tool<any>[] { // eslint-disable-line @ty
         return `The limit is ${sayMoney(made.cents, made.currency)} a month ${name === "all" ? "in all" : `for ${name}`}${had ? ` (before: ${sayMoney(had.cents, had.currency)})` : ""}. So far this month: ${sayMoney(n, made.currency)}. I say so when it comes close.`;
       }
       if (i.action === "change" || i.action === "remove") {
+        const gone = i.action === "remove" && every(ctx, b, "money", i.which, "their spending");
+        if (gone) return gone;
         const e = one(ctx, es, i.which ?? (i.action === "remove" ? i.note ?? i.category : undefined), line, "spending written down"), was = line(e);
         asked(ctx, i.action === "remove" ? "end" : "change", e);
         if (i.action === "remove") { const next = drop(b, e); save(next); return `Deleted: ${was}.${limits(next, e, ctx)}`; }
@@ -428,6 +442,8 @@ export function recordTools(k: Keeper): Tool<any>[] { // eslint-disable-line @ty
         return `Written down: ${line(e)}.`;
       }
       if (i.action === "change" || i.action === "remove") {
+        const gone = i.action === "remove" && every(ctx, b, "time", i.which, "their hours");
+        if (gone) return gone;
         const e = one(ctx, es, i.which ?? (i.action === "remove" ? i.project : undefined), line, "time written down"), was = line(e);
         asked(ctx, i.action === "remove" ? "end" : "change", e);
         if (i.action === "remove") { save(drop(b, e)); return `Deleted: ${was}.`; }
@@ -498,6 +514,8 @@ export function recordTools(k: Keeper): Tool<any>[] { // eslint-disable-line @ty
         const some = all.slice(0, i.most ?? 20);
         return shown(some, `${some.map((e) => `- ${line(e)}\n  ${e.url}`).join("\n")}${all.length > some.length ? `\n… and ${all.length - some.length} more.` : ""}`);
       }
+      const gone = i.action === "remove" && every(ctx, b, "link", i.words, "their saved links");
+      if (gone) return gone;
       let key: string | undefined; try { key = i.url && linkOf(i.url).key; } catch { /* by its words then */ }
       const e = es.find((x) => key && linkOf(x.url!).key === key) ?? one(ctx, es, i.words ?? i.title ?? i.url, line, "saved link");
       if (i.action === "remove") { asked(ctx, "end", e); save(drop(b, e)); return `Deleted: ${line(e)}.`; }
@@ -520,9 +538,11 @@ export function recordTools(k: Keeper): Tool<any>[] { // eslint-disable-line @ty
         if (es.some((e) => e.on === on && e.text === i.text && now - e.at < 10 * 60_000)) return `That is in the journal for ${sayDay(on, day)} already.`;
         put(ctx, b, "journal", { on, text: i.text, ...(tags.length ? { tags } : {}) });
         save(b);
-        return `Written into the journal for ${sayDay(on, day)}${on === day ? `, ${sayClock(now, zone)}` : ""}.`;
+        return `Written into the journal for ${sayDay(on, day)}${on === day && k.zone() ? `, ${sayClock(now, zone)}` : ""}.`;
       }
       if (i.action === "change" || i.action === "remove") {
+        const gone = i.action === "remove" && every(ctx, b, "journal", i.which ?? i.words, "their journal");
+        if (gone) return gone;
         const on = i.day ? dayOf(i.day, now, zone) : undefined, e = one(ctx, on && !i.which ? es.filter((x) => x.on === on) : es, i.which ?? i.words, line, on ? `journal entry for ${sayDay(on, day)}` : "journal entry");
         asked(ctx, i.action === "remove" ? "end" : "change", e);
         if (i.action === "remove") { save(drop(b, e)); return `Deleted from the journal: ${line(e)}`; }

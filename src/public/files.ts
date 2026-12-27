@@ -21,7 +21,7 @@ export const MIME = {
 /** What a name that is cut off must not end in: "30 min dog walk and". */
 const LOOSE_END = / (?:(?:and|or|then|but|the|an?|to|for|of|in|on|at|by|with|from|as|it|its|that|put|my|your|me|please) )*(?:and|or|then|but|the|an?|to|for|of|in|on|at|by|with|from|as|it|its|that|put|my|your|me|please)$/i;
 /** A safe file name: letters, digits, space, dot, dash, underscore; no path; the given extension. */
-export function safeName(raw: string, ext: keyof typeof MIME): string {
+export function safeName(raw: string, ext: keyof typeof MIME | "csv"): string {
   const base = raw.normalize("NFKC").replace(/\.[A-Za-z0-9]{1,5}$/, "").replace(/[^\p{L}\p{N} ._-]+/gu, " ").replace(/\.+/g, ".").replace(/^[\s.]+|[\s.]+$/g, "").replace(/\s+/g, " ").replace(/^(.{20,60}) .*$/u, (all, cut: string) => all.length > 60 ? cut.replace(LOOSE_END, "") : all).slice(0, 60).trim();
   return `${base || "IMPEX"}.${ext}`;
 }
@@ -72,7 +72,7 @@ function documentOf(markdown: string, pdf: boolean, filename: string, title?: st
   return { name, mime: MIME[ext], bytes: ext === "pdf" ? toPdf(blocks, called) : toDocx(blocks, called), text: markdown };
 }
 const rowOf = (cells: readonly unknown[]) => `| ${cells.map((c) => String(c ?? "").replaceAll("|", "/").replace(/\s+/g, " ")).join(" | ")} |`;
-function sheetOf(table: Table, filename: string): TurnFile {
+export function sheetOf(table: Table, filename: string): TurnFile {
   const name = safeName(filename, "xlsx");
   return { name, mime: MIME.xlsx, bytes: writeXlsx(table, name.replace(/\.xlsx$/, "").slice(0, 31)), text: [rowOf(table.columns), `|${"-|".repeat(table.columns.length)}`, ...table.rows.map(rowOf)].join("\n") };
 }
