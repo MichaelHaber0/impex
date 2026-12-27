@@ -73,7 +73,7 @@ const CLAIMS: { says: RegExp; also?: (sentence: string, before?: Before) => bool
   { says: /(?:\bI(?:['’]ve| have)? (?:just |now |also )?(?:made|created|drawn|drew|designed|generated|attached)|\bhere(?:['’]s| is) (?:your|the))\b[^.!?\n]{0,40}?\b(?:pictures?|images?|drawings?|illustrations?|logos?|wallpapers?|qr codes?|gifs?|animations?|mp3s?|ring ?tones?|sound files?|calendar (?:files?|events?|invites?)|contact cards?)\b(?! (?:ideas?|prompts?|descriptions?|concepts?|suggestions?|you|that you|i (?:see|saw)))/i,
     needs: ["make_picture", "make_qr", "make_chart", "make_event", "make_contact", "make_file", "make_slides", "make_animation", "make_sound", "run_program", "iphone_do"], note: "To be clear: no such file was made. Text “make it as a file” and I'll make it.", anywhere: true },
   { says: LIST_CLAIM,
-    needs: ["lists"], note: "To be clear: no list was changed just now." },
+    needs: ["todo"], note: "To be clear: no list was changed just now." },
 ];
 
 const sentencesOf = (text: string) => text.split(/(?<=[.!?])\s+|\n+/);

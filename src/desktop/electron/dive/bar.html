@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="content-security-policy" content="default-src 'none'; script-src 'self' blob:; worker-src blob:; style-src 'self'; font-src file:; media-src blob: mediastream:">
+<title>IMPEX Dive</title>
+<link rel="stylesheet" href="bar.css">
+<main id="all">
+  <section id="choose" class="card" hidden>
+    <h1>Who should look at your screen?</h1>
+    <button id="live" class="pick"><b>Live</b><span>IMPEX sees your screen and hears you as it happens, with Google's free Gemini. Google may keep what it gets to improve its products, and people there may see it. Not for private things.</span><em id="live-why" hidden></em></button>
+    <button id="private" class="pick"><b>Private</b><span>Nothing goes to Google and no picture leaves this computer. IMPEX reads the names of buttons and fields; those and your words go to a free service that may not train on them. Slower, and it can't see pictures.</span></button>
+    <p>Both are free. You can change this in the settings at any time.</p>
+  </section>
+
+  <section id="settings" class="card" hidden>
+    <h1>Dive settings</h1>
+    <label>Who looks <select data-key="mode"><option value="live">Live (Google's free Gemini)</option><option value="private">Private (no Google, no pictures)</option></select></label>
+    <label>Keys to open and close <button type="button" id="keys"></button></label>
+    <label>Mouse speed <select data-key="mouseSpeed"><option value="deliberate">Deliberate</option><option value="balanced">Balanced</option><option value="fast">Fast</option></select></label>
+    <label>Thinking <select data-key="modelSpeed"><option value="fast">Fast</option><option value="careful">Careful (slower)</option></select></label>
+    <label>Keep typing in Dive <select data-key="keepFocus"><option value="automatic">Automatic</option><option value="on">Always</option><option value="off">Never</option></select></label>
+    <div class="row">Color of my words <span id="colors" role="radiogroup" aria-label="Color of my words"></span></div>
+    <label>Say answers aloud <input type="checkbox" data-key="speak"></label>
+    <label>Remember what I ask you to <input type="checkbox" data-key="memory"></label>
+    <div id="notes" class="row" hidden><span></span><button type="button" id="forget">Forget it all</button></div>
+    <label class="wide">Your wishes for how I work <textarea data-key="instructions" maxlength="2000" rows="3" placeholder="For example: use Firefox, answer in Spanish"></textarea></label>
+  </section>
+
+  <section id="review" class="card" hidden role="alertdialog" aria-labelledby="what">
+    <h1 id="what"></h1>
+    <div class="buttons"><button type="button" id="no">Don't</button><button type="button" id="yes" class="go">Go ahead</button></div>
+  </section>
+
+  <section id="words" hidden aria-live="polite">
+    <p id="heard" hidden></p>
+    <p id="said" hidden></p>
+    <p id="note" hidden></p>
+  </section>
+
+  <form id="pill">
+    <span id="orb" title="Drag me"><i></i></span>
+    <input id="text" autocomplete="off" spellcheck="false" aria-label="Tell IMPEX what to do" placeholder="Connecting…" maxlength="8000">
+    <button type="button" id="stop" title="Stop (Esc twice)" hidden><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg></button>
+    <button type="button" id="mic" title="Microphone" aria-pressed="false"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/><path class="off" d="M4 4l16 16"/></svg></button>
+    <button type="button" id="gear" title="Settings" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg></button>
+    <button type="button" id="close" title="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+  </form>
+</main>
+<script src="bar.js"></script>
+</html>

@@ -4,7 +4,7 @@
 // of the answer and keeps the task from being recorded as done. Code that changed is done only after a passing
 // check. Deterministic: no model call, nothing the model wrote is trusted.
 import type { StepRecord } from "./agent.ts";
-import { CHANGES_CODE, checkPassed, COMMAND_TOOLS, deepCodeGate, HIDDEN, hiddenCheck, isCheckStep, NARROWED, type GateResult } from "./code-modes.ts";
+import { CHANGES_CODE, checkPassed, COMMAND_TOOLS, deepCodeGate, HIDDEN, hiddenCheck, isCheckStep, NARROWED, onlySomeAgain, type GateResult } from "./code-modes.ts";
 import { doings, filesChangedBy, kindOf, objectsOf, onlyShows, pipeWorked, TRIED, type CommandKind } from "./command-kind.ts";
 import { askedFor, buildHolds, claimed, pageChange } from "./page-change.ts";
 import type { ErrorClass } from "../tools/outcome.ts";
@@ -640,6 +640,8 @@ const checkName = (s: StepRecord): string => {
 /** E-123: the answer says checks passed; what the record of this task holds against that. Only for a task that changed code. */
 function contradictedClaim(steps: readonly StepRecord[], answer: string | undefined): string | undefined {
   if (!answer || !claimsChecksPassed(answer)) return undefined;
+  // Like the full check of a site (E-1395). Not when the answer itself says that something fails.
+  if (/\btests?\b/i.test(answer) && !/(?<!\b(?:no|0|zero|none|without) (?:tests? )?)\bfail(?:s|ed|ing)?\b/i.test(answer) && onlySomeAgain(steps)) return "The answer says the checks passed, but the last run of all tests failed, and only some of them ran again.";
   let lastChange = -1;
   // Source only, as in codeGate: a README or changelog edited after a green run does not make "all tests pass" false (E-404).
   steps.forEach((s, i) => { if (s.ok && CHANGES_CODE.has(s.tool) && needsTest(steps, i)) lastChange = i; });
@@ -721,6 +723,16 @@ function targetWords(s: StepRecord): string {
   return ` (${k} ${v.replace(/\s+/g, " ").slice(0, 120)})`;
 }
 
+/** What the tool itself says of the outcome where the name alone misleads: when a reminder really comes (E-2220), and that an item was only ticked off (E-2217). */
+function outcomeWords(s: StepRecord): string {
+  if (s.tool === "schedule_task") {
+    const m = /^(?:Scheduled|Already scheduled as) \[[\w-]+\] (.{3,120}?)(?: \(\d{4}-\d\d-\d\dT|: )/.exec(s.output);
+    return m ? ` (${m[1]})` : /^Set up \[/.test(s.output) ? " (a watch, not a reminder at a time)" : "";
+  }
+  if (s.tool === "list_done") return /^Done: /.test(s.output) ? " (ticked off, still on the list)" : /^Removed: /.test(s.output) ? " (removed from the list)" : "";
+  return "";
+}
+
 /**
  * IMPEX's own account of what a task did, one line per action (anything not read-only), each with what it acted on and
  * its newest outcome. Deterministic, from step records only (E-99: a 1.7B model's answer named landmark@flats.test while
@@ -730,7 +742,7 @@ export function recordAccount(steps: readonly StepRecord[]): string[] {
   const latest = new Map<string, { s: StepRecord; at: number }>();
   steps.forEach((s, i) => {
     if (!s.risk || s.risk === "read_only" || isCheckRun(s, i, steps)) return;
-    const key = `${s.tool}${targetWords(s)}`;
+    const key = `${s.tool}${targetWords(s)}${s.ok ? outcomeWords(s) : ""}`;
     const prior = latest.get(key);
     latest.set(key, { s, at: prior?.at ?? i });
   });

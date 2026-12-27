@@ -398,6 +398,8 @@ export async function runInterfaces(only?: InterfaceName, hooks: { freePort?: nu
       const port = parts.http.port, token = a.config.secrets.apiToken ?? "";
       try { wirePet(a, { platform: process.platform, port, token, ...(who ? { headers: who.own } : {}), openChat: () => openWindow(port, token) }); } catch { /* never in the way of starting */ }
     }
+    // His IMPEX account saves by itself (ADR-0424). Only where there is a window to log in with: a server has none.
+    if (restartMode() !== "service") a.account.start();
     // One memory with the server (ADR-0037): merge now and every 15 minutes, when IMPEX_SYNC_HOST is set.
     const target = syncTarget();
     shareClaude(a, target); // one key and one count for the paid Claude models on both machines (ADR-0401)
@@ -454,6 +456,8 @@ export async function runInterfaces(only?: InterfaceName, hooks: { freePort?: nu
       try { a.vault.reload(); } catch { /* never in the way */ }
       void a.connections.refresh().catch(() => { /* logged by the manager; never in the way */ });
     }, 60_000).unref();
+    // For somebody who uses Dive on Windows: its helper once in advance, when the start itself is over (ADR-0393).
+    setTimeout(() => void a.dive.warm(), 45_000).unref();
     hooks.onRunning?.(a);
     await done;
     a.logger.info("stopped", { why: ac.signal.aborted ? "asked to stop or restart" : "nothing left to run" });

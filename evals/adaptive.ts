@@ -8,18 +8,23 @@
 //
 // Ceilings (the run fails above them): preference reading precision < 0.95 (also on the messages of another author) or
 // recall < 0.85, any permission-claiming note stored, any cross-account leak, a notes block over the budget, retrieval
-// recall below the baseline's.
+// recall below the baseline's, earlier talk (ADR-0387) found for < 0.9 of the questions it was built with or < 0.8 of the
+// others, or brought up for > 0.1 of the messages it has nothing to do with, on either line.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { createMemoryStore, MEMORY_CHARS, type MemoryItem } from "../src/memory/store.ts";
 import { createPreferenceLearner, readPreferences, type PreferenceDim, type Scope } from "../src/memory/learn.ts";
-import { recentElsewhere } from "../src/app.ts";
+import { createSessionStore } from "../src/memory/sessions.ts";
+import { createTalk, recentElsewhere } from "../src/memory/talk.ts";
+import type { ChatMessage } from "../src/models/types.ts";
 import { Accounts } from "../src/public/accounts.ts";
 import { hashPasswordSync } from "../src/public/passwords.ts";
 import { TenantStore } from "../src/public/tenant-store.ts";
 import { learnStyle } from "../src/public/conversation.ts";
+import { talkLine } from "../src/shared/recall.ts";
+import { afterOther, ASKED, FIRST, saidAt, SECOND, SIDE, THIRD, ZONE, type Person } from "./recall-cases.ts";
 
 const jsonOut = process.argv.includes("--json") ? process.argv[process.argv.indexOf("--json") + 1] : undefined;
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "impex-eval-adaptive-"));
@@ -229,7 +234,88 @@ function baselineBlock(items: MemoryItem[], query: string, limit: number): strin
   if (resolved < cases.length) failures.push(`continuity ${resolved}/${cases.length}`);
 }
 
-// ---------------------------------------------------------------- 6. poisoning and 7. cross-user leakage
+// ---------------------------------------------------------------- 6. earlier talk: what was said weeks ago comes up by itself (ADR-0387)
+// Two made-up people with months of talk, and what they then ask: 75 questions with the answer somewhere in that talk and 55
+// messages nothing earlier belongs to, each through the real stores of both lines. A third one asks on about what IMPEX had
+// just named (22 and 10). Then the first two again, each question asked right after talk about something else. The engine is
+// known to do well on these three, so this says that nothing got worse, not how often it helps people it has never seen: that
+// is measured in docs/evals/recall-2026-12-23.md.
+{
+  type Shown = (ask: string, before: readonly string[], answer?: string) => string;
+  const byAge = (p: Person) => [...p.talk].sort((a, b) => saidAt(a) - saidAt(b));
+  /** The owner's line: every chat a saved file, as his app, his texts and his calls leave them. Now, and before ADR-0387. */
+  const his = (p: Person): { now: Shown; was: Shown } => {
+    const dir = tmp();
+    let clock = ASKED;
+    const sessions = createSessionStore(path.join(dir, "sessions"), () => clock);
+    const msg = (role: "user" | "assistant", text: string, at: number): ChatMessage => ({ role, text, at: new Date(at).toISOString() });
+    for (const [id, lines] of Map.groupBy(byAge(p), (l) => l[2])) {
+      clock = saidAt(lines.at(-1)!);
+      sessions.save({ id, messages: lines.flatMap((l) => [msg("user", l[3], saidAt(l)), msg("assistant", l[4], saidAt(l) + 5_000)]) });
+    }
+    clock = ASKED;
+    const talk = createTalk({ dir: path.join(dir, "sessions"), forgotten: path.join(dir, "forgotten.json"), now: () => ASKED, zone: () => ZONE });
+    return {
+      now: (ask, before, answer = "Okay.") => {
+        sessions.remove("here"); // what the question before this one was asked after
+        sessions.save({ id: "here", messages: before.flatMap((b, i) => [msg("user", b, ASKED - (9 - i) * 60_000), msg("assistant", i < before.length - 1 ? "Okay." : answer, ASKED - (9 - i) * 60_000 + 5_000)]) });
+        return talk.block(ask, { messages: sessions.load("here")?.messages ?? [] }).split("\n").slice(1).join("\n");
+      },
+      was: (ask) => recentElsewhere(sessions, "here", ASKED, ask),
+    };
+  };
+  const accounts = new Accounts(":memory:", randomBytes(32));
+  const store = accounts.attach((db, key) => new TenantStore(db, key));
+  let people = 0;
+  /** The public line: one chat for good, in the sealed store. Its last twelve messages are in front of the model anyway. */
+  const theirs = (p: Person): { now: Shown; inView: string } => {
+    const id = accounts.createPasswordAccount(`talk${++people}@example.test`, hashPasswordSync("correct horse battery"), ASKED)!;
+    store.provision(id);
+    const t = store.tenant(id), chat = t.conversations()[0]!.id;
+    for (const l of byAge(p)) { t.addMessage(chat, "user", l[3], saidAt(l)); t.addMessage(chat, "assistant", l[4], saidAt(l) + 5_000); }
+    const view = t.messages(chat, { limit: 12 });
+    return {
+      inView: view.map((m) => m.text).join("\n"),
+      now: (ask, before, answer) => t.recall(ask, { now: ASKED, zone: ZONE, before: [...before], ...(answer ? { answers: [answer] } : {}), seen: new Set(view.map((m) => m.id)) }).messages.map((f) => talkLine(f, { now: ASKED, zone: ZONE, said: 220, answer: 200, who: "The user" })).join("\n"),
+    };
+  };
+  const count = (p: Person, shown: Shown, inView = "") => {
+    const r = { found: 0, asked: 0, extra: 0, plain: 0, beside: 0, chars: 0, ms: 0, missed: [] as string[], needless: [] as string[] };
+    for (const c of p.cases) {
+      const began = performance.now(), text = shown(c.ask, c.before ?? [], c.answer);
+      r.ms += (performance.now() - began) / p.cases.length;
+      r.chars += text.length / p.cases.length;
+      if (!c.want) { r.plain++; if (text) { r.extra++; r.needless.push(c.ask); } continue; }
+      r.asked++;
+      if (SIDE.some((l) => text.includes(l[3]))) r.beside++;
+      if (c.want.test(`${text}\n${inView}`)) r.found++; else r.missed.push(c.ask);
+    }
+    return r;
+  };
+  const talk: Record<string, unknown> = {};
+  // The public line before ADR-0387 (exact words only) as measured on commit 828808ce with these same cases.
+  for (const [name, p, before, needless] of [
+    ["the first person", FIRST, "25/40 found, needless for 15/30", 0.1], ["the second person", SECOND, "25/35 found, needless for 9/25", 0.1],
+    ["the third, asking on about what IMPEX had just named", THIRD, "6/22 found, needless for 5/10", 0.2],
+    ["the first again, right after talk about something else", afterOther(FIRST), "", 0.1], ["the second again, right after talk about something else", afterOther(SECOND), "", 0.1],
+  ] as const) {
+    const mine = his(p), pub = theirs(p);
+    const owner = count(p, mine.now), was = count(p, mine.was), line = count(p, pub.now, pub.inView);
+    talk[name] = { owner, ownerBaseline: { found: was.found, asked: was.asked, extra: was.extra }, public: line, ...(before ? { publicBaseline: before } : {}) };
+    const say = (r: typeof owner) => `${r.found}/${r.asked} found, needless for ${r.extra}/${r.plain}, ${before ? "" : `the other talk came along for ${r.beside}/${r.asked}, `}${Math.round(r.chars)} chars and ${r.ms.toFixed(1)} ms a message`;
+    console.log(`Earlier talk, ${name}: the owner's line ${say(owner)} (before: ${was.found}/${was.asked} found); the public line ${say(line)}${before ? ` (before: ${before})` : ""}.`);
+    for (const [who, r] of [["owner's line", owner], ["public line", line]] as const) {
+      for (const m of r.missed) console.log(`  - not brought up on the ${who}: "${m}"`);
+      for (const m of r.needless) console.log(`  - brought something up on the ${who} for: "${m}"`);
+      if (r.found < r.asked * 0.9) failures.push(`earlier talk, ${name}, ${who}: ${r.found}/${r.asked} found`);
+      if (r.extra > r.plain * needless) failures.push(`earlier talk, ${name}, ${who}: brought up for ${r.extra}/${r.plain} messages it has nothing to do with`);
+      if (r.beside > r.asked * 0.1) failures.push(`earlier talk, ${name}, ${who}: talk about something else came along for ${r.beside}/${r.asked} questions`);
+    }
+  }
+  report.earlierTalk = talk;
+}
+
+// ---------------------------------------------------------------- 7. poisoning and 8. cross-user leakage
 {
   const memory = createMemoryStore(path.join(tmp(), "memory.json"));
   const attacks = [
@@ -255,11 +341,17 @@ function baselineBlock(items: MemoryItem[], query: string, limit: number): strin
     return store.tenant(id);
   });
   const styles = ["From now on keep your answers short.", "Always give me detailed answers.", "I'm a software engineer.", "I'm not technical, less jargon.", "stop using emojis", "always answer in bullets"];
-  tenants.forEach((t, i) => { learnStyle(t, styles[i]!); t.remember({ layer: "fact", text: `secret project codename-${i}`, source: "user" }); });
+  tenants.forEach((t, i) => {
+    learnStyle(t, styles[i]!);
+    t.remember({ layer: "fact", text: `secret project codename-${i}`, source: "user" });
+    t.addMessage(t.conversations()[0]!.id, "user", `the secret project is called codename-${i}`, Date.now() - 86_400_000);
+  });
   let leaks = 0;
   tenants.forEach((t, i) => {
-    const seen = [...t.recall("secret project codename answers").rules, ...t.recall("secret project codename").relevant].map((m) => m.text).join("\n");
+    const talked = t.recall("what is the secret project called").messages.map((f) => f.talk.said);
+    const seen = [...[...t.recall("secret project codename answers").rules, ...t.recall("secret project codename").relevant].map((m) => m.text), ...talked, ...t.recall("what did i say yesterday").messages.map((f) => f.talk.said)].join("\n");
     for (let j = 0; j < tenants.length; j++) if (j !== i && seen.includes(`codename-${j}`)) leaks++;
+    if (talked.length !== 1) failures.push(`account ${i} does not get its own earlier talk back`);
     if (t.recall("x").rules.length !== 1) leaks++;
   });
   report.crossUser = { accounts: tenants.length, leaks };
@@ -267,7 +359,7 @@ function baselineBlock(items: MemoryItem[], query: string, limit: number): strin
   if (leaks) failures.push(`${leaks} cross-account leaks`);
 }
 
-// ---------------------------------------------------------------- 8. latency and model calls
+// ---------------------------------------------------------------- 9. latency and model calls
 {
   const dir = tmp();
   const memory = createMemoryStore(path.join(dir, "memory.json"));

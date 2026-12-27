@@ -8,7 +8,7 @@ import { currentTaskOrigin } from "../brain/initiative.ts";
 import { holdPrivate } from "../models/private-data.ts";
 import { hideContacts } from "../shared/hide-contacts.ts";
 import { ACTIONS, describeRule, type DirectiveStore } from "./store.ts";
-import { liftsRule, setsRule } from "./owner.ts";
+import { openedNote, opens, setsRule, sparedIn } from "./owner.ts";
 
 export const RULES_GROUP = "rules";
 export const RULES_DESCRIPTION = "Michael's standing rules (\"don't ... until I say so\") and muted subjects: list, record, change, lift";
@@ -28,7 +28,7 @@ function ownerWords(): { said: string } | { refused: string } {
   return said ? { said } : { refused: "Only Michael can change his standing rules, from his own message." };
 }
 
-export function ruleTools(store: DirectiveStore, o: { now?: () => number } = {}): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
+export function ruleTools(store: DirectiveStore, o: { now?: () => number; businesses?: () => readonly string[] } = {}): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   const now = o.now ?? Date.now;
   const none = z.object({}).strict();
   const list: Tool<z.infer<typeof none>> = {
@@ -71,8 +71,9 @@ export function ruleTools(store: DirectiveStore, o: { now?: () => number } = {})
       const old = input.replaces ? store.get(input.replaces) : undefined;
       if (input.replaces && (!old || old.status !== "active")) throw new Error(`There is no rule ${input.replaces} in force to change.`);
       // The plain-code reader may already have saved this very message as a rule: keep that one, no duplicate.
-      const already = store.active().find((x) => x.said === owner.said.replace(/\s+/g, " ").trim().slice(0, 300) && x.id !== old?.id);
+      const same = store.active().find((x) => x.said === owner.said.replace(/\s+/g, " ").trim().slice(0, 300) && x.id !== old?.id);
       if (old) store.lift(old.id, owner.said);
+      const already = same?.allows?.length && !sparedIn(owner.said, same.allows).length ? store.allow(same.id, []) : same;
       if (already) return `${old ? `Rule ${old.n} replaced. ` : ""}Already saved and enforced: ${describeRule(already)}.`;
       const d = store.add({ said: owner.said, actions: input.actions, ...(input.tools ? { tools: input.tools } : {}), ...(input.business ? { business: input.business } : {}), ...(input.until ? { until: input.until } : {}) });
       return `${old ? `Rule ${old.n} replaced. ` : ""}Saved and enforced: ${describeRule(d)}.`;
@@ -92,9 +93,11 @@ export function ruleTools(store: DirectiveStore, o: { now?: () => number } = {})
       if ("refused" in owner) throw new Error(owner.refused);
       const d = store.get(rule);
       if (!d || d.status !== "active") throw new Error(`There is no rule ${rule} in force.`);
-      if (!liftsRule(owner.said, d)) {
+      const open = opens(owner.said, d, o.businesses?.() ?? []);
+      if (!open) {
         throw new Error(inFull(`Not lifted: Michael's own message does not lift rule ${d.n} ("${d.said}"). It stays in force until he says so himself, for example "lift rule ${d.n}".`));
       }
+      if (open !== "all") return openedNote(store.allow(d.id, open) ?? d);
       store.lift(d.id, owner.said);
       return inFull(`Rule ${d.n} lifted ("${d.said}"). What it held back may go ahead now.`);
     },

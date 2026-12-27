@@ -10,7 +10,7 @@ export const FAKE_GROQ_KEY = "gsk_SECRET222";
 
 export function testConfig(env: Record<string, string> = {}): Config {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-app-"));
-  return loadConfig({ GEMINI_API_KEY: FAKE_GEMINI_KEY, GROQ_API_KEY: FAKE_GROQ_KEY, IMPEX_DATA_DIR: dataDir, ...env });
+  return loadConfig({ IMPEX_ACCOUNT_URL: "off", GEMINI_API_KEY: FAKE_GEMINI_KEY, GROQ_API_KEY: FAKE_GROQ_KEY, IMPEX_DATA_DIR: dataDir, ...env });
 }
 
 export interface TestApp {

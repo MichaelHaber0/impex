@@ -90,6 +90,7 @@ test("where no chart can be drawn the answer says what to do instead", async () 
   const m = made();
   await assert.rejects(async () => m.chart.run({ type: "bar", title: "x", labels: ["a"], values: [1, 2] }, ctx), /as many labels as values/);
   const none = made({ png: async () => undefined });
+  assert.match(String(await none.file.run({ filename: "logo.svg", content: `<svg viewBox="0 0 4 2"><rect width="4" height="2"/></svg>` }, ctx)), /SVG file only, .*opens in a browser/);
   await assert.rejects(async () => none.chart.run({ type: "pie", title: "x", labels: ["a", "b"], values: [1, 2] }, ctx), /make_spreadsheet/);
 });
 

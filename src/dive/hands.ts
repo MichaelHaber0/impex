@@ -1,0 +1,186 @@
+// The hands of IMPEX Dive on Windows (ADR-0393): one small helper that stays open while Dive is, because starting PowerShell for
+// every click (as the PC tools do) takes about a second. Hands.cs moves the mouse, types, reads the controls and notices at once when
+// the user takes over or presses Esc twice; this file starts it and speaks JSON lines with it. It holds no key and sees no words of the user.
+import { spawn, type ChildProcess } from "node:child_process";
+import path from "node:path";
+import { childEnv } from "../tools/builtin/pc.ts";
+import type { Rect } from "./actions.ts";
+import { SECRET_WINDOWS, type Box, type Control, type FileThere, type Front } from "./policy.ts";
+
+const SOURCE = path.join(import.meta.dirname, "windows", "Hands.cs");
+const REFERENCES = ["System", "System.Core", "System.Web.Extensions", "WindowsBase", "UIAutomationClient", "UIAutomationTypes"];
+
+/** Why a step did not run: `taken` the user moved the mouse or typed, `stopped` they pressed Esc twice or Stop, `own` it would hit IMPEX's own window,
+ *  `typing` they are writing to IMPEX, `changed` something else is there than what was looked at (nothing was done yet), `moved` the same in the middle. */
+export type HandsCode = "taken" | "stopped" | "own" | "elevated" | "failed" | "gone" | "typing" | "changed" | "moved";
+export class HandsError extends Error {
+  readonly code: HandsCode;
+  constructor(message: string, code: HandsCode) {
+    super(message);
+    this.name = "HandsError";
+    this.code = code;
+  }
+}
+
+export interface Found extends Control { x: number; y: number; front: Front }
+/** What was looked at and judged. Right before a button or key goes down the helper compares it with what is there. */
+export interface Was { win?: number; name?: string; type?: string; loose?: true }
+/** `loose`: a number in the name may have changed since, as on a button that counts seconds. */
+export const was = (seen: { control?: Control | undefined; front: Front }, loose = false): Was => ({ ...(seen.front.win !== undefined ? { win: seen.front.win } : {}), ...(seen.control ? { name: seen.control.name, type: seen.control.type, ...(loose && /\d/.test(seen.control.name) ? { loose: true as const } : {}) } : {}) });
+export interface Listed { name: string; type: string; x: number; y: number; on: boolean }
+
+/** "elsewhere": while a question stood there the user clicked or typed in another window. */
+export type HandsEvent = { ev: "taken" | "idle" | "stop" | "elsewhere" } | { ev: "gone"; why: string };
+
+/** Whether passwords can be seen on the screen. The only part that also runs with computer control off. */
+export interface Eyes {
+  /** From now on: look for windows with passwords. `own`: IMPEX's window, whose glass pane hides nothing. */
+  guard(own: number[]): void;
+  /** The app whose passwords could be seen anywhere on any screen at some time from `since` (as Date.now() counts) until now; "": none.
+   *  Rejects when nobody can say, because it was not looking all that time. */
+  secret(since: number): Promise<string>;
+  close(): void;
+}
+
+export interface Hands extends Eyes {
+  /** From now on: whose windows are never touched, how fast, and which screen. Ends an earlier stop. */
+  arm(o: { own: number[]; speed: "deliberate" | "balanced" | "fast" }): Promise<void>;
+  /** Nothing moves any more until the next arm. Returns at once. */
+  stop(): void;
+  /** Whether the user's own mouse and keys count as taking over (not while they answer a question of IMPEX). */
+  watch(on: boolean): void;
+  click(at: { x: number; y: number }, button: "left" | "right", count: number, was?: Was): Promise<void>;
+  move(at: { x: number; y: number }): Promise<void>;
+  drag(from: { x: number; y: number }, to: { x: number; y: number }, was?: Was): Promise<void>;
+  scroll(at: { x: number; y: number } | undefined, notches: number): Promise<void>;
+  type(text: string, newline: "enter" | "shift", was?: Was): Promise<number>;
+  keys(chords: string[][], was?: Was): Promise<void>;
+  /** What is under a point; `near`: what the model aims at, looked for a little around the point. */
+  at(at: { x: number; y: number }, near?: string): Promise<Found>;
+  focus(): Promise<{ control?: Control; front: Front }>;
+  front(): Promise<Front>;
+  /** The words and buttons around a point, or around what has the keyboard. `close`: only words right at the point. Rejects when Windows cannot
+   *  say: an empty answer means that there is nothing. */
+  box(at?: { x: number; y: number }, close?: boolean): Promise<Box>;
+  /** The entries of the closed list that has the keyboard; it opens for a moment. Undefined: nobody can say. */
+  options(): Promise<string[] | undefined>;
+  /** The files that go by this name in the folder window `win`. */
+  files(win: number, name: string): Promise<FileThere[]>;
+  controls(screen: Rect, find?: string): Promise<{ front: Front; items: Listed[] }>;
+  open(what: string): Promise<string>;
+}
+
+export interface HandsOptions {
+  /** No hooks and no input: `guard` and `secret` only. */
+  eyesOnly?: boolean;
+  onEvent(e: HandsEvent): void;
+  spawn?: () => ChildProcess;
+}
+
+const quote = (s: string) => `'${s.replace(/'/g, "''")}'`;
+/** Windows' own PowerShell compiles the helper from its source each time: nothing to install, no program file to trust. */
+export function handsCommand(source = SOURCE, eyesOnly = false): [string, string[]] {
+  const script = `$ErrorActionPreference='Stop'; Add-Type -TypeDefinition ([IO.File]::ReadAllText(${quote(source)})) -ReferencedAssemblies ${REFERENCES.map(quote).join(",")}; [ImpexHands]::${eyesOnly ? "RunEyes" : "Run"}()`;
+  return ["powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script]];
+}
+
+export function startHands(o: HandsOptions): Hands {
+  const [program, args] = handsCommand(SOURCE, o.eyesOnly);
+  const child = (o.spawn ?? (() => spawn(program, args, { windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env: childEnv() })))();
+  const waiting = new Map<number, { resolve(v: Record<string, unknown>): void; reject(e: Error): void; timer: NodeJS.Timeout }>();
+  let id = 0;
+  let rest = "";
+  let gone: string | undefined;
+  let errors = "";
+
+  const end = (why: string) => {
+    if (gone !== undefined) return;
+    gone = why;
+    for (const w of waiting.values()) { clearTimeout(w.timer); w.reject(new HandsError(why, "gone")); }
+    waiting.clear();
+    o.onEvent({ ev: "gone", why });
+  };
+  child.on("error", (e) => end(`The Windows helper did not start: ${e.message}`));
+  child.on("exit", (code) => end(`The Windows helper ended (${code ?? "stopped"}).${errors ? ` ${errors.trim().slice(-300)}` : ""}`));
+  child.stdin!.on("error", () => {}); // it ended: "exit" says so
+  child.stderr!.setEncoding("utf8").on("data", (d: string) => { errors = (errors + d).slice(-2000); });
+  child.stdout!.setEncoding("utf8").on("data", (d: string) => {
+    rest += d;
+    for (let nl = rest.indexOf("\n"); nl >= 0; nl = rest.indexOf("\n")) {
+      const line = rest.slice(0, nl).trim();
+      rest = rest.slice(nl + 1);
+      if (!line.startsWith("{")) continue;
+      let m: Record<string, unknown>;
+      try { m = JSON.parse(line) as Record<string, unknown>; } catch { continue; }
+      if (m.ev === "taken" || m.ev === "idle" || m.ev === "stop" || m.ev === "elsewhere") { o.onEvent({ ev: m.ev }); continue; }
+      // Then the user could not take over, and Esc would do nothing.
+      if (m.ev === "nohook") { end("Windows does not let it notice when you take the mouse or press Esc."); child.kill(); continue; }
+      const w = waiting.get(Number(m.id));
+      if (!w) continue;
+      waiting.delete(Number(m.id));
+      clearTimeout(w.timer);
+      if (m.ok) w.resolve(m); else w.reject(new HandsError(String(m.error ?? "It did not work."), (m.code as HandsCode) ?? "failed"));
+    }
+  });
+
+  /** The first request also waits for the helper to be compiled. */
+  const ask = (op: string, more: object = {}, ms = id === 0 ? 45_000 : 20_000): Promise<Record<string, unknown>> => new Promise((resolve, reject) => {
+    if (gone !== undefined) return reject(new HandsError(gone, "gone"));
+    const n = ++id;
+    const timer = setTimeout(() => { waiting.delete(n); reject(new HandsError("Windows did not answer in time.", "failed")); }, ms);
+    waiting.set(n, { resolve, reject, timer });
+    child.stdin!.write(`${JSON.stringify({ id: n, op, ...more })}\n`);
+  });
+  const later = (op: string, more: object = {}) => { if (gone === undefined) child.stdin!.write(`${JSON.stringify({ id: 0, op, ...more })}\n`); };
+
+  const strings = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : []);
+  const front = (m: Record<string, unknown>): Front => ({ app: String(m.app ?? "").toLowerCase(), title: String(m.title ?? ""), ...(m.win ? { win: Number(m.win) } : {}), ...(m.own ? { own: true } : {}), ...(m.elevated ? { elevated: true } : {}) });
+  const control = (m: Record<string, unknown>): Control => ({ name: String(m.name ?? ""), type: String(m.type ?? ""), ...(m.password ? { password: true } : {}), around: strings(m.around), ...(typeof m.high === "number" ? { h: m.high } : {}), ...(typeof m.value === "string" ? { value: m.value } : {}),
+    ...(m.tip ? { tip: String(m.tip) } : {}), ...(typeof m.lines === "boolean" ? { lines: m.lines } : {}), ...(Array.isArray(m.options) ? { options: strings(m.options) } : {}), ...(m.choice ? { choice: true } : {}),
+    ...(m.fixed ? { fixed: true } : {}), ...(m.copied === "files" ? { copied: "files" as const } : {}) });
+
+  return {
+    guard: (own) => later("guard", { own, ...SECRET_WINDOWS }),
+    secret: async (since) => String((await ask("see", { since: Math.round(since) })).secret || ""),
+    arm: async (a) => void (await ask("arm", a)),
+    stop: () => later("stop"),
+    watch: (on) => later("watch", { on }),
+    click: async (at, button, count, w) => void (await ask("click", { ...at, button, count, was: w })),
+    move: async (at) => void (await ask("move", at)),
+    drag: async (from, to, w) => void (await ask("drag", { ...from, to_x: to.x, to_y: to.y, was: w })),
+    scroll: async (at, notches) => void (await ask("scroll", { ...(at ?? { here: true }), notches })),
+    type: async (text, newline, w) => Number((await ask("type", { text, newline, was: w }, 30_000 + text.length * 60)).typed ?? 0),
+    keys: async (chords, w) => void (await ask("keys", { chords, was: w })),
+    async at(at, near) {
+      const m = await ask("at", { ...at, ...(near ? { near } : {}) });
+      return { ...control(m), x: Number(m.x), y: Number(m.y), front: front(m) };
+    },
+    async focus() {
+      const m = await ask("focus");
+      return { ...(m.type ? { control: control(m) } : {}), front: front(m) };
+    },
+    front: async () => front(await ask("front")),
+    async box(at, close) {
+      const m = await ask("box", at ? { ...at, ...(close ? { close } : {}) } : { focus: true });
+      if (!Array.isArray(m.texts) || !Array.isArray(m.buttons)) throw new HandsError("Windows does not say what stands around it.", "failed");
+      return { texts: strings(m.texts), buttons: strings(m.buttons), ...(Array.isArray(m.fields) ? { fields: strings(m.fields) } : {}) };
+    },
+    async options() {
+      const m = await ask("options");
+      return Array.isArray(m.options) ? strings(m.options) : undefined;
+    },
+    async files(win, name) {
+      const m = await ask("files", { win, name });
+      return (Array.isArray(m.files) ? (m.files as Array<Record<string, unknown>>) : []).map((f) => ({ path: String(f.path ?? ""), ...(typeof f.target === "string" ? { target: f.target } : {}), ...(typeof f.args === "string" ? { args: f.args } : {}) }));
+    },
+    async controls(screen, find) {
+      const m = await ask("controls", { ...screen, ...(find ? { find } : {}) }, 15_000);
+      return { front: front(m), items: (m.items as Listed[] | undefined) ?? [] };
+    },
+    open: async (what) => String((await ask("open", { what }, 30_000)).opened ?? what),
+    close() {
+      child.stdin!.end(); // the helper ends with its input
+      setTimeout(() => { if (child.exitCode === null) child.kill(); }, 2000).unref();
+    },
+  };
+}

@@ -13,11 +13,14 @@ import type { GateAlarm, PaidAccount } from "./gate.ts";
 import type { LaneProblem } from "./lane.ts";
 import { isLocked, type KeyLock } from "./lock.ts";
 
-const SHAPE = String.raw`\d*-[\w-]{40,}`;
-/** An API key of the Claude Console. A sign-in (sk-ant-oat) or an admin key is not one. */
-export const isClaudeKey = (s: string): boolean => s.length <= 500 && new RegExp(`^sk-ant-api${SHAPE}$`).test(s);
+const BODY = String.raw`\d*-[\w.~+/=-]{40,}`;
+/** A key that may call Claude, whatever its kind (E-1896): sk-ant-api, the newer personal sk-ant-usr, and what comes after them. A
+ *  sign-in (sk-ant-oat, sk-ant-ort, sk-ant-sid) or an admin key is not one. Whose key it is, Claude says before it is kept. */
+export const isClaudeKey = (s: string): boolean => s.length <= 500 && new RegExp(`^sk-ant-(?!oat|ort|sid|admin)[a-z]+${BODY}$`).test(s);
 /** A text without the keys, sign-ins and admin keys of Claude in it. One that is only an example (sk-ant-your-key-here) stays. */
-export const hideClaudeKeys = (text: string): string => text.replace(new RegExp(`sk-ant-(?:api|admin|oat|ort)${SHAPE}`, "g"), "[REDACTED]");
+export const hideClaudeKeys = (text: string): string => text.replace(new RegExp(`sk-ant-[a-z]+${BODY}`, "g"), "[REDACTED]");
+/** What he pasted, without what a copy can bring along: spaces, line breaks, signs nobody sees, quotes, the name of the setting. */
+export const pasted = (s: string): string => s.replace(/[\s\u200b-\u200f\u2060\ufeff"'`]/g, "").replace(/^[A-Z_]+=/, "");
 export const isOrganizationId = (s: string): boolean => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(s);
 
 export interface KeyRecord {

@@ -162,13 +162,13 @@ test("E-2017: a PDF that was asked for comes as a PDF also when the model names 
 test("E-2018: how a spreadsheet should look is not asked when all its figures are in the message", async (t) => {
   const order = "put my monthly bills in an excel file: rent 1200, phone 45, car 310, gym 25";
   const make: Step = { tools: [["make_spreadsheet", { filename: "Bills", columns: ["Bill", "Amount"], rows: [["Rent", 1200], ["Phone", 45], ["Car", 310], ["Gym", 25]] }]] };
-  for (const first of ["How would you like it laid out?", "Which columns do you want? Should I add a total row?"]) {
+  for (const first of ["How would you like it laid out?", "How should I lay it out and format it?", "How would you like it laid out and formatted?", "Which columns do you want? Should I add a total row?"]) {
     const s = chat(t), r = await s.say(order, { text: first }, make, { text: "Your bills are attached." });
     assert.deepEqual(r.files?.map((f) => f.name), ["Bills.xlsx"], first);
     assert.match(r.sent, /yours to decide: never ask about that/);
   }
   // A fact that is missing is still asked for, and so is the look of a file with nothing to put in it.
-  for (const [text, answer] of [[order, "Which month is this for?"], [order, "Which columns, and what was March's rent?"], [order, "Which currency for the total?"], [order, "Which month is this for, and how should I format it?"], ["make me an excel file for my bills", "Which columns do you want in it?"]] as const) {
+  for (const [text, answer] of [[order, "Which month is this for?"], [order, "Which columns, and what was March's rent?"], [order, "Which currency for the total?"], [order, "Which month is this for and how should I format it?"], [order, "Which month is this for, and how should I format it?"], ["make me an excel file for my bills", "Which columns do you want in it?"]] as const) {
     const o = chat(t), a = await o.say(text, { text: answer }, make);
     assert.equal(a.files, undefined, answer);
     assert.equal(a.reply, answer);

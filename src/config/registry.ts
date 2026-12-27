@@ -60,7 +60,7 @@ export interface Setting {
 }
 
 /** The providers IMPEX tries, in this order unless IMPEX_MODEL_ORDER puts some first. */
-export const DEFAULT_MODEL_ORDER: readonly string[] = ["gemini", "cerebras", "custom", "groq", "cloudflare", "mistral", "openrouter", "zai", "meganova", "requesty", "nvidia", "ollama", "kilo", "zen", "ovh", "llm7", "pollinations"];
+export const DEFAULT_MODEL_ORDER: readonly string[] = ["gemini", "cerebras", "custom", "groq", "cloudflare", "mistral", "openrouter", "zai", "vaaya", "orcarouter", "zro", "meganova", "requesty", "nvidia", "ollama", "kilo", "zen", "ovh", "llm7", "pollinations"];
 
 const ON_OFF = "on | off";
 
@@ -84,8 +84,8 @@ const providerSettings: Setting[] = FREE_PROVIDERS.flatMap((p): Setting[] => {
   ];
 });
 
-// The broker's own keys for public AI (src/billing/model-broker.ts `modelTransports`): Groq and every keyed provider except the local one.
-const brokerKeys: Setting[] = [{ keyEnv: "GROQ_API_KEY", name: "Groq" }, ...FREE_PROVIDERS.filter((p) => p.keyEnv && !p.keyless && p.id !== "ollama")]
+// The broker's own keys for public AI (src/billing/model-broker.ts `modelTransports`): Groq and every keyed provider except the local one and those for the owner alone.
+const brokerKeys: Setting[] = [{ keyEnv: "GROQ_API_KEY", name: "Groq" }, ...FREE_PROVIDERS.filter((p) => p.keyEnv && !p.keyless && !p.ownerOnly && p.id !== "ollama")]
   .map((p): Setting => ({
     name: `IMPEX_BROKER_${p.keyEnv}`, section: "broker", where: "broker", type: "text", values: "an API key", secret: true,
     about: `The broker's own ${p.name} key for public AI (ADR-0100); the owner agent's key is never used there.`,
@@ -175,6 +175,7 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
   // ---- Window, local API and sign-in
   { name: "IMPEX_API_TOKEN", section: "window", where: "any", type: "text", values: "24 or more of letters, digits, _ . ~ -", secret: true, about: "The password of the window and the local API; npm run setup makes one." },
   { name: "IMPEX_API_PORT", section: "window", where: "any", type: "number", values: "a port number from 1 to 65535", default: "7700", about: "The port of the window and the local API, on 127.0.0.1." },
+  { name: "IMPEX_ACCOUNT_URL", section: "window", where: "pc", type: "url", values: "off, or an HTTPS origin", default: "https://public.theimpex.duckdns.org", about: "Where the IMPEX account of the desktop app is kept (ADR-0424); off: no account, everything stays on this computer." },
   { name: "IMPEX_LOGIN_EMAIL", section: "window", where: "server", type: "text", values: "an email address", secret: true, about: "Email-and-password sign-in to the hosted window: the address." },
   { name: "IMPEX_LOGIN_HASH", section: "window", where: "server", type: "text", values: "scrypt$salt$hash (base64url)", secret: true, about: "Email-and-password sign-in to the hosted window: the password's scrypt hash." },
   { name: "IMPEX_TRUST_PROXY", section: "window", where: "any", type: "choice", values: "cloudflare | xff | none", about: "Which proxy in front of this machine to believe for the sign-in lock-out's client address; unset, none (IMPEX_TUNNEL=on means cloudflare)." },

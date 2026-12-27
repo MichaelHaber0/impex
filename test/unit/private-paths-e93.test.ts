@@ -293,7 +293,8 @@ test("E-93: what IMPEX keeps of a private task in its own data folder is private
     const shown = session.messages.find((m) => m.role === "tool" && m.toolCallId === "g2")!, what = `${tool} ${JSON.stringify(input)}`;
     assert.match(shown.text, shows, what);
     assert.equal(shown.privateData === true, isPrivate, `${what}: ${shown.text.slice(0, 200)}`);
-    assert.doesNotMatch(sent({ calls: gemini }), /4411/, what);
+    // What may be shown (usage.jsonl) holds ids and times, and those four digits by chance now and then: there the words of the mail count.
+    assert.doesNotMatch(sent({ calls: gemini }), isPrivate ? /4411/ : /Invoice 4411|Dana Ruiz|4,000/, what);
     b.app.close();
   }
 });

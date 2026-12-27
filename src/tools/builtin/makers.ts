@@ -3,7 +3,7 @@
 // him with the answer. Nothing else is touched, so none of these asks first.
 import { contactFile, contactsInput, eventFile, eventsInput, type CardFile } from "../../shared/cards.ts";
 import { localZone } from "../../shared/local-time.ts";
-import { pictureFor } from "../../shared/svg-check.ts";
+import { ONLY_SVG, pictureFor } from "../../shared/svg-check.ts";
 import { textFile } from "../../shared/text-files.ts";
 import { NotAttempted } from "../outcome.ts";
 import type { Tool } from "../registry.ts";
@@ -36,7 +36,8 @@ export function ownerMakers(o: { dataDir: string; said: () => string }): Tool<an
     programTool({ message: o.said, zone: () => localZone(), group: PROGRAM_GROUP, async save(name, text, tainted) {
       const f = checked(() => textFile(name, text, { tainted, who: "Michael", instead: INSTEAD }));
       const png = f.mime === "image/svg+xml" ? await first(() => pictureFor(text)) : undefined; // a chat shows no SVG
-      return [keep(f), ...(png ? [keep({ name: f.name.replace(/svg$/, "png"), mime: "image/png", bytes: png })] : [])];
+      const kept = keep(f);
+      return [f.mime === "image/svg+xml" && !png ? { ...kept, text: `${kept.text}\n${ONLY_SVG}` } : kept, ...(png ? [keep({ name: f.name.replace(/svg$/, "png"), mime: "image/png", bytes: png })] : [])];
     } }),
     animationTool({ keep, group: MOVING_GROUP }), soundTool({ keep, group: MOVING_GROUP }),
     { ...maker, name: "make_event", description: "Make a calendar file (.ics) with one or more events, also repeating ones. It goes to Michael's chat with your answer; a tap adds the events.", input: eventsInput,

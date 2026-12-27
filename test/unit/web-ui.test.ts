@@ -2,17 +2,17 @@
 // the pages Michael asked for are one click away. Unit tests that never load the page cannot see a dead button.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { Cdp, findChrome } from "../../src/browser/internal.ts";
+import { findChrome } from "../../src/browser/internal.ts";
 import { startHttpServer } from "../../src/http/server.ts";
 import { checkUi, uiReport } from "../../src/http/ui-check.ts";
 import { runDueJobs } from "../../src/scheduler/runner.ts";
 import { testApp } from "./helpers.ts";
+import { openApp } from "./open-app.ts";
 
 const TOKEN = "u".repeat(32);
 
@@ -63,36 +63,6 @@ test("E-170: an app whose script never finishes is reported as not starting, wit
   assert.match(r.problems.join("\n"), /app\.js broke while starting/);
   assert.doesNotMatch(r.problems.join("\n"), /does nothing/);
 });
-
-/** The app open in a headless Chrome: `until` waits for a line of page code to give something, and returns it. */
-async function openApp(t: { after: (fn: () => void | Promise<void>) => void }, address: string): Promise<{ until: <T>(code: string, what: string) => Promise<T> }> {
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "impex-web-ui-"));
-  const chrome = spawn(findChrome()!, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu", "--window-size=1280,860",
-    ...(process.platform === "linux" ? ["--no-sandbox", "--disable-dev-shm-usage"] : []), address], { stdio: "ignore", windowsHide: true });
-  let cdp: Cdp | undefined;
-  t.after(async () => {
-    cdp?.close();
-    const gone = new Promise((r) => chrome.once("exit", r));
-    chrome.kill();
-    await gone;
-    try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* Chrome may still hold a file */ }
-  });
-  const until = async <T>(code: string, what: string): Promise<T> => {
-    for (const end = Date.now() + 60_000; Date.now() < end; await new Promise((r) => setTimeout(r, 100))) {
-      try {
-        if (!cdp) {
-          const port = fs.readFileSync(path.join(profile, "DevToolsActivePort"), "utf8").split("\n")[0];
-          const tabs = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as { type: string; webSocketDebuggerUrl: string }[];
-          cdp = await Cdp.open(tabs.find((x) => x.type === "page")!.webSocketDebuggerUrl);
-        }
-        const r = await cdp.send("Runtime.evaluate", { expression: code, returnByValue: true });
-        if (r.result?.value) return r.result.value as T;
-      } catch { /* still starting */ }
-    }
-    throw new Error(`not seen within 60 s: ${what}`);
-  };
-  return { until };
-}
 
 test("E-125: a job's report shown in an open chat says which job it is from, and \"Answer\" goes to that job's own chat", { skip: findChrome() ? false : "no Chrome or Edge here", timeout: 180_000 }, async (t) => {
   const ta = testApp({ gemini: [{ reply: "One import in app.ts is unused." }, { reply: "Removed it." }] });

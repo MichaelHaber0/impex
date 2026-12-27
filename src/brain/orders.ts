@@ -7,9 +7,10 @@ import { askedToAddContact, toReachSomeone } from "../governor-asked.ts";
 import { readable } from "../shared/typos.ts";
 import { YES } from "./initiative.ts";
 import { elsewhere, type Exchange } from "./kept-elsewhere.ts";
+import { SECRET } from "./verifier.ts";
 import { withoutItsText } from "./word-work.ts";
 
-export type Order = "reminder" | "recurring" | "calendar" | "list" | "contact" | "note" | "message" | "booking" | "file" | "cancel" | "picture" | "call" | "device";
+export type Order = "reminder" | "recurring" | "calendar" | "list" | "contact" | "note" | "fact" | "forget" | "message" | "booking" | "file" | "cancel" | "picture" | "call" | "device";
 
 const DAY = "(?:mon|tues|wednes|thurs|fri|satur|sun)day", UNIT = "(?:sec(?:ond)?|min(?:ute)?|hour|hr|day|week|month)s?";
 const HOW_MANY = "(?:\\d+|an?|half an?|one|two|three|four|five|ten|fifteen|twenty|thirty|a couple(?: of)?|a few)";
@@ -53,6 +54,8 @@ const KINDS: ReadonlyArray<{ kind: Order; ask: RegExp; code?: true }> = [
   { kind: "calendar", ask: new RegExp(`^block (?:off|out) ${ANY}${WHEN}`, "i") },
   { kind: "calendar", ask: new RegExp(`^(?:move|reschedule|postpone|push(?: back)?|shift|change) (?:my|our|the|that|this) (?:[\\w:.'’-]+ ){0,4}?(?:meeting|call|appointment|appt|event|session|interview|reminder|alarm|booking|reservation|flight|lunch|dinner)\\b${ANY}\\b(?:to|until|till|by|for)\\b${ANY}(?:${WHEN}|\\b\\d)`, "i") },
   { kind: "list", code: true, ask: new RegExp(`^(?:add|put|include|write|stick|throw|remove|take|cross|check|tick|delete|scratch|drop|clear)\\b[^!?\\n]{0,200}?\\b(?:to|on|onto|in|into|from|off) ${THE_LIST}(?! (?:view|element|item|in the)\\b)`, "i") },
+  // "Make a shopping list with milk and eggs" names what goes on it (E-2215). "Make a packing list for Miami" asks for the words.
+  { kind: "list", code: true, ask: /^(?:(?:make|create|start|set up|begin|open|new) (?:me |us )?(?:(?:an?|my|our|the|another) )?)(?:new )?(?:shopping|grocery|groceries|to-?do|packing|guest|gift|wish|watch|reading|bucket|task) ?list\b(?:(?: called [\w'’ -]{1,40}?| for [^,:!?\n]{1,60}?)?(?: with(?! (?:me|you|everything|every|all|the|things?|stuff|items|ingredients?|what|whatever|some|enough|ideas?|prices?|categor\w+|check ?box\w*|columns?|a|an|at|no|only|\d+|\w+ (?:ideas|items|things|sections|columns|categories)|(?:[\w'’-]+ ){0,2}?(?:movies|films|shows|series|books|novels|songs|snacks|meals|stuff|essentials|basics|adventures|activities|places|experiences)|[\w'’-]+ (?:like|about|such as))\b)| and (?:add|put)\b) ?[\w"“'‘*-]|(?<=^(?:start|begin|set up|new|open (?:(?:me|us) )?(?:an?|another|new))\b[^!?\n]{0,60})\W*$)/i },
   { kind: "contact", ask: /^(?:save|store) (?:(?:the |my )?(?!it['’]s)[\w'’-]+['’]s|his|her|their|this) (?:[\w'’-]+ ){0,2}?(?:number|phone|e-?mail|address|birthday|contact|details)\b(?! (?:to|in|into|on|at|from|with|as (?:an?|the|text|json|csv))\b)|^(?:save|store) (?:[^!?\n]{0,60}?\(?\d{3}\)?[ .-]\d{3}[ .-]?\d{4}\b|(?:[\w'’-]+ ){1,5}?(?:number|phone|e-?mail|address|contact) as(?:\W*$| (?!(?:an?|the|is|text|json|csv|integer|string)\b)\w))/i },
   { kind: "contact", code: true, ask: /^(?:add|put|save|store|enter) [^!?\n]{1,100}? (?:to|in|into|on) (?:(?:my|our|the) )?(?:(?:phone|google|iphone) )?(?:contacts?(?: list)?|address ?book|phone ?book)\b(?! (?:page|section|form|component|tab|screen|in (?:the|this)|on (?:the|this))\b)/i },
   { kind: "note", code: true, ask: /^(?:make|take) (?:me )?an? (?:quick |mental |short )?note\b(?! (?:for|to) (?:my|our|the|his|her|their|an?|[A-Z])\b)|^(?:note|jot|write|put) (?:this|that|it|them|these) down\b|^save (?:this|that|it|these|those|them)\b(?! as\b)/i },
@@ -99,11 +102,12 @@ function* begins(sentence: string): Generator<string> {
   yield sentence;
   const first = sentence.replace(/^\W+/, "").replace(LEAD, "");
   if (MAKES.test(first)) return;
+  const keeps = FACT.test(first); // "remember that my flight is at 9 and remind me at 7" orders both
   let n = 0;
   for (const m of sentence.matchAll(/,\s+|\s(?:and|then|but|also|plus|so)\s/gi)) {
     if (++n > 20) return;
     const before = sentence.slice(0, m.index);
-    if (/^(?:,|\sso\s)/i.test(m[0]) || !RUNS_ON.test(before.slice(before.lastIndexOf(",") + 1))) yield sentence.slice(m.index + m[0].length);
+    if (/^(?:,|\sso\s)/i.test(m[0]) || keeps || !RUNS_ON.test(before.slice(before.lastIndexOf(",") + 1))) yield sentence.slice(m.index + m[0].length);
   }
 }
 
@@ -123,11 +127,12 @@ function orderAboutIt(order: string, talk: readonly Exchange[]): Order | undefin
   return SEND_IT.test(order) && lately.some((e) => orderIn(e.said) === "message") && !lately.some((e) => e.did.some((d) => d.changes !== false && SENT.test(d.tool) && !/draft|compose/i.test(d.tool))) ? "message" : undefined;
 }
 
-function orderAt(from: string, talk: readonly Exchange[]): Order | undefined {
+function orderAt(from: string, talk: readonly Exchange[], text = from): Order | undefined {
   const order = from.replace(/^\W*(?:\d+[.)]\s*)?/, "").replace(LEAD, "").slice(0, 400);
   if (!/^[a-z\d]/i.test(order) || TELLS_A_TALE.test(order)) return undefined;
   const it = orderAboutIt(order, talk);
   if (it) return it;
+  if (FORGETS.test(order)) return putAside(order, text) ? undefined : "forget";
   const code = CODE.test(order);
   for (const k of KINDS) {
     if ((k.code && code) || !k.ask.test(order)) continue;
@@ -148,15 +153,45 @@ function orderAt(from: string, talk: readonly Exchange[]): Order | undefined {
   return TO_SOMEBODY.test(order) && (TELLS_WHOM.test(order) || toReachSomeone(plain, true)) ? "message" : undefined;
 }
 
+const A_FACT = /\b(?:is|are|was|were|has|have|had|am|like|love|hate|prefer|live|work|drive|own|use|take|speak|can['’]?t|cannot|don['’]?t|never|always|parked|named|called|allergic)\b|['’](?:m|s|ve|re)\b/i;
+const FACT = /^(?:(?:remember|memori[sz]e|keep in mind)(?: that)?[,:]? (?=(?:my|our|i|i['’]m|i['’]ve|we|we['’]re)\b)|note(?: down)?(?: that)?[,:]? (?=(?:my|our)\b))(?!(?:i|we)(?:['’]ve)? (?:just )?(?:told|said|asked|mentioned|sent|gave|showed|talked|discussed|agreed|spoke)\b)/i;
+/** What may stand behind the fact: he wants a word back, or says thanks. Anything else is what the message is about. */
+const THEN_CONFIRM = /^\W*(?:(?:(?:just|please|pls|simply|only|and|then) )*(?:confirm|acknowledge|(?:say|reply|answer|respond)(?: with)?|ok(?:ay)?|thanks?|thank you|thx|got it|that['’]?s (?:all|it)|no need to (?:reply|answer))\b[^.!?\n]{0,40}[.!]*\s*)?$/i;
+/** What he wants beside it: "... and give me a cookie recipe", "... so where should we eat", "What would you buy?". The answer is about that, and it stands. */
+const WISHES = new RegExp(String.raw`(?:^|[,.;:!?\n]|\b(?:and|so|then|but|also|plus))\s*(?:(?:please|pls|also|then|now|just|so|and|(?:can|could|would|will) you)[\s,]+)*(?:(?:give|suggest|tell|show|plan|write|pick|make|find|recommend|help|remind|set|add|put|send|e-?mail|text|call|book|order|search|look|check|draft|create|build|choose|list|explain|translate|calculate|schedule|wake|propose|name|compare|get me|let me know|update|cook|teach|imagine|pretend|answer|design|bring|sing|play)\b(?!['’]s)|(?:what|where|which|how|who|why|should|shall|can|could|would|do you|is there|are there)\b)|\b(?:when|whenever|while|if|before|next time) you\b`, "i");
+/** "Remember that my dog is named Rex. Just confirm.", "Note that my parking spot is B12.": a fact to keep, and nothing else (E-2214). */
+function isFact(text: string): boolean {
+  const [first = "", ...rest] = text.trim().split(/(?<=[.!;])\s+|\n+/);
+  const fact = first.replace(LEAD, "");
+  return FACT.test(fact) && A_FACT.test(fact.replace(FACT, "")) && !fact.includes("?") && !SECRET.test(fact) && !WISHES.test(fact) && THEN_CONFIRM.test(rest.join(" "));
+}
+/** "Forget that I'm allergic to shellfish", "forget my old address", "forget everything you know about Luna". Not "forget it", "forget I asked", "forget about dinner, ...". */
+const FORGETS = /^(?:forget|erase|delete|remove) (?:the (?:note|fact|memory|memories) (?:that|about|on|of)|what (?:you (?:know|remember|saved)|i (?:told|said to) you) about|(?:everything|anything|all) (?:that )?(?:you (?:know|remember|have saved|saved)|i(?:['’]ve)? (?:ever )?told you)) [^!?\n]{1,200}$|^forget (?:about )?(?:that )?(?:my|our) (?!(?:last|previous|earlier|other|first|question|message|request|idea|plan|mistake|worries|comment|suggestion|keys?|phone|wallet|bag|manners)\b)[^,!?\n]{2,120}$|^forget (?:that )?(?:i['’]m|i am|i|we|we['’]re)\b (?!(?:just |ever |even )?(?:asked|said|mentioned|told|brought|wrote|texted|sent|called|was (?:here|asking))\b)[^,!?\n]{2,120}$/i;
+
+/** "Forget my diet for a day and tell me the best burger", "Forget I have a budget. What would you buy?": put aside for one answer. The note is true and stays. */
+const FOR_NOW = /\bfor (?:now|once|today|tonight|a (?:\w+ )?(?:second|sec|moment|minute|min|day|bit|while|night|week)|(?:one|the|this|a single) (?:\w+ )?(?:day|night|time|moment|week|weekend|evening|question|answer)|the (?:rest|purpose|sake) of|this)\b|\b(?:tonight|today|just this once|this (?:time|once|week|weekend))\W*$/i;
+const putAside = (order: string, text: string): boolean => /^forget\b(?! (?:the (?:note|fact|memor)|what (?:you|i)\b|everything|anything|all\b))/i.test(order) && (FOR_NOW.test(order) || WISHES.test(text.slice(text.indexOf(order.slice(0, 40)) + 6)));
+
+/** "Make a packing list for the ski weekend: gloves, goggles, socks": the things are his, so the list is to be kept. Not ": we go for five days, with kids". */
+const NEW_LIST_OF = /^(?:make|create|start) (?:me |us )?(?:an?|my|our|the) (?:new )?(?:shopping|grocery|to-?do|packing|guest|gift|wish|watch|reading|bucket|task) ?list(?: (?:for|called) [^,:!?\n]{1,60})?:([^\n]{3,600})/i;
+function namesItems(text: string): boolean {
+  const things = NEW_LIST_OF.exec(text)?.[1];
+  if (!things || /[?!:;]|\.\s*\S|\b(?:i|we|you|it|should|include|with|for|please)\b/i.test(things)) return false;
+  const items = things.split(/,| and /i).map((t) => t.trim()).filter(Boolean);
+  return items.length > 1 && items.every((t) => t.length <= 40);
+}
+
 /** What this message orders that only a tool can do; undefined when it orders nothing like that. `talk`: what was said and done before it. */
 export function orderIn(said: string, talk: readonly Exchange[] = []): Order | undefined {
   const text = withoutItsText(said.slice(0, 2_000)).replace(/[ \t\r\f\v]+/g, " ");
+  if (isFact(text)) return "fact";
+  if (namesItems(said.slice(0, 2_000).trim().replace(LEAD, ""))) return "list"; // what stands behind the colon was cut as a text of his
   const read = readable(text);
   for (const t of read === text ? [text] : [text, read]) {
     for (const sentence of t.split(/(?<=[.!?;])\s+|\n+/).slice(0, 40)) {
       if (ASKS.test(sentence)) continue;
       for (const from of begins(sentence)) {
-        const order = orderAt(from, talk);
+        const order = orderAt(from, talk, t);
         if (order) return order;
       }
     }
@@ -189,17 +224,29 @@ export function orderOf(asked: readonly string[], talk: readonly Exchange[], sam
 const KEEPS = /^(?:remember|list_\w+|contact_\w+|save_note|learn_lesson|save_skill|email_(?:send|draft|compose)|data_table|(?:make|write)_(?:document|spreadsheet|file|code)|edit_code|create_artifact|generate_image|qr_code|(?:workspace|site)_\w+)$/;
 const hasTime = (said: readonly string[]): boolean => said.some((t) => new RegExp(WHEN, "i").test(t));
 /** Can this step have carried out the order? A tool that nobody listed here counts: IMPEX knows its own tools, not every connected one. */
-export function carriesOut(order: Order, said: readonly string[], { tool, changes }: { tool: string; changes?: boolean }): boolean {
+export function carriesOut(order: Order, said: readonly string[], { tool, changes, input }: { tool: string; changes?: boolean; input?: unknown }): boolean {
   if (changes === false) return order === "picture" && /screen|shot|camera|photo/i.test(tool); // a screenshot changes nothing
-  if (order === "note") return true;
+  if (order === "note" || order === "fact") return true;
+  // A new note beside the old one leaves the old one there; one that takes its place does not (E-2216).
+  if (order === "forget") return tool === "remember" ? Boolean((input as { replaces?: unknown } | undefined)?.replaces) : !/^(?:list_add|save_note|learn_lesson|contact_save)$/.test(tool);
   const timed = order === "recurring" || order === "calendar" || ((order === "reminder" || order === "call") && hasTime(said));
   return !(timed ? KEEPS : /^remember$/).test(tool);
+}
+
+const FACT_SMALL = new Set("remember memorize memorise keep mind that note down please just confirm the and for with his her its our are was were has have had thanks thank you".split(" "));
+/** What was looked up in memory holds the fact already: "Rex! Noted, I had that one." is true (E-2214). */
+export function holdsFact(found: string, said: string): boolean {
+  const there = new Set(found.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+  const names = (said.split(/(?<=[.!;])\s+|\n+/)[0]!.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => (w.length > 2 || /\d/.test(w)) && !FACT_SMALL.has(w));
+  return names.length > 0 && names.every((w) => there.has(w));
 }
 
 /** What is not done, in plain words. A call or a switch may be nothing IMPEX can do from here, so it offers no second try. */
 export function notDone(order: Order | undefined, said: readonly string[]): { what: string; again: boolean } {
   if (order === "reminder" || (order === "call" && hasTime(said))) return { what: "no reminder is set", again: true };
   if (order === "call") return { what: "nobody was called. If it is urgent, please call yourself", again: false };
+  if (order === "fact") return { what: "I saved nothing new in my memory", again: true };
+  if (order === "forget") return { what: "nothing was removed from my memory", again: true };
   if (order === "device") return { what: "nothing was switched, played, opened or printed. It may be something I can't do from here", again: false };
   return { what: "nothing was sent, saved or changed for this", again: true };
 }
@@ -223,11 +270,18 @@ const NOT_DONE = new RegExp([
 /** A sentence that says something was done, or will be. Asked for only beside a question. */
 const SAYS_DONE = /\b(?:(?:been|was|were|I(?:['’]ve| have)?) (?:just |now )?(?:told|e-?mailed|texted|messaged|informed|pinged)|set|scheduled|added|saved|booked|reserved|sent|created|deleted|removed|renamed|cancell?ed|moved|confirmed|notified|delivered|done|gone|running|here(?:['’]s| is) (?:your|the|an?) (?:[\w'’-]+ ){0,3}(?:picture|image|photo|logo|drawing|illustration|poster)|on (?:your|the) (?:[\w'’-]+ ){0,2}(?:list|calendar)|(?:I['’]ll|I will|you['’]ll|you will) (?:remind|wake|get|receive|send|text|e-?mail))\b/i;
 
+const FORGOTTEN = /\b(?:forgot(?:ten)?|removed|deleted|erased|cleared|wiped|gone|noted|dropped|updated|done)\b/i;
+/** Of a fact he wants gone, an answer says "no longer", "none listed" and "I won't mention it" when it means that it is (E-2216). */
+const GONE_NOW = /\bno longer\b|\b(?:none|nothing) (?:listed|saved|stored|on (?:file|record))\b|\bnot allergic\b|\b(?:I )?(?:won['’]?t|will not) (?:mention|use|bring|remember|refer|consider|take|keep)\b/gi;
+/** The answer says that the note is gone. */
+export const saysForgotten = (answer: string): boolean => sentences(answer.slice(0, 2_000)).some((s) => { const t = s.replace(GONE_NOW, " "); return FORGOTTEN.test(t) && !NOT_DONE.test(t) && !/\?\W*$/.test(t); });
+
 /** "It is booked — want me to add it to your calendar?": the offer behind the dash or the comma is a sentence of its own. */
 const AND_ASKS = /\s+[—–-]+\s+(?=(?:want|need|do you|should I|shall I|would you|is there|anything)\b[^.!?\n]*\?)|,\s+(?=(?:(?:do you )?(?:want|need) me|should I|shall I|would you like)\b[^.!?\n]*\?)/gi;
 /** The answer reads as if the order was carried out: it asks nothing he has to answer, declines nothing, and holds nothing he could have wanted. */
 export function readsAsDone(answer: string, order?: Order): boolean {
   const t = answer.trim();
+  if (order === "forget") return saysForgotten(t);
   // The number to call, or the page with the music: he can take it from there.
   if ((order === "call" || order === "device") && /https?:\/\/|\d[\d ().-]{5,}\d/.test(t)) return false;
   if (!t || t.length > 400 || /```|~~~|<svg\b/i.test(t) || t.split("\n").filter((l) => l.trim()).length > 4) return false;
@@ -261,7 +315,7 @@ export const withoutPromises = (answer: string): string => answer.split("\n").ma
 export const COMES_BACK = /sched|remind|alarm|timer|goal|mission|watch|monitor|observe|job|calendar|event|follow_up|workflow/i;
 /** Something runs on after this task: a tool that can come back to it, or one that is not IMPEX's own and may. */
 export const runsOn = (did: { tool: string; changes?: boolean }): boolean => COMES_BACK.test(did.tool) || (did.changes !== false && !KEEPS.test(did.tool));
-const SAYS_SO = /^\W*(?:(?:ok(?:ay)?|sure|got it|now|I['’]m)[\s,.!]+)*(?:calling|dial+ing|ringing|playing|opening|launching|printing|turning|switching|dimming)\b|\b(?:on (?:its|the|their|her|his) way|switched|turned (?:on|off|up|down)|(?:in|on) your (?:[\w'’-]+ ){0,2}(?:contacts?|calendar|lists?|address book|notes|agenda|schedule)|gone|knows?|noted|unsubscribed|taken|captured|snapped|printed|(?:is|are|lights?|lamp|tv|music|heat(?:ing)?|fan|oven)(?: now| all)* (?:on|off|open|playing)(?=\W*$| now\b)|called|running|start(?:s|ing|ed)|ready|live|active|got it|all set|sure|you (?:won['’]?t|will not) (?:get|receive|see|hear)|here(?:['’]s| is| are) (?:your|the|an?))\b|[✅✔☑👍]/iu;
+const SAYS_SO = /^\W*(?:(?:ok(?:ay)?|sure|got it|now|I['’]m)[\s,.!]+)*(?:calling|dial+ing|ringing|playing|opening|launching|printing|turning|switching|dimming)\b|\b(?:on (?:its|the|their|her|his) way|switched|turned (?:on|off|up|down)|(?:in|on) your (?:[\w'’-]+ ){0,2}(?:contacts?|calendar|lists?|address book|notes|agenda|schedule)|gone|forgotten|erased|knows?|noted|unsubscribed|taken|captured|snapped|printed|(?:is|are|lights?|lamp|tv|music|heat(?:ing)?|fan|oven)(?: now| all)* (?:on|off|open|playing)(?=\W*$| now\b)|called|running|start(?:s|ing|ed)|ready|live|active|got it|all set|sure|you (?:won['’]?t|will not) (?:get|receive|see|hear)|here(?:['’]s| is| are) (?:your|the|an?))\b|[✅✔☑👍]/iu;
 /** "Hi Bob, the invoice is paid.": a draft of the message. */
 const DRAFT = /^\W*(?:subject:|(?:hi|hey|hello|dear) (?!there\b|again\b)[^.!?,:\n]{2,40}[,!:])/i;
 /** The answer says of the order itself that it was carried out. Other words may be what he wanted, or a draft: they stay beside the note. */

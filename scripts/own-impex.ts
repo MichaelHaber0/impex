@@ -1,5 +1,5 @@
 // An IMPEX of a check's own: the committed files of this checkout in a temporary folder, with its own data, port and token, no account, no key
-// and no setting of the owner's. `npm run live:verify -- --own --only live-goal` gives it a long goal, because the owner's IMPEX takes
+// and no setting of the owner's. `npm run live:verify -- --own --only live-goal` (or `live-site`) gives it that test, because the owner's IMPEX takes
 // orders only from its own window and his phone (ADR-0408). It asks the open endpoints that need no key, and a local Ollama when one runs.
 import { execFileSync, spawn } from "node:child_process";
 import crypto from "node:crypto";
@@ -10,7 +10,7 @@ import path from "node:path";
 import type { Api } from "./live-verify-lib.ts";
 
 /** All it gets of this computer's environment: where programs are, and the way to the internet. Never a key, a setting of IMPEX or his folders. */
-const PASSED = /^(?:path|pathext|systemroot|systemdrive|windir|comspec|lang|tz|https?_proxy|no_proxy|node_extra_ca_certs|ssl_cert_file)$/i;
+const PASSED = /^(?:path|pathext|systemroot|systemdrive|windir|comspec|lang|tz|https?_proxy|no_proxy|node_extra_ca_certs|ssl_cert_file|programfiles|programfiles\(x86\))$/i;
 
 export function ownEnv(folder: string, env: Record<string, string | undefined> = process.env): Record<string, string> {
   const home = path.join(folder, "home"), temp = path.join(folder, "temp");
@@ -40,7 +40,8 @@ export async function startOwnImpex(root: string, waitMs = 120_000): Promise<Own
     fs.mkdirSync(path.dirname(path.join(app, f)), { recursive: true });
     fs.copyFileSync(path.join(root, f), path.join(app, f));
   }
-  for (const d of ["home", "temp"]) fs.mkdirSync(path.join(folder, d));
+  // Windows looks for Chrome's usual folder below USERPROFILE; when AppData/Local is missing there, Chrome ends at once (E-2170).
+  for (const d of ["home/AppData/Local", "home/AppData/Roaming", "temp"]) fs.mkdirSync(path.join(folder, d), { recursive: true });
   fs.symlinkSync(path.join(root, "node_modules"), modules, "junction");
   fs.writeFileSync(path.join(app, "impex.mcp.json"), '{"servers":{}}\n'); // no helper programs from npm
   const port = await freePort(), token = crypto.randomBytes(24).toString("hex"), base = `http://127.0.0.1:${port}`;

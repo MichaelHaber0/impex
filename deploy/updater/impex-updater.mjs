@@ -329,6 +329,9 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
     // Only a refusal (disk, network, a wrong title) may be asked for again with a new yes; a release that failed is not tried twice.
     if (!want || (last?.commit === want.commit && (last.result !== "refused" || last.change === change))) continue;
     const { commit } = want;
+    // A release may need what the new updater knows: nothing goes on with the old one, whether GitHub was silent, or it was refused or taken back.
+    const own = Object.keys(cfg.targets).find((x) => cfg.targets[x].self && live[x]);
+    if (own && own !== name && !(state.handled[own]?.commit === live[own].commit && ["live", "by hand"].includes(state.handled[own].result))) { say(name, commit, "waiting", "the updater itself comes first"); continue; }
     const rest = state.rest?.[name];
     if (rest?.commit === commit && rest.change === change && now() < rest.until) { say(name, commit, "waiting", "resting: somebody was in a conversation"); continue; }
     const done = (result, detail) => {

@@ -21,11 +21,21 @@ export function keepOwnersTime(): void {
   if (zone !== Intl.DateTimeFormat().resolvedOptions().timeZone) process.env.TZ = zone;
 }
 
+/** Making one costs 0.3 ms, using it a few microseconds; a calendar feed asks thousands of times. */
+const clocks = new Map<string, Intl.DateTimeFormat>();
+function clockOf(zone: string): Intl.DateTimeFormat {
+  let f = clocks.get(zone);
+  if (!f) {
+    f = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    if (clocks.size >= 100) clocks.clear();
+    clocks.set(zone, f);
+  }
+  return f;
+}
+
 /** The zone's offset from UTC at instant `t`, in minutes (New York in winter: -300). */
 export function zoneOffsetMin(zone: string, t: number): number {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
-  }).formatToParts(new Date(t));
+  const parts = clockOf(zone).formatToParts(new Date(t));
   const n = (type: string) => Number(parts.find((p) => p.type === type)?.value);
   const asUtc = Date.UTC(n("year"), n("month") - 1, n("day"), n("hour"), n("minute"), n("second"));
   return Math.round((asUtc - Math.floor(t / 1000) * 1000) / 60_000);

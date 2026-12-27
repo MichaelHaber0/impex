@@ -4,7 +4,7 @@
 import { z } from "zod";
 import { contactFile, contactsInput, eventFile, eventsInput, fileNameOf, type CardFile } from "../shared/cards.ts";
 import { svgPng } from "../shared/convert.ts";
-import { pictureFor } from "../shared/svg-check.ts";
+import { ONLY_SVG, pictureFor } from "../shared/svg-check.ts";
 import { textFile as textFileOf } from "../shared/text-files.ts";
 import { animationTool, type StudioOptions } from "../tools/builtin/animation.ts";
 import { chartSvg } from "../tools/builtin/chart.ts";
@@ -48,7 +48,7 @@ export function makerTools(out: TurnFiles, o: { tainted: () => boolean; now: () 
     const f = textFileOf(filename, text, { tainted: o.tainted(), who: "the user", instead: INSTEAD });
     const picture = f.mime === "image/svg+xml" && out.files.length + 2 <= FILE_LIMITS.perTurn ? await pictureFor(content, o.png) : undefined;
     const said = out.add({ ...f, text });
-    return picture ? `${said}\n${out.add({ name: f.name.replace(/svg$/, "png"), mime: "image/png", bytes: picture, text: `The drawing ${f.name} as a picture` })}` : said;
+    return picture ? `${said}\n${out.add({ name: f.name.replace(/svg$/, "png"), mime: "image/png", bytes: picture, text: `The drawing ${f.name} as a picture` })}` : f.mime === "image/svg+xml" ? `${said}\n${ONLY_SVG}` : said;
   };
   const card = (f: CardFile) => `${out.add({ name: f.name, mime: f.mime, bytes: f.bytes, text: f.said })}\n${f.said}`;
   const file: Tool<z.infer<typeof fileInput>> = {

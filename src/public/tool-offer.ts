@@ -47,6 +47,13 @@ const TIMES = /\b(?:remind(?:er)?s?|alarms?|every|daily|weekly|weekdays?|schedul
 const TOPICS: { tools: readonly string[]; words: RegExp | ((text: string) => boolean) }[] = [
   { tools: ["iphone_setup", "iphone_do", "iphone_send_text"],
     words: /\b(?:i ?phones?|my (?:phone|cell)|shortcuts?|alarms?|timers?|flash ?light|torch|brightness|volume|low power|battery|do not disturb|dnd|calendar|(?:apple |new )?notes? (?:on|in) my|where am i|open (?:the |this |my )?(?:link|page|site)|(?:text|message|sms) (?:\+?\(?\d|my \w+|him|her|them|someone)|from my (?:own )?(?:phone )?number)\b|\btext (?:to )?\+?\(?\d/i },
+  // Reminders that came, wait or repeat, another time for them (ADR-0421); to-dos, the calendar and free time (ADR-0422).
+  { tools: ["move_reminder"],
+    words: /\b(?:snooze\w*|postpone\w*|resched\w+|re-?mind(?:er|ers)?|(?:push|move|bump|shift|put) (?:it|that|this|them|my|the|back|off)|(?:do|ask|tell|text|ping) me (?:again|later)|not now|an? \w+ later|instead)\b/i },
+  { tools: ["todo"],
+    words: /\b(?:to-?dos?|to do list|tasks?|check ?list|(?:my|the|a|grocery|groceries|shopping|packing|on|to|off) (?:\w+ )?list|grocer(?:y|ies)|due|overdue|deadlines?|tick(?:ed)? off|cross(?:ed)? off|(?:i|we)(?:'ve| have)? (?:already )?(?:did|done|finished|paid|bought|sent|called|booked) (?:it|that|them|the|my))\b|^\W*(?:done|did it|all done|finished)\W*$/i },
+  { tools: ["calendar", "find_free_time"],
+    words: /\b(?:calendars?|appointments?|meetings?|events?|agenda|my (?:day|week|schedule)|free (?:time|slots?|on|at|this|next|tomorrow|today|for|when|between)|(?:am|are|when|if) (?:i|we) (?:\w+ )?(?:free|busy|available)|availab\w+|open slots?|clash\w*|conflicts?|double[- ]?book\w*|resched\w+|(?:push|move|bump|shift) (?:my|the|it|that)|fit (?:in|it)|find (?:\w+ )?(?:a time|time|\d+ (?:min\w*|hours?)|an hour)|busy)\b/i },
   { tools: ["start_job"],
     words: /\b(?:research|reports?|compar\w+|analy[sz]\w+|investigat\w+|competitors?|suppliers?|options|plan|proposal|in the background|long(?:er)? job|step by step|(?:every|all|each) of|deep dive|find (?:me )?(?:\d+|several|all|the best)|jobs?)\b/i },
   { tools: ["schedule_job", "list_jobs", "cancel_job"],
@@ -69,7 +76,7 @@ const TOPICS: { tools: readonly string[]; words: RegExp | ((text: string) => boo
   { tools: ["run_program"], words: PROGRAM_WORDS },
   { tools: ["find_places", "directions"], words: PLACE_WORDS.test },
   { tools: ["one_tap_link"], words: LINK_WORDS },
-  { tools: ["lists"], words: LIST_WORDS },
+  { tools: ["todo"], words: LIST_WORDS },
   { tools: ["exchange_rate"], words: MONEY_WORDS },
   { tools: ["news"], words: NEWS_WORDS },
   { tools: [STRESS_TOOL], words: aboutModelTest },

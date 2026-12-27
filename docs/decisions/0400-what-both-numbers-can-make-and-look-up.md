@@ -12,7 +12,7 @@ Status: accepted (2026-12-24). Builds on ADR-0345, ADR-0170. Issues E-1846..E-18
 | Time elsewhere; places, hours, ways; money; news | clock; OpenStreetMap; Frankfurter and open prices; Wikipedia's current events and Hacker News | E-1850..E-1854, E-1858 |
 | PowerPoint; GIF, MP4, MP3 | own writer; frames drawn as SVG by a boxed program, made into a film by ffmpeg | E-1855, E-1857 |
 | One-tap links, 17 kinds | the right site opened filled in; the last tap is the user's; no payment links | E-1856 |
-| Kept lists on the public number | one sealed row per account, undo, in the user's download; text copied from a page stays marked as from outside | E-1859 |
+| Kept lists on the public number | since 2026-12-27 the to-dos of ADR-0422 (`todo`), which hold any list; what stays from here is the check that a reply about a list is so (`src/public/lists.ts`) | E-1859 |
 
 Everything read outside taints the turn as before. The public line has its own daily allowance for each tool.
 

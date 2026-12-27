@@ -406,6 +406,7 @@ test("E-2024: a shop only the model had picked may be swapped once the answer gi
   assert.equal(enoughPlaces(ASK, three, answer.split("\n").slice(0, 2).join("\n")), false, "two are not three");
   assert.equal(enoughPlaces(ASK, three, answer.replace("$200.00", "no price")), false, "a shop without a figure");
   assert.equal(enoughPlaces(ASK, read("canakit.com"), [1, 2, 3].map(() => row("canakit.com", "$175")).join("\n")), false, "one shop three times");
+  for (const price of ["USD 200.00", "200 €", "€200"]) assert.equal(enoughPlaces(ASK, three, answer.replace("$200.00", price)), true, price);
   for (const bad of ["Pi 5 8GB: price not shown", "blocked, error 403", "no price found on 12/25"]) assert.equal(enoughPlaces(ASK, three, answer.replace("$200.00", bad)), false, bad);
   assert.equal(enoughPlaces(ASK, read("canakit.com", "sparkfun.com", "shop.sparkfun.com"), [row("canakit.com", "$175"), row("sparkfun.com", "$180"), row("shop.sparkfun.com", "$181")].join("\n")), false, "one shop under two names");
   assert.equal(enoughPlaces(ASK, read("canakit.com", "sparkfun.com", "duckduckgo.com"), [row("canakit.com", "$175"), row("sparkfun.com", "$180"), row("duckduckgo.com", "$170")].join("\n")), false, "a search page is no shop");
@@ -413,7 +414,11 @@ test("E-2024: a shop only the model had picked may be swapped once the answer gi
   const reasons = (title: string, objective = ASK, more: object = {}, placesDone = true) =>
     decideCompletion({ ...facts, objective, placesDone, plan: { steps: [{ title: "Get price at CanaKit (done)", status: "done", note: "$175" }, { title, status: "skipped", note: "403", ...more }] } }).reasons;
   const open = ["steps_failed_or_skipped"];
-  assert.deepEqual(reasons("Get price at Micro Center"), []);
+  for (const shop of ["Micro Center", "Pi Shop", "Price Chopper", "Tell Store"]) assert.deepEqual(reasons(`Get price at ${shop}`), [], shop);
+  assert.deepEqual(reasons("Get price at Best Buy", ASK.replace("the price", "the best price")), []);
+  assert.deepEqual(reasons("Get price at Best Buy", ASK.replace("three online shops", "three shops (bestbuy, walmart, target)")), open);
+  assert.deepEqual(reasons("Get price at Micro Center Dallas", ASK.replace("three online shops", "three shops, including Micro Center")), open, "a shop he named, said more exactly");
+  assert.deepEqual(reasons("Get price at Amazon US", ASK.replace("three online shops", "three shops, one of them amazon")), open);
   assert.deepEqual(reasons("Get price at Micro Center", ASK, {}, false), open);
   assert.deepEqual(reasons("Get price at Micro Center", `${ASK} One of them must be Micro Center.`), open, "a shop he named");
   assert.deepEqual(reasons("Get price at Micro Center", ASK, { req: ["R1"] }), open);

@@ -181,7 +181,7 @@ export function modelTransports(env: Record<string, string | undefined>, fetchFn
     if (apiKey && url) out.set(id, new OpenAiCompatProvider({ baseUrl: url, apiKey, id: id as ProviderId, maxHistoryChars: chars, ...(fetchFn ? { fetch: fetchFn } : {}) }));
   };
   add("groq", GROQ_BASE_URL, "GROQ_API_KEY", GROQ_CHARS);
-  for (const p of FREE_PROVIDERS) if (p.keyEnv && !p.keyless && p.id !== "ollama") add(p.id, p.baseUrl, p.keyEnv);
+  for (const p of FREE_PROVIDERS) if (p.keyEnv && !p.keyless && !p.ownerOnly && p.id !== "ollama") add(p.id, p.baseUrl, p.keyEnv);
   for (const p of BROKER_PROVIDERS) {
     if (!(p.keyless || p.anonymousKey) || !keylessOn.has(p.id)) continue;
     // A token the owner got for the service (LLM7's) raises its limits; otherwise the service's own anonymous key, or none.

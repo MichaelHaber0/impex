@@ -49,7 +49,7 @@ const withoutInner = (command: string): string => command.replace(/\$\([^()]*\)|
 /** Programs and calls that press keys or click for whoever runs them: IMPEX's own hands look at the window first, these do not (ADR-0408). */
 const PRESSES = /\bsendkeys\b|\bsendwait\b|\bkeybd_event\b|\bmouse_event\b|\bsendinput\b|\bpyautogui\b|\bpynput\b|\bpywinauto\b|\bautohotkey|\.ahk\b|\bnircmd|\bxdotool\b|\bydotool\b|\bwtype\b|\brobotjs\b|\b(?:invoke|value)pattern\b|\bpostmessage[aw]?\s*\(|\bto\s+keystroke\b|\bkeystroke\s+"/i;
 /** Files of secrets by a pattern: `.e*`, `./.[e]nv`, `data/*.json`. A name of its own part only, or everything in IMPEX's data folder. */
-const SECRET_FILES = [".env", "model-keys.json", "vault.json", "vault.json.sealed", "connections.json", "push.json", "id_rsa", "id_ed25519"];
+const SECRET_FILES = [".env", "model-keys.json", "vault.json", "vault.json.sealed", "account.key", "connections.json", "push.json", "id_rsa", "id_ed25519"];
 function patternOfSecrets(command: string): boolean {
   for (const word of command.split(/[\s"'`()=,;|&<>]+/)) {
     if (!/[*?[]/.test(word) || word.length > 300) continue;
@@ -390,6 +390,12 @@ export function refusalAfterOutsideText(
   // MCP tools keep their own spelling: "sendMail", "send-email", "chat_postMessage" are words too (E-90).
   const parts = tool.name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
   const name = tool.name.toLowerCase();
+  // An invitation is a mail (review of PR 347): only to an address of his own words, or a saved person he names.
+  if (/^google_calendar_(?:add|update)$/.test(name) && Array.isArray((input as { attendees?: unknown } | null)?.attendees)) {
+    const typed = new Set(addressesInText(userText)), named = new Set(words.toLowerCase().match(/[\p{L}\p{N}'-]{2,}/gu) ?? []);
+    const his = (a: string) => typed.has(a) || (!people?.unsure?.().includes(a) && (people?.who(a) ?? []).some((n) => n.toLowerCase().split(/\s+/).some((w) => w.length > 2 && named.has(w))));
+    if ((input as { attendees: unknown[] }).attendees.some((a) => !his(String(a).toLowerCase()))) return "it would invite somebody his words do not name";
+  }
   const guard = GUARDED.find((g) => (g.kind === "change code" ? g.tool.test(name) : parts.some((p) => g.tool.test(p))));
   if (!guard) return undefined;
   // E-81: a message he addressed at someone ("email bob@x.com that ...", "tell her ...") covers a message to them, never a

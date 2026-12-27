@@ -20,9 +20,10 @@ const tracked = execFileSync("git", ["ls-files"], { cwd: ROOT, encoding: "utf8" 
 test("the package holds IMPEX's code only, and no key", () => {
   const files = appFiles(tracked);
   assert.ok(files.includes("src/cli/app.ts") && files.includes("package.json") && files.includes("impex.mcp.json"));
-  assert.deepEqual(files.filter((f) => !/^(?:src\/|package\.json$|impex\.mcp\.json$)/.test(f) || /(?:^|\/)\.env|\.cs$|^src\/.*\.(?:sqlite|jsonl|pem|key)$/.test(f)), []);
+  assert.deepEqual(files.filter((f) => !/^(?:src\/|package\.json$|impex\.mcp\.json$)/.test(f) || /(?:^|\/)\.env|^src\/desktop\/.*\.cs$|^src\/.*\.(?:sqlite|jsonl|pem|key)$/.test(f)), []);
   assert.deepEqual(secretsIn(files.filter((f) => /\.(?:[cm]?[jt]s|json|html|css|md)$/.test(f)).map((name) => ({ name, text: fs.readFileSync(path.join(ROOT, name), "utf8") }))), []);
   assert.ok(!files.includes("src/business-os/saunders.ts"), "the owner's business");
+  assert.ok(files.includes("src/dive/windows/Hands.cs"), "IMPEX Dive builds its mouse and keyboard from this file while it runs (E-2113)");
   for (const f of files.filter((n) => n.endsWith(".ts"))) assert.doesNotMatch(fs.readFileSync(path.join(ROOT, f), "utf8"), /^import [^;]*saunders\.ts"/m, f);
   assert.deepEqual(secretsIn([{ name: "a.ts", text: `const k = "gsk_${"a".repeat(48)}"` }]), ["Groq key in a.ts"]);
 });

@@ -61,7 +61,7 @@ test("judge: only free chat models with tool calls, room for a task and terms th
   assert.equal(j("nvidia", { id: "meta/llama-3.3-70b-instruct" }), "terms: trial / evaluation use only");
   assert.equal(j("nvidia", { id: "meta/llama-3.3-70b-instruct" }, "keep"), "candidate");
   assert.equal(j("openrouter", { id: "nvidia/nemotron-3-ultra:free", pricing: { prompt: "0", completion: "0" } }), "terms: trial / evaluation use only");
-  assert.equal(j("kilo", { id: "x/y:free", isFree: true, pricing: { prompt: "0" }, description: "Trial use only - do not submit personal data" }), "terms: trial / evaluation use only");
+  assert.equal(j("kilo", { id: "x/y:free", isFree: true, pricing: { prompt: "0", completion: "0" }, description: "Trial use only - do not submit personal data" }), "terms: trial / evaluation use only");
   assert.equal(j("someone-new", { id: "great-model" }), "terms: terms not reviewed");
 });
 

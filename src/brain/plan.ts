@@ -409,6 +409,7 @@ const STAYS_HERE = /^(?:create_artifact|data_table|generate_image|qr_code|downlo
 function wentOut(r: Shown): boolean {
   if (!r.changes || STAYS_HERE.test(r.tool ?? "")) return false;
   if (r.tool === "google_calendar_add") return isRecord(r.input) && Array.isArray(r.input.attendees) && r.input.attendees.length > 0;
+  if (r.tool === "google_calendar_update") return isRecord(r.input) && (r.input.notify_guests === true || (Array.isArray(r.input.attendees) && r.input.attendees.length > 0));
   return r.tool !== "schedule_task" || /\b(?:send|e-?mail|mail|text|message|notify|post|share|forward|invite|tell)\b/i.test(isRecord(r.input) ? String(r.input.objective ?? "") : "");
 }
 

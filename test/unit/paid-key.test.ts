@@ -177,15 +177,17 @@ test("paid key: a damaged file, or one that is not this file's, is no key", () =
 });
 
 test("paid key: a text loses every kind of Claude key in it, and keeps what is only an example", () => {
-  for (const kind of ["api03", "admin01", "oat01", "ort01"]) assert.equal(hideClaudeKeys(`use sk-ant-${kind}-${"aB3_".repeat(12)}, please`), "use [REDACTED], please", kind);
+  for (const kind of ["api03", "admin01", "oat01", "ort01", "usr", "usr01", "svc"]) assert.equal(hideClaudeKeys(`use sk-ant-${kind}-${"aB3_".repeat(12)}, please`), "use [REDACTED], please", kind);
   for (const text of ["export ANTHROPIC_API_KEY=sk-ant-api03-your-key-here", "a key starts with sk-ant-api", "sk-ant-oat01-example"]) assert.equal(hideClaudeKeys(text), text);
 });
 
 test("paid key: whatever counts as a key is also taken out of every text, whatever its form", () => {
   const tail = (n: number) => "Ab1_".repeat(120).slice(0, n);
-  const forms = [`sk-ant-api03-${tail(95)}`, `sk-ant-api03-${tail(40)}`, `sk-ant-api03-${tail(39)}`, `sk-ant-api03-${tail(25)}`, `sk-ant-api04${tail(95)}`, `sk-ant-api-${tail(95)}`, `sk-ant-api-prod-${tail(95)}`, `sk-ant-api03-${tail(400)}`, `sk-ant-api03-${tail(480)}`];
+  const forms = [`sk-ant-api03-${tail(95)}`, `sk-ant-api03-${tail(40)}`, `sk-ant-api03-${tail(39)}`, `sk-ant-api03-${tail(25)}`, `sk-ant-api04${tail(95)}`, `sk-ant-api-${tail(95)}`, `sk-ant-api-prod-${tail(95)}`, `sk-ant-api03-${tail(400)}`, `sk-ant-api03-${tail(480)}`, `sk-ant-usr-${tail(60)}`, `sk-ant-usr01-${tail(95)}`, `sk-ant-svc-${tail(50)}.${tail(9)}=`];
   for (const key of forms) assert.ok(!isClaudeKey(key) || !hideClaudeKeys(`my key is ${key} ok`).includes(key), key);
   assert.deepEqual(forms.slice(0, 4).map(isClaudeKey), [true, true, false, false]);
+  assert.deepEqual(forms.slice(-3).map(isClaudeKey), [true, true, true]);
+  assert.deepEqual(["oat01", "ort01", "sid01", "admin01"].map((k) => isClaudeKey(`sk-ant-${k}-${tail(95)}`)), [false, false, false, false]);
   assert.deepEqual([`${KEY} x`, `x${KEY}`, `sk-ant-api03-${"a".repeat(600)}`].map(isClaudeKey), [false, false, false]);
   assert.equal(hideClaudeKeys(`${KEY} and ${KEY2}`), "[REDACTED] and [REDACTED]");
 });

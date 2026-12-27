@@ -36,7 +36,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   `IMPEX_OLLAMA_CONTEXT`: auto by this computer's memory, 0 for Ollama's own setting); mocked only, not yet live-checked.
 - ADR-0027: requests are fitted to small models (`src/models/providers/fit.ts`, error kind `TOO_LARGE` moves to the next
   model); free/open providers (`src/models/free-providers.ts`: Gemini, Cerebras, Mistral, OpenRouter, NVIDIA, Ollama; model
-  chosen from each provider's own list at start-up). ADR-0160: Cloudflare Workers AI (no-training, may take private work; `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID`) and Z.ai (free GLM Flash, `ZAI_API_KEY`), offline-tested only until keys are added; Gemini takes every free model, paid and retired ones left out; `npm run models:count` counts free models per list without calling any. Measured 2026-12-09: about 60 free models listed, 14 passed a live tool call. ADR-0175: the public line's gate and broker take each model's own daily allowance (`Candidate.pool`), rotate same-tier models least-full first, rest a model on its own 429 while its siblings serve, and fall back to a plain-text model when every tool-capable one is resting; open endpoints are opt-in for the broker (`IMPEX_BROKER_KEYLESS`); `npm run models:probe` calls every free model once (plain and tool) and `npm run models:policy` proposes the broker's provider file from it. New: OpenCode Zen (keyless), MegaNova and Requesty (keys), AI Horde (text only, broker only). Keyless live probe: 16 answered (offline tests otherwise); 100+ free endpoints at $0 do not exist today. A provider marked `lastResort` in the broker file (Kilo and Horde on the public line, owner's choice 2026-12-09) is tried only after every other one and gets only the message's own words: no memory, history, attachments, tool results or tools; never a private request (PR 119). A public user's daily allowance counts messages, not model calls (tool rounds, retries and the planning call are free of it; a call that never went out is refunded), default 60 messages and 400k tokens a day; `unlimitedAccounts` in the operator settings exempts the operator's own account (the provider pools still apply).
+  chosen from each provider's own list at start-up). ADR-0160: Cloudflare Workers AI (no-training, may take private work; `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID`) and Z.ai (free GLM Flash, `ZAI_API_KEY`), offline-tested only until keys are added; Gemini takes every free model, paid and retired ones left out; `npm run models:count` counts free models per list without calling any. Measured 2026-12-09: about 60 free models listed, 14 passed a live tool call. ADR-0175: the public line's gate and broker take each model's own daily allowance (`Candidate.pool`), rotate same-tier models least-full first, rest a model on its own 429 while its siblings serve, and fall back to a plain-text model when every tool-capable one is resting; open endpoints are opt-in for the broker (`IMPEX_BROKER_KEYLESS`); `npm run models:probe` calls every free model once (plain and tool) and `npm run models:policy` proposes the broker's provider file from it. New: OpenCode Zen (keyless), MegaNova and Requesty (keys), AI Horde (text only, broker only). Keyless live probe: 16 answered (offline tests otherwise); 100+ free endpoints at $0 do not exist today. ADR-0415: three more free providers behind the owner's own key (Vaaya, OrcaRouter, Zro: 7 free models on their lists on 2026-12-26), for his own agent only, never the public line, never private work; offline-tested, none called yet. A provider marked `lastResort` in the broker file (Kilo and Horde on the public line, owner's choice 2026-12-09) is tried only after every other one and gets only the message's own words: no memory, history, attachments, tool results or tools; never a private request (PR 119). A public user's daily allowance counts messages, not model calls (tool rounds, retries and the planning call are free of it; a call that never went out is refunded), default 60 messages and 400k tokens a day; `unlimitedAccounts` in the operator settings exempts the operator's own account (the provider pools still apply).
 - A request over the size a provider states is not sent to it, and a model that never answered is asked ever more rarely (E-1544,
   E-1545); a model that is free again is asked before a task gives up (E-1543); a coding request loads the code tools only (E-1540,
   E-1541). Live: `docs/evals/coding-live-2026-12-22.md`.
@@ -276,7 +276,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - Owner directives (ADR-0090, `docs/decisions/0090-owner-directives-and-durable-done.md`): Michael's standing rules
   (`src/directives/`, `data/directives.json`, synced): set or lifted only by his own message (plain-code reader before the
   model, checked `rules` tools), enforced in the agent loop and the Business OS before any grant or autonomy, followed up
-  only while they hold something.
+  only while they hold something; "resume emails for Saunders" opens a rule about everybody for that business only (E-2029).
 - The server fence (ADR-0091): beside computer control at `auto`/`full` the Business OS runs only on a fenced Linux server
   (`src/shell/fence.py`, Landlock: every process IMPEX starts; a new spawn of anything the agent can influence must go through
   `fencedPlan` or `runProcess`; in-process tools refuse the same paths, `src/shell/hidden.ts`).
@@ -340,6 +340,12 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   A phrase counts only where the words around it are about IMPEX's answers ("she told me to be more professional at work" does
   not; E-211: 271 messages by another author, 0 misread, 63 of 95 wishes understood, a ceiling of the eval).
   `npm run eval:adaptive` measures it against the old behaviour (mocked; live adherence not measured, E-212).
+- Earlier talk comes up by itself (ADR-0387, `src/shared/recall.ts`, `src/memory/talk.ts`): what Michael said and what IMPEX answered, weeks ago and
+  in any of his chats, is put right before the message it belongs to: by word forms, near words, a slip of the finger, a day ("yesterday"),
+  what IMPEX has just named ("how much was it last time"), or because it matters (an allergy for a dinner). No model call, at most four
+  lines, silent when nothing fits. `recall` searches and opens past talk with the notes, `forget` hides it for good. Answers that may repeat
+  a stranger's words are named, never quoted; private data stays in its chat. Saved notes are matched the same way. Measured in
+  `npm run eval:adaptive`, live in `docs/evals/recall-2026-12-23.md`.
 - Self-improvement (`IMPEX_SELF_IMPROVE=on`, ADR-0019): reflection after tasks proposes skills Michael accepts in the chat
   window, skills track outcomes, `create_tool`/`run_tool` self-written script tools, the seeded `improve-yourself` skill.
 
@@ -368,6 +374,14 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   keeps what IMPEX printed, and every end leaves a line in `data/log.jsonl`. After "Quit the app" a stop stays a stop; nothing keeps the
   window itself running. `npm run check:window` drives the real window and its tray with a real IMPEX, on Windows in CI too
   (`.github/workflows/windows.yml`). On the owner's PC since 2026-12-24: ended by force twice, back after 28 s and 23 s.
+- IMPEX Dive (ADR-0393, `src/dive/`, `src/desktop/electron/dive/`, guide `docs/dive.md`): what ChatGPT's Skydive does, free. Ctrl+Shift+Space opens a
+  bar over everything: talk or type, IMPEX sees the screen, moves the real mouse, types, answers in words on the screen and draws arrows, circles
+  and notes. Two brains, chosen before the first use: Google's free live model (`gemini-4-live`; Google may keep what it gets), or the private way
+  (router with private data, names of controls instead of pictures). Stop, Esc twice, or moving the mouse ends or pauses it; a send, a delete for
+  good, an install, a program or a permission is shown first; passwords, password managers and the last press of a payment are refused in code
+  (`policy.ts`, asked about every click and key right before it goes down); no picture goes out while passwords can be seen. Hands on Windows only, with `IMPEX_PC_CONTROL=on`. Checked with a pretend Google (`npm run check:window -- --only=Dive:`) and, on
+  GitHub's Windows, with the real mouse and keyboard (`scripts/dive-hands-check.ts`); never with Google's real service, a real microphone or
+  on the owner's PC (E-1800). Not on the texting lines: they have no screen.
 - Voice (`src/voice/`, Whisper in, browser/ElevenLabs/Groq out, Telegram voice notes). ADR-0176: free Cloudflare Aura voice for spoken replies (`src/voice/cloudflare-tts.ts`, after Piper/ElevenLabs, 30% of the day's free Neurons, rests when Cloudflare refuses); mocked only.
   Words made with private data are spoken only on this computer or by a service whose terms keep them (`src/voice/private-words.ts`, E-1481);
   a spoken Telegram answer is spoken whole (E-1482); the doctor names the installed Piper voice and says when its licence rules out
@@ -383,6 +397,12 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   trigger does not fire for it.
 
 ## Scheduling, goals and long-running work
+- Putting off and moving (ADR-0421..0423, mocked, no real phone, Google account or calendar link): `reschedule_reminder` moves a waiting reminder or sets the one that just
+  came again (`src/scheduler/reschedule.ts`); a to-do with a date reminds by itself (`src/memory/lists.ts`); `google_calendar_update` moves an event in place, `calendar_free_slots`
+  finds free time, new events name a clash (`src/tools/builtin/google-calendar.ts`). Public number: `move_reminder`, `todo`, `calendar`, `find_free_time` (`src/public/plans.ts`, `snooze.ts`),
+  an own calendar per account and a read-only calendar link that no model sees.
+- What he said decides, not the fields a small model filled in (E-2210..E-2224, mocked): a refusal or take-back holds the mail, a delay that misses the
+  clock time he named is refused, a pattern decides the first run, and "remember", "forget" and "make a list with ..." are not done until a tool did them.
 - Scheduled tasks (one at a time; a reminder never waits for a long one, and one that finds no end stops after `IMPEX_GOAL_SESSION_MIN`, E-1489, E-412); watches and `every_minutes` schedules that run with the chat window alone; a one-off scheduled task
   survives a temporary model failure (up to 5 tries, E-26 to E-34).
 - Whose words count (ADR-0377, `src/execution/handover.ts`; mocked only): what a watch saw, and a job, goal, workflow, helper or job for the
@@ -490,7 +510,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   `main.js` are never overwritten; unknown facts are marked `sample: true` and shown as such), `site_preview` (127.0.0.1 only,
   and the workspace browser's `web_go` can open it, E-490), `site_check` (file checks plus real headless Chrome at 360, 768,
   1280 and 1920, dark mode, a keyboard walk, emulated Slow 4G, console and network errors, and click-through `flows`; PASS means
-  no blocker or major finding; with no browser it reads files only and says so; the browser refuses downloads and can reach only the preview), `site_package`
+  no blocker or major finding; with no browser that works it reads files only and says so, also in the package; the browser refuses downloads and can reach only the preview), `site_package`
   (refuses an untested, partial, files-only or changed site; ZIP with the test report, `stage: true` for `site_publish`). Nothing publishes by itself.
   The deliverable gate reads its record. Tested with a real Chrome and scripted models; live on free models a few times (E-733, below); no deployment (E-737).
   A flow step that opens another page waits for it to load, and a stop ends the check at once, not after the load time limit (ADR-0290, E-1040, E-1041).
@@ -546,6 +566,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   exactly 0, owner-reviewed terms for end users in `IMPEX_PUBLIC_PROVIDERS`, atomic user + provider-account pools; no
   override), fair durable `JobQueue`, operator `/admin/*` with counts only, encrypted backups, `/app` UI,
   `scripts/load-public.ts`.
+- Earlier talk on the public number (ADR-0387, `src/public/talk-index.ts`): the same engine over each person's own sealed messages; the index holds words only
+  as keyed hashes of that account and goes with the message. A message with a credential is never brought up. Not on the server yet.
 - The public iMessage line under load (ADR-0305, simulated only): `scripts/load-imessage.ts` (`npm run load:imessage`) counts loss, duplicates,
   order, mix-ups, waiting time and memory for up to 100 simulated people, with floods, faults, slow and large files and kills;
   `src/public/imessage-inbox.ts` keeps a message until its answer is written; sending in order in `src/photon/delivery.ts` (`ordered`).
@@ -614,9 +636,13 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   the goal's state and `data/notify-history.json`, never from the model's words. PASS only when observed; `????` (cannot be judged by code) and SKIP
   never count as PASS; evidence is scrubbed. Mocked: `test/unit/live-verify.test.ts` (stub IMPEX, recorded step lists); the three setup rows that
   can run in a container did. Not covered: the phone, Groq's small-window form (E-1022), the server and public lines; the PowerShell wrapper is untested (E-1025).
-- IMPEX for Windows (ADR-0412, `src/desktop/app/`, `scripts/build-pc-app.ts`; no release published yet): `IMPEX-Setup.exe` fetches the newest approved
+- IMPEX for Windows (ADR-0412, `src/desktop/app/`, `scripts/build-pc-app.ts`; first release 1.0.9, 2026-12-25): `IMPEX-Setup.exe` fetches the newest approved
   release, checks that this repository's workflow built it, updates at every start and goes back by itself when the new version does not answer.
   The user's name comes from `IMPEX_OWNER_NAME`. Tested on a Windows runner (`scripts/check-pc-app.ts`), without a model.
+- An IMPEX account in the desktop app (ADR-0424, `src/account/`, `src/public/saved.ts`): log in with a name and password, and settings, notes, contacts, lists, model
+  keys and the newest conversations are saved by themselves, encrypted with a key the service never gets, and come back after a reinstall or on another computer.
+  A recovery code, shown once, replaces a forgotten password. Reminders, schedules, goals and device sign-ins stay on the computer. Tested with two
+  computers and the real service code on one machine and in a real browser; not yet on the live service.
 - Setup guides: `docs/IMPEX-GUIDE.txt` (the PC), `docs/ORACLE-CLOUD-SETUP.txt` (the server), `docs/zero-cost-egress.md`,
   `docs/disaster-recovery.md`.
 

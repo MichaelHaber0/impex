@@ -124,6 +124,9 @@ test("with many memories the prompt carries the instructions and the notes that 
   assert.match(block, /Always answer in short sentences/);
   assert.equal((block.match(/^- \[/gm) ?? []).length, 10);
   assert.match(block, /\(32 more memories not shown; use the recall tool/);
+  store.add("Michael always flies with Delta", "fact");
+  for (let i = 0; i < 20; i++) store.add(`Another fact number ${i} about chess`, "fact");
+  assert.match(store.relevantBlock("find me a cheap flight for the 3rd", 10), /flies with Delta/, "a near word is enough (ADR-0387)");
   const few = createMemoryStore(path.join(tmp(), "few.json"));
   few.add("Michael lives in Jerusalem", "fact");
   assert.equal(few.relevantBlock("anything", 10), few.promptBlock(10));

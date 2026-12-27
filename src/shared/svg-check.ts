@@ -101,6 +101,9 @@ export function pictureOf(svg: string, longest = 1024): string {
   return framed(`<svg width="${width}" height="${height}" viewBox="${seen ? box.join(" ") : `0 0 ${w} ${h}`}">${inside}</svg>`, width, height);
 }
 
+/** Said with an SVG file that went out alone. */
+export const ONLY_SVG = "It goes as an SVG file only, no picture of it could be made here: say that it opens in a browser.";
+
 /** The picture that goes out with an SVG file, because a chat shows no SVG. Undefined: it is made for a browser, or none can be made now. */
 export async function pictureFor(svg: string, png: (svg: string) => Promise<Buffer | undefined> = svgPng): Promise<Buffer | undefined> {
   let drawn: string;
