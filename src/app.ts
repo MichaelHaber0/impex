@@ -179,6 +179,8 @@ import { startHands, type HandsEvent } from "./dive/hands.ts";
 import { createLiveBrain } from "./dive/live.ts";
 import { standingRule } from "./dive/policy.ts";
 import { createPrivateBrain } from "./dive/private.ts";
+import { createTeacher } from "./dive/learn.ts";
+import { createPictureMaker } from "./dive/picture.ts";
 import { createDiveStore } from "./dive/store.ts";
 import { applyOwnerMessage, changeNote } from "./directives/owner.ts";
 import { applyMuteMessage, createMuteStore, muteNote, muteTools, termMatches, type MuteStore } from "./notify/mutes.ts";
@@ -2199,6 +2201,13 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       setup, tools, events, isPhantom, redact: (t) => logger.redact(t), complete: (req) => router.complete(req),
       ...(voice.canTranscribe() ? { transcribe: async (wav: Buffer, signal: AbortSignal) => safeword.clean(await voice.transcribe(wav, "audio/wav", signal)) } : {}),
     }),
+    // Learning and drawing (ADR-0444): general words go to a web search and a free model, and to the free picture service.
+    teach: createTeacher({
+      search: (query, signal) => searchUrls(webSearch, query, 5, { signal, fetch: overrides.fetch ?? fetch, now }),
+      async read(url, signal) { const page = await fetchUrl.run({ url, maxChars: 5000 }, { signal, fetch: overrides.fetch ?? fetch, now }); return typeof page === "string" ? page : page.failed ? "" : page.text; },
+      complete: (req) => router.complete(req),
+    }),
+    picture: createPictureMaker({ fetch: overrides.fetch ?? fetch }),
     hands: (onEvent) => noHands ?? startHands({ onEvent }),
     // Computer control off is about the mouse and keyboard; whether passwords are on the screen has to be known all the same.
     ...(platform === "win32" ? { eyes: (onEvent: (e: HandsEvent) => void) => startHands({ onEvent, eyesOnly: true }) } : {}),

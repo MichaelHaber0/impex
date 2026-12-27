@@ -7,6 +7,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { paper, sheet } from "../src/dive/draw.ts";
+import { arrived, gridFor, inked, sketch } from "../src/dive/sketch.ts";
 import { HandsError, startHands, was, type HandsEvent } from "../src/dive/hands.ts";
 
 if (process.platform !== "win32" || !process.env.CI) {
@@ -551,6 +553,49 @@ while ((Get-Date) -lt $end) { $f = New-Object Windows.Forms.Form; $f.TopMost = $
     const said = { page: await see(), settings: await go("edge://settings/profiles"), before: await see(), passwords: await link(), after: await see(), back: await go("edge://settings/profiles"), then: await see() };
     expect(/^"" /.test(said.page) && /^"" /.test(said.before) && /^"[^"]+" after /.test(said.after) && /^"" /.test(said.then), JSON.stringify(said));
     return JSON.stringify(said);
+  }],
+  ["a drawing in the real Paint: a picture file becomes strokes, they arrive on the paper, and the user can stop it (ADR-0444)", async () => {
+    form.kill(); edge?.kill(); // they stand in front of everything
+    await sleep(500);
+    await arm([], "fast");
+    const file = path.join(folder, "face.jpg");
+    // Something round with a shadow, eyes and a mouth: no picture of anybody.
+    await new Promise<void>((resolve) => powershell("face", `Add-Type -AssemblyName System.Drawing; $b = New-Object Drawing.Bitmap 600, 800; $g = [Drawing.Graphics]::FromImage($b); $g.SmoothingMode = 'AntiAlias'; $g.Clear([Drawing.Color]::White)
+$p = New-Object Drawing.Drawing2D.GraphicsPath; $p.AddEllipse(110, 90, 380, 520); $r = New-Object Drawing.Drawing2D.PathGradientBrush $p; $r.CenterPoint = New-Object Drawing.PointF 240, 260; $r.CenterColor = [Drawing.Color]::FromArgb(245, 245, 245); $r.SurroundColors = @([Drawing.Color]::FromArgb(60, 60, 60)); $g.FillPath($r, $p)
+$k = [Drawing.Brushes]::Black; $g.FillEllipse($k, 200, 290, 60, 30); $g.FillEllipse($k, 340, 290, 60, 30); $g.DrawArc((New-Object Drawing.Pen ([Drawing.Color]::Black), 12), 220, 400, 160, 90, 20, 140); $b.Save('${file}', [Drawing.Imaging.ImageFormat]::Jpeg)`).on("exit", () => resolve()));
+    try { await hands.open("Paint"); } catch (e) { return `no Paint on this Windows (${e instanceof Error ? e.message : String(e)}): not checked`; }
+    await sleep(3000);
+    await hands.keys([["win", "up"]]);
+    await sleep(1000);
+    const front = await hands.front(), all = { x: 0, y: 0, w: 1024, h: 768 };
+    const bounds = JSON.stringify((await hands.controls(all)).items.filter((i) => /pencil|canvas|brush|size/i.test(i.name)).slice(0, 12));
+    const middle = { x: 300, y: 400 };
+    const screen = await hands.grey(all, 256, 192);
+    const free = paper(screen, all, middle);
+    expect(Boolean(free), `no paper in ${front.title} (${front.app}); ${bounds}`);
+    const on = sheet(free!), size = gridFor(on.w, on.h), strokes = sketch(await hands.picture(fs.readFileSync(file), size.w, size.h), on.w, on.h);
+    const shot = () => hands.grey(on, Math.ceil(on.w / 4), Math.ceil(on.h / 4));
+    const before = await shot(), t = Date.now();
+    for (let i = 0; i < strokes.length; i += 40) await hands.strokes({ x: on.x, y: on.y }, front.win, strokes.slice(i, i + 40));
+    const ms = Date.now() - t;
+    await sleep(500);
+    const share = arrived(before, await shot(), inked(strokes, on.w, on.h, before.w, before.h));
+    fs.mkdirSync("dive-pictures", { recursive: true });
+    await theUser(`shot ${path.resolve("dive-pictures", "paint.png")}`);
+    const said = `${front.app}: ${strokes.length} strokes in ${ms} ms on ${on.w} x ${on.h}, ${Math.round(share * 100)}% arrived; ${bounds}`;
+    expect(share > 0.85, said);
+    const wrong = await code(hands.strokes({ x: on.x, y: on.y }, 1, [[1, 1, 9, 9]]));
+    expect(wrong === "failed", `a drawing in another window: ${wrong}`);
+    const running = code(hands.strokes({ x: on.x, y: on.y }, front.win, strokes.slice(0, 400)));
+    await sleep(300);
+    await theUser("move 60 0");
+    expect(await running === "taken", "the user moved the mouse and it went on drawing");
+    await until("they are done", 5000, () => events.at(-1)?.ev === "idle");
+    await arm();
+    await hands.keys([["alt", "f4"]]); await sleep(1500);
+    if (/paint/i.test((await hands.front()).title)) await hands.keys([["n"]]); // "Don't save"
+    await sleep(800);
+    return said;
   }],
 ];
 

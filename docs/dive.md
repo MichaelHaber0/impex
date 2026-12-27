@@ -24,6 +24,13 @@ Open Dive from the tray and choose other keys, or close that program and IMPEX t
 Before a job it says at most one sentence: the main idea. Then it works without a word and tells you the result, or a real problem that only you can solve. What it does you see on the screen.
 Ask "how far are you?" at any time. If you want to hear every step, say so ("talk me through it", "step by step"); "stop telling me each step" ends that.
 
+## It learns, then does it
+"Draw a realistic person in Paint." When a job needs skill, Dive first looks up how it is done (or takes what worked last time), does it, compares the result with what you want, improves it, and keeps the way that worked.
+Only general words of the job go to the web search. The settings show what it learned; "Forget it all" deletes that too.
+
+**Drawing.** For a realistic drawing it has the free picture service make a picture from a few words, then draws it with the mouse, stroke by stroke, one to three minutes. Leave a large empty canvas free. Move the mouse to
+interrupt it; it goes on where it stopped. Black pencil only for now, and no real people by name: the picture service forbids that.
+
 ## A goal
 Say what you want and that it should go on to the end ("play this game until you win", "fill in the whole form"), or type `/goal` and the goal. Dive then goes on by
 itself: it looks, acts, checks, and tries another way when one fails. It ends when it has seen twice that the goal is reached, when it finds no way after several tries, or when you press

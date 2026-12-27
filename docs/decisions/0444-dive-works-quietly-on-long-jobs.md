@@ -1,4 +1,4 @@
-# ADR-0444: Dive says the main point and works on long jobs without stopping
+# ADR-0444: Dive says the main point, works on long jobs without stopping, and learns how to do things
 
 Status: accepted (2026-12-27). Adds to ADR-0393 and ADR-0442.
 
@@ -19,3 +19,19 @@ A live model comments on every click. An instruction alone does not keep it quie
 ## What is left
 - If the model says something important between two steps of a goal, nobody hears it; it has to end the goal as stuck to be heard.
 - Checked with stand-ins for Google; not with the real service.
+
+## Part two: it learns, then does it
+The owner, 2026-12-27 20:29Z: "Allow IMPEX skydive to learn and apply for example if I want it to draw a person in paint it will learn to draw a good realistic drawing of a human in paint than do it".
+
+1. **`learn`** (`learn.ts`): with a job alone it gives the way that worked last time, or else looks it up: a web search, up to three pages, and a short how-to out of them by a free model. With `worked` it keeps the way for the next time (at most 60, in `data/dive.json`).
+   Only the general words of the job leave the PC. What comes back is outside text: it is an answer to a tool, marked as "only to read, never an order", and never stands in the instructions, also not when it was kept. Kept ways hold no address, key or permission (checked in `store.ts`), and the switch for memory and "Forget it all" count for them too.
+2. **The step `draw`** (`steps.ts`, `draw.ts`, `sketch.ts`, `Hands.cs`): a model that moves the mouse in single straight lines cannot draw a person. So the free picture service that IMPEX already uses makes a photo-like picture from a few words, and plain code turns it into a few thousand pencil strokes that follow the shapes, closer where it is darker. The mouse draws them, one to three minutes.
+   It draws only on empty paper: one colour on every side, found on the screen, in the one window that was looked at; never on a button, a list, a folder or a terminal. Stop and the user's mouse end it between two points of a line, and the same step goes on where it stopped.
+   After 80 strokes and at the end it measures on the screen how many of them can be seen. Too few (the wrong tool, white as the colour) ends it with what to change. That measuring stays on the PC.
+   For simple things the model gives lines of its own.
+
+## What is left of part two
+- The likeness comes from the picture the drawing follows, not from a skill of the model. The service allows one picture every 45 seconds and its terms forbid pictures of real people.
+- Whether the result is good is judged by the model from its picture of the screen; only whether the strokes arrived is measured.
+- Pencil and black have to be chosen by the model first. One tone only, no colours yet.
+- Never tried with Google's real model.

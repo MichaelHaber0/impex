@@ -256,8 +256,9 @@ function know(s) {
   $("live-why").hidden = s.live;
   $("live-why").textContent = s.live ? "" : `Not possible yet: ${s.liveWhy}.`;
   keysWork(s.keys);
-  $("notes").hidden = !s.notes.length;
-  $("notes").firstElementChild.textContent = `I remember: ${s.notes.join("; ").slice(0, 240)}`;
+  const skills = s.skills ?? [];
+  $("notes").hidden = !s.notes.length && !skills.length;
+  $("notes").firstElementChild.textContent = [s.notes.length ? `I remember: ${s.notes.join("; ").slice(0, 240)}` : "", skills.length ? `I learned: ${skills.join("; ").slice(0, 240)}` : ""].filter(Boolean).join(". ");
   if (!s.settings.mode) { $("choose").hidden = false; box.placeholder = "Choose first who looks"; }
 }
 
