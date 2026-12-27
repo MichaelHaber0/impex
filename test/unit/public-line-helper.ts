@@ -28,7 +28,7 @@ export const until = async (ok: () => boolean, what: string, ms = 20_000) => { c
 /** Every test begins at noon in New York, whatever the hour it runs at: the made-up phones are from Washington, and IMPEX texts nobody at night. */
 const toNoon = (17 * 3_600_000 - Date.now() % 86_400_000 + 86_400_000) % 86_400_000;
 
-export async function setup(t: TestContext, script: Script, o: { dir?: string; key?: Buffer; phoneWaitMs?: number; progressMs?: number; speak?: boolean; calls?: boolean; web?: typeof fetch; workEveryMs?: number; card?: ContactCardOptions; candidates?: Candidate[] } = {}) {
+export async function setup(t: TestContext, script: Script, o: { dir?: string; key?: Buffer; phoneWaitMs?: number; progressMs?: number; speak?: boolean; calls?: boolean; web?: typeof fetch; workEveryMs?: number; card?: ContactCardOptions; candidates?: Candidate[]; signer?: string; feedback?: boolean } = {}) {
   const dir = o.dir ?? mkdtempSync(join(tmpdir(), "impex-parity-"));
   const key = o.key ?? randomBytes(32);
   const clock = { ahead: toNoon };
@@ -39,7 +39,7 @@ export async function setup(t: TestContext, script: Script, o: { dir?: string; k
   const spokenTexts: string[] = [], log: string[] = [];
   const platform = createPlatform({
     accounts, dataDir: dir, memoryLimit: 1e12, now,
-    ...(o.web ? { webFetch: o.web } : {}),
+    ...(o.web ? { webFetch: o.web } : {}), ...(o.signer ? { shortcutSigner: o.signer } : {}), ...(o.feedback ? { feedback: { mailer: { async send() { return true; } } as never } } : {}),
     policies: [{ provider: "groq", endUsers: "allowed", trainsOnPrompts: false, pool: { requestsPerDay: 1000, tokensPerDay: 10_000_000 } }, { provider: "cloudflare", endUsers: "allowed", trainsOnPrompts: false, pool: { requestsPerDay: 1000, tokensPerDay: 10_000_000 } }],
     candidates: o.candidates ?? [{ provider: "groq", model: "m", price: { input: 0, output: 0 }, tier: "efficient", context: 128_000, tools: true }],
     speech: { provider: "groq", speakProvider: "cloudflare", transcribe: async (audio) => (speech.heard++, audio.subarray(44, 60)).toString("utf8").replace(/\0+$/, "") === "stop" ? "Stop." : "what is my dog called",
@@ -52,7 +52,8 @@ export async function setup(t: TestContext, script: Script, o: { dir?: string; k
   });
   const secret = randomBytes(32);
   const sent: { to: string; type: string; text: string; id: string; parentMessageId?: string }[] = [];
-  const uploads: { type: string; bytes: Buffer }[] = [];
+  /** `bytes`: the request as it came; `file`: what is in it. */
+  const uploads: { type: string; bytes: Buffer; name: string; file: Buffer }[] = [];
   const files = new Map<string, { name: string; type: string; bytes: Buffer }>(), downloads: string[] = [];
   let assignments = 0, ids = 0;
   const request = (async (resource: Request | string | URL, init?: RequestInit) => {
@@ -62,7 +63,14 @@ export async function setup(t: TestContext, script: Script, o: { dir?: string; k
     const att = /\/attachments\/([\w-]+)(\/content)?$/.exec(url.pathname), f = att && files.get(att[1]!);
     if (f && att[2]) downloads.push(att[1]!);
     if (f) return att[2] ? new Response(new Uint8Array(f.bytes), { headers: { "content-type": f.type } }) : Response.json({ id: att[1], filename: f.name, contentType: f.type, sizeBytes: f.bytes.length });
-    if (url.pathname.endsWith("/attachments")) { uploads.push({ type: req.headers.get("content-type") ?? "", bytes: Buffer.from(await req.arrayBuffer()) }); return Response.json({ id: `pho_att_up${uploads.length}` }, { status: 201 }); }
+    if (url.pathname.endsWith("/attachments")) {
+      // The library's own form of an upload: a part that describes the file, then the file (multipart/related).
+      const bytes = Buffer.from(await req.arrayBuffer());
+      const about = bytes.indexOf("\r\n\r\n") + 4, end = bytes.indexOf("\r\n", about), start = bytes.indexOf("\r\n\r\n", end) + 4;
+      const { filename, sizeBytes } = JSON.parse(bytes.toString("utf8", about, end)) as { filename: string; sizeBytes: number };
+      uploads.push({ type: req.headers.get("content-type") ?? "", bytes, name: filename, file: bytes.subarray(start, start + sizeBytes) });
+      return Response.json({ id: `pho_att_up${uploads.length}` }, { status: 201 });
+    }
     if (url.pathname.endsWith("/messages")) {
       const b = await req.json() as { spaceId: string; parentMessageId?: string; content: { type: string; text?: string; attachmentId?: string } };
       if (b.content.type !== "typing") sent.push({ to: "+1202555" + b.spaceId.slice(-4), type: b.content.type, text: b.content.text ?? b.content.attachmentId ?? "", id: `pho_msg_out${ids + 1}`, ...(b.parentMessageId ? { parentMessageId: b.parentMessageId } : {}) });

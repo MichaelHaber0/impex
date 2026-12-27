@@ -486,7 +486,9 @@ function reactPicker(m) {
       const url = URL.createObjectURL(await response.blob());
       const button = document.createElement("a");
       button.href = url;
-      button.download = response.headers.get("content-disposition")?.match(/filename="([a-z0-9._-]+)"/i)?.[1] || "impex-download";
+      const says = response.headers.get("content-disposition") ?? "";
+      const full = /filename\*=UTF-8''(\S+)/.exec(says)?.[1];
+      button.download = full ? decodeURIComponent(full) : /filename="([^"]+)"/.exec(says)?.[1] || "impex-download";
       document.body.appendChild(button);
       button.click();
       button.remove();
@@ -2063,6 +2065,20 @@ async function renderView(view) {
       }
       library.appendChild(cards);
       page.appendChild(library);
+    }
+
+    const own = m.providers.find((p) => p.id === "modelhost" && p.on);
+    if (own) {
+      page.appendChild(el("h3", "", own.name));
+      page.appendChild(el("p", "lead", "Connected. IMPEX asks it when no other model can answer, or when you name one of its models. Disconnect it here before you delete that server at Oracle: its address then goes to somebody else."));
+      const off = el("button", "btn sm", "Disconnect");
+      off.type = "button";
+      off.onclick = async () => {
+        off.disabled = true;
+        try { const r = await api("/v1/models/key", { provider: "modelhost", off: true }); toast(r.note || "Your own model server is disconnected", 6000); } catch (e) { toast(e.message, 6000); }
+        renderView("models");
+      };
+      page.appendChild(off);
     }
 
     const more = m.providers.filter((p) => !p.on && p.takesKey);

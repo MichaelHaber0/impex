@@ -6,6 +6,8 @@ export interface Registry {
   ids(): ProviderId[];
   /** Switch a provider on while IMPEX runs (a key Michael just added). Replaces one with the same id. */
   add(adapter: ProviderAdapter): void;
+  /** Switch a provider off while IMPEX runs; false when it was not on. */
+  remove(id: ProviderId): boolean;
 }
 
 export function createRegistry(adapters: ProviderAdapter[]): Registry {
@@ -23,5 +25,6 @@ export function createRegistry(adapters: ProviderAdapter[]): Registry {
     has: (id) => map.has(id),
     ids: () => [...map.keys()],
     add: (adapter) => void map.set(adapter.id, adapter),
+    remove: (id) => map.delete(id),
   };
 }

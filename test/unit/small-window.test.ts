@@ -7,6 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { z } from "zod";
 import { createApp } from "../../src/app.ts";
+import { smallLine } from "../../src/brain/agent.ts";
 import { GroqProvider } from "../../src/models/providers/groq.ts";
 import type { Tool } from "../../src/tools/registry.ts";
 import { testConfig } from "./helpers.ts";
@@ -182,7 +183,7 @@ import { createUsageTracker } from "../../src/models/usage.ts";
 import { createLogger } from "../../src/shared/logger.ts";
 import { findModel } from "../../src/models/catalog.ts";
 import { FakeProvider } from "../../src/models/providers/fake.ts";
-import { tinyTools, toolsWithin } from "../../src/models/providers/fit.ts";
+import { slimTools, tinyTools, toolsWithin } from "../../src/models/providers/fit.ts";
 import type { ToolSpec } from "../../src/models/types.ts";
 import { rig, ask, say, call } from "../../evals/benchmark/kit.ts";
 
@@ -225,6 +226,19 @@ test("ADR-0282: a model with a small window is sent the small-window form, with 
   await large.router.complete(req(true));
   assert.ok(large.fake.calls[0]!.system.startsWith(big.system));
   assert.equal(large.fake.calls[0]!.tools!.length, 30);
+});
+
+test("ADR-0384: a tool may bring its own short form; it goes out whole, also when shortened twice, and the full form does not count it", () => {
+  const brief = () => ({ name: "big", description: "Makes a thing. Its parts: a, b, c.", inputSchema: { type: "object", properties: { part: { type: "string", description: "One of the parts." } } }, brief });
+  const big = { name: "big", description: `Makes a thing. ${"All about it. ".repeat(400)}`, inputSchema: { type: "object", properties: {} }, brief };
+  const plain = spec("tool_0");
+  for (const shorten of [slimTools, tinyTools]) {
+    const once = shorten([big, plain]);
+    assert.equal(once[0]!.description, "Makes a thing. Its parts: a, b, c.");
+    assert.equal(JSON.stringify(slimTools(once)), JSON.stringify(once), "the adapter shortens what the router already shortened");
+    assert.match(JSON.stringify(once[0]), /One of the parts/);
+  }
+  assert.doesNotMatch(JSON.stringify([big]), /Its parts/);
 });
 
 test("ADR-0282: tinyTools keeps names, types, enums and number limits, and drops notes and text lengths (E-2229)", () => {
@@ -298,4 +312,11 @@ test("E-1360: toolsWithin keeps ungrouped tools, then the newest groups whole, a
   assert.deepEqual(names(size("base", "new_a", "new_b")), ["base", "new_a", "new_b"]);
   assert.deepEqual(names(size("base", "new_a", "new_b") - 200), ["base", "new_a", "new_b*"], "the last one keeps its name and line");
   assert.deepEqual(names(0), ["base", "new_a*", "new_b*"], "the group just loaded is never missing");
+});
+
+test("E-2175: one more tool group makes the lines of the small listing shorter, never the listing longer", () => {
+  const groups = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `group${String(i).padStart(3, "0")}` }));
+  const chars = (n: number) => groups(n).reduce((sum, g) => sum + 2 * g.name.length + 8 + smallLine(groups(n)), 0);
+  assert.equal(smallLine(groups(10)), 34, "a few groups keep their whole line");
+  for (let n = 28; n <= 36; n++) assert.ok(chars(n) <= 1_620, `${n} groups take ${chars(n)} characters`);
 });

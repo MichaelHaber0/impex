@@ -79,6 +79,7 @@ const DOES: Record<string, readonly [does: string, text?: string]> = {
   read_file: ["read the file {path}"],
   read_code: ["read the file {path}"],
   write_document: ["write the document {path}", "content"],
+  make_shortcut: ["make the iPhone shortcut {name}", "steps"],
   create_artifact: ["make the file {name}", "content"],
   transcribe_audio: ["write down what is said in {path}"],
   data_table: ["work with the table {file} | work with this table"],

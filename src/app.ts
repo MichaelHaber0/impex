@@ -12,14 +12,15 @@ import { findModel, freeModels } from "./models/catalog.ts";
 import { GROQ_EFFORT, GroqProvider } from "./models/providers/groq.ts";
 import { OpenAiCompatProvider } from "./models/providers/openai-compat.ts";
 import { OllamaProvider } from "./models/providers/ollama.ts";
-import { AGGREGATORS, FREE_PROVIDERS, GROQ_BASE_URL, KEY_NAMES, PROVIDER_TERMS, eligibleModel, resolveBaseUrl, freeProvider, groqChatModels, isClaudeModel, keyRefused, listModelRecords, modelVision, pickModels, secondNames, strength, type FreeProviderId } from "./models/free-providers.ts";
+import { AGGREGATORS, FREE_PROVIDERS, GROQ_BASE_URL, KEY_NAMES, MODEL_HOST_PATIENCE_MS, PROVIDER_TERMS, eligibleModel, resolveBaseUrl, freeProvider, groqChatModels, isClaudeModel, keyRefused, listModelRecords, modelHostOf, modelVision, pickModels, secondNames, strength, type FreeProviderId } from "./models/free-providers.ts";
 import { createLedger, type Ledger, type Limits } from "./models/limits.ts";
 import { askOne } from "./models/ask-one.ts";
 import { CALL_TIMEOUT_MS, STRESS_TOOL } from "./models/stress.ts";
 import { createStressDesk, type StressAnswer, type StressRunOptions } from "./models/stress-desk.ts";
 import { BUDGETS, emptyState, runScout, scoutChoice, summarize, type ScoutReport, type ScoutSource, type ScoutState } from "./models/scout.ts";
-import { storeKey } from "./config/keys.ts";
+import { storeKey, storedKeys, storeKeys } from "./config/keys.ts";
 import { DASHBOARD_DESCRIPTION, DASHBOARD_GRANTED, DASHBOARD_GROUP, dashboardTools } from "./tools/builtin/dashboard.ts";
+import { hostModel, ownModelTools, type HostModel } from "./models/own-server.ts";
 import { MODELS_DESCRIPTION, MODELS_GRANTED, MODELS_GROUP, modelTools } from "./models/tools.ts";
 import { asksForModelTest } from "./shared/model-test-words.ts";
 import { directTurn } from "./brain/direct-turn.ts";
@@ -119,7 +120,7 @@ import { deliverLater, isNow, laterLabel, type LaterMail, type LaterResult, type
 import { createScans } from "./tools/scan.ts";
 import { DATA_DESCRIPTION, DATA_GROUP, dataTools } from "./tools/builtin/data.ts";
 import { playbookTools } from "./playbooks/tools.ts";
-import { withPlaybookHolds, wordsOf } from "./playbooks/gate.ts";
+import { orderedIn, withPlaybookHolds, wordsOf } from "./playbooks/gate.ts";
 import { privateRoutes, withPrivateRouteHold, type PrivateRoutesReport } from "./models/private-routes.ts";
 import { applyGoAheadMessage, createGoAheadStore, goAheadNote } from "./playbooks/standing.ts";
 import { documentTools, transcribeTool } from "./tools/builtin/docs.ts";
@@ -166,7 +167,7 @@ import { emailTools } from "./email/tools.ts";
 import { createMailAccounts, startAccountSignIn, type MailAccounts } from "./email/accounts.ts";
 import { peopleBook } from "./governor-recipients.ts";
 import { createSentLedger } from "./email/sent-ledger.ts";
-import { createDirectiveStore, type DirectiveStore } from "./directives/store.ts";
+import { createDirectiveStore, shortRules, type DirectiveStore } from "./directives/store.ts";
 import { createDive, type Dive } from "./dive/dive.ts";
 import { startHands, type HandsEvent } from "./dive/hands.ts";
 import { createLiveBrain } from "./dive/live.ts";
@@ -200,6 +201,8 @@ import { createCourier, hhmmCron, weeklyCron } from "./notify/courier.ts";
 import { createNotifier, type Notifier } from "./notify/notifier.ts";
 import { createQuiet, type Quiet } from "./notify/quiet.ts";
 import { localIso, localZone } from "./scheduler/time.ts";
+import { ownerShortcutTools } from "./shortcuts/owner.ts";
+import { SHORTCUTS_DESCRIPTION, SHORTCUTS_GROUP } from "./shortcuts/tools.ts";
 import { createApprovalDesk, type ApprovalDesk } from "./notify/approvals.ts";
 import { createSmsChannel } from "./notify/sms.ts";
 import { createNtfyChannel } from "./notify/ntfy.ts";
@@ -311,6 +314,8 @@ export interface App {
   openModels(): OpenModelRow[];
   /** Switch a provider on with a key Michael pasted. It is checked against the provider first and kept in data/model-keys.json. */
   addKey(provider: string, key: string): Promise<{ ok: true; models: string[] } | { ok: false; error: string }>;
+  /** Take the owner's own model server out: nothing is sent there any more (its address may belong to somebody else later). */
+  disconnectModelHost(): { ok: true; note?: string } | { ok: false; error: string };
   /** Telegram key setup: store the key only in the unlocked encrypted vault. */
   addVaultKey(provider: string, key: string): Promise<{ ok: true; models: string[] } | { ok: false; error: string }>;
   /** Activate model-provider keys already stored in the unlocked vault. */
@@ -515,6 +520,8 @@ export function freeAdapter(p: { id: FreeProviderId; baseUrl: string; apiKey?: s
   const fp = freeProvider(p.id);
   // The local Ollama through its own API, the only one that takes a context size per request (E-129, ADR-0111).
   if (p.id === "ollama") return new OllamaProvider({ baseUrl: p.baseUrl, maxHistoryChars: fp!.requestChars, maxContextTokens: ollamaContext, ...(fetchFn ? { fetch: fetchFn } : {}) });
+  // The owner's own model server speaks the same API behind its key; it sets the context itself (ADR-0416).
+  if (p.id === "modelhost") return new OllamaProvider({ id: "modelhost", noThinking: true, baseUrl: p.baseUrl, maxHistoryChars: fp!.requestChars, maxContextTokens: 0, ...(p.apiKey ? { apiKey: p.apiKey } : {}), ...(fetchFn ? { fetch: fetchFn } : {}) });
   const disableParallel = fp?.id === "ovh"; // OVHcloud only supports one tool call at a time
   return new OpenAiCompatProvider({ id: p.id, baseUrl: p.baseUrl, maxHistoryChars: fp!.requestChars, parallelToolCalls: !disableParallel, ...(fp!.stream ? { stream: true } : {}), ...(p.apiKey ? { apiKey: p.apiKey } : {}), ...(fetchFn ? { fetch: fetchFn } : {}) });
 }
@@ -678,10 +685,12 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const mayCall = (e: CatalogEntry): boolean => !AGGREGATORS.has(e.provider) || (eligibleModel(e.provider, e.id) && (freeChosen.get(e.provider) ?? []).includes(e.id));
   let openRouterVision = new Map<string, boolean>();
   let installedOllama = new Set<string>();
-  const freeEntry = (id: string): CatalogEntry[] => {
+  /** Everything the owner's own model server offers (ADR-0416); its few best ones are its "choice", asked when nobody else can. */
+  let hostModels: HostModel[] = [];
+  const freeEntry = (id: string, only?: string[]): CatalogEntry[] => {
     const p = freeProvider(id);
     if (!p) return [];
-    return (freeChosen.get(id) ?? []).map((model) => ({ provider: p.id, id: model, maxOutputTokens: p.maxOutputTokens, priceUsdPerMTok: FREE_PRICE, vision: (p.id === "openrouter" ? openRouterVision.get(model) : undefined) ?? (p.vision || modelVision(model) || /omni|gemma-?3|qwen.*vl|kimi-vl/i.test(model)), ...(p.timeoutMs ? { timeoutMs: p.timeoutMs } : {}), pricesCheckedOn: "free tier" }));
+    return (only ?? freeChosen.get(id) ?? []).map((model) => ({ provider: p.id, id: model, maxOutputTokens: p.maxOutputTokens, priceUsdPerMTok: FREE_PRICE, vision: (p.id === "openrouter" ? openRouterVision.get(model) : undefined) ?? (p.vision || modelVision(model) || /omni|gemma-?3|qwen.*vl|kimi-vl/i.test(model)), ...(p.timeoutMs ? { timeoutMs: p.timeoutMs } : {}), pricesCheckedOn: "free tier" }));
   };
   const modelCandidates = (): CatalogEntry[] => config.modelOrder.flatMap((id) => (id === "groq" ? groqChain : id === "custom" ? custom : freeEntry(id)));
   // Runtime settings (ADR-0020): Michael's own switches in the chat window, some of which the router reads.
@@ -692,6 +701,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     speedFile: path.join(config.dataDir, "model-speed.json"),
     candidates: process.env.IMPEX_OLLAMA_ONLY === "1" ? () => freeEntry("ollama") : modelCandidates,
     mayCall,
+    ownServer: (model) => freeEntry("modelhost", model === undefined ? undefined : hostModels.filter((m) => m.id === model).map((m) => m.id)).map((e) => ({ ...e, patientMs: MODEL_HOST_PATIENCE_MS })),
     effort: () => modelPlan().effort,
     registry,
     usage,
@@ -757,6 +767,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       const scouted = p.model ? undefined : scoutSays(p.id)?.filter((model) => offered.has(model) && !again.has(model));
       const best = p.model ? (listed.has(p.model) ? [p.model] : []) : scouted ?? pickModels(meta, ids.filter((model) => !isClaudeModel(model) && !again.has(model)));
       if (p.id === "ollama") installedOllama = new Set(ids);
+      if (p.id === "modelhost") hostModels = records.flatMap(hostModel);
       if (p.id === "openrouter") openRouterVision = new Map(best.map((model) => [model, modelVision(model, listed.get(model) ?? records.find((m) => m.id === model))]));
       // A gateway whose list was read and offers nothing eligible is left with no model: its fallback is not on that
       // list, so nothing says it is free and concrete there (E-43).
@@ -1173,7 +1184,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // always ask, whatever is listed here (governor).
   const grants: ReadonlySet<string> = new Set<string>(
     [
-      "create_artifact", "workspace_deliver",
+      "create_artifact", "workspace_deliver", "make_shortcut",
       ...MEMORY_TOOL_NAMES, ...SCHEDULE_GRANTED, ...GOALS_GRANTED, ...CONNECTIONS_GRANTED, ...OBSERVE_GRANTED, ...MODELS_GRANTED, ...DASHBOARD_GRANTED, NOTIFY_TOOL, "learn_lesson", "forget_lesson",
       "generate_image", "spotify", "ask_chatgpt", SECOND_OPINION_TOOL, "github_search", "github_read", "install_repo", "download_file", "ask_michael", "list_add", "list_done", "list_show", "list_clear", "pc_do", "server_shell", ...(pcOn ? PC_GRANTED : []), ...(hostOn ? CODE_GRANTED : []), ...(hostOn ? SELF_GRANTED : []), ...config.grants.add,
     ].filter((t) => !config.grants.remove.includes(t)),
@@ -1266,6 +1277,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     // His own words for this task and, when he says yes to it, the question IMPEX asked; never the rest of its message or what he said before.
     const task = currentTaskOrigin(), question = /[^.!?\n]*\?\s*$/.exec(task?.answered?.slice(-600) ?? "")?.[0];
     return task && !task.unattended ? [...(task.request?.() ?? []), ...(question && task.said.slice(1).some((s) => s.endsWith(question)) ? [question] : [])] : undefined;
+  }, ordered: () => {
+    const task = currentTaskOrigin();
+    return task && !task.unattended ? orderedIn(task) : undefined;
   } });
   const recovery = createRecovery({ dataDir: config.dataDir, now, redact: (t) => logger.redact(t), warn: (d) => logger.warn("recovery_file", { detail: d }) });
   const standing = createStandingStore({ dataDir: config.dataDir, now, warn: (d) => logger.warn("authorizations_file", { detail: d }) });
@@ -1282,8 +1296,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const privateReport = (o: { ollamaSeen?: readonly string[] } = {}): PrivateRoutesReport => privateRoutes({
     ...(o.ollamaSeen?.length ? { ollamaSeen: o.ollamaSeen } : {}),
     mode: settings.get().privateRouting ?? "strict",
-    on: new Set((["ollama", "groq", "cerebras", "cloudflare", "ovh", "custom"] as const).filter((id) => registry.has(id))),
-    models: router.models().map((m) => ({ provider: m.provider, model: m.model, state: m.state, readyInMs: m.readyInMs, keepsPrivate: m.keepsPrivate, limits: ledger.limitsOf(`${m.provider}/${m.model}`), ...(m.reason ? { reason: m.reason } : {}) })),
+    on: new Set((["ollama", "groq", "cerebras", "cloudflare", "ovh", "modelhost", "custom"] as const).filter((id) => registry.has(id))),
+    // His own model server stands outside the rotation and has no allowance to use up (ADR-0416).
+    models: [...(registry.has("modelhost") ? freeEntry("modelhost").map((e) => ({ provider: e.provider, model: e.id, state: "ready" as const, readyInMs: 0, keepsPrivate: true })) : []), ...router.models().map((m) => ({ provider: m.provider, model: m.model, state: m.state, readyInMs: m.readyInMs, keepsPrivate: m.keepsPrivate, limits: ledger.limitsOf(`${m.provider}/${m.model}`), ...(m.reason ? { reason: m.reason } : {}) }))],
   });
   // A task that is about to read mail, contacts or customer records is stopped first, plainly, while no model that keeps
   // them private can answer: it used to read them, hold them, and only then find no model to think with (E-610).
@@ -1402,6 +1417,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), ...ownerMakers({ dataDir: config.dataDir, said: hisWords }), getWeather, createWebSearch({ agentSearch: true, encyclopedia: true, ...searchService }), fetchUrl,
     ...memoryTools(memory, undefined, { crossProject: () => config.crossProjectLinks, talk, privateOpen: () => settings.get().privateRouting === "off" }), ...contactTools(contacts), ...skillTools(skills), ...notifyTools(notifier, quiet),
     ...serviceScheduleTools(schedule, schedules).map((t) => withTodos(t, lists, schedule, cameHere)).map(restrain), freeSlotsTool(() => (tools.get("google_calendar_events") && activeGoogleClient ? googleSource(calendarApi((signal) => activeGoogleClient!.token(signal), overrides.fetch)) : config.calendarIcs ? icsSource(config.calendarIcs, overrides.fetch) : undefined)), ...goalTools(goals, { maxRounds: config.goals.maxRounds, maxHours: config.goals.maxHours }, herePlace === "computer" && cloudRunner ? cloudGoals(cloudRunner, executionMode) : undefined).map(restrain), ...worldTools(), ...lookupTools(path.resolve("workspace"), keepsHere), songTool(songs, { keepsHere: (words) => keepsHere() && keptPrivate(words).private === true }),
+    ...ownerShortcutTools({ dataDir: config.dataDir, workspace: path.resolve("workspace"), signer: config.shortcutSigner, zone: localZone, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) }),
     ...imageTools(path.resolve("workspace"), {
       getApiKey: () => process.env.POLLINATIONS_API_KEY?.trim() || (vault.state() === "unlocked" ? vault.get("pollinations-api-key") : undefined),
     }),
@@ -1477,6 +1493,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(LINKS_GROUP, LINKS_DESCRIPTION);
   tools.describeGroup(LIBRARY_GROUP, LIBRARY_DESCRIPTION);
   tools.describeGroup(UNDO_GROUP, UNDO_DESCRIPTION);
+  tools.describeGroup(SHORTCUTS_GROUP, SHORTCUTS_DESCRIPTION);
   tools.describeGroup(LEARNING_GROUP, LEARNING_DESCRIPTION);
   tools.describeGroup(RULES_GROUP, RULES_DESCRIPTION);
   tools.describeGroup(CONNECTIONS_GROUP, CONNECTIONS_DESCRIPTION);
@@ -1726,7 +1743,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     const revoked = applyAuthMessage(standing, text);
     if (revoked) logger.info("authorization_revoked", { count: revoked.items.length });
     const change = applyOwnerMessage(directives, text, { businesses: businessIds(), now: now() });
-    if (change) logger.info("directive_changed", { kind: change.kind, rules: change.kind === "set" ? [change.rule.n] : [...change.rules, ...(change.opened ?? [])].map((d) => d.n) });
+    if (change) logger.info("directive_changed", { kind: change.kind, rules: change.kind === "set" ? [change.rule.n] : [...change.rules, ...(change.opened ?? []), ...(change.narrowed ?? []), ...(change.once ?? [])].map((d) => d.n) });
     // A message that set a rule is not also read as a go-ahead ("never send on your own" must not let anything go).
     const go = change?.kind === "set" ? undefined : applyGoAheadMessage(goAheads, text, { now: now() });
     if (go) logger.info("go_ahead_changed", { kind: go.kind, n: go.kind === "set" ? [go.goAhead.n] : go.goAheads.map((g) => g.n) });
@@ -1886,11 +1903,12 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     async handle(session, text, h) {
       inFlight++;
       try {
-        // A test of his models is run by IMPEX itself: a model that is asked for it may be the one that is down (E-1840).
-        const test = h?.unattended || h?.resume || h?.images?.length ? undefined : asksForModelTest(text);
-        if (test) return await testModels(session, text, test, h);
         // The last place his safeword is taken out, whichever way the text came (ADR-0404); the chats did it before.
-        const reply = await changes.inTurn(session.id, () => handle(session, safeword.clean(text), h && remembering(h.inbox ? { ...h, inbox: () => h.inbox!().map(safeword.clean) } : h)));
+        const said = safeword.clean(text);
+        // A test of his models is run by IMPEX itself: a model that is asked for it may be the one that is down (E-1840).
+        const test = h?.unattended || h?.resume || h?.images?.length ? undefined : asksForModelTest(said);
+        if (test) return await testModels(session, said, test, h);
+        const reply = await changes.inTurn(session.id, () => handle(session, said, h && remembering(h.inbox ? { ...h, inbox: () => h.inbox!().map(safeword.clean) } : h)));
         if (reply.private) privateWords.note(reply.text);
         const own = guardChangesIn(reply.steps, selfRoot);
         return { ...reply, text: safeword.hide(reply.text), ...(own.length ? { notices: [...reply.notices, guardChanged(own)] } : {}) };
@@ -1934,6 +1952,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.add(documentTools({ workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, ...(ownBrowser.printPdf ? { printPdf: (html: string) => ownBrowser.printPdf!(html) } : {}) }));
   async function installProviderKey(providerId: string, rawKey: string, storage: "legacy" | "vault" | "memory"): Promise<{ ok: true; models: string[] } | { ok: false; error: string }> {
     const key = rawKey.trim();
+    const host = providerId === "modelhost" ? modelHostOf(key) : undefined;
+    if (host && storage !== "legacy") return { ok: false, error: "Your own model server is connected on the Models page of the IMPEX window only." };
+    if (providerId === "modelhost" && !host) return { ok: false, error: "That is not the line the setup command printed. It looks like 1-2-3-4.sslip.io:a-long-password." };
     if (providerId === "pollinations") {
       if (storage !== "vault" || vault.state() !== "unlocked") return { ok: false, error: "Unlock the encrypted vault first with /vault unlock; the Pollinations key is stored only in the vault." };
       if (!/^[\w.:-]{12,400}$/.test(key)) return { ok: false, error: "That does not look like a Pollinations API key." };
@@ -1949,10 +1970,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     if (!/^[\w.:-]{12,400}$/.test(key)) return { ok: false, error: "That does not look like an API key." };
     // A provider whose key was refused is not "active": a new key replaces it, and the router forgets the refusal.
     if (registry.has(providerId as ProviderId) && router.providerStatus()[providerId as ProviderId] !== "disabled") return { ok: false, error: "That provider is already active." };
-    const baseUrl = providerId === "groq" ? GROQ_BASE_URL : (freeOn.find((p) => p.id === providerId)?.baseUrl ?? resolveBaseUrl(meta!.baseUrl, config.cloudflareAccountId));
+    const baseUrl = host ? host.baseUrl : providerId === "groq" ? GROQ_BASE_URL : (freeOn.find((p) => p.id === providerId)?.baseUrl ?? resolveBaseUrl(meta!.baseUrl, config.cloudflareAccountId));
     if (!baseUrl) return { ok: false, error: `${meta!.name} also needs its account ID: set CLOUDFLARE_ACCOUNT_ID (the 32-character ID on the Workers AI page; it is not a secret), then add the token again.` };
     try {
-      await listModelRecords(baseUrl, key, overrides.fetch);
+      await listModelRecords(baseUrl, host?.apiKey ?? key, overrides.fetch);
       if (meta?.openList && await keyRefused(baseUrl, key, overrides.fetch)) throw new Error("HTTP 401");
     } catch (e) {
       const detail = e instanceof Error ? e.message : String(e);
@@ -1960,7 +1981,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     }
     if (storage === "vault") vault.put(`provider.${providerId}`, key);
     else if (storage === "legacy") storeKey(config.dataDir, keyEnv, key);
-    secrets.push(key); // never in a log line or a reply
+    secrets.push(key, ...(host ? [host.apiKey] : [])); // never in a log line or a reply
     if (providerId === "groq") {
       groqKeyAdded = key;
       registry.add(new GroqProvider({ apiKey: key, reasoningEffort: GROQ_EFFORT[config.modelEffort], timeoutMs: config.timeoutMs, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) }));
@@ -1968,7 +1989,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       logger.info("provider_added", { provider: "groq" });
       return { ok: true, models: groqChain.map((m) => m.id) };
     }
-    const mine = { id: meta!.id, baseUrl, apiKey: key };
+    const mine = { id: meta!.id, baseUrl, apiKey: host?.apiKey ?? key };
     const at = freeOn.findIndex((p) => p.id === mine.id);
     if (at >= 0) freeOn[at] = mine;
     else freeOn.push(mine);
@@ -2030,7 +2051,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const dive = createDive({
     store: createDiveStore(config.dataDir, { now, warn: (detail) => logger.warn("dive_file", { detail }) }),
     logger, now, autonomy, halted: () => halt.refusal("tool"), unsaid: (text) => safeword.clean(text),
-    rules: () => directives.active().filter((d) => !d.business).map((d) => (d.allows?.length ? `${d.said} (except for ${d.allows.join(" and ")})` : d.said)),
+    rules: () => shortRules(directives.active()),
     rule: standingRule({ gate, directives }),
     noLive: () => (liveKey() ? undefined : "there is no Gemini key (free at aistudio.google.com/apikey; paste it on the Models page)"),
     noHands, hears: voice.canTranscribe(),
@@ -2124,6 +2145,19 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       });
     },
     addKey: (provider, key) => installProviderKey(provider, key, "legacy"),
+    disconnectModelHost() {
+      if (!registry.remove("modelhost")) return { ok: false, error: "Your own model server is not connected." };
+      const at = freeOn.findIndex((p) => p.id === "modelhost");
+      if (at >= 0) freeOn.splice(at, 1);
+      freeChosen.delete("modelhost");
+      hostModels = [];
+      const { MODELHOST_API_KEY: kept, ...rest } = storedKeys(config.dataDir);
+      if (kept) storeKeys(config.dataDir, rest);
+      logger.info("provider_removed", { provider: "modelhost" });
+      // A line in .env is his own file: IMPEX says so instead of changing it.
+      const written = process.env.MODELHOST_API_KEY?.trim();
+      return { ok: true, ...(written && written !== kept ? { note: "It is off until IMPEX restarts: its line is in the .env file (MODELHOST_API_KEY). Take it out there." } : {}) };
+    },
     async addVaultKey(provider, key) {
       if (vault.state() !== "unlocked") return { ok: false, error: "Unlock the encrypted vault first with /vault unlock <passphrase>." };
       return installProviderKey(provider, key, "vault");
@@ -2207,6 +2241,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   })]);
   tools.add(dashboardTools(app));
   tools.add(backupTools({ dataDir: config.dataDir, dir: config.backups.dir, now, group: DASHBOARD_GROUP, restart: (note) => app.restart(note) }));
+  tools.add(ownModelTools({
+    on: () => registry.has("modelhost"),
+    list: async () => { const p = freeOn.find((x) => x.id === "modelhost"); if (p) await discoverFree(p); return hostModels; },
+    ask: async (model, question, ctx) => (await router.complete({ ownModel: model, system: "Answer the question. Be clear and brief.", messages: [{ role: "user", text: question }], maxTokens: 2_048, sessionId: ctx.sessionId ?? "own-model", signal: ctx.signal })).text,
+  }));
   tools.add(modelTools({ models: () => app.models(), providers: () => app.modelProviders(), refresh: () => app.discoverModels(), addKey: (p, k) => app.addKey(p, k), maxWaitMs: config.maxWaitMs, claude: () => claude.line(), stress: (o) => app.stressTest(o) }));
   return app;
 }

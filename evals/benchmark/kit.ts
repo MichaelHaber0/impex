@@ -25,7 +25,7 @@ export interface Seen {
   results: Array<{ name: string; text: string; isError: boolean }>;
 }
 export type Script = (seen: Seen) => Turn;
-export interface Scripted extends ProviderAdapter { calls: number; lastSystem: string; lastRequest?: AdapterRequest }
+export interface Scripted extends ProviderAdapter { calls: number; lastSystem: string; firstRequest?: AdapterRequest; lastRequest?: AdapterRequest }
 
 export const call = (name: string, input: unknown = {}): Turn => ({ call: [{ name, input }] });
 export const say = (text: string): Turn => ({ say: text });
@@ -38,6 +38,7 @@ export function scripted(id: ProviderId, script: Script): Scripted {
       const n = model.calls++;
       model.lastSystem = req.system;
       model.lastRequest = req;
+      model.firstRequest ??= req;
       const at = req.messages.findLastIndex((m) => m.role === "user" && !m.internal);
       const since = req.messages.slice(Math.max(0, at));
       const names = new Map(since.flatMap((m) => (m.toolCalls ?? []).map((c) => [c.id, c.name] as const)));

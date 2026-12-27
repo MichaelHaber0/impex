@@ -2,8 +2,10 @@
 // tables and HTML would arrive as clutter. This turns a reply into readable plain text with the same meaning, and a
 // reply too long for a few messages into a short message plus the full text as a file (ADR-0145).
 
+import { atCopyBlocks } from "../shared/reply-files.ts";
+
 /**
- * Markdown and simple HTML to plain iMessage text. Code keeps its content; links keep their address. Whoever writes to a model
+ * Markdown and simple HTML to plain iMessage text. Code keeps its content; links keep their address, except a download, of which the name stays: the file itself follows. Whoever writes to a model
  * can have it answer anything, so every pattern here ends after a bounded look ahead: "# a", 6,000 spaces and an "x" took
  * 30 seconds, and nobody else on the line got an answer meanwhile (E-1749).
  */
@@ -85,10 +87,11 @@ export function splitPlain(text: string, limit: number): string[] {
 export function renderReply(reply: string, opts: { limit?: number; maxMessages?: number; fileName?: string } = {}): RenderedReply {
   const limit = opts.limit ?? 3000;
   const maxMessages = opts.maxMessages ?? 3;
+  const pieces = atCopyBlocks(reply.replace(/\r\n?/g, "\n"));
+  const copies = pieces.filter((p) => p.copy).length;
+  const parts = pieces.flatMap((p) => splitPlain(p.copy ? p.text : toPlainText(p.text), limit));
+  if (parts.length <= maxMessages + 2 * copies) return { messages: parts };
   const plain = toPlainText(reply);
-  if (!plain) return { messages: [] };
-  const parts = splitPlain(plain, limit);
-  if (parts.length <= maxMessages) return { messages: parts };
   const opening = splitPlain(plain, Math.min(limit, 700))[0]!;
   return {
     messages: [`${opening}\n\nThe full reply is in the attached file.`],

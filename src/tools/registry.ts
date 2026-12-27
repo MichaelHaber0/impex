@@ -78,6 +78,8 @@ export interface Tool<I = unknown> {
   input: z.ZodType<I>;
   /** JSON Schema to show the model instead of one derived from `input` (e.g. an MCP server's own schema). */
   jsonSchema?: Record<string, unknown>;
+  /** What a model with a small window is told instead of the first sentence, when that is not enough to use the tool (ADR-0384). */
+  brief?: { description: string; jsonSchema: Record<string, unknown> };
   /** Raise the risk for particular inputs (e.g. a memory write that is a standing instruction). */
   riskFor?(input: I): Risk;
   /**
@@ -149,6 +151,8 @@ export interface Tool<I = unknown> {
   privateFor?(input: I): boolean;
   /** Narrows `untrustedOutput` by what came back: true when this result shows only trusted text (pages on sites Michael trusts, ADR-0030). */
   trustedResult?(text: string): boolean;
+  /** What it says when it fails is IMPEX's own text as well, so `trustedResult` judges that too: a plan sent back to be put right is nobody else's. */
+  ownErrors?: true;
   /** Narrows `untrustedOutput` by input: false when this particular call reads only trusted text (IMPEX's own source, ADR-0029). */
   untrustedFor?(input: I): boolean;
   /** A worked example of the input (JSON text), shown only after a call with invalid input, never in the always-sent spec (E-1031). */
@@ -215,6 +219,8 @@ export interface ToolOutput {
   links?: string[];
   source?: { url: string; retrievedAt: string; publishedAt?: string; lastModified?: string; ageSeconds?: number };
   artifact?: { name: string; path: string };
+  /** The tool's own words for the person (how to add the file, what to paste), put under the answer as they stand unless it has them; a later card of the same name replaces it (ADR-0384). */
+  card?: { name: string; text: string };
   /** All of them, when one call made several files. */
   artifacts?: { name: string; path: string }[];
   /** Pictures for the model to look at (a screenshot). Dropped, with a note, for models that cannot see. */
@@ -253,6 +259,7 @@ export interface ToolResult {
   links?: string[];
   source?: ToolOutput["source"];
   artifact?: ToolOutput["artifact"];
+  card?: ToolOutput["card"];
   artifacts?: ToolOutput["artifacts"];
   images?: ImagePart[];
   exits?: Exits;
@@ -590,9 +597,11 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
   }
   function rebuild(): void {
     // `own`: the owner's name in IMPEX's own descriptions (E-301); a connected server's tools (their own schema) are left as they came.
-    specs = [...map.values()].map((t) => t.jsonSchema
-      ? { name: t.name, description: t.description, inputSchema: t.jsonSchema }
-      : { name: t.name, description: own(t.description), inputSchema: ownIn(jsonSchema(t.input)) });
+    specs = [...map.values()].map((t) => {
+      const short: ToolSpec | undefined = t.brief && { name: t.name, description: own(t.brief.description), inputSchema: ownIn(t.brief.jsonSchema), brief: () => short! };
+      return { ...(t.jsonSchema ? { name: t.name, description: t.description, inputSchema: t.jsonSchema }
+        : { name: t.name, description: own(t.description), inputSchema: ownIn(jsonSchema(t.input)) }), ...(short ? { brief: () => short } : {}) };
+    });
   }
   add(tools);
 
@@ -740,7 +749,7 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
           // A result that is not the output shape is a failure, not a success: what the tool did is not known (E-520).
           const out = checkToolOutput(tool.name, await runWithin(tool, data, ctx, o.around));
           breaker.succeeded(service);
-          return { text: noted(truncate(shown(out.text))), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.links ? { links: out.links } : {}), ...(out.source ? { source: out.source } : {}), ...(out.artifact ? { artifact: out.artifact } : {}), ...(out.artifacts ? { artifacts: out.artifacts } : {}), ...(out.images?.length ? { images: out.images as ImagePart[] } : {}), ...(out.answer && out.failed !== true ? { answer: shown(out.answer), ...(out.unsure ? { unsure: true } : {}) } : {}), ...(out.record ? { record: wholeLines(shown(out.record)) } : {}), ...(out.outside ? { outside: true } : {}), ...(out.private === undefined ? {} : { private: out.private }), ...(out.exits ? { exits: out.exits } : {}) };
+          return { text: noted(truncate(shown(out.text))), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.links ? { links: out.links } : {}), ...(out.source ? { source: out.source } : {}), ...(out.artifact ? { artifact: out.artifact } : {}), ...(out.artifacts ? { artifacts: out.artifacts } : {}), ...(out.card ? { card: { name: out.card.name, text: shown(out.card.text) } } : {}), ...(out.images?.length ? { images: out.images as ImagePart[] } : {}), ...(out.answer && out.failed !== true ? { answer: shown(out.answer), ...(out.unsure ? { unsure: true } : {}) } : {}), ...(out.record ? { record: wholeLines(shown(out.record)) } : {}), ...(out.outside ? { outside: true } : {}), ...(out.private === undefined ? {} : { private: out.private }), ...(out.exits ? { exits: out.exits } : {}) };
         } catch (e) {
           const full = shown(describeThrown(e));
           // The service's own words, cut at the same cap as an answer: an error page must not spend a free model's minute (E-402).
