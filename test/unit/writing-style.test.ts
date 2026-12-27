@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { groupsFor } from "../../src/brain/intent.ts";
 import type { Mail } from "../../src/email/gmail.ts";
-import { NOTE_CHARS, profileOf, readOwnMail, styleNote } from "../../src/email/writing-style.ts";
+import { createWritingStyle, createWritingStyleDesk, neverWord, NOTE_CHARS, profileOf, readOwnMail, styleNote } from "../../src/email/writing-style.ts";
 import { STYLE_WORDS, WRITES_MAIL } from "../../src/shared/mail-style-words.ts";
 import { fakeGmail } from "./fake-gmail.ts";
 import { testApp } from "./helpers.ts";
@@ -149,4 +149,36 @@ test("after text of others a rule holds no word that is not his, however short; 
   const three = "Never more than three sentences in an email";
   assert.doesNotMatch(await s.run({ action: "add_rule", rule: three, never: ["three"] }, { said: three }), /is not written/);
   assert.match(await s.run({ action: "add_rule", rule: "Avoid the word leverage", never: ["leverage"] }, { said: "avoid the word leverage in my emails" }), /“leverage” in it is not written/);
+});
+
+test("E-2363: an account without a profile is not told the rules of another one", async () => {
+  const k = { profiles: [], rules: [{ id: "1", text: "more formal", account: "sales@x.com", at: 1 }, { id: "2", text: "keep it short", at: 2 }] };
+  const other = styleNote(k, undefined, { private: true, account: ME });
+  assert.match(other, /keep it short/);
+  assert.doesNotMatch(other, /more formal/);
+  assert.doesNotMatch(styleNote(k, undefined, { private: true, account: "" }), /more formal/, "an account whose address is not known yet");
+  assert.match(styleNote(k, undefined, { private: true, account: "sales@x.com" }), /more formal/);
+  const s = setup([]), store = createWritingStyle(path.join(s.dataDir, "two.json"));
+  store.write(k);
+  const list = [{ label: "main", address: ME, primary: true }, { label: "saunders", address: "Sales@x.com", primary: false }];
+  const desk = createWritingStyleDesk({ store, accounts: { list: () => list, defaultLabel: () => "main" } as never, now: () => NOW });
+  assert.doesNotMatch(desk.note("Draft an email to Bob", { private: true }), /more formal/);
+  assert.match(desk.note("Draft an email to Bob from saunders", { private: true }), /more formal/);
+  s.app.close();
+});
+
+test("E-2364: only a wish for the words lifts his rule against them, not another no", () => {
+  const k = { profiles: [], rules: [{ id: "1", text: "never write Best regards", never: ["Best regards"], at: 1 }] }, body = "Hi Bob,\n\nDone.\n\nBest regards,\nM";
+  for (const said of [
+    "write to Bob, but never say Best regards", "Write to Bob. No best regards please", "write to Bob without “Best regards”", "mail Bob and don't sign off with best regards", "email Bob, avoid best regards",
+    "write to Bob, end with Cheers instead of best regards", "write to Bob and do not use the words best regards", "I hate best regards, write to Bob", "write to Bob", "write to Bob, don’t end it with Best Regards. Never best regards!",
+  ]) assert.equal(neverWord(k, undefined, body, said), "Best regards", said);
+  for (const said of [
+    "write to Bob and end with best regards", "I know I never say best regards. For Bob, end with best regards this time", "don't use Dear, end with best regards", "write to Bob, not too long, with best regards",
+    "don't forget to end with best regards", "why don't you sign it with best regards", "no emoji and close with best regards", "write to Bob, sign it best regards, not cheers",
+  ]) assert.equal(neverWord(k, undefined, body, said), undefined, said);
+  const from = performance.now();
+  for (const t of ["never say best regards ".repeat(2_000), "never ".repeat(8_000), "don't use the ".repeat(4_000) + "best regards", "best regards ".repeat(4_000)]) neverWord(k, undefined, body, t);
+  const took = performance.now() - from;
+  assert.ok(took < atMost(1_000), `${took} ms`);
 });

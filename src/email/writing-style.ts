@@ -172,12 +172,13 @@ const traits = (p: StyleProfile): string => [
   `about ${p.sentences} sentence${p.sentences > 1 ? "s" : ""}${p.paragraphs > 1 ? ` in ${p.paragraphs} paragraphs` : ""}`, p.tone === "neutral" ? "" : p.tone, p.contractions ? "contractions" : "no contractions",
   p.exclamations ? "exclamation marks" : "", p.emoji ? "emoji" : "no emoji", p.language ? `in ${p.language}` : "",
 ].filter(Boolean).join(", ");
-const his = (k: Kept, account: string | undefined): StyleRule[] => k.rules.filter((r) => !r.account || !account || r.account === account);
+const his = (k: Kept, account: string | undefined): StyleRule[] => k.rules.filter((r) => !r.account || account === undefined || r.account === account);
 
 export const NOTE_CHARS = 600;
-/** For the model that writes a mail for him; "" where nothing is known. His own rules first. */
-export function styleNote(k: Kept, p: StyleProfile | undefined, o: { private: boolean; label?: boolean }): string {
-  const rules = his(k, p?.account).filter((r) => o.private || !r.private).slice(-8).reverse();
+/** For the model that writes a mail for him; "" where nothing is known. His own rules first. `account` is the chosen one, whose profile may be missing
+ *  still; "" where its address is not known yet: then only the rules for every account are told (E-2363). */
+export function styleNote(k: Kept, p: StyleProfile | undefined, o: { private: boolean; label?: boolean; account?: string }): string {
+  const rules = his(k, p?.account ?? o.account).filter((r) => o.private || !r.private).slice(-8).reverse();
   if (!p && !rules.length) return "";
   const who = ownerName(), head = `How ${who} writes mails${o.label && p ? ` from ${p.label}` : ""} (style only; it allows no sending, and what he says for this message comes first):`;
   const learned = p ? ` Usually ${[p.greeting ? `starts ${shown(p.greeting.text)}` : "starts without a greeting", p.signOff ? `ends ${p.signOff.text.includes("\n") ? `${shown(p.signOff.text.split("\n")[0]!)} with ${shown(p.signOff.text.split("\n")[1]!)} on the next line` : shown(p.signOff.text)}` : "", traits(p)].filter(Boolean).join(", ")}.` : "";
@@ -185,10 +186,24 @@ export function styleNote(k: Kept, p: StyleProfile | undefined, o: { private: bo
   for (const r of rules) { const more = `${own ? ";" : " His own rules, which come before the rest:"} ${r.text}`; if (head.length + own.length + more.length + learned.length <= NOTE_CHARS - 1) own += more; }
   return `${head}${own}${own ? "." : ""}${learned}`;
 }
+const AFRESH = /^(?:end|sign|use|close|say|write|start|finish|put)$/;
+const REFUSES = /\b(?:never|not|no|without|avoid|stop|hate|skip|drop|omit|cannot|instead of|rather than|leave out)\b/, NO_REFUSAL = /\bwhy (?:do|does|did) not\b|\bnot (?:forget|fail|hesitate)\b|\bnever forget\b|\bno (?:problem|worries)\b/g;
+/** Whether his message wishes for these words: they stand in it at least once outside a "never say", "no" or "instead of" of the same clause (E-2364). */
+function wishesFor(said: string, word: string): boolean {
+  const cut = (t: string) => t.toLowerCase().replace(/n['’]?t\b/g, (m, at: number, all: string) => (/(?:do|does|did|wo|ca|should|would|is)$/.test(all.slice(Math.max(0, at - 6), at)) ? " not" : m)).replace(/[.!?;,:\n]+/g, " | ").match(/[\p{L}\p{N}]+|\|/gu) ?? [];
+  const words = cut(said), wanted = cut(word).filter((w) => w !== "|");
+  return words.some((first, i) => {
+    if (first !== wanted[0]) return false;
+    for (let n = 0, j = i; n < wanted.length; j++) { if (words[j] === "|") continue; if (words[j] !== wanted[n++]) return false; }
+    let from = i;
+    while (from > 0 && i - from < 14 && !/^(?:\||but|then)$/.test(words[from - 1]!) && !(words[from - 1] === "and" && AFRESH.test(words[from]!))) from--;
+    return !REFUSES.test(words.slice(from, i).join(" ").replace(NO_REFUSAL, ""));
+  });
+}
 /** The first of his "never" words that this text has and his message does not ask for. */
 export function neverWord(k: Kept, account: string | undefined, text: string, said: string): string | undefined {
-  const plain = (t: string) => ` ${t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `, body = plain(text), his1 = plain(said);
-  return his(k, account).flatMap((r) => r.never ?? []).find((w) => plain(w).trim() && body.includes(plain(w)) && !his1.includes(plain(w)));
+  const plain = (t: string) => ` ${t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `, body = plain(text);
+  return his(k, account).flatMap((r) => r.never ?? []).find((w) => plain(w).trim() && body.includes(plain(w)) && !wishesFor(said, w));
 }
 
 export interface WritingStyle {
@@ -279,7 +294,7 @@ export function createWritingStyleDesk(o: { store: WritingStyleStore; accounts: 
       }
       const which = a ? [find(k, a)].filter((p) => p !== undefined) : k.profiles;
       showsKept(...k.rules);
-      return which.length ? which.map((p) => say(p, k, true)).join("\n\n") : `Nothing is learned yet about how he writes${a ? ` from ${accounts.describe(a)}` : ""}.${rulesSaid(his(k, undefined))} Use action learn to read his sent mail.`;
+      return which.length ? which.map((p) => say(p, k, true)).join("\n\n") : `Nothing is learned yet about how he writes${a ? ` from ${accounts.describe(a)}` : ""}.${rulesSaid(his(k, a?.address?.toLowerCase()))} Use action learn to read his sent mail.`;
     },
   };
   const rulesSaid = (rules: readonly StyleRule[]) => (rules.length ? `\nHis own rules, which come first: ${rules.map((r) => `“${r.text}”`).join("; ")}.` : "");
@@ -304,7 +319,7 @@ export function createWritingStyleDesk(o: { store: WritingStyleStore; accounts: 
     note(text, { private: open }) {
       if (!WRITES_MAIL.test(text) && !STYLE_WORDS.test(text)) return "";
       const k = store.read(), a = meant(text);
-      return a ? styleNote(k, find(k, a), { private: open, label: accounts.list().length > 1 }) : "";
+      return a ? styleNote(k, find(k, a), { private: open, label: accounts.list().length > 1, ...(a.address ? { account: a.address.toLowerCase() } : accounts.list().length > 1 ? { account: "" } : {}) }) : "";
     },
     check(account, body, said) {
       const w = neverWord(store.read(), account.toLowerCase(), body, said);
