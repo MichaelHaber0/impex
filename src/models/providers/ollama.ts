@@ -164,6 +164,12 @@ export class OllamaProvider implements ProviderAdapter {
     try {
       res = await this.fetchFn(this.url, { method: "POST", headers: this.headers, body: JSON.stringify(body), signal: req.signal });
       raw = await res.text();
+      // White space and nothing after it: the proxy before the owner's own server dropped the line and called that the end
+      // (ADR-0416). The question is asked once more; a model call changes nothing, so twice does no harm.
+      if (res.ok && !raw.trim() && !req.signal.aborted) {
+        res = await this.fetchFn(this.url, { method: "POST", headers: this.headers, body: JSON.stringify(body), signal: req.signal });
+        raw = await res.text();
+      }
     } catch (e) {
       const aborted = req.signal.aborted || (e instanceof Error && (e.name === "AbortError" || e.name === "TimeoutError"));
       throw new ProviderFailure(e instanceof Error ? e.message : String(e), { transport: aborted ? "abort" : "connection" }, { cause: e });
@@ -186,7 +192,7 @@ export class OllamaProvider implements ProviderAdapter {
       throw new ProviderFailure(detail, { status, sentChars: fitted.chars });
     }
     const msg = data.message;
-    if (!msg) throw new ProviderFailure(`no reply in Ollama's answer (HTTP ${res.status}): ${raw.slice(0, 120) || "empty body"}`, { status: 502, sentChars: fitted.chars });
+    if (!msg) throw new ProviderFailure(`no reply in Ollama's answer (HTTP ${res.status}): ${raw.trim().slice(0, 120) || "the answer was cut off before it began"}`, { status: 502, sentChars: fitted.chars });
     const text = typeof msg.content === "string" ? msg.content : "";
     const toolCalls: ToolCall[] = (msg.tool_calls ?? [])
       .filter((c) => c.function?.name)

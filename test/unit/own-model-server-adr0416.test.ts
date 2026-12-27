@@ -96,7 +96,7 @@ test("ADR-0416: a model that is not on the disk is fetched, the one used longest
 
 test("ADR-0416: one question at a time, the line is kept open meanwhile, and a reader who left frees the place", async (t) => {
   const ollama = await stubOllama(["best:3b"], { slowMs: 150 });
-  const { server } = createGateway({ key: KEY, models, ollama: ollama.url, freeBytes: () => 100e9, beatMs: 20, queueMax: 3, log: () => {} });
+  const { server } = createGateway({ key: KEY, models, ollama: ollama.url, freeBytes: () => 100e9, beatMs: 20, settleMs: 0, queueMax: 3, log: () => {} });
   const url = await listen(server);
   t.after(() => { server.close(); ollama.server.close(); });
   const post = (signal?: AbortSignal) => fetch(`${url}/api/chat`, { method: "POST", headers: { authorization: `Bearer ${KEY}` }, body: JSON.stringify({ model: "best:3b", messages: [], options: { num_ctx: 999_999 } }), ...(signal ? { signal } : {}) });
@@ -121,6 +121,26 @@ test("ADR-0416: an answer that takes longer than fetch's five minutes still arri
   const { server } = createGateway({ key: KEY, models, ollama: ollama.url, freeBytes: () => 100e9, log: () => {} });
   t.after(() => { globalThis.fetch = real; server.close(); ollama.server.close(); });
   assert.equal((await new OllamaProvider({ id: "modelhost", baseUrl: await listen(server), apiKey: KEY }).complete(ask("best:3b"))).text, "hello from best:3b");
+});
+
+test("ADR-0416: nothing of an answer leaves before the proxy in front is done with sending the question, or the answer can arrive empty", async (t) => {
+  const ollama = await stubOllama(["best:3b"]);
+  const { server } = createGateway({ key: KEY, models, ollama: ollama.url, freeBytes: () => 100e9, log: () => {} });
+  const url = await listen(server);
+  t.after(() => { server.close(); ollama.server.close(); });
+  for (const [model, status] of [["best:3b", 200], ["llama3:8b", 404]] as const) {
+    const start = performance.now();
+    const r = await fetch(`${url}/api/chat`, { method: "POST", headers: { authorization: `Bearer ${KEY}` }, body: JSON.stringify({ model, messages: [] }) }); // resolves at the first bytes
+    assert.ok(performance.now() - start > 400, `${model} after ${Math.round(performance.now() - start)} ms`);
+    assert.equal(r.status, status);
+    await r.text();
+  }
+  const cut = new OllamaProvider({ id: "modelhost", baseUrl: "https://x.example", fetch: (async () => new Response("  ")) as never }); // what Caddy 2.6 hands on
+  await assert.rejects(cut.complete(ask("best:3b")), (e: ProviderFailure) => e.status === 502 && /cut off before it began/.test(e.message));
+  let calls = 0;
+  const once = new OllamaProvider({ id: "modelhost", baseUrl: "https://x.example", fetch: (async () => new Response(calls++ ? ' {"message":{"content":"42"},"done_reason":"stop"}' : "  ")) as never });
+  assert.equal((await once.complete(ask("best:3b"))).text, "42", "a cut answer is asked for once more");
+  assert.equal(calls, 2);
 });
 
 test("ADR-0416: a server that said it is busy is left to rest, not asked again by every task", async () => {
