@@ -281,6 +281,8 @@ export interface TaskOptions {
   onCheckpoint?: (messages: ChatMessage[]) => void;
   onPlan?: (plan: Plan) => void; // after each accepted update_plan
   onWait?: (provider: ProviderId, ms: number) => void;
+  /** A job that builds something goes on by itself until it is done (ADR-0454); undefined: it ends at the first obstacle that stays. */
+  persist?: Persist;
   /** Called with every finished task record (done, limit, failed or cancelled). */
   onRecord?: (record: TaskRecord) => void;
   /** Tool groups to load before the first model call, worked out from Michael's words (ADR-0021). */
@@ -637,6 +639,28 @@ const MAX_CHECKS = 3; // ignored checks before the task stops with a report
 // himself), but a model that wanders off gets no other hint: after this many tool steps without a plan update it is asked to take stock.
 const TAKE_STOCK_EVERY = 96;
 /** Tools that build: their first use in a task waits for a plan. */
+/** How a building job goes on past an obstacle (ADR-0454). `pause` waits for a free model; tests pass their own. */
+export interface Persist { pause: (ms: number, signal: AbortSignal) => Promise<void> }
+/** What makes or changes a thing he asked for: a job that did this is a building job. */
+const MAKES = /^(?:write_code|edit_code|write_file|write_document|create_\w+|make_\w+|site_(?:plan|build|image|package)|workspace_(?:write|edit|make|open|deliver))$/;
+const MAX_PUSHES = 3; // sent back to unfinished work this many times in a row without one new step (ADR-0454)
+const MAX_NEW_WAYS = 2; // times another way is asked for after steps were given up, or the job went in circles
+const MAX_FAULTS = 4; // inner faults of IMPEX in a row without one new step
+const OUTAGE_MS = 24 * 3_600_000; // no free model for this long ends the job (the same as for a goal, ADR-0182)
+const OUTAGE_FIRST_MS = 30_000, OUTAGE_MOST_MS = 15 * 60_000, STEER_LOOK_MS = 10_000;
+/** A limit, a busy or broken service or a lost connection passes by itself; a model that is not there, or a refusal nobody knows, does not. */
+const comesBack = (e: ModelError): boolean => e.retryAfterMs !== undefined || e.attempts.some((a) => a.outcome === "failed" && /^(?:RATE_LIMIT|OVERLOADED|SERVER|TIMEOUT|NETWORK)$/.test(a.errorKind ?? ""));
+const FAULT_NOT_RUN = "Not run: IMPEX had a fault of its own while it prepared this call. Do not send it again in this form: write it more simply, or use another tool.";
+const FAULT_UNKNOWN = "Outcome unknown: IMPEX had a fault of its own right after it started this. It may or may not have happened. Look at the real state before you do it again.";
+const FAULT_AFTER = "This ran and succeeded, but its answer was lost to a fault inside IMPEX. Do not run it again; read the state it left when you need it.";
+const FAULT_FAILED = "This ran and failed; its message was lost to a fault inside IMPEX. Try it another way.";
+const FAULT_NOTE = "[IMPEX - automatic note, not a message from Michael] IMPEX had a fault of its own just now; nothing you did caused it. Everything above still counts. Go on with the work where it stands.";
+const pushText = (what: string, how: string) =>
+  `[IMPEX - automatic check, not a message from Michael] The job is not finished: ${what}. Do not stop, do not report yet and do not ask whether to go on. ${how} ` +
+  "What Michael wrote goes before this note: a part he left out or stopped stays out, and you say so. " +
+  "Only when something is truly impossible with every tool you have, say in one sentence what stands in the way and what you tried.";
+const ANOTHER_WAY = "What did not work gets another way now: other input, a simpler version, smaller pieces, another tool. Make the next tool call.";
+const NEXT_PIECE = "Take the next open step now with a tool call; write long files in several smaller pieces.";
 const BUILD_TOOLS = new Set(["write_code", "edit_code", "write_file", "create_tool"]);
 const PLAN_BEFORE_BUILD =
   "Not run yet: plan before you build. Call update_plan first: the fundamental truths (goal, what done means, constraints, inputs and outputs), " +
@@ -1154,11 +1178,13 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   saidNow = () => userText;
   urlsNow = () => knownUrls;
   // Michael's messages sent while the task runs (ADR-0095): his words, like the objective.
+  let steeredAt = -1; // how many steps there were when he last wrote: an answer right after it is the answer to that
   let steered = false; // a steered message makes even small talk a real request (it may need tools)
   const takeSteer = (): string[] => {
     const got = (opts.inbox?.() ?? []).map((t) => t.trim()).filter(Boolean);
     if (!got.length) return got;
     steered = true;
+    steeredAt = record.steps.length;
     declined.clear();
     for (const t of got) {
       const delicate = saysPrivate(t);
@@ -1606,6 +1632,87 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     return result;
   };
   let looked = false; // the one call an answer's check may ask for was made
+  // ADR-0454: a job that builds something ends when it is done or when nothing more can be tried, not at the first obstacle.
+  const freshAt = { push: -1, fault: -1 };
+  let pushes = 0, newWays = 0, faults = 0, outageMs = 0, outages = 0;
+  /** The call being handled: what a fault of IMPEX's own must be written against. `acted`: it was started and may have changed something. */
+  let handling: { call: ToolCall; acted: boolean; signature?: string; noReplay?: boolean; risk?: Risk; step?: StepRecord } | undefined;
+  const goesOn = opts.persist !== undefined && !opts.unattended && !opts.finding;
+  /** Something is made already, now or before a stop. A model that made nothing after being told twice is not asked a third time. */
+  const underWay = () => goesOn && !only && wholeRecord().some((s) => s.ok && MAKES.test(s.tool));
+  /** What a building job still owes, or undefined. `given`: the answer it would end with. */
+  const owes = (given: string): { what: string; how: string; anew?: true } | undefined => {
+    let left = openSteps();
+    if (left.length && given && !evidenceProblem(given) && judged(given).ok) left = closeStepsFromRecord(left);
+    if (left.length && plan) return { what: `the plan is still open (${describeOpen(left, plan)})`, how: NEXT_PIECE };
+    const missing = deliverablesOf(given).filter((d) => d.problems.length);
+    if (missing.length) return { what: `${missing.map((d) => d.deliverable.label).join(" and ")} is not made or not complete`, how: NEXT_PIECE };
+    const gaveUp = givenUp(plan, objective, dictatedActionDone(words, actionReceipts), enoughPlaces(words, record.steps, given)).length;
+    const evidence = judged(given), failed = [...new Set(evidence.unsettled.flatMap((u) => (u.state === "failed" ? [u.tool] : [])))];
+    if (!gaveUp && failed.length) return { what: `${failed.join(", ")} failed and nothing has taken its place`, how: ANOTHER_WAY, anew: true };
+    if (!gaveUp && evidence.unverifiedCode) return { what: "the code was changed and no check has passed since", how: ANOTHER_WAY, anew: true };
+    return gaveUp ? { what: `${gaveUp === 1 ? "a step" : `${gaveUp} steps`} of the plan failed or was left out`, how: ANOTHER_WAY, anew: true } : undefined;
+  };
+  /** The note that sends a building job back to work, or undefined when it may end: done, his turn, a limit, or nothing moved. */
+  const pushOn = (given: string): ChatMessage | undefined => {
+    if (!underWay() || declined.size || steeredAt === record.steps.length || record.steps.some((s) => s.unanswered) || limitReached() || (given && needsFromHim(given, changed))) return undefined;
+    const owed = owes(given);
+    if (!owed) return undefined;
+    if (freshSteps > freshAt.push) pushes = 0;
+    if (pushes >= MAX_PUSHES || (owed.anew && newWays >= MAX_NEW_WAYS)) return undefined;
+    freshAt.push = freshSteps;
+    pushes += 1;
+    if (owed.anew) newWays += 1;
+    opts.logger.info("build_goes_on", { taskId: record.id, push: pushes, anew: owed.anew === true });
+    return { role: "user", text: pushText(owed.what, owed.how), internal: true };
+  };
+  /** Every free model is at its limit: the job waits, and goes on when one is back or he writes. False: it ends as it is. */
+  const waitForModel = async (e: ModelError): Promise<boolean> => {
+    if (!(underWay() || (goesOn && !only && requestedDeliverables(objective).length > 0)) || !worthRetrying(e) || !(comesBack(e) || (outages > 0 && !e.attempts.some((a) => a.outcome === "failed"))) || outageMs >= OUTAGE_MS || limitReached() || (draft !== undefined && !owes(draft))) return false;
+    let left = Math.min(OUTAGE_MOST_MS, Math.max(5_000, e.retryAfterMs ?? OUTAGE_FIRST_MS * 2 ** Math.min(outages, 5)));
+    outages += 1;
+    opts.logger.info("build_waits_for_model", { taskId: record.id, ms: left, waits: outages });
+    checkpoint(); // a restart in the meantime carries it on from here
+    if (last) opts.onWait?.(last.provider, left);
+    while (left > 0 && !signal.aborted) {
+      const ms = Math.min(left, STEER_LOOK_MS);
+      await opts.persist!.pause(ms, signal);
+      left -= ms; outageMs += ms; waitedMs += ms;
+      if (takeSteer().length) break;
+    }
+    return !signal.aborted;
+  };
+  /** A fault in IMPEX's own code does not end the job: the call it hit gets an honest result, and the model goes on (E-2461). */
+  const pastFault = (e: unknown): boolean => {
+    if (freshSteps > freshAt.fault) faults = 0;
+    freshAt.fault = freshSteps;
+    const first = e instanceof Error ? e : undefined;
+    // Where, never what: an error's words can quote a file or a message.
+    const place = (first?.stack ?? "").split("\n").filter((l) => /^\s+at /.test(l)).slice(0, 4).map((l) => l.trim().replace(/\(?(?:file:\/\/)?\S*[\\/](?=[^\\/\s]+:\d+:\d+)/, "(")).join(" < ");
+    faults += 1;
+    opts.logger.error("task_fault", { taskId: record.id, kind: first?.name ?? typeof e, place, faults });
+    if (faults > MAX_FAULTS || opts.finding || limitReached()) return false;
+    const turn = newMessages.findLast((m) => m.role === "assistant");
+    const answered = new Set(newMessages.flatMap((m) => (m.role === "tool" ? [m.toolCallId] : [])));
+    for (const call of turn?.toolCalls ?? []) {
+      if (answered.has(call.id)) continue;
+      const hit = handling?.call.id === call.id ? handling : undefined;
+      if (!hit) { newMessages.push({ role: "tool", text: "Not run yet: an earlier call of this turn hit a fault inside IMPEX. Send it again if it is still needed.", toolCallId: call.id, isError: true }); continue; }
+      if (hit.step) { // it is in the record already: only its answer is lost
+        newMessages.push({ role: "tool", text: hit.step.ok ? FAULT_AFTER : FAULT_FAILED, toolCallId: call.id, ...(hit.step.ok ? {} : { isError: true }) });
+        continue;
+      }
+      const text = hit.acted ? FAULT_UNKNOWN : FAULT_NOT_RUN;
+      if (hit.acted && hit.noReplay && hit.signature) attempted.set(hit.signature, { text, isError: true, unknown: true });
+      if (hit.signature) failedCalls.failed(hit.signature, text);
+      const step: StepRecord = { tool: call.name, input: call.input, ok: false, output: text, latencyMs: 0, ...(hit.risk ? { risk: hit.risk } : {}), ...(hit.acted ? { unknown: true } : { rejected: true }) };
+      addStep(step);
+      newMessages.push({ role: "tool", text, toolCallId: call.id, isError: true });
+    }
+    handling = undefined;
+    newMessages.push({ role: "user", text: FAULT_NOTE, internal: true });
+    return true;
+  };
   try {
     if (only) {
       const result = await ownCall(only.name, only.input);
@@ -1633,7 +1740,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         clockWeekday = result.text.match(WEEKDAY)?.[0]?.toLowerCase();
       }
     }
-    for (;;) {
+    for (;;) { try {
       if (signal.aborted) throw new ModelError("CANCELLED", "Cancelled.");
       const limitHit = stalled ?? limitReached();
       if (limitHit && last) {
@@ -1694,6 +1801,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         throw e;
       }
       account(r);
+      outageMs = 0;
+      outages = 0;
 
       const wantsTools = r.stopReason === "tool_use" && Boolean(r.toolCalls?.length);
       if (only && !wantsTools) return endWith(only.otherwise);
@@ -1720,6 +1829,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         }
         // E-124: the continuations are spent and the reply is still cut off. One pass without tools turns the pieces
         // into a finished answer; if that fails too, what came is labelled an unfinished draft. Never past a limit.
+        const cutPush = r.stopReason === "max_tokens" ? pushOn("") : undefined;
+        if (cutPush) { pieces.length = 0; newMessages.push(cutPush); continue; }
         const cutOff = r.stopReason === "max_tokens"; // still cut off after its continuations
         let unfinished = false; // ... and could not be finished: shown as an unfinished draft
         if (cutOff) {
@@ -1919,6 +2030,17 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           newMessages.push(nudge);
           continue;
         }
+        // ADR-0454: a building job is not over while something is owed and something new still happens.
+        const push = nudgeWith || (opts.deep && gate) ? undefined : pushOn(keep ? answer : "");
+        if (push) {
+          if (keep) { newMessages.push({ ...assistant, internal: true }); draft = answer; draftBy = r; }
+          pieces.length = 0;
+          checking = "my plan";
+          record.nudged = true;
+          nudge = push;
+          newMessages.push(push);
+          continue;
+        }
         const written = draft === undefined ? answer : !keep ? draft : isAck(r.text) ? acknowledged(draft, r.text) : answer;
         const unsung = opts.checkAnswer?.(written).note;
         if (unsung) notices.push(unsung);
@@ -1983,6 +2105,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       }
 
       pieces.length = 0; // text before a tool turn is not part of the final answer
+      cutOffs = 0; // a long job is cut off more than twice: only replies cut off in a row count (E-2462)
       newMessages.push(assistant);
       // A turn made only of read-only calls runs them side by side (ADR-0027): several pages, or several
       // sub-agents, in the time of one. Every call was written before any result was seen, so checking them
@@ -2014,6 +2137,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       }
       for (const call of calls) {
         if (signal.aborted) throw new ModelError("CANCELLED", "Cancelled.");
+        handling = { call, acted: false };
         const bad = badInput.get(call.id);
         if (bad !== undefined) {
           const text = bad;
@@ -2143,6 +2267,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         let result: ToolResult;
         // Debugging discipline (ADR-0021): the same call that already failed twice is not run a third time.
         const signature = actionSignature(call.name, valid.ok ? valid.input : call.input);
+        Object.assign(handling, { signature, risk, noReplay: tool?.noReplay === true });
         const priorAttempt = attempted.get(signature); // noReplay tools, and after a stop every action whose outcome is unknown
         const twin = !priorAttempt && !steered && valid.ok ? beforeStop.find((a) => sameActionAgain(a, call.name, valid.input, tool)) : undefined;
         const blockedWhy = failedCalls.blocked(signature);
@@ -2212,6 +2337,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
               }
               if (risk !== "read_only") checkpoint(call);
               ran = true;
+              handling.acted = risk !== "read_only";
               result = await opts.tools.execute(call, toolCtx);
             }
           }
@@ -2221,6 +2347,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           if (!started && risk !== "read_only") checkpoint(call);
           else if (!started && unsaved) checkpoint(); // a long read must not leave the action before it looking unfinished
           ran = true;
+          handling.acted = risk !== "read_only";
           result = await (started ?? opts.tools.execute(call, toolCtx));
         }
         // What must not run again: anything that may have acted. Only a failure that certainly did nothing (refused
@@ -2283,6 +2410,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           try { opts.directives?.ran?.({ tool: call.name, input: valid.input, risk, earlier: record.steps }, step.ok || step.unknown === true); } catch { /* counting never fails a task */ }
         }
         addStep(step);
+        handling.step = step;
         if (step.ok && call.name === "connect_service") for (const link of result.urls ?? []) connectionLinks.add(link);
         sincePlan += 1;
         window += 1;
@@ -2363,7 +2491,12 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       // circles. At least half the window bringing new information counts as progress (B-09).
       if (window >= CHECK_EVERY) {
         if (!windowChanged && windowFresh * 2 < window) {
-          if (checks >= MAX_CHECKS) {
+          if (checks >= MAX_CHECKS && newWays < MAX_NEW_WAYS && underWay() && owes("")) {
+            newWays += 1;
+            checks = 0;
+            newMessages.push({ role: "user", text: pushText("the last steps went in circles", ANOTHER_WAY), internal: true });
+            opts.logger.info("build_goes_on", { taskId: record.id, circles: true });
+          } else if (checks >= MAX_CHECKS) {
             stalled = `progress guard (${sincePlan} tool calls without a plan update)`;
             opts.logger.warn("task_stalled", { taskId: record.id, steps: record.steps.length, checks });
           } else {
@@ -2382,7 +2515,10 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         askedForPlan = true;
         newMessages.push({ role: "user", text: PLAN_FIRST, internal: true });
       }
-    }
+    } catch (e) {
+      if (signal.aborted) throw e;
+      if (e instanceof ModelError ? !(await waitForModel(e)) : !pastFault(e)) throw e;
+    } }
   } catch (e) {
     const cancelled = signal.aborted || (e instanceof ModelError && e.kind === "CANCELLED");
     if (draft !== undefined && last && !cancelled) {

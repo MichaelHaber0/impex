@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-27: a build goes on until it is done (Claude Code, branch claude/project-thread-715u7p; E-2460..E-2462, ADR-0454)
+- Cause of the owner's game that stopped on the PC: IMPEX's reader of shell commands threw on a command inside a command, and one exception ended the job. The command was not logged: very likely, not proven.
+- Changed: `src/models/command-files.ts`; `src/brain/agent.ts` (`pastFault`, `waitForModel`, `pushOn`, cut-offs counted in a row), option `persist` from `src/app.ts`.
+- Verified: 13 new tests, nine red before; all 640 unit test files and the seven offline evals (scripted models).
+- Open: a price watch on the server ends when Groq's day is used up (a scheduled task, not part of this).
+
 ## 2026-12-27: the first website on the PC with a working Chrome passes, and what it showed (Claude Code, branch claude/project-thread-715u7p; E-2207)
 - Live on the PC, free models, main 947905ed: PASS in 482 s, 28 model calls, $0, one build and two checks (2026-12-26: failed after 849 s, 78 calls). One run, no rate. Three of four photo searches were refused, Wikimedia Commons was busy.
 - Changed: the "Sample content" note can be read in the colour band, says its meaning once a page and is short after that (`src/sitebuilder/render.ts`, `design.ts`). It cost that run its first check and one repair round.

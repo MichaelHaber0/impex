@@ -157,12 +157,16 @@ function nextProgram(words: string[]): string {
 }
 
 export function filesOfCommand(command: string, from: readonly string[]): CommandFiles {
+  // The marks below belong to this reader: a command that holds such a character itself is read without it (E-2460).
+  command = command.replace(/[\0-\x07]/g, " ");
   const c: CommandFiles = { paths: new Set(), shown: new Set(), names: new Set(), patterns: new Set(), folders: new Set(from), unseen: [], copies: false, listsOnly: true };
   const vars = new Map<string, string[]>([["home", [os.homedir()]], ["userprofile", [os.homedir()]]]);
   /** What `find`, `ls` or `grep -l` go through: the names that `xargs` or a variable then hold. And what a search showed with names, which `cut` can take away. */
   const listed: Unseen[] = [], searched: Unseen[] = [], listedShapes: string[] = [];
   /** Files a program's text names: it may join them with a folder. */
   const inCode = new Map<string, boolean>();
+  /** What "$(...)" and here-documents held, for the whole command: a mark stays readable in a command inside another one (E-2460). */
+  const inner: Array<{ text: string; program: string }> = [];
   let fromList = false, left = MAX_WORDS, looks = MAX_LOOKS;
   const giveUp = () => { c.unseen.push({ folders: undefined, names: [] }); c.listsOnly = false; };
   const isFolder = (p: string) => { try { return looks-- > 0 && fs.statSync(p).isDirectory(); } catch { return false; } };
@@ -194,7 +198,7 @@ export function filesOfCommand(command: string, from: readonly string[]): Comman
   const read = (text: string, start: readonly string[] | undefined, depth: number, how: "" | "found" | "string" = ""): void => {
     if (depth > MAX_DEPTH) return giveUp();
     let at = start, last: readonly string[] | undefined, closed = false; // undefined: only the shell knows where it is
-    const shells: Array<readonly string[] | undefined> = [], pushed: Array<readonly string[] | undefined> = [], inner: Array<{ text: string; program: string }> = [];
+    const shells: Array<readonly string[] | undefined> = [], pushed: Array<readonly string[] | undefined> = [];
     const readInner = (word: string, here: readonly string[] | undefined) => { for (const m of word.matchAll(/\0(\d+)\0/g)) read(inner[Number(m[1])]!.text, here, depth + 1); };
     for (const segment of commandSegments(flat(text, inner))) {
       if (segment[0] === OPENS) { shells.push(at); continue; }

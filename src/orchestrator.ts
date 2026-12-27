@@ -4,7 +4,7 @@ import type { ClaudeHelper } from "./config/paid.ts";
 import { answersQuestion, asksBefore } from "./brain/question-back.ts";
 import { exchanges } from "./shared/his-answer.ts";
 import { randomUUID } from "node:crypto";
-import { OUTCOME_UNKNOWN, runTask, urlsIn, PROVIDER_NAMES, STOPPED_BEFORE, GOT_NOTHING, type ApprovalRequest, type CheckedAnswer, type EarlierWork, type FirstCall, type StepRecord, type TaskLimits, type TaskRecord, type TaskStatus } from "./brain/agent.ts";
+import { OUTCOME_UNKNOWN, runTask, urlsIn, PROVIDER_NAMES, STOPPED_BEFORE, GOT_NOTHING, type ApprovalRequest, type CheckedAnswer, type EarlierWork, type FirstCall, type Persist, type StepRecord, type TaskLimits, type TaskRecord, type TaskStatus } from "./brain/agent.ts";
 import type { IncompleteReason } from "./brain/completion.ts";
 import type { Router } from "./models/router.ts";
 import { inTaskScope, taskHoldsPrivate } from "./models/private-data.ts";
@@ -290,6 +290,8 @@ export interface Asked {
 }
 
 export interface OrchestratorOptions {
+  /** Building jobs go on by themselves past an obstacle until they are done (ADR-0454). */
+  persist?: Persist;
   router: Router;
   tools: ToolRegistry;
   logger: Logger;
@@ -713,6 +715,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(h.ask ? { ask: h.ask } : {}),
           ...(access ? { fullAccess: access } : {}),
           ...(h.onWait ? { onWait: h.onWait } : {}),
+          ...(opts.persist ? { persist: opts.persist } : {}),
           onRecord: (record) => {
             lastTasks.set(session.id, { status: record.status, ...(record.plan ? { plan: record.plan } : {}) });
             opts.onTaskRecord?.(record);
