@@ -17,6 +17,11 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-27: what the public line's own lists show is known to the web tools (Claude Code, branch claude/project-thread-yx0ody; E-2243)
+- Changed: `src/public/plans.ts`, `reminders.ts`, `snooze.ts`, `work.ts`, wired in `conversation.ts`. PR 254 carries the `plans.ts` part too: the same lines, keep one.
+- Verified, mocked: 668 tests in the 50 files on the public line, iMessage and documents pass; types clean; the whole suite runs at GitHub. Two new tests fail without the change.
+- Open: it has to be in the release the public number moves to.
+
 ## 2026-12-27: release after PR 352 joined: PRs 346, 347, 348, 349, 351 and E-2204 (Claude Code, branch claude/project-thread-t0uwg2)
 - PR 352 is live on the server since 03:36 UTC (d3b5be8f); the owner's PC was offline and still runs bef5c599.
 - `scripts/rehearse-owner.ts` from d3b5be8f to this join and back: every check passed. Scripted models only.
