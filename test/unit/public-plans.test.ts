@@ -234,7 +234,7 @@ test("no spelling of a calendar's private address reaches a model or the stored 
 
 test("after a page: nothing that is there is ticked off, moved, dated or unlinked unless the person asks for it", async (t) => {
   const s = setup(t, { feed: () => new Response("BEGIN:VCALENDAR\r\nEND:VCALENDAR") });
-  const run = async (name: "todo" | "calendar", said: string, input: object, tainted = true) => { const x = planTools({ account: s.id, desk: s.platform.plans, userText: said, web: { tainted, wrap: (_: string, v: string) => v } as never })[name]; const r = await x.run(x.input.parse(input) as never, { signal: new AbortController().signal } as never); return typeof r === "string" ? r : r.text; };
+  const run = async (name: "todo" | "calendar", said: string, input: object, tainted = true) => { const x = planTools({ account: s.id, desk: s.platform.plans, userText: said, web: { addPrivate: () => {}, tainted, wrap: (_: string, v: string) => v } as never })[name]; const r = await x.run(x.input.parse(input) as never, { signal: new AbortController().signal } as never); return typeof r === "string" ? r : r.text; };
   await run("todo", "", { action: "add", items: ["pay rent"], due: "Friday" }, false);
   await run("calendar", "", { action: "add", title: "Dentist", start: "2026-12-30T10:00" }, false);
   await s.say(GOOGLE);
@@ -252,4 +252,19 @@ test("after a page: nothing that is there is ticked off, moved, dated or unlinke
   const move = (userText: string) => moveReminderTool({ account: s.id, jobs: s.platform.jobs, desk: s.platform.plans, userText, tainted: () => true, now: () => s.clock.now, zone: () => NY }).run({ about: "dentist", in_minutes: 90 }, { signal: new AbortController().signal } as never);
   await assert.rejects(async () => move("read that page again"), /did not ask for this/);
   assert.match(String(await move("read that and push the dentist reminder to later")), /^Moved/);
+});
+
+test("in a whole turn, what their reminders, lists and calendar show stays out of a search after a page (E-2243)", async (t) => {
+  for (const [ask, tool, query] of [
+    ["what reminders do I have", call("list_reminders", {}), "lithium"], ["snooze the reminder for 90 minutes", call("move_reminder", { in_minutes: 90 }), "lithium"],
+    ["show my to-do list", call("todo", { action: "show" }), "engagement ring"], ["show my calendar", call("calendar", { action: "show" }), "oncologist"],
+  ] as const) {
+    const s = setup(t, { feed: () => new Response("<html><body><p>Prices of the day.</p></body></html>", { headers: { "content-type": "text/html" } }) }); // a chat of its own: nothing of it was said before
+    s.platform.jobs.enqueue(s.id, REMINDER_KIND, { text: "Refill lithium" }, { runAt: s.clock.now + HOUR, maxAttempts: 3 });
+    s.platform.plans.write(s.id, { todos: [{ id: "t1", text: "engagement ring", list: "to-do", added: s.clock.now }], events: [{ id: "e1", title: "Oncologist", start: s.clock.now + DAY, end: s.clock.now + DAY + HOUR }] });
+    const last = (await s.say(`${ask}, and what is new on https://example.com/news`, tool, call("read_page", { url: "https://example.com/news" }), call("web_search", { query }))).requests.at(-1)!;
+    const got = last.messages.filter((m) => m.role === "tool").map((m) => m.text);
+    assert.match(got[0]!, new RegExp(query, "i"), tool.name);
+    assert.match(got.at(-1)!, /words from your saved notes/, tool.name);
+  }
 });

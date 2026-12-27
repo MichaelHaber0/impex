@@ -48,6 +48,8 @@ export interface SnoozeOptions {
   sentAt?: number;
   /** The message of IMPEX that this one is an inline reply to. */
   quoted?: string | undefined;
+  /** Told what a result may name of what they keep here (E-2243). */
+  seen?: (text: string) => void;
 }
 
 /** What came to the person lately, newest first. */
@@ -70,6 +72,7 @@ export function moveReminderTool(o: SnoozeOptions): Tool<z.infer<typeof input>> 
 
   function meant(about: string | undefined): Target {
     const waiting = waits(), before = came(o);
+    o.seen?.([...waiting, ...before, ...o.desk.read(o.account).todos.filter((t) => !t.done && t.due)].map((t) => t.text).join("\n"));
     const pick = (found: Target[]): Target => {
       if (found.length === 1) return found[0]!;
       throw new NotAttempted(`Nothing moved: it may be ${found.slice(0, 6).map(one).join("; ")}. Ask which one.`);

@@ -51,7 +51,7 @@ test("E-1884: where the day is known or likely, nothing a model reads names anot
     assert.match(line, /2026-12-23T20:30:00-05:00/, "the way a tool takes it");
     assert.doesNotMatch(line, /2026-12-24|Dec 24|UTC/, line);
   }
-  assert.match(clockLine(EVENING, undefined), /2026-12-24T01:30:00\.000Z \(UTC\)/, "nothing better is known");
+  assert.match(clockLine(EVENING, undefined), /2026-12-24T01:30:00\.000Z \(UTC, a Thursday\)/, "nothing better is known");
   const results = "<html><div><a rel=\"nofollow\" class=\"result__a\" href=\"https://one.example/party\">New Year party in Salem</a><a class=\"result__snippet\" href=\"https://one.example/party\">New Year party in Salem at the harbor.</a></div></html>";
   for (const zone of ["America/New_York", undefined]) {
     const s = await setup(t, (r) => {

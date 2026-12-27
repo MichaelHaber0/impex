@@ -18,6 +18,7 @@ import { createRouter } from "../../src/models/router.ts";
 import type { ChatMessage } from "../../src/models/types.ts";
 import { createUsageTracker } from "../../src/models/usage.ts";
 import { createLogger } from "../../src/shared/logger.ts";
+import { doubtfulNo } from "../../src/shared/second-look.ts";
 import { createToolRegistry, type Tool } from "../../src/tools/registry.ts";
 
 const S = z.string();
@@ -148,7 +149,8 @@ test("E-1877: a question, a no, what is missing and what he can do himself reach
     const r = await run(order, [{ reply }]);
     assert.equal(r.text, reply, order);
     // A question about work he ordered goes back once for another reason (E-80).
-    if (!/\?\s*$/.test(reply)) assert.equal(r.calls, 1, `${order} | ${reply}`);
+    // So does an "I can't" without a try (E-1845): the second look, and what he reads stays the first answer.
+    if (!/\?\s*$/.test(reply)) assert.equal(r.calls, doubtfulNo(reply, order, false) ? 2 : 1, `${order} | ${reply}`);
   }
 });
 

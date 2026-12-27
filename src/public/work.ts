@@ -29,13 +29,21 @@ const LATE_MS = 6 * 3_600_000;
 const DAY = 86_400_000;
 const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"] as const;
 
-interface JobBody { goal: string; said: string; steps: string[]; done: string[]; urls: string[]; files: number; quiet?: boolean; routine?: string; told?: number; waits?: boolean }
-interface RoutineBody { what: string; said: string; urls?: string[]; time: string; repeat: "daily" | "weekdays" | "weekly"; weekday?: number; say: boolean; next: number; /** Its next time was moved by hand: the time it had, which is not made up for. */ moved?: number }
+/** A job that asks no model what to do: IMPEX's own test of its models (model-test.ts). */
+export type JobRun = "models";
+interface JobBody { goal: string; said: string; steps: string[]; done: string[]; urls: string[]; files: number; quiet?: boolean; routine?: string; onlyIf?: string; told?: number; waits?: boolean; run?: JobRun }
+interface RoutineBody { what: string; said: string; urls?: string[]; time: string; repeat: "daily" | "weekdays" | "weekly"; weekday?: number; say: boolean; next: number; /** "Tell me when": what must be so before the user hears of it. */ onlyIf?: string; /** Looks in a row that could not find out. */ blind?: number; /** Its next time was moved by hand: the time it had, which is not made up for. */ moved?: number }
 type Status = "active" | "done" | "failed" | "cancelled";
 interface Row<B> { id: string; account: string; kind: "job" | "routine"; status: Status; job: string; created: number; body: B }
 
 /** One step as the model gets it (PlatformChat.turn with `background`). */
-export interface StepInput { said: string; prompt: string; earlier: string; urls: string[]; files: boolean; signal: AbortSignal }
+export interface StepInput {
+  said: string; prompt: string; earlier: string; urls: string[]; files: boolean; signal: AbortSignal;
+  /** Set for a job of IMPEX's own; `asked`: when the person asked for it. */
+  run?: JobRun; asked: number;
+  /** How far the step is, for "status". */
+  far: (words: string) => void;
+}
 export interface StepResult { reply: string; limited?: string; retryAt?: number; files?: TurnFile[]; urls?: string[] }
 
 export interface WorkOptions {
@@ -101,7 +109,7 @@ export class WorkDesk {
   private readonly key: Buffer;
   readonly now: () => number;
   private readonly timer: ReturnType<typeof setInterval>;
-  private running: { job: Job; abort: AbortController; id: string } | undefined;
+  private running: { job: Job; abort: AbortController; id: string; far?: string } | undefined;
   private swept = 0;
   private closed = false;
 
@@ -141,7 +149,7 @@ export class WorkDesk {
 
   // ---- What the account asks for ----
 
-  start(account: string, j: { goal: string; said: string; steps: string[]; urls?: readonly string[]; routine?: string }): string {
+  start(account: string, j: { goal: string; said: string; steps: string[]; urls?: readonly string[]; routine?: string; onlyIf?: string; run?: JobRun }): string {
     return immediate(this.db, () => {
       const mine = this.active<JobBody>(account, "job"), same = j.routine ? undefined : mine.find((r) => !r.body.routine && sameJob(r.body, j));
       if (same) throw new NotAttempted(`Not started again: “${brief(same.body.goal)}” is already running (step ${Math.min(same.body.done.length + 1, same.body.steps.length)} of ${same.body.steps.length}). Its result comes as a text.`);
@@ -149,10 +157,15 @@ export class WorkDesk {
         throw new NotAttempted(`Not started: ${WORK_LIMITS.active} longer jobs are already running, the most at once. The user can wait for one or cancel one.`);
       }
       const id = randomUUID();
-      const body: JobBody = { goal: j.goal, said: j.said.slice(0, 4_000), steps: j.steps.slice(0, WORK_LIMITS.steps), done: [], urls: [...(j.urls ?? [])], files: 0, ...(j.routine ? { quiet: true, routine: j.routine } : {}) };
+      const body: JobBody = { goal: j.goal, said: j.said.slice(0, 4_000), steps: j.steps.slice(0, WORK_LIMITS.steps), done: [], urls: [...(j.urls ?? [])], files: 0, ...(j.routine ? { quiet: true, routine: j.routine, ...(j.onlyIf ? { onlyIf: j.onlyIf } : {}) } : {}), ...(j.run ? { quiet: true, run: j.run } : {}) };
       this.insert({ id, account, kind: "job", status: "active", job: this.queueStep(account, id, 0), created: this.now(), body });
       return id;
     });
+  }
+
+  /** Is this job of IMPEX's own already going for the account? */
+  runs(account: string, run: JobRun): boolean {
+    return this.active<JobBody>(account, "job").some((r) => r.body.run === run);
   }
 
   schedule(account: string, r: Omit<RoutineBody, "next">, zone: string): { id: string; next: number } {
@@ -185,8 +198,8 @@ export class WorkDesk {
   status(account: string, ids = false): string | undefined {
     const zone = this.o.state.zone(account), handle = (id: string) => ids ? ` (id ${id.slice(0, 8)})` : "";
     const lines = [
-      ...this.active<JobBody>(account, "job").map(({ id, body: b }) => `“${brief(b.goal)}”: ${b.done.length >= b.steps.length ? "finished, sending the result" : `step ${b.done.length + 1} of ${b.steps.length} (${brief(b.steps[b.done.length] ?? "", 60)})${b.waits && this.running?.id !== id ? ", waiting for a free model" : ""}`}${handle(id)}.`),
-      ...this.active<RoutineBody>(account, "routine").map(({ id, body: b }) => `“${brief(b.what)}”: ${repeatWords(b)}, next ${sayWhen(b.next, this.now(), zone)}${handle(id)}.`),
+      ...this.active<JobBody>(account, "job").map(({ id, body: b }) => `“${brief(b.goal)}”: ${b.done.length >= b.steps.length ? "finished, sending the result" : this.running?.id === id && this.running.far ? this.running.far : `step ${b.done.length + 1} of ${b.steps.length} (${brief(b.steps[b.done.length] ?? "", 60)})${b.waits && this.running?.id !== id ? ", waiting for a free model" : ""}`}${handle(id)}.`),
+      ...this.active<RoutineBody>(account, "routine").map(({ id, body: b }) => `“${brief(b.what)}”: ${repeatWords(b)}${b.onlyIf ? `, I text you only when ${brief(b.onlyIf)}` : ""}, next ${sayWhen(b.next, this.now(), zone)}${handle(id)}.`),
     ];
     return lines.length ? lines.join("\n") : undefined;
   }
@@ -269,6 +282,7 @@ export class WorkDesk {
 
     const r = await this.o.step(account, {
       said: b.said, urls: b.urls, files: n + 1 === total || MAKES_FILE.test(b.steps[n]!), signal: AbortSignal.any([signal, AbortSignal.timeout(WORK_LIMITS.stepMs)]),
+      asked: row.created, ...(b.run ? { run: b.run } : {}), far: (words) => { if (this.running?.job === job) this.running.far = words; },
       prompt: stepPrompt(b, n),
       earlier: b.done.map((d, i) => `Step ${i + 1} (${b.steps[i]}):\n${d}`).join("\n\n"),
     });
@@ -306,12 +320,31 @@ export class WorkDesk {
   }
 
   private async report(job: Job, row: Row<JobBody>): Promise<void> {
+    if (row.body.onlyIf !== undefined) return this.looked(job, row, row.body.onlyIf);
     const b = row.body, last = b.done.at(-1)!, made = madeHere(b), wish = b.files || made ? undefined : fileWish(`${b.said} ${b.goal}`);
     const nofile = wish ? `\n\n(I did not get a ${wish === "xlsx" ? "spreadsheet" : "file"} made for this. Ask me to make one from this text.)` : "";
     const text = `${b.quiet ? "" : `Done: ${brief(b.goal)}\n\n`}${made ? inShort(last) : last}${nofile}`;
     if (!await this.o.deliver(row.account, text, { origin: `work:${row.id}:report`, ...(made ? { files: [made] } : {}) })) throw new Error("NoChat");
     immediate(this.db, () => { this.o.jobs.complete(job); this.save({ ...row, status: "done", body: { ...b, done: [], urls: [] } }); });
     this.keep(row.account, text);
+  }
+
+  /** One look of "tell me when": silent until it is so, and over once it was. An answer that is neither yes nor no counts as not found out. */
+  private async looked(job: Job, row: Row<JobBody>, onlyIf: string): Promise<void> {
+    const { account, body: b } = row, said = (b.done.at(-1) ?? "").trim(), watch = () => (b.routine ? this.get<RoutineBody>(account, b.routine) : undefined);
+    const yes = /^\W*YES\b[\s.,:;!*_-]*(?=\S)/.exec(said), blind = yes || /^\W*NO\b/.test(said) ? 0 : (watch()?.body.blind ?? 0) + 1;
+    const text = yes ? `${said.slice(yes[0].length)}\n\nThat is what you were waiting for, so I stopped watching. Tell me if I should go on.`
+      : blind === 3 ? `I could not find out three times in a row whether ${onlyIf}. I keep looking. Say “stop watching” to end it.` : "";
+    if (text && !await this.o.deliver(account, text, { origin: `work:${row.id}:report` })) throw new Error("NoChat");
+    immediate(this.db, () => {
+      this.o.jobs.complete(job);
+      this.save({ ...row, status: "done", body: { ...b, done: [], urls: [] } });
+      const w = watch();
+      if (w?.status !== "active") return;
+      if (yes) this.o.jobs.cancel(account, w.job);
+      this.save({ ...w, ...(yes ? { status: "done" as const } : {}), body: { ...w.body, blind } });
+    });
+    if (text) this.keep(account, text);
   }
 
   private async routine(job: Job<{ id: string; at?: number }>): Promise<void> {
@@ -321,7 +354,7 @@ export class WorkDesk {
     const b = row.body;
     if (this.now() - due <= LATE_MS) {
       if (b.say) { if (await this.o.deliver(account, b.what, { origin: `routine:${row.id}:${due}` })) this.keep(account, b.what); }
-      else try { this.start(account, { goal: b.what, said: b.said, steps: [b.what], urls: b.urls, routine: row.id }); } catch (e) { if (!(e instanceof NotAttempted)) throw e; } // the last run is still going
+      else try { this.start(account, { goal: b.what, said: b.said, steps: [b.what], urls: b.urls, routine: row.id, ...(b.onlyIf ? { onlyIf: b.onlyIf } : {}) }); } catch (e) { if (!(e instanceof NotAttempted)) throw e; } // the last run is still going
     }
     const next = nextRun(b, this.o.state.zone(account) ?? "UTC", Math.max(this.now(), due, b.moved ?? 0));
     immediate(this.db, () => { if (this.o.jobs.complete(job)) this.save({ ...row, job: this.queueRoutine(account, row.id, next), body: { ...b, next, moved: undefined } }); });
@@ -360,6 +393,10 @@ export class WorkDesk {
 
 function stepPrompt(b: JobBody, n: number): string {
   const last = n + 1 === b.steps.length;
+  if (b.onlyIf !== undefined) return [
+    `The user asked for this job: ${b.goal}`, `Do it now and find out whether this is so today: ${b.onlyIf}`,
+    "If it is, begin your reply with YES and go on with the text for the user: what you found, with the figure and the link. If it is not, reply with just: NO. If you could not find out, reply with just: UNKNOWN. Nothing but a YES is sent to the user, and it ends the job.",
+  ].join("\n\n");
   return [
     `The user asked for this job: ${b.goal}`,
     ...(b.steps.length > 1 ? [`The steps:\n${b.steps.map((s, i) => `${i + 1}. ${s}${i < n ? " (done)" : ""}`).join("\n")}`, `Do step ${n + 1} now: ${b.steps[n]}`] : ["Do it now."]),
@@ -384,15 +421,16 @@ const startInput = z.object({
 }).strict();
 const scheduleInput = z.object({
   what: z.string().trim().min(3).max(500).describe("What to do each time, or with `say` the exact words to send."),
-  time: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/).describe("Local time, 24-hour HH:MM."),
+  time: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/).describe("Local time, 24-hour HH:MM. Nothing said: 09:00."),
   repeat: z.enum(["daily", "weekdays", "weekly"]),
   weekday: z.enum(WEEKDAYS).optional().describe("Only for weekly."),
   say: z.boolean().optional().describe("true: only send these words each time (a repeating reminder)."),
+  only_if: z.string().trim().min(5).max(300).optional().describe("For \"tell me when ...\": what must be so, as a statement (\"a PS5 Pro costs less than $500\"). The user is texted only then, once."),
 }).strict();
 const cancelInput = z.object({ id: z.string().min(4).max(40) }).strict();
 
 /** `links`: the addresses in a text that this chat may open: the job may too, although its own words do not name them (E-1789). */
-export function workTools(o: { account: string; desk: WorkDesk; userText: string; tainted: () => boolean; zone: () => string | undefined; links: (text: string) => string[] }) {
+export function workTools(o: { account: string; desk: WorkDesk; userText: string; tainted: () => boolean; zone: () => string | undefined; links: (text: string) => string[]; /** Told what a result shows of their jobs (E-2243). */ seen?: (text: string) => void }) {
   // A page or a file must not start work that runs later with nobody watching.
   const own = () => { if (o.tainted()) throw new NotAttempted("Not started: I only start jobs in a message where I have not read web pages, mail or files yet. Ask the user to say it again."); };
   const start: Tool<z.infer<typeof startInput>> = {
@@ -407,21 +445,23 @@ export function workTools(o: { account: string; desk: WorkDesk; userText: string
   };
   const schedule: Tool<z.infer<typeof scheduleInput>> = {
     name: "schedule_job",
-    description: "Do something for the user again and again: every day, every weekday or once a week at a time (a morning news summary, a weekly check, a daily reminder with `say`).",
+    description: "Do something for the user again and again: every day, every weekday or once a week at a time (a morning news summary, a weekly check, a daily reminder with `say`), or watch something and tell them when it happens (`only_if`: a price, tickets, an opening).",
     risk: "reversible", noReplay: true, input: scheduleInput,
-    async run({ what, time, repeat, weekday, say }) {
+    async run({ what, time, repeat, weekday, say, only_if }) {
       own();
       const zone = o.zone();
       if (!zone) throw new NotAttempted("Not scheduled: the user's time zone is not known. Ask which city they are in, call set_timezone, then schedule it.");
       if (repeat === "weekly" && !weekday) throw new NotAttempted("Not scheduled: say which weekday.");
-      const r = { what, said: o.userText, urls: o.links(what), time, repeat, ...(weekday ? { weekday: WEEKDAYS.indexOf(weekday) } : {}), say: say === true };
+      if (say && only_if) throw new NotAttempted("Not scheduled: `say` sends the words every time; with `only_if` leave it out.");
+      const r = { what, said: o.userText, urls: o.links(what), time, repeat, ...(weekday ? { weekday: WEEKDAYS.indexOf(weekday) } : {}), say: say === true, ...(only_if ? { onlyIf: only_if } : {}) };
       const { id, next } = o.desk.schedule(o.account, r, zone);
+      if (only_if) return `Watching: “${brief(what)}”, ${repeatWords(r)}, first ${sayWhen(next, o.desk.now(), zone)}. I text you only when ${stop(only_if)}\n${aside(`id ${id.slice(0, 8)}, for cancel_job. The times are in ${zone}. It ends when that happens. Say what it is like now, if you know.`)}`;
       return `Scheduled: “${brief(what)}”, ${repeatWords(r)}, first ${sayWhen(next, o.desk.now(), zone)}.\n${aside(`id ${id.slice(0, 8)}, for cancel_job. The times are in ${zone}.`)}`;
     },
   };
   const list: Tool<Record<string, never>> = {
     name: "list_jobs", description: "The user's running and repeating jobs with their ids.", risk: "read_only", input: z.object({}).strict(),
-    async run() { const jobs = o.desk.status(o.account, true); return jobs ? `Jobs: ${aside("the ids are for cancel_job.")}\n${jobs}` : "No jobs are running or scheduled."; },
+    async run() { const jobs = o.desk.status(o.account, true); o.seen?.(jobs ?? ""); return jobs ? `Jobs: ${aside("the ids are for cancel_job.")}\n${jobs}` : "No jobs are running or scheduled."; },
   };
   const cancel: Tool<z.infer<typeof cancelInput>> = {
     name: "cancel_job", description: "Cancel a running or repeating job by its id.", risk: "reversible", input: cancelInput,

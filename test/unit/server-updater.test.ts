@@ -417,6 +417,9 @@ test("the public web's own configuration fits the web: its health questions, its
   const db = new DatabaseSync(path.join(dir, web!.data.counts.file), { readOnly: true });
   for (const table of web!.data.counts.tables) db.prepare(`SELECT COUNT(*) FROM "${table}"`).get();
   db.close();
+  assert.ok(web!.data.counts.tables.includes("saved_accounts"), "people's logins are counted");
+  // The service itself deletes rows of these at its start or at a logout: counted, a good release would go back.
+  for (const table of ["saved_pieces", "saved_devices"]) assert.ok(!web!.data.counts.tables.includes(table), table);
   for (const old of ["/opt/impex-public-releases/main-0cbd3cd", "/opt/impex-releases/web-0123456789ab"]) assert.equal(u.switchDropIn(`[Service]\nExecStart=\nExecStart=/usr/bin/node ${old}/src/public/index.ts\n`, web!.release, "/new").old, old);
 });
 
