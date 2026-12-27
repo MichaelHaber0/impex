@@ -31,6 +31,8 @@ export interface Directive {
   tools?: string[];
   /** Only calls about this business (lower case, e.g. "saunders"). Absent: everything. */
   business?: string;
+  /** Businesses he allowed again under a rule about everything ("resume emails for Saunders", E-2029): it holds for the rest. */
+  allows?: string[];
   /** ISO time it ends by itself. Absent: until Michael lifts it. */
   until?: string;
   status: "active" | "lifted" | "expired";
@@ -112,8 +114,17 @@ export function actionsOf(call: ActionCall): Set<DirectiveAction> {
   return out;
 }
 
-const inScope = (d: Directive, call: ActionCall): boolean => {
-  if (!d.business) return true;
+/** Is this call surely for a business he allowed again? Its own sending says so, or a tool of that business. For any other call the name has to stand
+ *  in his own words for this task too: the input alone is written by a model, which may have read it on a page. In doubt the rule holds. */
+const allowedFor = (d: Directive, call: ActionCall, asked: readonly string[] | undefined): boolean => (d.allows ?? []).some((b) => {
+  if (call.business) return call.business.toLowerCase() === b;
+  if (call.tool.toLowerCase().includes(b)) return true;
+  if (!asked?.some((t) => t.toLowerCase().includes(b))) return false;
+  try { return JSON.stringify(call.input ?? {}).toLowerCase().includes(b); } catch { return false; }
+});
+
+const inScope = (d: Directive, call: ActionCall, asked?: readonly string[]): boolean => {
+  if (!d.business) return !allowedFor(d, call, asked);
   if (call.business) return call.business.toLowerCase() === d.business;
   let text = "";
   try { text = JSON.stringify(call.input ?? {}).toLowerCase(); } catch { return true; } // unreadable input: assume it is
@@ -122,17 +133,17 @@ const inScope = (d: Directive, call: ActionCall): boolean => {
 
 export const isActive = (d: Directive, now: number): boolean => d.status === "active" && (!d.until || Date.parse(d.until) > now);
 
-/** The first active rule this call would break. */
-export function breaks(list: readonly Directive[], call: ActionCall, now: number): Directive | undefined {
+/** The first active rule this call would break. `asked`: what he wrote for the running task himself, if he did. */
+export function breaks(list: readonly Directive[], call: ActionCall, now: number, asked?: readonly string[]): Directive | undefined {
   const acts = actionsOf(call);
   const tool = call.tool.toLowerCase();
-  return list.find((d) => isActive(d, now) && inScope(d, call) && (d.tools?.includes(tool) || d.actions.some((a) => acts.has(a))));
+  return list.find((d) => isActive(d, now) && inScope(d, call, asked) && (d.tools?.includes(tool) || d.actions.some((a) => acts.has(a))));
 }
 
 const day = (iso: string) => iso.slice(0, 10);
 export const describeRule = (d: Directive): string =>
   `rule ${d.n}: "${d.said}" (blocks ${[...d.actions.map((a) => ACTION_WORDS[a]), ...(d.tools ?? []).map((t) => `the ${t} tool`)].join(", ")}` +
-  `${d.business ? ` for ${d.business}` : ""}; ${d.until ? `until ${d.until.slice(0, 16).replace("T", " ")}` : "until you say so"}; set ${day(d.createdAt)})`;
+  `${d.business ? ` for ${d.business}` : ""}${d.allows?.length ? `, except for ${d.allows.join(" and ")}` : ""}; ${d.until ? `until ${d.until.slice(0, 16).replace("T", " ")}` : "until you say so"}; set ${day(d.createdAt)})`;
 
 export function holdText(d: Directive): string {
   return `Not run: this breaks a standing rule Michael set, ${describeRule(d)}. Only Michael can change or lift it, in his own message; ` +
@@ -145,6 +156,8 @@ export interface DirectiveStore extends DirectiveGate {
   get(ref: string | number): Directive | undefined;
   add(rule: { said: string; actions: DirectiveAction[]; tools?: string[]; business?: string; until?: string }): Directive;
   lift(id: string, said: string): Directive | undefined;
+  /** Lets these businesses (more of them) out of a rule about everything; with none, the rule holds for everybody again. */
+  allow(id: string, businesses: readonly string[]): Directive | undefined;
   /** Messages for Michael: rules that ran out, and rules holding things back (first time, then at most weekly). */
   followUps(): string[];
   /** The rules for the system prompt: Michael's own words, and that code enforces them. */
@@ -155,7 +168,8 @@ export interface DirectiveStore extends DirectiveGate {
 
 const FOLLOW_UP_EVERY_MS = 7 * 86_400_000;
 
-export function createDirectiveStore(o: { dataDir: string; now?: () => number; host?: string; warn?: (detail: string) => void }): DirectiveStore {
+/** `asked`: his own words for the running task; undefined when nobody sent it (a scheduled or background run). */
+export function createDirectiveStore(o: { dataDir: string; asked?: () => readonly string[] | undefined; now?: () => number; host?: string; warn?: (detail: string) => void }): DirectiveStore {
   const now = o.now ?? Date.now;
   const host = o.host ?? os.hostname();
   const file = path.join(o.dataDir, "directives.json");
@@ -225,8 +239,17 @@ export function createDirectiveStore(o: { dataDir: string; now?: () => number; h
       save(all);
       return d;
     },
+    allow(id, businesses) {
+      const all = loadForChange();
+      const d = all.find((x) => x.id === id);
+      if (!d || d.status !== "active" || d.business) return undefined;
+      const allows = businesses.length ? [...new Set([...(d.allows ?? []), ...businesses.map((b) => b.toLowerCase().trim())])] : [];
+      Object.assign(d, { allows, updatedAt: stamp() });
+      save(all);
+      return d;
+    },
     check(call) {
-      const d = breaks(load(), call, now());
+      const d = breaks(load(), call, now(), o.asked?.());
       if (!d) return undefined;
       const hold: Hold = { directive: d, text: holdText(d), his: `it goes against your standing ${describeRule(d)}` };
       if (call.his) return hold;

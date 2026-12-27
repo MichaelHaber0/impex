@@ -274,7 +274,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - Owner directives (ADR-0090, `docs/decisions/0090-owner-directives-and-durable-done.md`): Michael's standing rules
   (`src/directives/`, `data/directives.json`, synced): set or lifted only by his own message (plain-code reader before the
   model, checked `rules` tools), enforced in the agent loop and the Business OS before any grant or autonomy, followed up
-  only while they hold something.
+  only while they hold something; "resume emails for Saunders" opens a rule about everybody for that business only (E-2029).
 - The server fence (ADR-0091): beside computer control at `auto`/`full` the Business OS runs only on a fenced Linux server
   (`src/shell/fence.py`, Landlock: every process IMPEX starts; a new spawn of anything the agent can influence must go through
   `fencedPlan` or `runProcess`; in-process tools refuse the same paths, `src/shell/hidden.ts`).

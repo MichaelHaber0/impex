@@ -101,6 +101,22 @@ export function liftsRule(said: string, d: Directive): boolean {
   return (PERMITS.test(text) || (ENDS.test(text) && RULE_WORD.test(text))) && namesRule(text, d);
 }
 
+/** "You can email again, but not for Saunders": the business he names is the one that stays shut. */
+const NOT_FOR_IT = /\b(?:not|never|no|except|excluding|without|besides|other than|apart from|rather than|instead|but(?! (?:only|just)\b))\b|n['’]t\b|\b(?:dont|cant)\b/i;
+/**
+ * What his words open of this rule: all of it, or, when they name a business and the rule is about everything, those businesses only (E-2029:
+ * "resume emails for Saunders" had let mail to everybody out). Undefined: nothing, also when the business is what he leaves out.
+ */
+export function opens(said: string, d: Directive, businesses: readonly string[]): "all" | string[] | undefined {
+  if (d.business) return liftsRule(said, d) ? "all" : undefined;
+  const ordered = businesses.filter((b) => namesRule(resumedFor(said, b) ?? "", d));
+  if (ordered.length) return ordered;
+  if (!liftsRule(said, d)) return undefined;
+  const text = saidToImpex(said).replace(MAYBE_DICTATED, " ");
+  const named = businesses.filter((b) => new RegExp(`(?<![\\w])${b.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w])`, "i").test(text));
+  return !named.length ? "all" : NOT_FOR_IT.test(text) ? undefined : named;
+}
+
 /** Do these words set a rule (the tool's check: he forbade something, about this business if one is named)? */
 export function setsRule(text: string, business?: string): boolean {
   return FORBIDS.test(saidToImpex(text, business ? [business] : [])) && (!business || text.toLowerCase().includes(business.toLowerCase()));
@@ -108,7 +124,8 @@ export function setsRule(text: string, business?: string): boolean {
 
 export type OwnerChange =
   | { kind: "set"; rule: Directive }
-  | { kind: "lift"; rules: Directive[] };
+  /** `rules`: ended. `opened`: still in force, except for the businesses it now allows. */
+  | { kind: "lift"; rules: Directive[]; opened?: Directive[] };
 
 /**
  * Michael's message, before the task runs: a clear new rule is saved, a clear lift is applied. Returns what changed, or
@@ -118,8 +135,13 @@ export function applyOwnerMessage(store: DirectiveStore, text: string, o: { busi
   const words = text.trim();
   if (!words || words.length > 600) return undefined;
   const active = store.active().filter((d) => isActive(d, o.now));
-  const lifted = active.filter((d) => liftsRule(words, d));
-  if (lifted.length) return { kind: "lift", rules: lifted.map((d) => store.lift(d.id, words)!).filter(Boolean) };
+  const rules: Directive[] = [], opened: Directive[] = [];
+  for (const d of active) {
+    const open = opens(words, d, o.businesses);
+    const done = open === "all" ? store.lift(d.id, words) : open && store.allow(d.id, open);
+    if (done) (open === "all" ? rules : opened).push(done);
+  }
+  if (rules.length || opened.length) return { kind: "lift", rules, ...(opened.length ? { opened } : {}) };
   const own = saidToImpex(words, o.businesses);
   if (!FORBIDS.test(own) || !STANDING.test(own)) return undefined;
   const actions = actionsIn(own);
@@ -127,9 +149,13 @@ export function applyOwnerMessage(store: DirectiveStore, text: string, o: { busi
   const business = businessIn(words, o.businesses);
   const until = untilIn(own, o.now);
   const same = active.find((d) => d.business === business && d.actions.length === actions.length && actions.every((a) => d.actions.includes(a)));
-  if (same) return { kind: "set", rule: same };
+  if (same) return { kind: "set", rule: (same.allows?.length ? store.allow(same.id, []) : undefined) ?? same };
   return { kind: "set", rule: store.add({ said: words, actions, ...(business ? { business } : {}), ...(until ? { until } : {}) }) };
 }
+
+/** A rule he opened for some businesses only, in words for the task and the rule tool. */
+export const openedNote = (d: Directive): string =>
+  `Standing rule ${d.n} is open only for ${(d.allows ?? []).join(" and ")} now and stays in force for everybody else; "lift rule ${d.n}" ends it for all.`;
 
 /** What the task is told about the change, so the reply confirms it (Michael's own words, and rule numbers only). */
 export function changeNote(c: OwnerChange): string {
@@ -138,8 +164,9 @@ export function changeNote(c: OwnerChange): string {
       `(blocks ${c.rule.actions.join(", ")}${c.rule.business ? ` for ${c.rule.business}` : ""}${c.rule.until ? ` until ${c.rule.until.slice(0, 10)}` : " until he lifts it"}). ` +
       `Confirm it to him in one short line, and say he can lift it any time with "lift rule ${c.rule.n}".`;
   }
-  return `[IMPEX rules - automatic note] ${ownerName()}'s message lifted standing rule ${c.rules.map((d) => d.n).join(" and ")}. ` +
-    "What it held back may go ahead now. Confirm it to him in one short line.";
+  const ended = c.rules.length ? `lifted standing rule ${c.rules.map((d) => d.n).join(" and ")}. What it held back may go ahead now. ` : "";
+  const open = (c.opened ?? []).map((d) => `${openedNote(d)} `).join("");
+  return `[IMPEX rules - automatic note] ${ownerName()}'s message ${ended || "opened a standing rule in part. "}${open}Confirm it to him in one short line${open ? ", with what stays shut" : ""}.`;
 }
 
 export { ACTIONS };
