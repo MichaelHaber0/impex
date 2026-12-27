@@ -31,7 +31,7 @@ const SOCKET = "/run/impex-rehearsal.sock", BROKER = process.platform === "linux
 const hex = () => randomBytes(32).toString("hex");
 /** The settings impex-public.service had on the server on 2026-12-27 (names only are known), public AI off. */
 const UNIT = BROKER ? {
-  IMPEX_BILLING_ADMIN_TOKEN: hex(), IMPEX_PUBLIC_BILLING_BROKER: "1", IMPEX_PUBLIC_WA_NUMBER_ID: "1234567890", IMPEX_PUBLIC_WA_WABA_ID: "2234567890", IMPEX_PUBLIC_WA_DISPLAY_NUMBER: "+15555550100",
+  IMPEX_BILLING_ADMIN_TOKEN: hex(), IMPEX_PUBLIC_BILLING_BROKER: "1", IMPEX_PUBLIC_WA_NUMBER_ID: "100001", IMPEX_PUBLIC_WA_WABA_ID: "200001", IMPEX_PUBLIC_WA_DISPLAY_NUMBER: "+15555550100",
   IMPEX_PUBLIC_WA_VERSION: "v23.0", IMPEX_PUBLIC_WA_SECRET: hex(), IMPEX_PUBLIC_WA_VERIFY_TOKEN: hex(), IMPEX_PUBLIC_WA_EMERGENCY_STOP: "1",
 } : {};
 async function startBroker() {
