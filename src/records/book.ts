@@ -217,7 +217,8 @@ const SORT_OF = new Map(Object.entries(SORTS).flatMap(([s, more]) => [s, ...more
 /** One word for the same thing; a sort of his own stays his. */
 export const sortOf = (said: string | undefined): string => { const w = tidy(said ?? "other").replace(/&/g, "and"); return SORT_OF.get(w) ?? SORT_OF.get(w.replace(/s$/, "")) ?? (w || "other"); };
 
-export const owes = (e: Entry): number => (e.cents ?? 0) - (e.paid ?? []).reduce((n, p) => n + p.cents, 0);
+/** Two computers may both have written down a payment, and more together than was owed: then it is settled. */
+export const owes = (e: Entry): number => Math.max(0, (e.cents ?? 0) - (e.paid ?? []).reduce((n, p) => n + p.cents, 0));
 
 // ---- Hours ----
 

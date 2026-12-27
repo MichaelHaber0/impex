@@ -118,10 +118,16 @@ function partsOf(name: string, v: Doc): Map<string, unknown> {
   else for (const [k, x] of Object.entries(v)) out.set(k, x);
   return out;
 }
-/** In the order they were made, and never more than was owed: "Ben paid it all", told to two computers, is one payment. */
-function withinDebt(paid: Doc[], cents: number): Doc[] {
-  let left = cents;
-  return [...paid].sort((a, b) => Number(a.at ?? 0) - Number(b.at ?? 0)).flatMap((p) => { const part = Math.min(left, Number(p.cents)); left -= part; return part > 0 ? [part === p.cents ? p : { ...p, cents: part }] : []; });
+/** Each computer looks for news every five minutes: for about ten the second one may not know what he told the first. */
+const UNKNOWN_MS = 10 * 60_000;
+/** The same payment told to both computers in that time is one: `mine` goes for each of theirs of the same debt, day and amount that is as new. */
+function toldOnce(mine: Map<string, unknown>, theirs: Map<string, unknown>, base: Record<string, string>): void {
+  const news = (at: Map<string, unknown>, other: Map<string, unknown>) => [...at.keys()].filter((k) => base[k] === undefined && !other.has(k)).map((k) => ({ k, is: JSON.parse(k) as unknown[] })).filter((x) => x.is[0] === "paid");
+  const free = news(theirs, mine);
+  for (const { k, is } of news(mine, theirs)) {
+    const twin = free.findIndex((x) => [1, 2, 3].every((i) => x.is[i] === is[i]) && Math.abs(Number(x.is[4]) - Number(is[4])) < UNKNOWN_MS);
+    if (twin >= 0) { free.splice(twin, 1); mine.delete(k); }
+  }
 }
 function fromParts(name: string, l: Doc, r: Doc, parts: Map<string, unknown>): Doc {
   const at = LISTS[name];
@@ -138,7 +144,7 @@ function fromParts(name: string, l: Doc, r: Doc, parts: Map<string, unknown>): D
     }
     const row = (list: string, key: string, x: Doc): Doc => {
       const told = parts.get(JSON.stringify(["told", key])), of = list === "entries" ? paid.get(key) : undefined;
-      return { ...x, ...(list === "habits" && told ? { told } : {}), ...(of ? { paid: withinDebt(of, Number(x.cents)) } : {}) };
+      return { ...x, ...(list === "habits" && told ? { told } : {}), ...(of ? { paid: [...of].sort((a, b) => Number(a.at ?? 0) - Number(b.at ?? 0)) } : {}) };
     };
     const of = (list: string) => [...rows].flatMap(([k, x]) => (at(k)[0] === list ? [row(list, at(k)[1], x as Doc)] : []));
     return { ...l, ...r, ...Object.fromEntries(Object.keys(BOOK).map((list) => [list, of(list)])) };
@@ -320,7 +326,9 @@ export function join(here: Entries, there: Entries, base: Base, mode: Mode, now:
     else if (R === B) mine();
     else {
       const newer = (x: unknown, y: unknown) => (name === "records" ? (changedAt(x) >= changedAt(y) ? x : y) : name in LISTS ? (when(x) >= when(y) ? x : y) : mode === "quiet" ? x : y);
-      const v = fromParts(name, l.v as Doc, r.v, joinParts(partsOf(name, l.v as Doc), partsOf(name, r.v), parts, newer));
+      const ours = partsOf(name, l.v as Doc), others = partsOf(name, r.v);
+      if (name === "records") toldOnce(ours, others, parts);
+      const v = fromParts(name, l.v as Doc, r.v, joinParts(ours, others, parts, newer));
       both(L === B ? { ...v, ...pick(r.v, (k) => k !== LISTS[name]?.list) } : v);
     }
   }

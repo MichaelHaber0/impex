@@ -18,8 +18,9 @@ Format:
 ```
 
 ## 2026-12-27: Payments written down on two computers both count (Claude Code, branch claude/project-thread-yj3luv)
-- Changed: `src/account/saved.ts` (each payment is a part of its own in the join, a debt with a new payment outlives its deletion), `src/records/owner.ts`
-  (`changed` on every row that was changed), `src/records/book.ts`; E-2313, ADR-0430.
+- Changed: `src/account/saved.ts` (each payment is a part of its own in the join, none is cut down, the same one told to both within ten minutes
+  is one, a debt with a new payment outlives its deletion), `src/records/owner.ts` (`changed` on every row that was changed), `src/records/book.ts`
+  (`owes` never goes below zero); E-2313, ADR-0430.
 - Checked: `account-two-computers`, `account`, `records*` tests (the new one failed before); the accounts' service on 127.0.0.1, no real second computer.
 - Open: a habit's count raised on both computers between two saves keeps only the newer one.
 

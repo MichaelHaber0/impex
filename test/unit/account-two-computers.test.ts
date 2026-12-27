@@ -7,6 +7,7 @@ import net from "node:net";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { SAVED_LIMITS } from "../../src/public/saved.ts";
+import { owes, type Entry } from "../../src/records/book.ts";
 import { createRecords } from "../../src/records/owner.ts";
 import { origin, world } from "./account-world.ts";
 
@@ -290,5 +291,53 @@ test("one debt changed on two computers between two saves: every payment counts,
     assert.equal(book(c).load().entries.find((e) => e.id === "t")!.mins, 60, "the newer change, whichever computer saves last");
     assert.equal(book(c).load().budgets[0]!.cents, 300);
   }
+  assert.equal(await uploads(w, () => save(a, b, a, b)), 0);
+});
+
+/** One debt book on two computers with one account; every step takes a second unless said otherwise. */
+async function debts(t: TestContext, ...cents: number[]) {
+  let now = Date.parse("2026-12-26T10:00:00Z");
+  const book = (c: Computer) => createRecords(c.file("records.json"), () => now), T = now;
+  const kit = await two(t, (c) => book(c).save({ entries: cents.map((n, i) => ({ id: `d${i}`, kind: "debt" as const, on: "2026-12-20", at: T, text: "", who: "Ben", way: "to_me" as const, cents: n, currency: "USD" })), budgets: [], habits: [] }));
+  const change = (c: Computer, id: string, how: (e: Entry) => void) => { now += 1_000; const s = book(c), b = s.load(); how(b.entries.find((x) => x.id === id)!); s.save(b); };
+  return {
+    ...kit, later: (ms: number) => { now += ms; },
+    pay: (c: Computer, id: string, n: number) => change(c, id, (e) => { (e.paid ??= []).push({ on: "2026-12-26", cents: n, at: now }); }),
+    takeBack: (c: Computer, id: string, n: number) => change(c, id, (e) => { e.paid = e.paid!.filter((p) => p.cents !== n); if (!e.paid.length) delete e.paid; }),
+    is: (c: Computer, id: string) => { const e = book(c).load().entries.find((x) => x.id === id)!; return { paid: (e.paid ?? []).map((p) => p.cents), open: owes(e) }; },
+  };
+}
+
+test("more written down on two computers than was owed: nothing is cut off, so a payment taken back leaves the other whole and does not return (E-2313)", async (t) => {
+  const { w, a, b, pay, takeBack, is } = await debts(t, 4_000, 3_000);
+  pay(a, "d0", 3_000); pay(b, "d0", 2_000);
+  await save(a, b, a);
+  for (const c of [a, b]) assert.deepEqual(is(c, "d0"), { paid: [3_000, 2_000], open: 0 }, "settled, never less than nothing");
+  takeBack(a, "d0", 3_000);
+  await save(a, b, a);
+  for (const c of [a, b]) assert.deepEqual(is(c, "d0"), { paid: [2_000], open: 2_000 });
+  // Taken back where the other computer's payment has not arrived yet.
+  pay(b, "d1", 800); pay(a, "d1", 3_000);
+  await save(a, b);
+  takeBack(a, "d1", 3_000);
+  await save(a, b, a);
+  for (const c of [a, b]) assert.deepEqual(is(c, "d1"), { paid: [800], open: 2_200 });
+  assert.equal(await uploads(w, () => save(a, b, a, b)), 0);
+});
+
+test("a part payment told to both computers before one knew of the other's is one payment; a second one is not (E-2313)", async (t) => {
+  const { w, a, b, pay, later, is } = await debts(t, 4_000, 9_000, 9_000);
+  pay(a, "d0", 2_000); later(4 * 60_000); pay(b, "d0", 2_000);
+  pay(a, "d1", 1_000); pay(a, "d1", 1_000); pay(b, "d1", 1_000);
+  pay(a, "d2", 1_000); later(3 * 3_600_000); pay(b, "d2", 1_000);
+  await save(a, b, a);
+  for (const c of [a, b]) {
+    assert.deepEqual(is(c, "d0"), { paid: [2_000], open: 2_000 });
+    assert.deepEqual(is(c, "d1"), { paid: [1_000, 1_000], open: 7_000 }, "he told one computer two of them");
+    assert.deepEqual(is(c, "d2"), { paid: [1_000, 1_000], open: 7_000 }, "hours apart");
+  }
+  pay(b, "d0", 2_000);
+  await save(b, a, b);
+  for (const c of [a, b]) assert.deepEqual(is(c, "d0"), { paid: [2_000, 2_000], open: 0 }, "told where the first one was known already");
   assert.equal(await uploads(w, () => save(a, b, a, b)), 0);
 });
