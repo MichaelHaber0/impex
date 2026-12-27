@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { documentText } from "../../src/public/media.ts";
-import { ROOM_WAIT } from "../../src/shared/convert.ts";
+import { inTurn, ROOM_WAIT, SLOW_FILE } from "../../src/shared/convert.ts";
 import { MEMORY_SETTINGS, ownMemory, roomBeside, SMALL_FLAGS, tidyUp } from "../../src/shared/room.ts";
 import { zipStore } from "./zip-helper.ts";
 
@@ -90,4 +90,23 @@ test("E-2244: no program switches how patterns are translated while it runs: a p
   // A pattern used once before and again after, as in the service: with the flags of its start this goes through.
   const code = `const all = Array.from({ length: 60 }, (_, i) => new RegExp("(?:a" + i + "|b+c" + i + ")\\\\b", "gi")); for (let k = 0; k < 6; k++) for (const r of all) { "a1 bbc2 xyz".replace(r, "_"); "a1 \u65e5".match(r); } console.log("done");`;
   assert.equal(spawnSync(process.execPath, [...SMALL_FLAGS, "-e", code], { encoding: "utf8" }).stdout, "done\n");
+});
+
+test("E-2244: slow files do not keep the places in which texts are answered: the queue is short until one is quick again", async (t) => {
+  const was = SLOW_FILE.ms;
+  t.after(() => { SLOW_FILE.ms = was; });
+  SLOW_FILE.ms = 50;
+  const held: (() => void)[] = [], started: number[] = [], ended: string[] = [];
+  const quick = (n: number) => inTurn(async () => n);
+  const slow = Array.from({ length: 12 }, (_, i) => inTurn(async () => { started.push(i); await new Promise<void>((r) => held.push(r)); return i; }).then((v) => { ended.push(v === undefined ? "away" : `read ${v}`); }));
+  assert.equal(await quick(1), undefined, "twelve are in it");
+  assert.deepEqual([started, ended], [[0], []], "as long as nobody is slow all of them wait");
+  while (ended.length < 7) await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual([started, ended], [[0], Array(7).fill("away")], "the first is slow: it and four more stay, the others go on without their file");
+  assert.equal(await quick(1), undefined, "nor does anybody join");
+  for (let i = 0; i < 5; i++) { while (held.length <= i) await new Promise((r) => setTimeout(r, 1)); held[i]!(); }
+  await Promise.all(slow);
+  assert.deepEqual(ended.slice(7), [0, 1, 2, 3, 4].map((i) => `read ${i}`), "in their order");
+  await assert.rejects(inTurn(async () => { throw new Error("broken"); }), /broken/);
+  assert.deepEqual(await Promise.all(Array.from({ length: 13 }, (_, i) => quick(i))), [...Array(12).keys(), undefined], "one was quick: twelve again");
 });
