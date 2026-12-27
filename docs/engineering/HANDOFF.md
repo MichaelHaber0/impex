@@ -19,7 +19,7 @@ Format:
 
 ## 2026-12-27: IMPEX Dive no longer misses a password window while other windows come and go (Claude Code, branch claude/project-thread-ldmy06, PR #362)
 - Changed: `src/dive/windows/Hands.cs` (two equal walks through the windows, what is seen after the question counts), `session.ts` ("remember"), `scripts/dive-hands-check.ts` (E-1837, E-1838).
-- Verified on GitHub's Windows: without the repair 13 of 7,573 questions missed the window, with it none in the same 5 s trial. Dive's unit tests pass.
+- Verified on GitHub's Windows: without the repair 13 of 7,573 questions missed the window, with it none in the same 5 s trial, and none of 58,986 in the reviewer's minute with three such programs (156 of 61,748 without). Dive's unit tests pass.
 - Not verified: the owner's PC, Google's real model, a real microphone (E-1800).
 
 ## 2026-12-27: release after PR 352 joined: PRs 346, 347, 348, 349, 351 and E-2204 (Claude Code, branch claude/project-thread-t0uwg2)

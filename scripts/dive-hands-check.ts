@@ -357,6 +357,7 @@ if ($w) { $w.Left = 300; $w.Top = 0; $w.Width = 720; $w.Height = 700 }`);
     found.before = await now();
     await vaultDoes("show");
     found.beside = await now();
+    found.front = (await hands.front()).title;
     // "Now", for some seconds, while other windows come and go, and by a clock that runs a little ahead of the helper's: always seen.
     const flicker = powershell("flicker", `
 Add-Type -AssemblyName System.Windows.Forms
@@ -372,7 +373,6 @@ while ((Get-Date) -lt $end) { $f = New-Object Windows.Forms.Form; $f.TopMost = $
     for (const end = Date.now() + 5000; Date.now() < end; asked++) if (!(await hands.secret(Date.now() + (asked % 2) * 20))) missed[asked % 2 ? "ahead" : "now"]++;
     flicker.kill();
     if (missed.now + missed.ahead > 0 || asked < 200) found.missed = `${JSON.stringify(missed)} of ${asked}`;
-    found.front = (await hands.front()).title;
     await vaultDoes("cover");
     found.covered = await now();
     found.aMomentAgo = await hands.secret(Date.now() - 2000);
