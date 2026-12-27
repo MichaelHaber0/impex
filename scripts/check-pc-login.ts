@@ -10,7 +10,8 @@ import path from "node:path";
 const MAC = process.platform === "darwin";
 if ((process.platform !== "win32" && !MAC) || !process.env.GITHUB_ACTIONS) throw new Error("Only for GitHub's computers: it uses the installed app and its data.");
 const there = MAC ? path.join(os.homedir(), "Library", "IMPEX") : path.join(process.env.LOCALAPPDATA!, "Programs", "IMPEX"), app = path.join(there, "app");
-const PORT = 9333, name = "impex-check-" + randomBytes(5).toString("hex"), password = randomBytes(15).toString("base64url");
+const PORT = 9555, name = "impex-check-" + randomBytes(5).toString("hex"), password = randomBytes(15).toString("base64url");
+// PORT: not 9333 to 9336, where IMPEX's own browser listens (src/browser/internal.ts): it would answer in the window's place.
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const say = (line: string) => console.log("ok  ", line);
 
@@ -54,7 +55,13 @@ async function saved(what: string): Promise<void> {
 const closed = "!document.querySelector('dialog.account')";
 const nav = "document.querySelector('#account-nav:not([hidden])')";
 
-function end(): void { execFileSync(path.join(there, MAC ? "IMPEX" : "IMPEX.exe"), ["--end", "--quiet"], { timeout: 60_000 }); }
+/** `--end` only asks an open window to end. Until that one lets go of PORT, the next window gets none and nobody can look into it (E-2402). */
+async function end(): Promise<void> {
+  execFileSync(path.join(there, MAC ? "IMPEX" : "IMPEX.exe"), ["--end", "--quiet"], { timeout: 60_000 });
+  for (const late = Date.now() + 40_000; await fetch(`http://127.0.0.1:${PORT}/json/version`).then(() => true, () => false); await wait(200)) {
+    if (Date.now() > late) throw new Error("the window did not end within 40 s");
+  }
+}
 async function start(): Promise<void> {
   if (MAC) execFileSync("/usr/bin/open", ["-n", "-a", "/Applications/IMPEX.app", "--args", `--remote-debugging-port=${PORT}`]);
   else startOnWindows();
@@ -65,7 +72,7 @@ function startOnWindows(): void {
   for (const n of ["NODE_OPTIONS", "ELECTRON_RUN_AS_NODE", "IMPEX_STARTED_BY"]) delete env[n];
   spawn(path.join(app, "node_modules", "electron", "dist", "electron.exe"), [`--remote-debugging-port=${PORT}`, path.join(app, "src", "desktop", "electron"), `--node=${path.join(app, "runtime", "node.exe")}`], { cwd: app, env, stdio: "ignore", detached: true }).unref();
 }
-async function restart(): Promise<void> { end(); await wait(3000); await start(); }
+async function restart(): Promise<void> { await end(); await wait(3000); await start(); }
 const settings = async (label: string) => { await page(`${nav}.click()`); await press(label, ".account-row"); };
 async function remove(): Promise<void> { await settings("Delete account"); await fill([password]); await press("Delete the account"); await until("the account is deleted", `${closed} && ${nav}.innerText.includes("Log in")`); }
 

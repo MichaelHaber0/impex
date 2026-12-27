@@ -12,4 +12,5 @@ jobs:
         with: { node-version: 24 }
       - run: npm ci --ignore-scripts
       - run: node scripts/check-mac-app.ts --published
+      - run: node scripts/check-pc-login.ts
       - run: node scripts/tmp-mac-restart.ts
