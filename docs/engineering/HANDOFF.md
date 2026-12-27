@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-27: "busy" from a web service that is not, and a rehearsal from a release with accounts (Claude Code, branch claude/project-thread-395u7f)
+- Changed: `src/public/control.ts` (`heldMemory`, E-2275): the memory reading no longer counts Node's own file pages beyond 32 MB, because Linux takes them back near the limit. `scripts/rehearse-public-web.ts`: works from a release with or without the desktop app's accounts, checks that a login made on the older one survives there and back, and asks 400 times before new accounts are made.
+- Verified: the rehearsal from 0cbd3cd and from e7e4045c, all checks pass (before: 4 failed from e7e4045c); 662 tests of the public service and the accounts pass. All on a cloud computer with made-up people.
+- Not verified / assumed: the reading on the real server, and how often a real person got the wrong "busy".
+- Open: goes live with a later release of the public web service; the public number uses the same reading.
+
 ## 2026-12-27: release after PR 352 joined: PRs 346, 347, 348, 349, 351 and E-2204 (Claude Code, branch claude/project-thread-t0uwg2)
 - PR 352 is live on the server since 03:36 UTC (d3b5be8f); the owner's PC was offline and still runs bef5c599.
 - `scripts/rehearse-owner.ts` from d3b5be8f to this join and back: every check passed. Scripted models only.
@@ -214,11 +220,3 @@ Next release: name a green commit of main in `deploy/live-pc.json`; do it after 
 - Verified: update logic 261 checks, one with a real Sigstore proof; the rest on a Windows runner in PR 270 (its checks say what passed).
 - Not verified: a person's own PC, the Windows warning, a model's answer in an installed copy.
 - Owner said yes 2026-12-24 23:15Z. Open: the first release BEFORE the page goes on the site, or the button leads nowhere.
-
-## 2026-12-24: the paid Claude help after its independent review (Claude Code, branch claude/project-thread-4ky1uc, PR 253; E-1900..E-1909)
-- Why: the reviewer found rare cases in which the total could be passed, and unclear rules about whose words count and how the key is kept. No key was ever entered.
-- Changed: `src/models/paid/{spend,claude,key,lock}.ts` (pairs stay pairs, compare after every start, locked key), `src/brain/paid-words.ts` (his words, his no), `src/bridge.ts`, `src/goals/`, `src/maintenance/`, `src/cli/` (the no goes along).
-- Verified: tests for every finding, new lines broken on purpose, the reviewer's scripts again; all mocked. Not verified: anything live, Windows' lock by hand.
-- Deploy: never delete `data/claude-spend.jsonl` or `data/claude-spend.json`; `IMPEX_PC_TOKEN` on the server must be the PC's `IMPEX_API_TOKEN`, it also opens the key.
-- Open: E-1905 (needs ADR-0408 on main, before any key is entered), E-1892. Free here: E-1896..E-1899, ADR 0403.
-

@@ -3,7 +3,7 @@
 //   kept in the accounts database with an append-only audit of who changed what (never content).
 // - Resource levels: memory, disk and running work against thresholds (70% warn, 85% restrict non-essential work,
 //   95% reject new heavy work). Measured, not assumed; the thresholds are settings.
-import { statfsSync } from "node:fs";
+import { readFileSync, statfsSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 
 export interface PlatformSettings {
@@ -32,13 +32,25 @@ export function level(share: number, t: PlatformSettings["thresholds"]): Level {
 const ORDER: Level[] = ["normal", "warn", "restrict", "reject"];
 export const worst = (levels: Level[]): Level => ORDER[Math.max(0, ...levels.map((l) => ORDER.indexOf(l)))]!;
 
+/** The part of the program's own files that has to stay in memory for it to run well. */
+const CODE_PAGES = 32 * 1024 * 1024;
+/**
+ * The memory this process cannot give back (E-2275). `rss` also counts about 60 MB of Node's own file, which Linux takes back whenever the service nears
+ * its limit: with it an idle web service stood at 100% of its 180 MB after a few hundred requests and refused every save from then on.
+ */
+export function heldMemory(status = (() => { try { return readFileSync("/proc/self/status", "utf8"); } catch { return ""; } })()): number {
+  const kb = (name: string) => { const m = new RegExp(`^${name}:\\s+(\\d+) kB`, "m").exec(status); return m ? Number(m[1]) * 1024 : undefined; };
+  const own = kb("RssAnon"), files = kb("RssFile");
+  return own === undefined || files === undefined ? process.memoryUsage().rss : own + (kb("RssShmem") ?? 0) + Math.min(files, CODE_PAGES);
+}
+
 /** Readings of this process and its disk; memoryLimit is the service's MemoryMax (bytes). */
 export function measure(o: { memoryLimit: number; dataDir: string; running: number; maxRunning: number; thresholds: PlatformSettings["thresholds"] }): Reading[] {
   const reading = (name: string, used: number, limit: number): Reading => {
     const share = limit > 0 ? used / limit : 1;
     return { name, used, limit, share, level: level(share, o.thresholds) };
   };
-  const out = [reading("memory", process.memoryUsage().rss, o.memoryLimit), reading("work", o.running, o.maxRunning)];
+  const out = [reading("memory", heldMemory(), o.memoryLimit), reading("work", o.running, o.maxRunning)];
   try {
     const fs = statfsSync(o.dataDir);
     out.push(reading("disk", (fs.blocks - fs.bavail) * fs.bsize, fs.blocks * fs.bsize));

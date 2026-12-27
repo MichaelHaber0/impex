@@ -100,6 +100,15 @@ const cookie = (token: string) => ({ cookie: `__Host-impex=${token}` });
 const PASSWORD = "a strong password";
 
 let running: Running | undefined;
+const put = (p: { token: string; box: Buffer }, rev: number) => post(running!, "/api/saved/put", p.box, { authorization: `Bearer ${p.token}`, "content-type": "application/octet-stream", "x-impex-rev": String(rev) });
+let made = 0; // each from an address of its own: one address may make five a day
+/** An account of the desktop app; its login, or nothing. */
+async function desktop(r: Running, name: string): Promise<string | undefined> {
+  const k = await keysFrom(PASSWORD, name, "password"), proof = { auth: k.auth, wrap: wrapKey(k.wrap, newDataKey(), name) };
+  const answer = await post(r, "/api/saved/create", { name, password: proof, recovery: proof }, { "x-impex-client-ip": `203.0.113.${100 + made++}` });
+  if (answer.status === 200) return (await answer.json() as { token: string }).token;
+  check(false, `account ${name}: ${answer.status} ${await answer.text()}`);
+}
 try {
   mkdirSync(join(dir, "backups"), { mode: 0o700 });
   // People made by the running release's own code.
@@ -112,14 +121,24 @@ try {
   await startBroker();
   running = await start("old");
   const first = await (await fetch(`http://127.0.0.1:${running.port}/api/bootstrap`, { headers: { "x-impex-client-ip": "203.0.113.5" } })).json() as Record<string, unknown>;
+  // A release from before the accounts answers 401 there, and the app shows no card. One that has them must hand over a login and its box.
+  const hello = await post(running, "/api/saved/hello", {}), had = hello.status === 200 ? { name: "before", box: randomBytes(3 * 1024 * 1024), token: "" } : undefined;
+  if (had) {
+    had.token = (await desktop(running, had.name)) ?? "";
+    check((await put(had, 0)).ok, "/api/saved/hello 200: the running release has accounts for the desktop app, and one saves its box");
+  } else check(hello.status === 401, `/api/saved/hello ${hello.status}: the running release has no accounts for the desktop app: no card comes up`);
+  const survives = async (r: Running) => {
+    if (!had) return;
+    const box = Buffer.from(await (await post(r, "/api/saved/get", {}, { authorization: `Bearer ${had.token}` })).arrayBuffer());
+    const again = await post(r, "/api/saved/login", { name: had.name, auth: (await keysFrom(PASSWORD, had.name, "password")).auth });
+    check(box.equals(had.box) && again.ok, `a desktop login made on the older release goes on in ${r.name}, its box is whole and its password opens it (${again.status})`);
+  };
   let filled = 0;
   for (const [i, t] of tokens.entries()) {
     const a = await post(running, "/api/memory/add", { layer: "fact", text: `Person ${i} likes blue doors` }, cookie(t)), b = await post(running, "/api/conversations/create", { title: `Talk ${i}` }, cookie(t));
     if (a.ok && b.ok) filled++; else if (!i) console.log(a.status, await a.text(), b.status, await b.text());
   }
   check(filled === PEOPLE, `${filled} of ${PEOPLE} people have a note and a conversation`);
-  const hello = await post(running, "/api/saved/hello", {});
-  check(hello.status !== 200, `/api/saved/hello ${hello.status}: the running release has no accounts for the desktop app: no card comes up`);
   await stop(running);
   const before = prints();
   console.log(`     ${before.size} tables, ${Math.round(statSync(file).size / 1024)} KB`);
@@ -138,15 +157,15 @@ try {
   check(ai.status >= 400, `public AI stays off (${ai.status})`);
   for (const p of ["/", "/privacy", "/app"]) check((await fetch(`http://127.0.0.1:${running.port}${p}`, { headers: { "x-impex-client-ip": "203.0.113.5" } })).ok, `page ${p}`);
 
+  await survives(running);
+  for (let i = 0; i < 400; i++) await (await post(running, "/api/memory/list", {}, cookie(tokens[i % PEOPLE]!))).text(); // a service that has worked still takes new accounts and boxes (E-2275)
+
   // The desktop app's accounts, with full boxes.
   const rest = memory(running), people: { token: string; box: Buffer }[] = [];
   for (let i = 0; i < 5; i++) {
-    const name = `desktop${i}`, k = await keysFrom(PASSWORD, name, "password"), proof = { auth: k.auth, wrap: wrapKey(k.wrap, newDataKey(), name) };
-    const r = await post(running, "/api/saved/create", { name, password: proof, recovery: proof });
-    if (r.status !== 200) { check(false, `account ${i}: ${r.status} ${await r.text()}`); continue; }
-    people.push({ token: (await r.json() as { token: string }).token, box: randomBytes(4 * 1024 * 1024 - 1024) });
+    const token = await desktop(running, `desktop${i}`);
+    if (token) people.push({ token, box: randomBytes(4 * 1024 * 1024 - 1024) });
   }
-  const put = (p: { token: string; box: Buffer }, rev: number) => post(running!, "/api/saved/put", p.box, { authorization: `Bearer ${p.token}`, "content-type": "application/octet-stream", "x-impex-rev": String(rev) });
   for (let round = 0; round < 5; round++) {
     const r = await Promise.all(people.slice(0, 4).map((p) => put(p, round)));
     if (!r.every((x) => x.ok)) { check(false, `round ${round}: ${r.map((x) => x.status)}`); break; }
@@ -163,6 +182,7 @@ try {
   running = await start("old");
   check(!same(with5, prints(with5.keys())).length, `the way back: the older release starts on the new database and changes nothing ${same(with5, prints(with5.keys())).join("; ")}`);
   check((await (await post(running, "/api/memory/list", {}, cookie(tokens[7]!))).text()).includes("Person 7 likes"), "the way back: a session goes on and its note is there");
+  await survives(running);
   const gone = await post(running, "/api/account/delete", { password: PASSWORD }, cookie(tokens[9]!));
   check(gone.ok, `the way back: an account can be deleted (${gone.status})`);
   await stop(running);
