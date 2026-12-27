@@ -1,10 +1,13 @@
 // Room for a program beside a small service (E-2244): the numbers are given, the restart runs for real in a child process.
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { documentText } from "../../src/public/media.ts";
+import { ROOM_WAIT } from "../../src/shared/convert.ts";
 import { MEMORY_SETTINGS, ownMemory, roomBeside, tidyUp } from "../../src/shared/room.ts";
 import { zipStore } from "./zip-helper.ts";
 
@@ -23,21 +26,29 @@ test("E-2244: what is no longer used is cleared away before a file is refused, a
   assert.equal(tidied, 2);
 });
 
-test("E-2244: a PDF or a Word file is opened only where all it may take fits, with what the line itself takes on meanwhile", { skip: process.platform !== "linux" && "the kernel's numbers are Linux's" }, async (t) => {
+test("E-2244: a file waits for room, and the PDF's program gets no more than is free beside what the line takes on itself", { skip: process.platform !== "linux" && "the kernel's numbers are Linux's" }, async (t) => {
+  Object.assign(ROOM_WAIT, { ms: 200, look: 20 });
   tidyUp(true);
-  let started = 0;
-  const run = (() => { started++; throw new Error("not run here"); }) as unknown as typeof spawn;
+  const limits: number[] = [];
+  const run = ((_cmd: string, args: string[]) => {
+    const p = new EventEmitter();
+    limits.push(Number(/--data=(\d+)/.exec(args.join(" "))?.[1] ?? 0) / MB);
+    setImmediate(() => p.emit("close", 1));
+    return p;
+  }) as unknown as typeof spawn;
   const pdf = { kind: "file" as const, mime: "application/pdf", name: "a.pdf", bytes: Buffer.from("%PDF-1.4") };
   const letter = { kind: "file" as const, mime: "", name: "a.docx", bytes: zipStore({ "word/document.xml": "<w:p><w:t>Hello</w:t></w:p>" }) };
-  let may = ownMemory() + 26 * MB;
-  t.mock.method(process, "constrainedMemory", () => may);
-  assert.match(JSON.stringify(await documentText(pdf, run)), /can't read PDFs right now/);
+  let looks = 0, free = 15;
+  t.mock.method(process, "constrainedMemory", () => { if (++looks === 4) free = 30; return ownMemory() + free * MB; });
   assert.match(JSON.stringify(await documentText(letter, run)), /can't open “a\.docx” right now/, "it is read inside the line itself");
-  assert.equal(started, 0);
-  may = ownMemory() + 80 * MB;
+  await documentText(pdf, run);
+  assert.equal(limits.length, 1, "it was refused although there was room a moment later");
+  if (existsSync("/usr/bin/prlimit")) assert.ok(limits[0]! >= 12 && limits[0]! <= 18, `30 MB are free, the line may take on 12, and the program got ${limits[0]}`);
+  free = 15;
+  assert.match(JSON.stringify(await documentText(pdf, run)), /can't read PDFs right now/);
+  assert.equal(limits.length, 1);
+  free = 80;
   assert.match(JSON.stringify(await documentText(letter, run)), /Hello/);
-  await documentText(pdf, run).catch(() => undefined);
-  assert.equal(started, 1, "with room it is opened");
 });
 
 test("E-2244: a whole collection gives back what a finished file took", () => {

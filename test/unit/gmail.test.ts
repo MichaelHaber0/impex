@@ -114,7 +114,7 @@ const plainAndHtml: GmailPart = {
 };
 
 test("extractText prefers text/plain and lists attachments", () => {
-  assert.deepEqual(extractText(plainAndHtml), { text: "Hi Michael,\nשלום", attachments: ["invoice.pdf"] });
+  assert.deepEqual(extractText(plainAndHtml), { text: "Hi Michael,\nשלום", attachments: ["invoice.pdf"], files: [{ name: "invoice.pdf", type: "application/pdf", size: 1000, attachmentId: "att1" }] });
 });
 
 test("extractText reduces HTML-only mail to text and honors the charset", () => {

@@ -7,7 +7,7 @@ Generated from src/config/registry.ts by `npm run settings:docs`: change the tab
 Settings go in `.env` beside `package.json` on the PC or the server (a value already in the real environment wins); free
 provider keys can also be pasted on the Models page. Never commit a `.env`, and never paste a secret into a chat or a document.
 
-309 settings in use, 19 retired. 146 are read once at start by `src/config/` (Loader: yes):
+311 settings in use, 19 retired. 148 are read once at start by `src/config/` (Loader: yes):
 a wrong value there stops the start with a message that names the setting. The others are read where they are used, so a
 typo is not reported; new settings go through the loader (the test lets the others only shrink).
 
@@ -69,6 +69,7 @@ IMPEX never shows, logs or sends.
 | `ZRO_API_KEY` (secret) |  | an API key | PC or server | yes | Key for Zro's free tier, from zro.moonmath.ai (free account, no card, no credit); setting it switches Zro on. |
 | `IMPEX_ZRO_MODEL` |  | a model id | PC or server | yes | Fix one Zro model instead of letting IMPEX choose from its list. |
 | `IMPEX_ZRO_BASE_URL` | `https://zro.moonmath.ai/v1` | an http(s) URL | PC or server | yes | Address of Zro's OpenAI-compatible API. |
+| `MODELHOST_API_KEY` (secret) |  | name-of-the-server:password | PC or server | yes | Your own model server (docs/model-host.md): the line its setup command prints. |
 | `POLLINATIONS_API_KEY` (secret) |  | an API key | PC or server | no | Optional Pollinations key for generate_image (it can then use the Z-Image Turbo model); without it the open tier is used. |
 | `OPENAI_API_KEY` (secret) |  | an API key | PC or server | yes | OpenAI key for the ask_chatgpt tool, which OpenAI bills per call, so it stays off unless IMPEX_PAID_SERVICES names openai (E-85). |
 | `CLOUDFLARE_ACCOUNT_ID` |  | a 32-character account ID | PC or server | yes | The Cloudflare account Workers AI runs in, shown on its Workers AI page and not a secret; with CLOUDFLARE_API_TOKEN it switches Cloudflare Workers AI on (ADR-0160). |
@@ -217,6 +218,7 @@ IMPEX never shows, logs or sends.
 | `IMPEX_MCP_CONFIG` | `./impex.mcp.json` | a file path | PC or server | yes | The MCP servers IMPEX may start (see impex.mcp.example.json). |
 | `IMPEX_LOG_LEVEL` | `info` | debug \| info \| warn \| error | PC or server | yes | How much goes to data/log.jsonl. |
 | `IMPEX_TIMEZONE` |  | an IANA zone, e.g. America/New_York | PC or server | no | Michael's time zone for schedules and dates; unset, the machine's (New York on a UTC server). |
+| `IMPEX_SHORTCUT_SIGNER` | `https://sign.shortcuty.app/api/v1/sign` | an https URL or off | PC or server | yes | The free service that signs iPhone shortcuts, since an iPhone takes no unsigned file (ADR-0384); it sees their words, without the numbers, addresses and keys IMPEX recognizes. off: only words for Apple's own builder. |
 | `IMPEX_CALENDAR_ICS` (secret) |  | your calendar's private iCal (https) address | PC or server | yes | Michael's calendar, read-only, through its private iCal address. |
 | `IMPEX_MEETING_ALERTS` | `off` | on \| off | PC or server | no | on: a heads-up before each calendar event (Michael turned these off on 2026-11-25). |
 | `IMPEX_MEETING_LEAD_MIN` | `15` | minutes | PC or server | no | How long before an event that heads-up comes. |

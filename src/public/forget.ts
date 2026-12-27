@@ -139,7 +139,7 @@ const ABOUT_THEM = new RegExp(["\\b(?:you|u|ya)\\b[^.?!\\n]{0,20}\\b(?:know|reme
   "\\b(?:known|saved|stored|kept)\\b[^.?!\\n]{0,20}\\b(?:about|on|of) me\\b", "\\bmy (?:personal )?(?:data|info(?:rmation)?|privacy)\\b", "\\byour (?:memory|memories|notes)\\b"].join("|"), "i");
 const NAMED_IT = /\bforget everything\b/i;
 /** These have tools of their own: "that" after a talk about one is not a note. */
-const OTHERS = /\b(?:remind(?:ers?|s|ed)?|alarms?|timers?|jobs?|files?|documents?|docs?|pdfs?|spreadsheets?|e-?mails?|drafts?)\b/i;
+const OTHERS = /\b(?:remind(?:ers?|s|ed)?|alarms?|timers?|jobs?|files?|documents?|docs?|pdfs?|spreadsheets?|short ?cuts?|e-?mails?|drafts?)\b/i;
 const REMINDER_ITSELF = new RegExp(`\\b${DELETE}\\s+(?:[\\p{L}']+\\s+){0,4}?(?:reminders?|alarms?|timers?)\\b`, "iu");
 /** "The chat I pasted" is a text they showed, not this one (E-2033). */
 const PASTED = "(?!\\s+(?:that\\s+)?(?:i|we)(?:'ve|\\s+have)?(?:\\s+(?:just|already|also))?\\s+(?:pasted|copied|forwarded|uploaded|attached|shared|showed|shown|posted|screenshott?ed)(?![\\p{L}\\p{N}]))";

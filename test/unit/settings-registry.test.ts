@@ -223,6 +223,7 @@ test("safety defaults stay in the table: ask, $0, nothing paid, no outreach", ()
 
 test("every model provider is in the default order, and each has its key, model and address rows", () => {
   for (const p of FREE_PROVIDERS) {
+    if (p.outside) { assert.ok(!DEFAULT_MODEL_ORDER.includes(p.id) && settingNamed(p.keyEnv!)?.secret, p.id); continue; } // ADR-0416
     assert.ok(DEFAULT_MODEL_ORDER.includes(p.id), `${p.id} in DEFAULT_MODEL_ORDER`);
     if (p.keyEnv) assert.ok(settingNamed(p.keyEnv)?.secret, p.keyEnv);
     const pin = p.id === "ollama" ? "OLLAMA_MODEL" : `IMPEX_${p.id.toUpperCase()}_MODEL`;

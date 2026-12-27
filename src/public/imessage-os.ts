@@ -149,7 +149,7 @@ const KEPT_NOTE_MS = 10 * 60_000, WAKES = 4;
 const LOG_MS = 10 * 60_000;
 /** A turn that is still using its tools after this long says once what it is doing. */
 const PROGRESS_MS = 25_000;
-const PROGRESS: Record<string, string> = { research: "I'm searching and reading several pages for this. It takes a minute or two.", web_search: "Still looking this up.", find_places: "Still looking on the map.", find_song: "Still looking for that song.", read_page: "Still reading up on this.", make_document: "I'm writing the document now.", make_picture: "I'm drawing it. It can take a minute.", writing: "I'm writing it now. A long text takes me a minute or two." };
+const PROGRESS: Record<string, string> = { research: "I'm searching and reading several pages for this. It takes a minute or two.", web_search: "Still looking this up.", find_places: "Still looking on the map.", find_song: "Still looking for that song.", read_page: "Still reading up on this.", make_document: "I'm writing the document now.", make_picture: "I'm drawing it. It can take a minute.", make_shortcut: "Still building your shortcut.", writing: "I'm writing it now. A long text takes me a minute or two." };
 const BUSY = "I'm still on your last message; I'll answer this one next. Send stop to cancel.";
 const NOTHING_RUNS = "Nothing is running. To disconnect IMPEX and delete your data here, text STOP in capitals.";
 const NO_ANSWER = "I couldn't answer that just now. Send it again in a minute.";
@@ -319,7 +319,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
       total += f.bytes.length;
       if (total > FILES_OUT_BYTES || signal.aborted) { all = false; break; } // a stop while files go out ends the sending
       try {
-        const name = f.name.replace(/[^\w.\- ]/g, "_").slice(0, 100) || "file";
+        const name = f.name.replace(/[^\p{L}\p{M}\p{N}_.\-' ]/gu, "_").slice(0, 100) || "file"; // a shortcut is called on the phone what its file is called (ADR-0384)
         const id = await upload(f.bytes, name, f.mime);
         if (await delivery.sendAttachment(chat, "attachment", id, undefined, name) === "failed") { all = false; log("public_imessage_file_failed"); }
       } catch { all = false; log("public_imessage_file_failed"); }

@@ -52,6 +52,13 @@ test("\"in a voice note\" is answered with one, and what must be tapped comes as
   assert.match(JSON.stringify(groq.calls[0]), /as a voice note: IMPEX's own voice reads/);
 });
 
+test("an answer that is only something to tap is a voice note that says where it is, not one that could not be made", async (t) => {
+  const { sent, spoken, say } = setup(t, ["[text]\nhttps://track.example/1"]);
+  await say("Send me the tracking link in a voice note");
+  assert.deepEqual(spoken, ["I texted it to you."]);
+  assert.deepEqual(sent.map((s) => [s.content.type, s.content.text]), [["voice", undefined], ["text", "https://track.example/1"]]);
+});
+
 test("\"from now on answer with your voice\" lasts until he asks for text again", async (t) => {
   const { sent, say, groq } = setup(t, ["Paris.", "Rome."]);
   await say("From now on, answer with your voice."); assert.match(sent.at(-1)!.content.text!, /voice notes from now on/);

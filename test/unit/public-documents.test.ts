@@ -12,9 +12,11 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { inspectAttachment } from "../../src/photon/attachments.ts";
 import { documentText, MEDIA_LIMITS, toJpeg, toVoiceNote } from "../../src/public/media.ts";
+import { ROOM_WAIT } from "../../src/shared/convert.ts";
 import { MEMORY_SETTINGS, smallServiceEnv, tidyUp } from "../../src/shared/room.ts";
 import { zipStore } from "./zip-helper.ts";
 
+ROOM_WAIT.ms = 0; // a file that does not fit is refused at once here
 const media = pathToFileURL(join(import.meta.dirname, "../../src/public/media.ts")).href;
 const MB = 1024 * 1024, UNPACKED = 6 * MB - 1000; // the most one file's parts may unpack to
 const repeat = (s: string) => s.repeat(Math.floor(UNPACKED / s.length));
@@ -82,13 +84,13 @@ function fakeRun(ms?: number) {
 const soon = () => new Promise((r) => setTimeout(r, 20));
 const pdf = { kind: "file" as const, mime: "application/pdf", name: "a.pdf", bytes: Buffer.from("%PDF-1.4") };
 
-test("E-1501: PDFs wait for each other and for pictures and voice notes: one conversion at a time, a few wait, the rest are told", async () => {
+test("E-1501: PDFs wait for each other and for pictures and voice notes: one conversion at a time, twelve at most with those that wait, the rest are told", async () => {
   const { started, run } = fakeRun();
-  const all = [documentText(pdf, run), toJpeg(Buffer.from("heic"), run), ...Array.from({ length: 6 }, () => documentText(pdf, run))];
+  const all = [documentText(pdf, run), toJpeg(Buffer.from("heic"), run), ...Array.from({ length: 13 }, () => documentText(pdf, run))];
   await soon();
   assert.equal(started.length, 1, "twelve people sending a PDF at once started one program");
-  for (let i = 0; i < 8; i++) { started[i]?.end(); await soon(); }
-  assert.equal(started.length, 5, "one runs and four wait; the rest are turned away at once");
+  for (let i = 0; i < 15; i++) { started[i]?.end(); await soon(); }
+  assert.equal(started.length, 12, "one runs and eleven wait; the rest are turned away at once");
   for (const r of await Promise.all(all.filter((_, i) => i !== 1))) assert.match(JSON.stringify(r), /error/);
 });
 

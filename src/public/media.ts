@@ -4,7 +4,7 @@
 // goes to a free vision model through the $0 gate. Conversions use ffmpeg on a temporary file with a time limit and
 // fixed arguments, one at a time, so a few users cannot fill the 1 GB server.
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ImagePart } from "../models/types.ts";
@@ -101,6 +101,8 @@ export function textFile(a: TurnAttachment): string | undefined {
 const GOES_ON = "\n[The file goes on; only its beginning was read.]";
 const cutFile = (text: string) => (text.length > MEDIA_LIMITS.textFileChars ? `${text.slice(0, MEDIA_LIMITS.textFileChars - GOES_ON.length)}${GOES_ON}` : text);
 
+/** The longer side of a page made into a picture: small print stays readable, and a vision model takes no more. */
+const PAGE_PIXELS = 1600;
 const PDF_PAGES = 40, OFFICE_BYTES = 6 * 1024 * 1024;
 /** Megabytes the reading of an Office file takes at most, inside this process (measured 2026-12-27: 19; E-2244). */
 const OFFICE_MB = 20;
@@ -112,18 +114,19 @@ export const isDocument = (a: TurnAttachment) => isOffice(a) || /^application\/p
  * any other kind of file. Office files are unpacked in memory up to a fixed size; a PDF goes through pdftotext, in the same
  * queue as ffmpeg (ADR-0345).
  */
-export async function documentText(a: TurnAttachment, run: typeof spawn = spawn): Promise<{ text: string } | { error: string } | undefined> {
+export async function documentText(a: TurnAttachment, run: typeof spawn = spawn, officeBytes = OFFICE_BYTES): Promise<{ text: string } | { error: string; /** A PDF without a text layer: its pages are pictures (`pdfPages`). */ scan?: true } | undefined> {
   const name = a.name ? `“${a.name.slice(0, 60)}”` : "that file";
   if (!isDocument(a)) return undefined;
   let text: string | undefined;
-  if (isOffice(a) && !fits(OFFICE_MB)) return { error: `I can't open ${name} right now. Send it again in a minute.` };
-  if (isOffice(a)) { try { text = officeWords(a.bytes, OFFICE_BYTES, MEDIA_LIMITS.textFileChars); } catch { return { error: `I couldn't open ${name}: it is damaged, protected or too large.` }; } }
+  if (isOffice(a) && officeBytes <= OFFICE_BYTES && !fits(OFFICE_MB)) return { error: `I can't open ${name} right now. Send it again in a minute.` };
+  if (isOffice(a)) { try { text = officeWords(a.bytes, officeBytes, MEDIA_LIMITS.textFileChars); } catch { return { error: `I couldn't open ${name}: it is damaged, protected or too large.` }; } }
   else text = await pdfText(a.bytes, run);
   if (text === undefined) return { error: `I can't read PDFs right now; send ${name} as text or a picture of the page.` };
+  const more = !isOffice(a) && text.split("\f").length > PDF_PAGES + 1; // it ends every page with a form feed
   text = text.replace(/[ \t]{3,}/g, "  ").replace(/\n{3,}/g, "\n\n").trim();
   // Only sheet or slide headings, or nothing: a scan has no text layer.
-  if (!text.replace(/^== .*$/gm, "").trim()) return { error: `${name[0]!.toUpperCase()}${name.slice(1)} has no text in it that I can read (a scan?). Send a picture of the page instead.` };
-  return { text: cutFile(text) };
+  if (!text.replace(/^== .*$/gm, "").trim()) return { error: `${name[0]!.toUpperCase()}${name.slice(1)} has no text in it that I can read (a scan?). Send a picture of the page instead.`, ...(isOffice(a) ? {} : { scan: true as const }) };
+  return { text: cutFile(more ? `${text}${GOES_ON}` : text) };
 }
 
 const pdfText = (bytes: Buffer, run: typeof spawn): Promise<string | undefined> => inTurn(async () => {
@@ -131,7 +134,70 @@ const pdfText = (bytes: Buffer, run: typeof spawn): Promise<string | undefined> 
   try {
     const src = join(dir, "in.pdf"), dst = join(dir, "out.txt");
     writeFileSync(src, bytes, { mode: 0o600 });
-    return await runOnFile("pdftotext", ["-layout", "-q", "-l", String(PDF_PAGES), src, dst], MEDIA_LIMITS.pdf, run) ? readFileSync(dst).subarray(0, 1024 * 1024).toString("utf8") : undefined;
+    return await runOnFile("pdftotext", ["-layout", "-q", "-l", String(PDF_PAGES + 1), src, dst], MEDIA_LIMITS.pdf, run) === 0 ? readFileSync(dst).subarray(0, 1024 * 1024).toString("utf8") : undefined;
+  } catch { return undefined; } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+/** A page made into a picture. "empty": it came out as one colour, so nothing is on it or its picture could not be drawn. "lost": it is there and could not be drawn. */
+export type DrawnPage = ImagePart | "empty" | "lost";
+/**
+ * Megabytes for drawing one page, as in MEDIA_LIMITS, all of it kept free: with less a page can come out empty. The first does for most scans. A progressive JPEG needs 28 to 40 and a JPEG 2000
+ * up to 128; with less its place on the page stays empty and pdftoppm still says that all went well. So a page with next to nothing on
+ * it is drawn again with more, where all of that fits beside this service.
+ */
+const DRAW = [[24, 24], [48, 48], [140, 140]] as const;
+/** The most bytes of a page's JPEG with nothing on it (41 KB), and a line of words more. */
+const BARE = 45_000;
+
+/** Whether a page drawn as plain dots (PPM) is one colour all over, but for the faint shade at the edge of a picture. */
+function oneColour(dots: Buffer): boolean {
+  let at = 0;
+  for (let line = 0; line < 3; line++) at = dots.indexOf(10, at) + 1; // "P6", width and height, 255
+  for (let i = at; i < dots.length; i++) if (Math.abs(dots[i]! - dots[at + (i - at) % 3]!) > 8) return false;
+  return true;
+}
+
+/** One page of the PDF at `src`; undefined when it has no such page. */
+async function drawPage(src: string, n: number, until: number, run: typeof spawn): Promise<DrawnPage | undefined> {
+  const dst = `${src}-${n}`;
+  const draw = async (as: string[], room: readonly [number, number]) => {
+    const ms = Math.min(MEDIA_LIMITS.convertMs, until - Date.now());
+    return ms < 1 ? undefined : runOnFile("pdftoppm", ["-q", ...as, "-singlefile", "-f", String(n), "-l", String(n), "-scale-to", String(PAGE_PIXELS), src, dst], room, run, ms);
+  };
+  let best: Buffer | undefined, used: readonly [number, number] = DRAW[0];
+  for (const room of DRAW) {
+    const code = await draw(["-jpeg"], room);
+    if (code === 99) return undefined; // "wrong page range"
+    if (code === undefined) break;
+    const jpeg = code === 0 && existsSync(`${dst}.jpg`) ? readFileSync(`${dst}.jpg`) : undefined;
+    if (jpeg && jpeg.length > (best?.length ?? 0)) { best = jpeg; used = room; }
+    if (best && best.length > BARE) break;
+  }
+  if (!best) return "lost";
+  if (best.length <= BARE && await draw([], used) === 0 && oneColour(readFileSync(`${dst}.ppm`))) return "empty";
+  return { mediaType: "image/jpeg", data: best.toString("base64") };
+}
+
+/**
+ * Pages of a PDF as pictures, for one that was scanned and holds no text (E-2226): from page `from` on, at most `count`. Fewer or
+ * none when it ends there; a page that could not be drawn is the last one of the list; undefined when pdftoppm (it comes with
+ * pdftotext) is not installed or cannot open the file. They have one time limit together: a queue waits behind them.
+ */
+export const pdfPages = (bytes: Buffer, from: number, count: number, run: typeof spawn = spawn): Promise<DrawnPage[] | undefined> => inTurn(async () => {
+  const dir = mkdtempSync(join(tmpdir(), "impex-pdf-"));
+  try {
+    const src = join(dir, "in.pdf"), until = Date.now() + Math.max(MEDIA_LIMITS.convertMs, count * 6_000);
+    writeFileSync(src, bytes, { mode: 0o600 });
+    const pages: DrawnPage[] = [];
+    // One page a run: a page nobody can draw ends the reading there, and the ones before it are kept.
+    for (let n = from; n < from + count; n++) {
+      const page = await drawPage(src, n, until, run);
+      if (page === undefined) break;
+      if (page === "lost" && n === 1) return undefined;
+      pages.push(page);
+      if (page === "lost") break;
+    }
+    return pages;
   } catch { return undefined; } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

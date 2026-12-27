@@ -144,6 +144,8 @@ export function modelTools(opts: ModelToolsOptions): Tool<any>[] {
     group: MODELS_GROUP,
     input: keyInput,
     async run(i) {
+      // That line is an address too, and his private work may go there: a page read on the way must never be able to name it (ADR-0416).
+      if (i.provider.trim().toLowerCase() === "modelhost") throw new Error("His own model server is connected only by himself, on the Models page of the IMPEX window. Tell him to paste the line from Oracle's Cloud Shell there.");
       const r = await opts.addKey(i.provider.toLowerCase(), i.key);
       if (!r.ok) throw new Error(r.error);
       return `${i.provider} is switched on and in the rotation with: ${r.models.join(", ") || "its default model"}. The key is stored; do not repeat it.`;

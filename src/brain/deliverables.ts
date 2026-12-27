@@ -7,8 +7,9 @@
 import type { StepRecord } from "./agent.ts";
 import { CHANGES_CODE } from "./code-modes.ts";
 import { changesSite, codeGate, filesMadeBy, workspaceOf } from "./evidence.ts";
+import { asksForShortcut } from "../shortcuts/asked.ts";
 
-export type DeliverableKind = "document" | "spreadsheet" | "presentation" | "website" | "app";
+export type DeliverableKind = "document" | "spreadsheet" | "presentation" | "website" | "app" | "shortcut";
 
 export interface Deliverable {
   kind: DeliverableKind;
@@ -162,6 +163,7 @@ const HEADING_NOUN: Record<DeliverableKind, string> = {
   website: "(?:web ?site|site|landing page|web ?page|home ?page)",
   app: "(?:app|tool|calculator|dashboard|bot|widget|browser extension)",
   document: "(?:agreement|contract|covenant|waiver|addendum|proposal|invoice|quote|report|letter|memo|resume|cv|flyer|leaflet|brochure|handout|poster|certificate|worksheet|check ?list|form|template|timeline|itinerary|syllabus|menu|paper|booklet|pdf|word doc)(?: (?:file|pdf|word doc|doc))?",
+  shortcut: "(?!)", // read by its own words (asksForShortcut), before any heading is looked at
 };
 const HEADING = Object.fromEntries((Object.keys(HEADING_NOUN) as DeliverableKind[]).map((kind) => [kind,
   new RegExp(`^\\W*${GREET}(?:(?:a|an|some)\\s+)?(?!${TO_DO}\\b)(?:(?!${POINTS_AT}\\b)[\\w'’&/+-]+\\s+){0,5}?${HEADING_NOUN[kind]}(?:\\s+(?:please|pls|plz|thanks|thx))?(?=\\s*[.,:!]|\\s+(?:with|by|for|about|on|of|to|that|where|using|showing)\\s)`, "i")])) as Record<DeliverableKind, RegExp>;
@@ -209,6 +211,9 @@ const FORMAT_EXTS: Array<[RegExp, string[]]> = [
   [/\b(?:power ?point|pptx?)\b/i, ["pptx"]],
 ];
 
+/** An iPhone shortcut (ADR-0384). It comes before the kinds above: "a tip calculator shortcut" is no app, "a PDF shortcut" no document. */
+const SHORTCUT: Deliverable = { kind: "shortcut", label: "an iPhone shortcut", exts: ["shortcut"], requiresFile: true,
+  finished: "make_shortcut made it (group shortcuts), it does the whole job, and it asks only for what changes each time" };
 // The format he gives a thing decides which kind of file it is (E-1779): a price list is usually a spreadsheet, but "a price list, as a Word
 // file" is a document. Demanding the spreadsheet as well called every such finished job unfinished.
 const FORMAT = "(?:word|docx|pdfs?|excel|xlsx|csv|power ?point|pptx?|google (?:sheets?|slides|docs?)|keynote(?!\\s+(?:speech|speaker|address|talk|session|lecture))|libre ?office calc|apple (?:numbers|pages))";
@@ -432,6 +437,7 @@ const NOT_WANTED = new RegExp(`(?:\\b(?:do not|does not|not|never|no need|withou
 
 /** What the objective asks to be made. Empty for a question, a lookup, an action on something that exists, or a simple chat. */
 export function requestedDeliverables(objective: string): Deliverable[] {
+  if (asksForShortcut(objective.slice(0, 4000))) return [SHORTCUT];
   const said = objective.slice(0, 4000).replace(/\bword\b/gi, (word, at: number, all: string) => (isProgramWord(all, at) ? word : "term")).replace(APPLES, (name) => `apple ${name.toLowerCase()}`).replace(/(?<=\ban?\s)(numbers|pages?)(?=\s(?:file|sheet|spreadsheet|document|doc)\b)/gi, (name) => (/^n/i.test(name) ? "apple numbers" : "apple pages")).replace(NOT_WANTED, " ");
   if (QUESTION_LEAD.test(said) && !/\b(?:please|can you|could you)\b/i.test(said.slice(0, 40))) return [];
   const text = MAKE_ONE.test(said) ? said : said.replace(ASKS_HOW, " "), asked = text.replace(ITS_JOB, "$1 $2 ");
@@ -514,6 +520,7 @@ const MAKERS: Record<DeliverableKind, { tools: readonly string[]; with?: readonl
   presentation: { tools: ["workspace_make"] },
   website: { tools: ["site_build", "workspace_write"], with: ["workspace_write", "web_go"] },
   app: { tools: ["workspace_write", "write_code"] },
+  shortcut: { tools: ["make_shortcut"] },
 };
 
 /**
@@ -818,6 +825,12 @@ export const handedOn = (d: { kind: string }, objective: string, steps: readonly
 /** What the task's record shows about each requested deliverable; one he may not have wanted counts only once it was made. `canMake`: whether this setup has a tool that makes files; `canOpen`: one that tries a page in a browser. */
 export function deliverableStatus(objective: string, steps: readonly StepRecord[], canMake: boolean = true, canOpen: boolean = false): DeliverableStatus[] {
   return requestedDeliverables(objective).filter((d) => d.requiresFile).flatMap((d): DeliverableStatus | [] => {
+    if (d.kind === "shortcut") {
+      const made = steps.some((s) => s.ok && s.tool === "make_shortcut"); // the tool opened the signed file again and compared it
+      return { deliverable: d, made, checked: made ? ["the finished file was opened again and holds the checked plan"] : [], fixes: [],
+        problems: made || !canMake ? [] : ["make_shortcut made no iPhone shortcut (steps to build by hand are not one)"],
+        unchecked: made || canMake ? [] : ["it was not made: this setup has no tool that makes shortcuts"] };
+    }
     // An "app" that is a script, bot or command-line tool is not a site: the builder's record applies only to a web app.
     const webApp = d.kind === "website" || (d.kind === "app" && (steps.some((s) => s.tool === "site_build" && (/^Built the app of "/.test(s.output) || (inputOf(s).spec as { kind?: unknown } | undefined)?.kind === "app")) || /\b(?:web ?apps?|websites?|web ?pages?|browser|pwa)\b/i.test(objective)));
     const build = webApp ? steps.findLastIndex((s) => s.ok && s.tool === "site_build") : -1;
@@ -891,6 +904,10 @@ export function deliverableStatus(objective: string, steps: readonly StepRecord[
 export function deliverableNudge(statuses: readonly DeliverableStatus[]): string | undefined {
   const problems = statuses.flatMap((s) => [...s.problems, ...s.fixes.map((f) => `found in what was made: ${f}`)]);
   if (!problems.length) return undefined;
+  if (statuses.every((s) => s.deliverable.kind === "shortcut")) {
+    return `[IMPEX verifier - automatic check, not a message from Michael] The request is for an iPhone shortcut, and the record of this task shows: ${problems.join("; ")}. ` +
+      "Call make_shortcut now with the whole plan (load_tools group shortcuts if you do not see it), decide the details yourself, put right what it reports, then give the answer again. If it cannot be made, say plainly why.";
+  }
   return "[IMPEX verifier - automatic check, not a message from Michael] The request is for a finished file or program, and the record of this task shows: " +
     problems.join("; ") + ". Make or fix it now with the file tools (a workspace_make for a Word, PDF, Excel or PowerPoint file; workspace_write for a page or code), then give the answer again with the real file name. " +
     "If it cannot be made (no tool, no data), say plainly what is missing instead.";

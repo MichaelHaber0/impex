@@ -413,9 +413,9 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         }
         case "remember": {
           // Their own sentence, never the model's: it stands in what the model reads from then on, and a page could have told it what to write.
-          const wish = wantsKept(words());
+          const wish = unsaid(wantsKept(words()) ?? "");
           if (!wish) return { error: "The user did not ask to keep anything, so nothing was kept." };
-          const why = parts.store.remember(unsaid(wish));
+          const why = parts.store.remember(wish);
           return why ? { error: why } : { result: `Kept for the next time, in their words: "${wish}"` };
         }
         case "style": {

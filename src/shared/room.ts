@@ -25,11 +25,12 @@ export function ownMemory(): number {
 
 /** Whether a program that uses `bytes` fits beside this process within `may`. What is no longer used is cleared away before the answer is no. */
 export function roomBeside(bytes: number, may: number, own: () => number = ownMemory, tidy: () => void = () => tidyUp(true)): boolean {
-  const fits = () => own() + bytes + GROWTH <= may;
-  if (fits()) return true;
+  if (freeBeside(may, own) >= bytes) return true;
   tidy();
-  return fits();
+  return freeBeside(may, own) >= bytes;
 }
+/** What a program beside this process may take within `may`. */
+export const freeBeside = (may: number, own: () => number = ownMemory): number => may - own() - GROWTH;
 
 /**
  * V8 turns a large word pattern into its own short code first and works that over: one pattern that looks for promised reminders took
