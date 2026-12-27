@@ -59,11 +59,11 @@ const NAMES_GIT = /\b(?:git\w*|commit\w*|push\w*|branch\w*|pull requests?|prs?|m
 
 /** "Best Buy" and "bestbuy" are one name. */
 const squeezed = (t: string): string => t.toLowerCase().replace(/[^a-z0-9&]/g, "");
-/** He named this shop: in full, by its first two words ("Micro Center Dallas"), or by a first word that is no everyday word. */
-const PLAIN_FIRST = /^(?:best|micro|home|office|big|whole|old|dollar|family|general|the|my|new|first|one)$/i;
+/** He named this shop: in full, by its first two words ("Micro Center Dallas"), or by a first word that stands in his order and is no everyday word. */
+const PLAIN_FIRST = /^(?:pi|price|tell|shop|store|online|compare|cheapest|best|micro|home|office|big|whole|old|dollar|family|general|the|my|new|first|one)$/i;
 const namedIn = (objective: string, place: string): boolean => {
   const all = squeezed(objective), w = place.split(" ");
-  return all.includes(squeezed(place)) || (w.length > 2 && all.includes(squeezed(w.slice(0, 2).join(" ")))) || (w.length > 1 && !PLAIN_FIRST.test(w[0]!) && all.includes(squeezed(w[0]!)));
+  return all.includes(squeezed(place)) || (w.length > 2 && all.includes(squeezed(w.slice(0, 2).join(" ")))) || (w.length > 1 && !PLAIN_FIRST.test(w[0]!) && objective.toLowerCase().split(/[^a-z0-9&]+/).includes(squeezed(w[0]!)));
 };
 /** A look-up step at a place: what it seeks, and where ("Get price", "Micro"). */
 const AT_PLACE = /^(.*?)\s+(?:at|from|on)\s+([A-Z][\w&'’-]*(?: [A-Z][\w&'’-]*)*)/;

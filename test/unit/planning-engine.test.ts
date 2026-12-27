@@ -414,10 +414,11 @@ test("E-2024: a shop only the model had picked may be swapped once the answer gi
   const reasons = (title: string, objective = ASK, more: object = {}, placesDone = true) =>
     decideCompletion({ ...facts, objective, placesDone, plan: { steps: [{ title: "Get price at CanaKit (done)", status: "done", note: "$175" }, { title, status: "skipped", note: "403", ...more }] } }).reasons;
   const open = ["steps_failed_or_skipped"];
-  assert.deepEqual(reasons("Get price at Micro Center"), []);
+  for (const shop of ["Micro Center", "Pi Shop", "Price Chopper", "Tell Store"]) assert.deepEqual(reasons(`Get price at ${shop}`), [], shop);
   assert.deepEqual(reasons("Get price at Best Buy", ASK.replace("the price", "the best price")), []);
   assert.deepEqual(reasons("Get price at Best Buy", ASK.replace("three online shops", "three shops (bestbuy, walmart, target)")), open);
   assert.deepEqual(reasons("Get price at Micro Center Dallas", ASK.replace("three online shops", "three shops, including Micro Center")), open, "a shop he named, said more exactly");
+  assert.deepEqual(reasons("Get price at Amazon US", ASK.replace("three online shops", "three shops, one of them amazon")), open);
   assert.deepEqual(reasons("Get price at Micro Center", ASK, {}, false), open);
   assert.deepEqual(reasons("Get price at Micro Center", `${ASK} One of them must be Micro Center.`), open, "a shop he named");
   assert.deepEqual(reasons("Get price at Micro Center", ASK, { req: ["R1"] }), open);

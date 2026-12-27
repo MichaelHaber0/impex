@@ -40,8 +40,8 @@ const DICTATED = [
 ];
 const toBusiness = (part: string, businesses: readonly string[]): boolean => businesses.some((b) => new RegExp(`^\\S+ (?:to )?${b.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(part));
 /** "Tell Saunders to resume emails" and nothing more: not "not to", no person of that name, no later day, no question. */
-const ordersBusiness = (part: string, businesses: readonly string[]): boolean => businesses.some((b) => new RegExp(`^(?:tell|ask) ${b.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} to (?:please )?(?:resume|restart|start|continue|go back to)\\b`, "i").test(part))
-  && !/\b(?:not|never|no|me|us|my|tell|ask|if|whether|when|once|after|until|unless|in|on|from|next|tomorrow|later)\b|n['’]t\b/i.test(part.replace(/^\w+ /, ""));
+const ordersBusiness = (part: string, businesses: readonly string[]): boolean => businesses.some((b) => new RegExp(`^(?:tell|ask) ${b.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} to (?:please )?(?:resume|restart|start)\\b`, "i").test(part))
+  && !/\b(?:not|never|no|me|us|my|tell|ask|if|whether|when|once|after|until|unless|in|on|from|next|tomorrow|later|but|except|only|stop|pause|hold|halt|quit|cease)\b|n['’]t\b/i.test(part.replace(/^\w+ /, ""));
 const without = (text: string, dictated: RegExp, businesses: readonly string[]): string => text.replace(dictated, (part) => (toBusiness(part, businesses) ? part : " "));
 /** His message without what he dictates in it. Words to one of his businesses are for IMPEX, which does its mail: "Tell Saunders to stop emailing customers until I say so". */
 export const saidToImpex = (text: string, businesses: readonly string[] = []): string =>
