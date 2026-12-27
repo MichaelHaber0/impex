@@ -1830,7 +1830,7 @@
      "test/unit/account-window.test.ts"
     ]
    },
-   "gaps": "Seen with the real service code on this computer and in a real browser, not yet on the live service or in the installed Windows app."
+   "gaps": "Create, seal with Windows, restart, log in and delete were seen in the installed Windows app 1.0.47 against the live service (scripts/check-pc-login.ts, after each release). Not tried there: the recovery code, a password change, a second computer."
   },
   {
    "id": "model-stress-test",
