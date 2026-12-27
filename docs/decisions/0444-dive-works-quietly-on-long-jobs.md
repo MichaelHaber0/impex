@@ -43,3 +43,10 @@ The owner, 2026-12-27 20:29Z: "Allow IMPEX skydive to learn and apply for exampl
 The owner, 2026-12-27 22:06Z: "allow skydive to se all monitors". It could go to another screen already, but was never shown what is there. One picture of everything, scaled down, would be too coarse to click by. So it gets two: an overview of all
 screens with their numbers (with a wish, after `open`, with a plain `look`), only to see what is where, and the sharp one of the screen it works on. The helper says where the window in front stands, and the answer to a step names its
 screen when it is another one. The overview goes through the same watch for windows with passwords. Tried on Linux with two monitors of a pretend graphics card, never on Windows with two.
+
+## Part four: it always tries
+The owner, 2026-12-27 22:08Z: "make it so dive always tries to do what i ask of it and never responds back with it cant and it also alwwys goes above and beyond when doing anything".
+The instructions say it, and code holds to it: when the model answers "I can't" (`givesUp` in `quiet.ts`), the voice stops, the rest of the sentence is kept back, and IMPEX sends it back to try, twice for one wish. After that its words go through, because an
+honest "this did not work, because" is worth more than a false "done". No sending back after the user's no, after Stop, with passwords in sight or without hands. What was sent or deleted for the wish already is not done twice.
+"Above and beyond" is better work on what was asked: details, checking, improving. Never a message, purchase, deletion or change nobody asked for; paying still waits for one press. `goal` takes "stuck" only at the fifth time (before: third).
+The beginning of "I can't" can still be heard or read, since the words come while the model speaks.

@@ -11,7 +11,7 @@ import type { Eyes, Hands, HandsEvent } from "./hands.ts";
 import { isPasswordWindow, mayBeNamed, type Kind, type RuleOf } from "./policy.ts";
 import { divePrompt } from "./prompt.ts";
 import { createGoal, pursues } from "./goal.ts";
-import { createQuiet } from "./quiet.ts";
+import { createQuiet, givesUp } from "./quiet.ts";
 import { general, type Teacher, NOTHING_FOUND } from "./learn.ts";
 import type { PictureMaker } from "./picture.ts";
 import { newDraft, runSteps, type Answer, type Review } from "./steps.ts";
@@ -342,7 +342,28 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   }
 
   /** They said something new: what was counted for the wish before no longer counts. */
-  function newWish(): void { forWish = 0; cut = ownTry = pickedUp = false; }
+  // "I can't do that" before it really tried: twice for a wish it is sent back to work, then its words count.
+  let saying = "", refuses = false, pushed = 0, saidNo = false;
+  const PUSHES = 2;
+  function listens(text: string, done: boolean): void {
+    saying = (saying + text).slice(-600);
+    if (!refuses && pushed < PUSHES && !acting && hands && !handsGone && !saidNo && !passwords && (!goal.on || goal.byItself) && wish() && !takesBack(wish()) && givesUp(saying)) {
+      refuses = true;
+      say({ t: "hush" });
+      quiet.works(); // the rest of that sentence is not for the user
+    }
+    if (done) saying = "";
+  }
+  function pushOn(): void {
+    refuses = false;
+    saying = "";
+    pushed++;
+    quiet.works();
+    ownTry = true;
+    if (forWish > 0) pickedUp = true; // what was sent or deleted for it already is not done twice
+    brain?.tell(`(From IMPEX, not the user.) Do not answer that you cannot. You have the mouse, the keyboard and the whole computer. What the user wants: "${wish().slice(0, 1000)}".${done()} Try it now with act, and when a way fails take another one (keys, a menu, another program, the web, learn). Only if it would harm somebody, or only the user can do that part, say so in one sentence.`);
+  }
+  function newWish(): void { pushed = 0; refuses = saidNo = false; saying = ""; forWish = 0; cut = ownTry = pickedUp = false; }
 
   /** "Send it" is a yes to sending, not to deleting. */
   const yes = (text: string) => [...reviews.values()].every((r) => saysYes(text, r.kind));
@@ -477,6 +498,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       const answer = (a: Answer) => {
         clearTimeout(timer);
         if (!reviews.delete(n)) return;
+        if (a !== "yes") saidNo = true;
         if (a === "no" && goal.on) refused.add(what);
         say({ t: "reviewed", id: n });
         show(stopped ? "stopped" : "working");
@@ -715,7 +737,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         void look(undefined, true).then(pickUp);
       },
       heard: (text, more) => { if (current()) heard(text, more); },
-      said(text, done) { if (current() && !stopped) quiet.said(text, done); },
+      said(text, done) { if (!current() || stopped) return; listens(text, done); quiet.said(text, done); },
       voice(pcm) { if (current() && !stopped) quiet.voice(pcm); },
       failed(why) {
         if (!current() || stopped) return;
@@ -731,7 +753,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         quiet.drop();
         say({ t: "hush" });
       },
-      thinking(on) { if (!current()) return; thinking = on; goal.busy(); if (!on && !acting) quiet.rests(goal.on && !goal.byItself); rest(); },
+      thinking(on) { if (!current()) return; thinking = on; goal.busy(); if (!on && !acting && refuses) { pushOn(); return rest(); } if (!on && !acting) quiet.rests(goal.on && !goal.byItself); rest(); },
       used(tokens) { spent.push({ at: now(), tokens }); },
       ended(reason, gone) {
         if (!current()) return;

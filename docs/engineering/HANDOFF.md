@@ -23,6 +23,7 @@ Format:
 - Also: `src/dive/goal.ts`, steps `hold`, `turn`, a click where the mouse is, programs on the desktop by name; `mayBeNamed` and `copies` in `policy.ts`; Google's model is asked again after a refusal.
 - Also (ADR-0444): `quiet.ts` keeps back what it says between steps, long jobs outlast a renewed connection and hours without a free model.
   `learn` + step `draw`: a tool that takes strokes slower than one every 10 ms loses some; `arrived` in `sketch.ts` measures it.
+  All monitors: an overview picture beside the sharp one (two outputs on Linux: Xorg with the dummy driver, not Xvfb). `givesUp` in `quiet.ts` sends "I can't" back to work twice.
 - Not verified: the owner's PC with Google's real model, a real password manager, any game played through.
 - Trap: a new way to copy or show text in a password window needs a look at `copies` and `mayBeNamed` first.
 

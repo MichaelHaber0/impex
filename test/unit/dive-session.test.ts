@@ -1406,3 +1406,34 @@ test("in Private it goes to another screen without a picture and reads what is t
   d.session.from({ t: "screen", screen: TWO[1]!, n: 2, all: TWO });
   assert.match(String((await answer).result), /^Window: Notes/);
 });
+
+test("it never leaves it at \"I can't\": twice it is sent back to try, then an honest answer goes through", async (t) => {
+  const d = start(t, { autonomy: "full", settings: { asks: false } }), ev = d.brains[0]!.ev;
+  ev.ready();
+  d.session.from({ t: "text", text: "rename all my photos by date" });
+  await sleep(5);
+  const pushes = () => d.brains[0]!.told.filter((x) => x.includes("Do not answer that you cannot"));
+  const says = (text: string) => { ev.thinking(true); ev.said(text, false); ev.said("", true); ev.thinking(false); };
+  says("I'm sorry, but I can't do that. You would have to");
+  assert.equal(pushes().length, 1);
+  assert.match(pushes()[0]!, /rename all my photos by date/);
+  assert.ok(d.of("hush").length >= 1);
+  await d.act({ do: "click", x: 5, y: 5 });
+  says("I couldn't find the photos.");
+  assert.equal(pushes().length, 2);
+  says("I can't: the photos are on a phone that is not connected.");
+  assert.equal(pushes().length, 2);
+  assert.match(d.of("said").map((m) => m.text).join(""), /a phone that is not connected/);
+  d.session.from({ t: "text", text: "then sort the desktop" });
+  says("Das kann ich nicht... ich kann das leider nicht.");
+  assert.equal(pushes().length, 3, "a new wish, new tries");
+});
+test("a no of the user, a stop or a hearing problem is no giving up", async (t) => {
+  const d = start(t), ev = d.brains[0]!.ev;
+  ev.ready();
+  d.session.from({ t: "text", text: "do it" });
+  ev.thinking(true); ev.said("I can't hear you well, say it again?", true); ev.thinking(false);
+  d.session.from({ t: "stop" });
+  ev.thinking(true); ev.said("I can't do that.", true); ev.thinking(false);
+  assert.equal(d.brains[0]!.told.filter((x) => x.includes("Do not answer")).length, 0);
+});

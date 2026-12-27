@@ -31,6 +31,10 @@ Only general words of the job go to the web search. The settings show what it le
 **Drawing.** For a realistic drawing it has the free picture service make a picture from a few words, then draws it with the mouse, stroke by stroke, one to three minutes. Leave a large empty canvas free. Move the mouse to
 interrupt it; it goes on where it stopped. Black pencil only for now, and no real people by name: the picture service forbids that.
 
+## It always tries
+Dive does not answer "I can't" before it really tried: IMPEX sends it back to work twice, with other ways. It does the whole job, checks it and improves what is weak, but sends, buys and deletes nothing you did not ask for. If something did not work in
+the end, it says so and why.
+
 ## Several monitors
 Dive sees all of them: with every wish, and after it opened an app, it gets one picture of all monitors side by side with their numbers. It works on one at a time, because it needs a sharp picture of that one to click well, and goes to
 another by itself when the work is there. A window that opened on another monitor is named with its number. Private does the same by the names of the controls.

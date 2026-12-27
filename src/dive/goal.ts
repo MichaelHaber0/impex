@@ -85,11 +85,11 @@ export function createGoal(p: GoalParts): Goal {
         // Once can be a hope: it has to say it again after a look, with nothing done in between.
         if (byItself || (claimed?.state === "reached" && claimed.steps === steps)) { end("reached", why); return { ends: true, say: "Good. Tell the user in one short sentence what was reached." }; }
         claimed = { state, steps };
-        return { ends: false, say: "Look at the screen as it is now. If you really see that all of the goal is reached, call goal with reached again and say what shows it. Otherwise go on with act." };
+        return { ends: false, say: "Look at the screen as it is now. If you really see that all of the goal is reached, and that it is done well, not just somehow, call goal with reached again and say what shows it. Otherwise improve it and go on with act." };
       }
       claimed = undefined;
-      if (++stuckAt >= 3) { end("stuck", why); return { ends: true, say: "Tell the user in one or two sentences how far you came and what holds you up." }; }
-      return { ends: false, say: "Do not give up yet: look again and try another way (keys instead of the mouse, a menu, the controls list, another place). Only if no way is left, call goal with stuck again." };
+      if (++stuckAt >= 5) { end("stuck", why); return { ends: true, say: "Tell the user in one or two sentences how far you came and what holds you up." }; }
+      return { ends: false, say: "Do not give up yet: look again and try another way (keys instead of the mouse, a menu, the controls list, another place, another program, the web, or learn how others do it). Only if no way is left, call goal with stuck again." };
     },
     tick() {
       if (!words || !p.free() || p.now() < until) return;

@@ -22,6 +22,10 @@ export interface Quiet {
 const TELL_ALL = /\b(?:(?:talk|walk|guide|lead) me through|(?:tell|explain|describe|say|show|narrate|comment)\b.{0,30}\b(?:(?:each|every|all|the) (?:single )?(?:steps?|clicks?|moves?)|what you(?:['’]re| are) doing|as you go|while you)|step by step|think (?:out loud|aloud)|narrate)\b/i;
 const NOT_ALL = /\b(?:don['’]?t|do not|stop|no need to|without|never|quit)\b/i;
 export const wantsAll = (words: string): boolean => TELL_ALL.test(words) && !NOT_ALL.test(words);
+/** "I can't do that", in the languages the owner's programs speak most. Not "I can't hear you". */
+const REFUSES = /\b(?:i(?:['’]m| am) (?:afraid i can(?:['’]?t|not)|not able to|unable to)|i (?:can(?:['’]?t|not| not)|couldn['’]?t|could not|won['’]?t be able to|do(?:n['’]t| not) have (?:the ability|a way|access))(?! (?:hear|understand|catch|make out|be sure))|(?:that|this|it)(?:['’]s| is) (?:not possible|impossible)|ich kann (?:das |dir |es |dabei )*(?:leider )?nicht|no puedo|je ne peux pas)(?![\p{L}])/iu;
+export const givesUp = (words: string): boolean => REFUSES.test(words);
+
 /** A minute of sound; more than that nobody wants to hear at the end. */
 const MOST = 24_000 * 2 * 60;
 
