@@ -1072,7 +1072,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
         // The backups hold what stood there before, and one of them put back would bring it again (ADR-0419).
         const copies = r.common ? { cleaned: 0, removed: 0, left: 0 } : await cleanBackups({ dataDir: config.dataDir, dir: config.backups.dir, clean: withoutWord(word), ...(since ? { since } : {}) });
         const n = (k: number, what: string) => `${k} ${what}${k === 1 ? "" : "s"}`, where = [r.places ? n(r.places, "place") : "", copies.cleaned ? n(copies.cleaned, "backup") : ""].filter(Boolean).join(" and ");
-        if (where || copies.removed) {
+        if (where || copies.removed || copies.left) {
           logger.info("safeword_cleaned", { places: r.places, files: r.files, left: r.common, backups: copies.cleaned, backupsRemoved: copies.removed, backupsLeft: copies.left });
           const text = r.common
             ? `Your safeword stands ${r.places} times in what I have saved, so it is a word you use. I left those texts as they are. A rarer word is safer: say "change my safeword".`
