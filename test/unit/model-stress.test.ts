@@ -88,7 +88,8 @@ test("a healthy model gets one full-size job with a tool, then quick questions a
 });
 
 test("the numbers are new in every run, so a model that always says the same fails", async () => {
-  const { log, one } = await test1([model("groq/a")], { "groq/a": () => ({ ok: true, text: "42", ms: 100 }) });
+  // 7: smaller than any sum it is asked. "42" was right by chance in one run of 120.
+  const { log, one } = await test1([model("groq/a")], { "groq/a": () => ({ ok: true, text: "7", ms: 100 }) });
   const again = await test1([model("groq/a")]);
   assert.notEqual(log[0]!.req.messages[0]!.text, again.log[0]!.req.messages[0]!.text);
   assert.equal(one.state, "down");
