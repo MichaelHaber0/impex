@@ -81,7 +81,9 @@ const ENTRY_GONE = new RegExp([
   `(?:\\b(?:is|are|has been|have been|was|were)|['’]s) (?:now |all |also |both )?${WENT}\\b(?! (?:by|at|from|during|with|as|if|when|after|of)\\b)`,
 ].join("|"), "iu");
 export const NOTHING_DELETED = "To be clear: nothing was deleted just now.";
-const NOTHING_WRITTEN = "To be clear: nothing was written down just now.", WRITES = [...RECORD_TOOLS, "remember", "todo", "calendar", "iphone_do", "make_spreadsheet", "make_file", "run_program", "set_reminder", "start_job", "schedule_job"];
+const NOTHING_WRITTEN = "To be clear: nothing was written down just now.", MAKES = ["make_picture", "make_qr", "make_chart", "make_event", "make_contact", "make_file", "make_slides", "make_animation", "make_sound", "run_program", "iphone_do"];
+/** Any tool that keeps, makes or sends something may be what "saved" and "noted" are said of. */
+const WRITES = [...RECORD_TOOLS, ...MAKES, "remember", "todo", "calendar", "make_document", "make_spreadsheet", "make_shortcut", "set_reminder", "move_reminder", "start_job", "schedule_job", "submit_feedback", "email_compose", "email_send", "iphone_send_text", "set_timezone"];
 
 const CUT = "(?:short ?cuts?|automations?)", OF_ONE = "(?:[\\w'’-]+ ){0,6}";
 /** The words for Apple's own builder were made and no file (ADR-0384). */
@@ -103,10 +105,10 @@ const CLAIMS: { says: RegExp; also?: (sentence: string, before?: Before) => bool
   { says: /\b(?:job|research|report)\b[^.!?\n]{0,40}\b(?:is|has)(?: been)? (?:now )?(?:started|running|scheduled)\b|\bI(?:'ve| have)? (?:just )?(?:started|scheduled)\b(?! (?:with|by|from)\b)[^.!?\n]{0,40}\b(?:job|research|report|background)\b/i,
     needs: ["start_job", "schedule_job", "list_jobs", "time_log"], note: "To be clear: no background job was started." },
   { says: /\bI(?:'ve| have)? (?:just |now |also )?(?:attached|made|created|built|prepared|generated|sent)\b[^.!?\n]{0,40}\b(?:pdfs?|spreadsheets?|docx|xlsx|word (?:document|doc|file)|excel (?:file|sheet))\b|\b(?:pdf|spreadsheet|document|file|report) (?:is|has been|was) attached\b|\bhere(?:'s| is) (?:your|the) (?:(?!(?:for|of|from|about|that|which|what|if|to)\b)[\w-]+ ){0,3}(?:pdf|spreadsheet|word (?:document|file)|excel (?:file|sheet))\b/i,
-    also: (s, before) => fileSaid(s, before) === "there", found: isFound, needs: ["make_document", "make_spreadsheet", "make_file", "run_program", "shortcut_file", "spending", "time_log"], note: NO_FILE, anywhere: true, instead: ONLY_WORDS },
-  { says: /(?!)/, also: (s, before) => fileSaid(s, before) === "comes", needs: ["make_document", "make_spreadsheet", "make_file", "run_program", "start_job", "schedule_job", "list_jobs", "spending", "time_log"], note: NO_FILE, anywhere: true },
+    also: (s, before) => fileSaid(s, before) === "there", found: isFound, needs: ["make_document", "file_before", "make_spreadsheet", "make_file", "run_program", "shortcut_file", "spending", "time_log"], note: NO_FILE, anywhere: true, instead: ONLY_WORDS },
+  { says: /(?!)/, also: (s, before) => fileSaid(s, before) === "comes", needs: ["make_document", "file_before", "make_spreadsheet", "make_file", "run_program", "start_job", "schedule_job", "list_jobs", "spending", "time_log"], note: NO_FILE, anywhere: true },
   { says: /(?:\bI(?:['’]ve| have)? (?:just |now |also )?(?:made|created|drawn|drew|designed|generated|attached)|\bhere(?:['’]s| is) (?:your|the))\b[^.!?\n]{0,40}?\b(?:pictures?|images?|drawings?|illustrations?|logos?|wallpapers?|qr codes?|gifs?|animations?|mp3s?|ring ?tones?|sound files?|calendar (?:files?|events?|invites?)|contact cards?)\b(?! (?:ideas?|prompts?|descriptions?|concepts?|suggestions?|you|that you|i (?:see|saw)))/i,
-    needs: ["make_picture", "make_qr", "make_chart", "make_event", "make_contact", "make_file", "make_slides", "make_animation", "make_sound", "run_program", "iphone_do"], note: "To be clear: no such file was made. Text “make it as a file” and I'll make it.", anywhere: true },
+    needs: MAKES, note: "To be clear: no such file was made. Text “make it as a file” and I'll make it.", anywhere: true },
   { says: LIST_CLAIM,
     needs: ["todo", "saved_links"], note: "To be clear: no list was changed just now." },
   // The book of dated entries (ADR-0430): "Logged! $12 for lunch", said to somebody who told what they spent.

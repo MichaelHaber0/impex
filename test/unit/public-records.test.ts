@@ -19,7 +19,7 @@ type Step = { text?: string; calls?: Omit<ToolCall, "id">[] };
 const call = (name: string, input: Record<string, unknown>) => ({ name, input });
 const local = (t: number) => new Intl.DateTimeFormat("sv-SE", { timeZone: NY, dateStyle: "short", timeStyle: "short" }).format(new Date(t));
 
-function setup(t: TestContext, o: { zone?: string | null } = {}) {
+function setup(t: TestContext, o: { zone?: string | null; wishes?: true } = {}) {
   const clock = { now: Date.parse("2026-12-28T15:00:00Z") }; // Monday, 10:00 in New York
   const accounts = new Accounts(":memory:", randomBytes(32)), requests: AdapterRequest[] = [];
   let script: (req: AdapterRequest) => Step = () => ({ text: "ok" });
@@ -27,7 +27,7 @@ function setup(t: TestContext, o: { zone?: string | null } = {}) {
     accounts, dataDir: mkdtempSync(join(tmpdir(), "impex-public-records-")), memoryLimit: 1e12, now: () => clock.now,
     policies: [{ provider: "fake", endUsers: "allowed", trainsOnPrompts: false, pool: { requestsPerDay: 10_000, tokensPerDay: 100_000_000 } }],
     candidates: [{ provider: "fake", model: "m", price: { input: 0, output: 0 }, tier: "efficient", context: 128_000, tools: true }],
-    webFetch: (async () => { throw new Error("no network in tests"); }) as typeof fetch,
+    webFetch: (async () => { throw new Error("no network in tests"); }) as typeof fetch, ...(o.wishes ? { feedback: { mailer: { deliver: async () => true } } } : {}),
     providers: () => ({ async complete(req): Promise<AdapterResult> { requests.push(structuredClone(req)); const r = script(req); return { text: r.text ?? "", toolCalls: (r.calls ?? []).map((c, i) => ({ ...c, id: `c${requests.length}-${i}` })), model: "m", stopReason: r.calls ? "tool_use" : "end", usage: { inputTokens: 1, outputTokens: 1 } } as unknown as AdapterResult; } }),
   });
   t.after(() => platform.api.close?.());
@@ -197,6 +197,26 @@ test("what is said to be written down, changed or running is there, in the words
   ] as const) assert.ok(!(await clear(text, words)), `${text} => ${words}`);
   assert.ok(!(await clear("spent $12 on lunch", "Expense saved: lunch, $12", [call("spending", { action: "add", amount: 12, note: "lunch" })])));
   assert.ok(!(await clear("what did I spend this week?", "$12 is logged for lunch.", [call("spending", { action: "show", period: "week" })])), "a look found it so");
+});
+
+test("“saved” is true of what another tool made, and of a wish that was passed on", async (t) => {
+  const s = setup(t, { wishes: true }), ann = s.person("ann@example.test"), clear = async (text: string, words: string, calls: Omit<ToolCall, "id">[] = []) => { const { reply } = await ann.say(text, calls, words); s.clock.now += 60_000; return /To be clear: [^\n]*/.exec(reply)?.[0] ?? ""; };
+  for (const [text, words, ...calls] of [
+    ["Ben owes me 40, make a contact card for him, 555 0100", "Saved as a contact card.", call("make_contact", { contacts: [{ name: "Ben", phones: ["555 0100"] }] })],
+    ["make a PDF of my expenses: rent 900, food 300", "I've saved your expenses as a PDF.", call("make_document", { filename: "expenses.pdf", title: "Expenses", markdown: "Rent 900, food 300.", format: "pdf" })],
+    ["I wish you could read my expenses from a photo", "Noted. I passed your idea on to Michael."], ["did my file upload?", "Yes, I have it. It was saved."], ["did the photo come through?", "Yes, it is saved."],
+  ] as [string, string, ...Omit<ToolCall, "id">[]][]) assert.equal(await clear(text, words, calls), "", `${text} => ${words}`);
+  // The PDF of before does not make this one true.
+  assert.equal(await clear("I spent $30 on gas", "Logged! $30 for gas."), "To be clear: nothing was written down just now.");
+});
+
+test("a payment IMPEX asked about is written down with a yes", async (t) => {
+  const s = setup(t), ann = s.person("ann@example.test"), paid = call("owed", { action: "paid", who: "Ben" });
+  await ann.say("Ben owes me 40", [call("owed", { action: "add", who: "Ben", amount: 40, way: "they_owe_user" })], "Noted: Ben owes you $40."); s.clock.now += HOUR;
+  await ann.say("did Ben pay me?", [paid], "I have it as open. Did he pay you?");
+  assert.equal(s.platform.plans.book(ann.id).entries[0]!.paid, undefined, "asking is no payment");
+  await ann.say("yes he did", [paid]);
+  assert.equal(s.platform.plans.book(ann.id).entries[0]!.paid?.length, 1);
 });
 
 test("a book that is full says so and keeps what is there", async (t) => {

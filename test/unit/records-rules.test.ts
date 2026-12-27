@@ -252,7 +252,23 @@ test("“Ben didn't pay me yet” and “did Ben pay me?” are no payment, what
   }
 });
 
+test("a payment is read verb by verb, and “yes” or an amount answers “did he pay you?”", async () => {
+  const book = async (said: string, o: { asked?: string; amount?: number; way?: "they_owe_user" | "user_owes_them" } = {}) => {
+    const d = desk(o.asked ? { asked: o.asked } : {}); await d.run("owed", { action: "add", who: "Ben", amount: 40, way: o.way ?? "they_owe_user" });
+    try { await d.run("owed", { action: "paid", who: "Ben", ...(o.amount ? { amount: o.amount } : {}) }, said); } catch (e) { assert.match((e as Error).message, /did not say that anything was paid/, said); }
+    return (d.book.entries[0]!.paid ?? []).reduce((n, p) => n + p.cents, 0) / 100;
+  };
+  for (const said of ["You didn't mark that Ben paid me", "Ben doesn't owe me anymore, he paid", "did I tell you Ben paid me back?", "I asked Ben to pay me and he did", "Ben didn't pay cash, he venmoed me the 40", "Don't remind Ben to pay me anymore, he paid", "I thought Ben hadn't paid but he did", "Ann hasn't paid me, Ben has"]) assert.equal(await book(said), 40, said);
+  for (const said of ["Ben gave me 20, he still hasn't paid the rest", "Ben sent 20 and said he'd pay the rest next week"]) assert.equal(await book(said, { amount: 20 }), 20, said);
+  for (const said of ["Ben will pay me Friday", "Ben is going to pay me tomorrow", "Ben needs to pay me back", "Ben can't pay me until payday", "Ben forgot to pay me", "I asked Ben to pay me", "is Ben paid up?", "how much has Ben paid me?", "tell me when Ben has paid", "I don't think Ben paid me", "Ben should have paid me by now", "Ann paid me, Ben didn't", "gave Ben another week to pay"]) assert.equal(await book(said), 0, said);
+  for (const said of ["I still have to pay Ben", "I'll pay Ben tomorrow", "gotta pay Ben"]) assert.equal(await book(said, { way: "user_owes_them" }), 0, said);
+  assert.equal(await book("Ben got his money from me", { way: "user_owes_them" }), 40);
+  // What stands before a yes: on the public number what he said, on his own line that and what IMPEX asked, after it.
+  for (const [said, asked, amount] of [["did Ben pay me?\nyes", "It is still open. Did he pay you?"], ["remind Ben to pay me\nyep", "I can't text Ben. Has he paid you meanwhile?"], ["did Ben pay me?\n40", "It is still open. How much did he pay?", 40], ["yes\ndid Ben pay me?\nIt is still open. Did he pay you?", undefined]] as const) assert.equal(await book(said, { ...(asked ? { asked } : {}), ...(amount ? { amount } : {}) }), 40, said);
+  for (const [said, asked] of [["did Ben pay me?\nno", "It is still open. Did he pay you?"], ["Ben will pay me Friday\nyes", "Shall I remind you on Friday?"], ["yes\nBen will pay me Friday\nShall I remind you on Friday?", undefined]] as const) assert.equal(await book(said, asked ? { asked } : {}), 0, said);
+});
+
 test("everyday sentences offer the tool they are about", () => {
   for (const [said, tool] of [["12 for coffee", "spending"], ["just bought shoes, 80", "spending"], ["Ben gave me 20 back", "owed"], ["who hasnt paid me yet", "owed"], ["did my pushups", "habit"], ["I want to start flossing every day", "habit"]] as const) assert.match(said, RECORD_WORDS[tool]);
-  for (const [said, tool] of [["What is the capital of France?", "spending"], ["give me the news", "owed"], ["start writing the letter", "habit"], ["did you see that?", "habit"]] as const) assert.doesNotMatch(said, RECORD_WORDS[tool]);
+  for (const [said, tool] of [["What is the capital of France?", "spending"], ["give me the news", "owed"], ["start writing the letter", "habit"], ["did you see that?", "habit"], ["did my package arrive?", "habit"], ["got a flight at 6am", "spending"], ["I got a new number, 555 0100", "spending"]] as const) assert.doesNotMatch(said, RECORD_WORDS[tool]);
 });

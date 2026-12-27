@@ -128,13 +128,46 @@ function waySaid(said: string, who: string): "to_me" | "by_me" | undefined {
 const clocked = (said: string, name: string) => said.split(/[.,;!?\n]/).some((c) => /(?<!\b(?:to|not|never|don['’]?t) )\b(?:stop|pause|resume|continue|unpause|restart|end|finish)\b/i.test(c) && (/\b(?:timer|clock|timing|tracking|it)\b/i.test(c) || about(c, name) !== ""));
 /** And who paid whom: "I paid for the cab and Ben gave me 20" is a payment by Ben. */
 function paidWay(said: string, who: string): "to_me" | "by_me" | undefined {
-  const t = about(said, who) || said.toLowerCase().replace(/[’`]/g, "'"), toMe = /\b(?:paid|pays|payed|gave|sent|venmoed|zelled|repaid|settled|lent|loaned) (?:me|us)\b|\b(?:got|received) .{1,40}\bfrom\b/.test(t), byMe = /(?<!\band )\b(?:i|we)(?:'ve| have| just| already)* (?:paid|payed|gave|sent|venmoed|zelled|repaid|settled|lent|loaned)\b/.test(t);
+  const t = about(said, who) || said.toLowerCase().replace(/[’`]/g, "'"), toMe = /\b(?:paid|pays|payed|gave|sent|venmoed|zelled|repaid|settled|lent|loaned) (?:me|us)\b|\b(?:got|received) .{1,40}\bfrom\b(?! (?:me|us)\b)/.test(t), byMe = /\b(?:got|received) .{1,40}\bfrom (?:me|us)\b|(?<!\band )\b(?:i|we)(?:'ve| have| just| already)* (?:paid|payed|gave|sent|venmoed|zelled|repaid|settled|lent|loaned)\b/.test(t);
   return toMe === byMe ? undefined : toMe ? "to_me" : "by_me";
 }
 
-/** "Ben didn't pay me yet", "did Ben pay me?" and "remind Ben to pay me" tell of no payment. */
-const NOT_PAID = /\b(?:did|has|have|had|was|were|is|does|do)n['’]?t\b[^.!?\n]{0,30}\b(?:pay|paid|settled?)\b|\b(?:not|never|still has to|has yet to) (?:yet )?(?:pay|paid|settled?)\b|^\W*(?:did|has|have|when|will)\b[^.!?\n]{0,40}\b(?:pay|paid|settled?)\b[^.!\n]*\?|\b(?:remind|ask|tell|text)\b[^.!?\n]{0,40}\bto (?:pay|settle)\b/i;
-const unpaid = (said: string, who: string): boolean => { const parts = said.split(/(?<=[.!?;\n])\s+|,? (?:and|but) /), his = parts.filter((s) => s.toLowerCase().includes(who.toLowerCase())), of = his.length ? his : parts; return of.some((s) => NOT_PAID.test(s)) && !of.some((s) => !NOT_PAID.test(s) && /\b(?:paid|pays?|gave|sent|got|settled?|even|square)\b/i.test(s)); };
+const MEANWHILE = "(?:(?:already|just|finally|now|also|actually|really|even|still|yet|ever|fully|all|been|be|since|has|have|had|got|get|gotten) )*", NOBODY = "(?:n't|\\b(?:(?:did|has|have|had|is|was|are|were|does|do)nt|not|never|nobody|no one|none(?: of (?:them|you|us|it))?))";
+/** Said of money that moved. "Got to pay", "sent him a reminder" and "gave him another week" tell of none. */
+const MOVED = /\b(?:paid|payed|repaid|given|venmoed|zelled|transferred|returned|handed|settled|received|(?<!(?:'s|'ve|\bhas|\bhave) (?:still )?)got(?! to\b)|gotten|sent(?![^.!?\n]{0,25}\b(?:reminder|message|text|e?mail|request|invoice|note)\b)|gave(?![^.!?\n]{0,20}\b(?:an?|another|more|his|her|their) (?:\w+ )?(?:word|promise|excuse|reminder|deadline|extension|time|days?|weeks?|months?)\b))\b/g;
+/** What stands before it when it did not: "hasn't", "has Ben", "if he", "I don't think Ben", "should have". */
+const NOT_SO = [`${NOBODY} ${MEANWHILE}$`, `(?:n't|nt|\\bnot) (?:think|believe|sure|certain)(?: (?:if|that|whether))?(?: [\\p{L}'-]+){1,3} $`, "\\b(?:if|whether|until|till|unless|once|whenever|wish|hope|doubt)(?: that)?(?: [\\p{L}'-]+){1,3} $",
+  `(?:\\b(?:will|would|should|could|might|may|to)|'ll)(?: have|'ve) ${MEANWHILE}$`, "^\\W*(?:(?:and|so|but|ok|okay|hey|also) )?(?:how much\\b|who (?:has |have |else )*$)", "\\b(?:tell|text|remind|let) [^.!?]{0,20}\\bwhen(?: [\\p{L}'-]+){1,3} $"].map((x) => new RegExp(x, "u"));
+const SUBJECT = new RegExp(`([\\p{L}'-]+) ${MEANWHILE}$`, "u"), NO_SUBJECT = new RegExp(`^${MEANWHILE}$`), NOBODY_ELSE = /^(?:i|he|she|they|we|you|it|that|who|which|as|is|are|was|were|it's|he's|she's|they've|i've|we've|yes|today|yesterday|not|never|\w+n't)$/;
+const IS_IT = /^\W*(?:(?:and|so|but|ok|okay|hey|also)\W+)?(?:(?:what|when|why|how)\W+)?(?:has|have|had|is|are|was|were)(?:n't)? (.{1,30})$/, NO_MOVE = /\b(?:pay|pays|repay|settle|settling|unpaid|still ow(?:es?|ing))\b|(?:\b(?:is|are|am|be|not)|'s|'re|'m|n't) (?:\w+ )?paying\b|\bdid (?:\w+ ){1,2}(?:give|send|venmo|zelle|transfer|return|get)\b|(?:\b(?:to|will|would|can|could|should|might|may|not|never|gonna|cannot)|'ll|'d|n't) (?:\w+ )?(?:give|send|venmo|zelle|transfer|return|get)\b|(?:n't|\b(?:did|has|have) not)\W*$|^\W*(?:no|nope|nah|not yet)\W*$/;
+/** What a text tells of money and that person, verb by verb: that it moved, that it did not. */
+function tells(t: string, name: string): { moved: boolean; open: boolean } {
+  const named = t.includes(name), is = { moved: false, open: false };
+  for (const c of t.split(/(?<=[.!?;:,\n])\s+|\s+(?:and|but|so|then|because|though)\s+/)) {
+    for (const m of c.matchAll(MOVED)) {
+      const before = m.index > 80 ? `x${c.slice(m.index - 80, m.index)}` : c.slice(0, m.index), subject = SUBJECT.exec(before)?.[1], asked = IS_IT.exec(before)?.[1];
+      if (named && subject && !c.includes(name) && !NOBODY_ELSE.test(subject)) continue; // "Ann paid me, Ben didn't": what Ann did says nothing of him
+      const not = NOT_SO.some((x) => x.test(before)) || (asked && !/\bthat\b/.test(asked) && !NO_SUBJECT.test(asked)) || (/\?\s*$/.test(c) && /^\W*(?:[\p{L}'-]+ ){1,2}$/u.test(before) && !/\bthat\b/.test(before));
+      is[not ? "open" : "moved"] = true;
+    }
+    const did = /(?:^|\s)([\p{L}'-]+) (?:just |finally |already |actually )*(?:did|has|have)(?=\W*$| (?:today|yesterday|now|it|this)\b)/u.exec(c);
+    if (did && !/\b(?:if|whether|until|once|think|sure)\b/.test(c) && (/^(?:i|he|she|they|we)$/.test(did[1]!) || name.split(" ").includes(did[1]!)) || /(?:\bare|'re|\bis|'s|\bit) (?:\w+ )?(?:even|square|quits)\b|(?:n't|\bno longer) (?:owes?|(?:needs?|has|have) to pay)\b(?:.{0,20}\b(?:any ?more|again)\b|$)/.test(c)) is.moved = true;
+    if (NO_MOVE.test(c)) is.open = true;
+  }
+  return is;
+}
+/**
+ * They speak of a payment, and only of one that did not happen: "Ben will pay Friday", "has Ben paid?", "remind him to pay". "You didn't
+ * mark that Ben paid me" and "he gave me 20, but hasn't paid the rest" tell of one that did, and so does "yes" or "20" to "Did he pay you?".
+ */
+function unpaid(said: string, who: string, asked: string | undefined): boolean {
+  const t = said.trim().toLowerCase().replace(/[’`]/g, "'"), name = who.toLowerCase(), is = tells(t, name), lines = t.split("\n");
+  if (is.moved || !is.open) return false;
+  // What they said before stands beside an answer, after it on his own line and before it on the public one.
+  const answer = lines.length > 1 && [lines[0]!, lines.at(-1)!].some((l) => (YES.test(l) || /^\W*(?:\d|(?:all|half|most|some|part) of it\b|every(?:thing| (?:cent|penny))\b|in full\b)/.test(l)) && !tells(l, name).open);
+  const q = (asked?.toLowerCase() ?? t).slice(-600).match(/[^.!?\n]*\?/g)?.at(-1);
+  return !answer || (q !== undefined && (!/\b(?:pay|paid|payment|settled?|gave|given?|sen[dt]|g[eo]t|received?|even|square|close[ds]?)\b/.test(q) || /\b(?:remind\w*|will|going to|should (?!i\b))/.test(q)));
+}
 
 /** What a call names of the entries it means, in words and as a test. */
 interface By { say: string; fit(e: Entry): boolean; when?: true }
@@ -321,7 +354,7 @@ export function recordTools(k: Keeper): Tool<any>[] { // eslint-disable-line @ty
       asked(ctx, "done", near);
       own(ctx, i.amount); ownDay(ctx, i.day);
       const said = k.said(ctx), paid = paidWay(said, near);
-      if (unpaid(said, near)) throw no(`Nothing changed: they did not say that anything was paid. ${standing(es, near)}`);
+      if (unpaid(said, near, k.asked?.(ctx))) throw no(`Nothing changed: they did not say that anything was paid. ${standing(es, near)}`);
       let open = openWith(es, near);
       if (!open.length) throw no(`Nothing changed: nothing is open with ${near}.`);
       const ways = new Set(open.map((e) => e.way)), way = given ?? (ways.size === 1 ? [...ways][0]! : paid);

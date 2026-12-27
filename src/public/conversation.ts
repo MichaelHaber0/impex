@@ -1080,7 +1080,7 @@ export class PlatformChat {
       unfinished ||= Boolean(written) && !reply;
       reply = `${written}${reply}`.trim();
       // "Yes, milk is on your list" of an earlier day is judged by the list itself.
-      const bears = (r: string): ReadonlySet<string> => (this.plans && listsBear(this.plans.lists(account), r) ? new Set([...did, "todo"]) : did);
+      const bears = (r: string): ReadonlySet<string> => new Set([...did, ...(this.plans && listsBear(this.plans.lists(account), r) ? ["todo"] : []), ...(wish.result && "id" in wish.result ? ["submit_feedback"] : [])]);
       if (no) {
         const nothing = !reply || saysOk(reply);
         if (did.size > no.done) reply = nothing ? "" : reply;
@@ -1139,7 +1139,7 @@ export class PlatformChat {
       if (!reply && !previews.length) return refuse("no-answer");
       for (const m of made) did.add(files.files.some((f) => f.name === m.name) ? "shortcut_file" : "shortcut_words");
       const handed = history.filter((m) => m.role === "assistant").map((m) => m.text); // it may speak of one of these
-      if (handed.some((x) => /\[Sent [^\]]*\.(?!shortcut\b)\w+/.test(x))) did.add("make_document");
+      if (handed.some((x) => /\[Sent [^\]]*\.(?!shortcut\b)\w+/.test(x))) did.add("file_before");
       if (handed.some((x) => HANDED_ONE.test(x))) did.add("shortcut_before");
       // What a tool says itself about what it made comes right after the answer; read aloud, it is the part that is texted.
       if (!o.voice) reply = besideCard(reply, [...cards.values()]);
