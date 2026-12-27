@@ -127,6 +127,8 @@ unattended() {
   # Whoever may ask for a server could ask for a bigger one. So only in an account that cannot have one that costs money.
   limits="$(list limits value list --compartment-id "$TENANCY" --service-name compute)" || stop "$UNSURE"
   paid="$(jq -r '[.data[] | select((.name | test("(core|gpu|bm|dvh|vm).*count")) and (.name | test("-a1-|micro|reserv|regional") | not) and (.value // 0) > 0) | .name] | unique | join(" ")' <<<"$limits")" || stop "$UNSURE"
+  # A free account has 2 cores of the free kind, older ones 4. More than that is an account that pays for the rest.
+  paid="$paid$(jq -r '[.data[] | select((.name | test("^standard-a1-core.*count")) and (.value // 0) > 4) | " \(.name)=\(.value)"] | unique | join("")' <<<"$limits")" || stop "$UNSURE"
   [ -z "$paid" ] || stop "this account may also have servers that cost money ($paid), so your server gets no right to ask. Nothing was made. Tell IMPEX's developer this line; the way with the open page still works."
   until="$(date -u -d '+30 days' +%Y-%m-%dT%H:%MZ)"
   askers="$(jq -r '[.[] | select(."lifecycle-state"=="RUNNING") | "instance.id = '"'"'\(.id)'"'"'"] | join(", ")' <<<"$SERVERS")"
@@ -145,16 +147,15 @@ unattended() {
   if [ -z "$group" ]; then o iam dynamic-group create --name "$NAME-ask" --description "The server that asks for IMPEX's free model server" --matching-rule "$rule" >/dev/null
   else o iam dynamic-group update --dynamic-group-id "$group" --matching-rule "$rule" --force >/dev/null; fi
   when="request.utc-timestamp before '$until'"
-  # What Oracle's own table names for making a server, no more. Only the making itself may be tied to the one request: the parts
-  # (network card, subnet, rule group) are asked for by Oracle's server service under names of its own.
+  # Exactly what Oracle's own table names for making a server, for listing them, and for reading the order. Nothing can be changed or deleted.
   jq -n --arg g "Allow dynamic-group $NAME-ask to" --arg w "$when" --arg n "$NAME" '[
-    "\($g) read objects in tenancy where all {target.bucket.name = \u0027\($n)\u0027, \($w)}", "\($g) read instance-family in tenancy where \($w)",
-    "\($g) manage instances in tenancy where all {request.operation = \u0027LaunchInstance\u0027, \($w)}",
-    "\($g) use subnets in tenancy where \($w)", "\($g) use vnics in tenancy where \($w)", "\($g) use network-security-groups in tenancy where \($w)"]' > "$DIR/policy.json"
+    "\($g) read objects in tenancy where all {target.bucket.name = \u0027\($n)\u0027, \($w)}", "\($g) read instances in tenancy where \($w)",
+    "\($g) {INSTANCE_CREATE, INSTANCE_IMAGE_READ, VNIC_CREATE, VNIC_ATTACH, SUBNET_ATTACH, NETWORK_SECURITY_GROUP_UPDATE_MEMBERS, VNIC_ASSOCIATE_NETWORK_SECURITY_GROUP} in tenancy where \($w)"]' > "$DIR/policy.json"
   policy="$(list iam policy list --compartment-id "$TENANCY" --name "$NAME-ask" | jq -r '.data[0].id // empty')"
   if [ -z "$policy" ]; then o iam policy create --compartment-id "$TENANCY" --name "$NAME-ask" --description "May ask for IMPEX's free model server until $until" --statements "file://$DIR/policy.json" >/dev/null
   else o iam policy update --policy-id "$policy" --statements "file://$DIR/policy.json" --version-date "" --force >/dev/null; fi
-  say "THAT IS ALL. You can close this page: your server asks Oracle every few minutes now, day and night. When the free server is there, IMPEX tells you;
+  say "THAT IS ALL. You can close this page: your server asks Oracle every few minutes from now on, day and night
+(if it had stopped before, within six hours). When the free server is there, IMPEX tells you;
 then paste this same line once more, and it prints the last line for IMPEX."
   exit 0
 }

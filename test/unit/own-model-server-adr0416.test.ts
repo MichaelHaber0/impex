@@ -2,7 +2,7 @@
 // create.sh. What the models really answered is in docs/evals/own-models-2026-12-27.md; nothing here proves that.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { createHash, createPublicKey, createVerify, X509Certificate } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -270,7 +270,7 @@ test("ADR-0416: the test of a model judges by code: right answers, not nice word
 });
 
 /** `oci` as a small program: it answers from a table and writes down what it was asked to make. */
-function oracle(o: { arm?: boolean; disk?: number; full?: number; refuse?: string; broken?: string; lost?: boolean; there?: boolean; rules?: number; unattended?: boolean; paid?: boolean }) {
+function oracle(o: { arm?: boolean; disk?: number; full?: number; refuse?: string; broken?: string; lost?: boolean; there?: boolean; rules?: number; unattended?: boolean; paid?: boolean; a1?: number }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-oci-"));
   const server = { id: "ocid1.instance.micro", "display-name": "main", "lifecycle-state": "RUNNING", shape: "VM.Standard.E2.1.Micro" };
   const arm = { id: "ocid1.instance.arm", "display-name": "other", "lifecycle-state": "STOPPED", shape: "VM.Standard.A1.Flex", "shape-config": { ocpus: 1, "memory-in-gbs": 6 } };
@@ -284,7 +284,7 @@ function oracle(o: { arm?: boolean; disk?: number; full?: number; refuse?: strin
     ["compute instance list-vnics", data([{ "subnet-id": "ocid1.subnet", "public-ip": "203.0.113.9" }])],
     ["network subnet get", data({ "vcn-id": "ocid1.vcn" })], ["network nsg list", data([])], ["network nsg create", data({ id: "ocid1.nsg" })], ["network nsg rules list", o.rules ? data(Array(o.rules).fill({})) : ""], ["network nsg rules add", "{}"],
     ["compute image list", data([{ id: "ocid1.image" }])],
-    ["limits value list", data([{ name: "standard-a1-core-count", value: 2 }, { name: "standard-e2-1-micro-count", value: 2 }, { name: "gpu-a10-count", value: 0 }, { name: "standard-e4-core-count", value: o.paid ? 6 : 0 }])],
+    ["limits value list", data([{ name: "standard-a1-core-count", value: o.a1 ?? 2 }, { name: "standard-e2-1-micro-count", value: 2 }, { name: "gpu-a10-count", value: 0 }, { name: "standard-e4-core-count", value: o.paid ? 6 : 0 }])],
     ["os bucket list", ""], ["os bucket create", "{}"], ["iam dynamic-group list", ""], ["iam dynamic-group create", "{}"], ["iam policy list", ""],
   ];
   const cases = table.map(([k, v]) => `  *"${k}"*) printf '%s' '${v}';;`).join("\n");
@@ -379,7 +379,7 @@ test("ADR-0416: create.sh --unattended makes no server; it lays down the exact f
   assert.ok(r.changes.some((c) => c.includes("bucket create") && c.includes("NoPublicAccess")));
   assert.ok(r.changes.some((c) => c.includes("dynamic-group create") && c.includes("Any {instance.id = 'ocid1.instance.micro'}")));
   assert.ok(r.policy!.every((p) => p.includes(`request.utc-timestamp before '${r.job.until}'`)), "every right ends by itself");
-  assert.deepEqual(r.policy!.filter((p) => p.includes(" manage ")).map((p) => /manage (\S+) .*request\.operation = '(\w+)'/.exec(p)?.slice(1)), [["instances", "LaunchInstance"]]);
+  assert.deepEqual(r.policy!.map((p) => /-ask to (.*?) in tenancy/.exec(p)?.[1]), ["read objects", "read instances", "{INSTANCE_CREATE, INSTANCE_IMAGE_READ, VNIC_CREATE, VNIC_ATTACH, SUBNET_ATTACH, NETWORK_SECURITY_GROUP_UPDATE_MEMBERS, VNIC_ASSOCIATE_NETWORK_SECURITY_GROUP}"]);
   assert.doesNotMatch(r.stdout + r.stderr, /[0-9a-f]{64}/, "the password is not shown");
 });
 
@@ -389,7 +389,9 @@ test("ADR-0416: create.sh --unattended gives no right in an account that may hav
   assert.match(paid.stderr, /standard-e4-core-count/);
   const unsure = oracle({ unattended: true, broken: "limits value list" });
   assert.equal(unsure.status, 1);
-  for (const r of [paid, unsure]) assert.ok(!r.changes.some((c) => /bucket|object|policy|dynamic-group/.test(c)), "nothing was made for it");
+  const cores = oracle({ unattended: true, a1: 80 });
+  assert.match(cores.stderr, /standard-a1-core-count=80/);
+  for (const r of [paid, unsure, cores]) assert.ok(!r.changes.some((c) => /bucket|object|policy|dynamic-group/.test(c)), "nothing was made for it");
   assert.equal(oracle({ unattended: true, there: true }).stdout.trim().split("\n").at(-1), LINE, "the same line prints the last line once the server is there");
 });
 
@@ -431,7 +433,7 @@ async function stubOracle(o: { job?: unknown; arms?: () => unknown[] | number; l
     say(404, { code: "NotFound" });
   });
   const base = await listen(server);
-  return { launches, bad, close: () => server.close(), ask: (kept = memory()) => asker({ meta: `${base}/opc/v2`, service: () => base, kept }) };
+  return { launches, bad, base, close: () => server.close(), ask: (kept = memory()) => asker({ meta: `${base}/opc/v2`, service: () => base, kept }) };
 }
 const JOB = {
   until: new Date(Date.now() + 86_400_000).toISOString(), zones: ["AD-1", "AD-2"], compartments: ["ocid1.tenancy"],
@@ -468,6 +470,8 @@ test("ADR-0416: the server that asks makes nothing when it cannot be sure it is 
     ["a bigger server", { job: order({ shapeConfig: { ocpus: 4, memoryInGBs: 24 } }) }, "refused"],
     ["another kind of server", { job: order({ shape: "VM.Standard.E4.Flex" }) }, "refused"],
     ["a bigger disk", { job: order({ sourceDetails: { bootVolumeSizeInGBs: 201 } }) }, "refused"],
+    ["a faster disk", { job: order({ sourceDetails: { ...JOB.order.sourceDetails, bootVolumeVpusPerGB: 120 } }) }, "refused"],
+    ["one more disk", { job: order({ launchVolumeAttachments: [{}] }) }, "refused"],
     ["the time is over", { job: { ...JOB, until: "2026-01-01T00:00Z" } }, "ended"],
     ["Oracle does not list the servers", { job: JOB, arms: () => 500 }, /did not say which servers/],
   ];
@@ -490,6 +494,8 @@ test("ADR-0416: after an unclear answer the same order goes out with the same ma
     assert.equal((await round()).state, "asking");
     assert.deepEqual(await round(), { state: "refused", why: "Oracle refused (400 LimitExceeded)" });
     assert.equal(new Set(s.launches.map((l) => `${l.mark} ${l.body.availabilityDomain}`)).size, 1);
+    assert.equal((await round()).state, "refused");
+    assert.equal(s.launches.length, 3, "a real no is not asked again");
   } finally { s.close(); }
 });
 
@@ -503,4 +509,31 @@ test("ADR-0416: he hears once that Oracle gave the server, also after a restart,
   assert.equal(say({ state: "made", id: "a" }), undefined);
   assert.match(say({ state: "refused", why: "Oracle refused (400 LimitExceeded)" })!, /stopped asking.*LimitExceeded/);
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("ADR-0416: a mark of an older order, or one Oracle calls used up, does not hold the next try", { skip: noSsl }, async () => {
+  const s = await stubOracle({ job: JOB, launch: (n) => (n === 1 ? { status: 409, body: { code: "InvalidatedRetryToken" } } : n === 2 ? { status: 503, body: {} } : FULL) });
+  try {
+    const kept = memory();
+    await run(s.ask(kept).round, 0); // used up
+    await run(s.ask(kept).round, 0); // no clear answer: kept
+    kept.set({ ...kept.get(), retry: { ...kept.get().retry!, until: "2026-01-01T00:00Z" } }); // as if it were from an older order
+    await run(s.ask(kept).round, 0);
+    assert.equal(new Set(s.launches.map((l) => l.mark)).size, s.launches.length);
+    assert.ok(s.launches.length >= 3);
+  } finally { s.close(); }
+});
+
+test("ADR-0416: the program itself, with the very flags of its unit, gets the server; then it asks nobody any more", { skip: noSsl || process.platform === "win32" }, async () => {
+  const flags = /^ExecStart=\/usr\/bin\/node (.*) \S+\.mjs$/m.exec(fs.readFileSync("deploy/model-host/impex-model-ask.service", "utf8"))![1]!.split(" ");
+  let looks = 0;
+  const s = await stubOracle({ job: JOB, arms: () => { looks++; return []; } }), dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-askrun-"));
+  const start = () => new Promise<string>((done) => {
+    execFile(process.execPath, [...flags, path.resolve("deploy/model-host/ask.mjs")], { env: { STATE_DIRECTORY: dir, MODEL_ASK_META: `${s.base}/opc/v2`, MODEL_ASK_SERVICE: s.base }, timeout: 60_000 }, (e, out) => done(e ? String(e) : out));
+  });
+  try {
+    for (let i = 0; i < 2; i++) assert.deepEqual(JSON.parse(await start()), { state: "made", id: "ocid1.instance.new" });
+    assert.equal(s.launches.length, 1);
+    assert.equal(looks, 1, "the second start answers from what it wrote down");
+  } finally { s.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });

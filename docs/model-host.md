@@ -29,6 +29,7 @@ at a time), `models.json` (the checked list). Decision and limits: [ADR-0416](de
 ## When something is wrong
 - "in use already": the account has an Arm server. "only N GB are left": old disks take up the 200 free GB. Nothing was made in either case.
 - The Models page cannot reach it after 20 minutes: in Cloud Shell, `ssh -i ~/.ssh/impex-models ubuntu@<address>` and `sudo tail -50 /var/log/impex-models-install.log`.
-- Asking without a page: `/var/lib/impex-model-ask.json` on the server says how it stands. To end it early, delete the policy `impex-models-ask` in
+- Asking without a page: `/var/lib/impex-model-ask.json` on the server says how it stands. To end it early, and always before
+  you upgrade the Oracle account to a paid one, delete the policy `impex-models-ask` in
   Oracle's Identity page.
 - To remove it: first press **Disconnect** on IMPEX's Models page (Oracle gives the address to somebody else later). Then Oracle page, Compute, Instances, `impex-models`, Terminate, with "permanently delete the attached boot volume".

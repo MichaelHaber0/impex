@@ -5,9 +5,19 @@
 // secret is logged.
 import { createHash, createPrivateKey, createSign, generateKeyPairSync, randomUUID, X509Certificate } from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
+import https from "node:https";
 import { pathToFileURL } from "node:url";
 
 const NAME = "impex-models", ARM = /^VM\.Standard\.A1\b/, FREE = { ocpus: 2, memoryInGBs: 12, disk: 200 };
+/** One call. Not `fetch`: that needs WebAssembly and more memory, on a machine of 1 GB. */
+const send = (url, { method = "GET", headers = {}, body, timeout }) => new Promise((done, no) => {
+  const q = (url.startsWith("https:") ? https : http).request(url, { method, headers: { ...headers, ...(body === undefined ? {} : { "content-length": Buffer.byteLength(body) }) }, signal: AbortSignal.timeout(timeout) }, (r) => {
+    let text = "";
+    r.setEncoding("utf8").on("data", (d) => { text += d; }).on("end", () => done({ status: r.statusCode, text, headers: r.headers })).on("error", no);
+  });
+  q.on("error", no).end(body);
+});
 const bare = (pem) => pem.replace(/-----[A-Z ]+-----|\s/g, "");
 
 /**
@@ -20,16 +30,22 @@ export function signed(method, url, body, keyId, key, { host = true, date = new 
   const h = { date, "(request-target)": `${method.toLowerCase()} ${u.pathname}${u.search}`, ...(host ? { host: u.host } : {}) };
   if (body !== undefined) Object.assign(h, { "content-length": String(Buffer.byteLength(body)), "content-type": "application/json", "x-content-sha256": createHash("sha256").update(body).digest("base64") });
   const names = Object.keys(h), signature = createSign("RSA-SHA256").update(names.map((n) => `${n}: ${h[n]}`).join("\n")).sign(key, "base64");
-  const send = { ...h };
-  for (const n of ["(request-target)", "host", "content-length"]) delete send[n]; // fetch sets the last two itself, to the same values
-  return { ...send, authorization: `Signature algorithm="rsa-sha256",headers="${names.join(" ")}",keyId="${keyId}",signature="${signature}",version="1"` };
+  const out = { ...h };
+  for (const n of ["(request-target)", "host", "content-length"]) delete out[n]; // the call itself sets the last two, to the same values
+  return { ...out, authorization: `Signature algorithm="rsa-sha256",headers="${names.join(" ")}",keyId="${keyId}",signature="${signature}",version="1"` };
 }
 
-/** Why an order is not exactly the free server, or undefined: the file could be old, or not ours. */
+const KNOWN = {
+  order: ["compartmentId", "displayName", "shape", "shapeConfig", "sourceDetails", "createVnicDetails", "metadata"], shapeConfig: ["ocpus", "memoryInGBs"],
+  sourceDetails: ["sourceType", "imageId", "bootVolumeSizeInGBs"], createVnicDetails: ["subnetId", "assignPublicIp", "nsgIds"], metadata: ["ssh_authorized_keys", "user_data"],
+};
+/** Why an order is not exactly the free server, or undefined: the file could be old, or not ours. What is not known here could cost something. */
 export function wrongOrder(job) {
   const o = job?.order, s = o?.shapeConfig, disk = o?.sourceDetails?.bootVolumeSizeInGBs;
   if (!o || !Array.isArray(job.zones) || !job.zones.length || !Array.isArray(job.compartments) || !job.compartments.length) return "the order is not complete";
   if (o.shape !== "VM.Standard.A1.Flex" || s?.ocpus !== FREE.ocpus || s?.memoryInGBs !== FREE.memoryInGBs || !(disk >= 50 && disk <= FREE.disk) || o.displayName !== NAME) return "the order is not the free server";
+  const extra = Object.entries(KNOWN).flatMap(([part, known]) => Object.keys((part === "order" ? o : o[part]) ?? {}).filter((k) => !known.includes(k)));
+  if (extra.length) return `the order asks for more than the free server (${extra.join(", ")})`;
   if (!(Date.parse(job.until) > 0)) return "the order has no end";
   return undefined;
 }
@@ -37,9 +53,9 @@ export function wrongOrder(job) {
 export function asker({ meta = "http://169.254.169.254/opc/v2", service = (name, region) => `https://${name}.${region}.oraclecloud.com`, now = Date.now, kept = { get: () => ({}), set: () => {} } } = {}) {
   let session;
   const metadata = async (path) => {
-    const r = await fetch(`${meta}/${path}`, { headers: { authorization: "Bearer Oracle" }, signal: AbortSignal.timeout(10_000) });
-    if (!r.ok) throw new Error(`the machine's own page ${path} said ${r.status}`);
-    return r.text();
+    const r = await send(`${meta}/${path}`, { headers: { authorization: "Bearer Oracle" }, timeout: 10_000 });
+    if (r.status !== 200) throw new Error(`the machine's own page ${path} said ${r.status}`);
+    return r.text;
   };
   /** A pass of about 20 minutes, made from the machine's certificate. */
   async function pass() {
@@ -50,19 +66,18 @@ export function asker({ meta = "http://169.254.169.254/opc/v2", service = (name,
     const pair = generateKeyPairSync("rsa", { modulusLength: 2048 });
     const url = `${service("auth", at)}/v1/x509`;
     const body = JSON.stringify({ certificate: bare(cert), publicKey: bare(pair.publicKey.export({ type: "spki", format: "pem" })), intermediateCertificates: [bare(between)] });
-    const r = await fetch(url, { method: "POST", body, headers: signed("POST", url, body, `${tenancy}/fed-x509/${x.fingerprint}`, createPrivateKey(key), { host: false }), signal: AbortSignal.timeout(30_000) });
-    if (!r.ok) throw new Error(`Oracle gave no pass (${r.status})`);
-    const { token } = await r.json(), { exp } = JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString());
+    const r = await send(url, { method: "POST", body, headers: signed("POST", url, body, `${tenancy}/fed-x509/${x.fingerprint}`, createPrivateKey(key), { host: false }), timeout: 30_000 });
+    if (r.status !== 200) throw new Error(`Oracle gave no pass (${r.status})`);
+    const { token } = JSON.parse(r.text), { exp } = JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString());
     session = { token, key: pair.privateKey, region: at, until: exp * 1000 };
     return session;
   }
   async function call(name, method, path, body, extra = {}) {
     const p = await pass(), url = service(name, p.region) + path, text = body === undefined ? undefined : JSON.stringify(body);
-    const r = await fetch(url, { method, ...(text === undefined ? {} : { body: text }), headers: { ...signed(method, url, text, `ST$${p.token}`, p.key), ...extra }, signal: AbortSignal.timeout(45_000) });
-    const said = await r.text();
+    const r = await send(url, { method, body: text, headers: { ...signed(method, url, text, `ST$${p.token}`, p.key), ...extra }, timeout: 45_000 });
     let data;
-    try { data = JSON.parse(said); } catch { /* no JSON */ }
-    return { status: r.status, data, next: r.headers.get("opc-next-page"), message: String(data?.message ?? "") };
+    try { data = JSON.parse(r.text); } catch { /* no JSON */ }
+    return { status: r.status, data, next: r.headers["opc-next-page"], message: String(data?.message ?? "") };
   }
   /** The order, or undefined while the owner has not laid one down (Oracle says "not found" also for "not allowed"). */
   async function order() {
@@ -93,6 +108,8 @@ export function asker({ meta = "http://169.254.169.254/opc/v2", service = (name,
     if (!job) return { state: "waiting" };
     const wrong = wrongOrder(job);
     if (wrong) return { state: "refused", why: wrong };
+    // A real no is not asked again; a new order (the owner's line once more) starts anew.
+    if (kept.get().no?.until === job.until) return { state: "refused", why: kept.get().no.why };
     const there = await arms(job), ours = there.find((i) => i.displayName === NAME);
     if (ours) { keep({ got: String(job.until), retry: null }); return { state: "made", id: ours.id }; }
     // Somebody took the server away again: that is a decision, not a gap to fill. A new order starts anew.
@@ -101,16 +118,20 @@ export function asker({ meta = "http://169.254.169.254/opc/v2", service = (name,
     if (now() >= Date.parse(job.until)) return { state: "ended", why: "the time for asking is over" };
     // The same mark on a repeated order makes Oracle answer for the first one instead of making a second server.
     // It is written down before the order goes out: a run that is stopped in the middle leaves it for the next one.
-    const turn = kept.get().zone ?? 0, retry = kept.get().retry ?? { mark: randomUUID(), zone: job.zones[turn % job.zones.length] };
-    if (!kept.get().retry) keep({ retry, zone: (turn + 1) % job.zones.length });
+    const turn = kept.get().zone ?? 0, open = kept.get().retry?.until === job.until ? kept.get().retry : undefined;
+    const retry = open ?? { until: job.until, mark: randomUUID(), zone: job.zones[turn % job.zones.length] };
+    if (!open) keep({ retry, zone: (turn + 1) % job.zones.length });
     const r = await call("iaas", "POST", "/20160918/instances", { ...job.order, availabilityDomain: retry.zone }, { "opc-retry-token": retry.mark });
     if (r.status === 200) { keep({ got: String(job.until), retry: null }); return { state: "made", id: r.data?.id }; }
     if (/out of (host )?capacity/i.test(r.message)) { keep({ retry: null }); return { state: "asking", why: "no free server right now", left: job.zones.length - 1 }; }
     // Not allowed yet: a new permission takes some minutes to arrive everywhere.
     if (r.status === 401 || r.status === 404) { keep({ retry: null }); return { state: "asking", why: `not allowed (${r.status})` }; }
+    // The mark is used up; the look for servers above says whether its order was filled.
+    if (/RetryToken/.test(String(r.data?.code))) keep({ retry: null });
     if (r.status === 429 || r.status === 409 || r.status >= 500) return { state: "asking", why: `no clear answer (${r.status})` };
-    keep({ retry: null });
-    return { state: "refused", why: `Oracle refused (${r.status} ${String(r.data?.code ?? "")})` };
+    const why = `Oracle refused (${r.status} ${String(r.data?.code ?? "")})`;
+    keep({ retry: null, no: { until: job.until, why } });
+    return { state: "refused", why };
   }
   return { round };
 }
@@ -125,14 +146,21 @@ export async function run(round, pause = 5_000) {
 }
 
 // Started by a timer (impex-model-ask.timer), so between two runs it takes no memory. Says how it stands on its output, which the unit
-// keeps in a file. `over` in the state folder: there is nothing left to do, and the unit does not start any more.
+// keeps in a file. Once the server is there, or it was refused or is over, it asks nobody any more; every six hours it looks whether the
+// owner has laid down a new order.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const dir = process.env.STATE_DIRECTORY ?? ".", file = `${dir}/kept.json`;
   const get = () => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return {}; } };
   const set = (v) => { fs.writeFileSync(`${file}.new`, JSON.stringify(v)); fs.renameSync(`${file}.new`, file); };
+  const { MODEL_ASK_META: meta, MODEL_ASK_SERVICE: at } = process.env; // for the tests; the unit sets neither
+  const was = get().over;
   let s;
-  try { s = await run(asker({ kept: { get, set } }).round); } catch (e) { s = { state: "asking", why: String(e?.cause?.code ?? e?.message).slice(0, 160) }; }
-  console.log(JSON.stringify({ ...s, at: new Date().toISOString() }));
-  console.error(`${s.state}${s.why ? `: ${s.why}` : ""}`);
-  if (s.state === "made" || s.state === "ended") fs.writeFileSync(`${dir}/over`, "");
+  if (was && Date.now() - was.at < 6 * 3_600_000) s = was.said;
+  else {
+    try { s = await run(asker({ ...(meta ? { meta } : {}), ...(at ? { service: () => at } : {}), kept: { get, set } }).round); }
+    catch (e) { s = { state: "asking", why: String(e?.code ?? e?.message).slice(0, 160) }; }
+    set({ ...get(), over: ["made", "refused", "ended"].includes(s.state) ? { said: s, at: Date.now() } : null });
+    console.error(`${s.state}${s.why ? `: ${s.why}` : ""}`);
+  }
+  console.log(JSON.stringify(s));
 }

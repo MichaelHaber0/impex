@@ -30,7 +30,7 @@ private, and an answer on the days when every free allowance is used up. Hundred
 - Free Arm servers are often sold out (2026-12-27: his first real run got that far), and Cloud Shell closes after 20 quiet minutes. So `create.sh
   --unattended` lays the exact order into a private bucket and lets the server that runs already send it (`ask.mjs`, signed as that machine, no key
   kept). The right covers only making a server, ends by itself after 30 days, and is given only when the account's limits allow no kind of server
-  that costs money: a right to make one cannot name its size. The program looks for any Arm server before every try and reuses Oracle's retry
+  that costs money: a right to make one cannot name its size. It names seven single permissions, so nothing can be changed or deleted with it. The program looks for any Arm server before every try and reuses Oracle's retry
   mark after an unclear answer. Programs with a network of their own there (IMPEX, the public number) cannot reach the machine's pass.
   A timer starts it every five minutes for a few seconds; nothing stays in the 1 GB machine's memory.
   The order holds the new server's password, so whoever reads that bucket has it; only the owner and that machine can.
