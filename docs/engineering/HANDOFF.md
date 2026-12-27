@@ -74,6 +74,7 @@ Format:
 ## 2026-12-27: "busy" from a web service that is not, and a rehearsal from a release with accounts (Claude Code, branch claude/project-thread-395u7f)
 - Changed: `src/public/control.ts` (`heldMemory`, E-2275): the memory reading no longer counts Node's own file pages beyond 32 MB, because Linux takes them back near the limit. `scripts/rehearse-public-web.ts`: works from a release with or without the desktop app's accounts, checks that a login made on the older one survives there and back, and asks 400 times before new accounts are made.
 - Verified: the rehearsal from 0cbd3cd and from e7e4045c, all checks pass (before: 4 failed from e7e4045c); 662 tests of the public service and the accounts pass. All on a cloud computer with made-up people.
+- E-2276 (second change, from the independent review): a password check starts only with room for it (`room` in `passwords.ts`); two at a time, one at a time or "busy". Limit: a reset that loses its room while it waits in line uses up its code; the person asks for a new one. Checked with the real service in a kernel limit of 180 MB.
 - Not verified / assumed: the reading on the real server, and how often a real person got the wrong "busy".
 - Open: goes live with a later release of the public web service; the public number uses the same reading.
 
