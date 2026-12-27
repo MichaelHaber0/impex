@@ -27,6 +27,9 @@ do" (18:28Z). ADR-0393 waited for a press whenever his words had not asked for e
   never his words, so such a step is always the shown kind.
 - Voice counts as his words: a video that says "send it" while a message stands ready can send it.
 
+- What counts as money is a list of places and names, plus an amount in his own words ("send mom 50 dollars"), plus the model's word `pays`. A bank nobody listed, asked
+  "send it" with no amount and with a model that says "sends", sends without his yes. The list errs the other way on purpose: it asks once at "Submit" on a page called "Order of the Phoenix".
+
 ## Rejected
 - No sight of steps he did not ask for: then nobody would ever learn that a page steers the PC. 5 seconds need nothing from him.
 - Payments without a press: "Never enable unauthorized spending" is a permanent rule of the project.
