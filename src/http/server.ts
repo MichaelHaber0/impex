@@ -30,6 +30,7 @@ import { startPhotonChannel } from "../photon/channel.ts";
 import { acceptRemoteReview } from "../sessionlog/index.ts";
 import { photonReceipts } from "../photon/receipts.ts";
 import { createPhotonConnector, photonSetup } from "../photon/connector.ts";
+import { AccountProblem } from "../account/index.ts";
 import { businessApi } from "../business-os/api.ts";
 import { businessRuntime } from "../automations/index.ts";
 import http from "node:http";
@@ -126,6 +127,17 @@ const body = z
   })
   .strict();
 // His key of the Claude Console and its switch (ADR-0401). No limit can be sent along: the limits are code.
+const ACCOUNT_WINDOW = "Your IMPEX account works in the desktop app only. Open IMPEX from its desktop icon.";
+const accountName = z.string().max(200), accountPassword = z.string().max(500), mix = z.boolean().default(false);
+const accountAct = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("create"), name: accountName, password: accountPassword, mix }).strict(),
+  z.object({ action: z.literal("login"), name: accountName, password: accountPassword, mix }).strict(),
+  z.object({ action: z.literal("recover"), name: accountName, code: z.string().max(100), password: accountPassword, mix }).strict(),
+  z.object({ action: z.literal("password"), password: accountPassword, next: accountPassword }).strict(),
+  z.object({ action: z.literal("delete"), password: accountPassword }).strict(),
+  z.object({ action: z.enum(["logout", "save", "later"]) }).strict(),
+  z.object({ action: z.literal("look"), look: z.record(z.string().regex(/^impex\.[\w.]{1,40}$/), z.string().max(4_000)).refine((l) => Object.keys(l).length <= 20) }).strict(),
+]);
 const claudeAct = z.discriminatedUnion("action", [
   z.object({ action: z.literal("enter"), key: z.string().min(1).max(600), organization: z.string().max(100) }).strict(),
   z.object({ action: z.enum(["on", "off", "remove"]) }).strict(),
@@ -934,6 +946,29 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         if (!b) return;
         const r = await app.addKey(b.provider, b.key); // the key itself is never sent back or logged
         return send(res, r.ok ? 200 : 400, r.ok ? { ok: true, models: r.models } : { error: r.error });
+      }
+      // The IMPEX account (ADR-0424). Only the desktop app's own window acts here: a program with the sign-in code could otherwise make an
+      // account of its own and carry his information away in it. Passwords and codes are neither logged nor sent back.
+      if (route === "/v1/account") {
+        if (get) return send(res, 200, { ...(await app.account.status({ ask: from === "window" })), can: from === "window" });
+        if (!post) return send(res, 405, { error: "Use GET or POST." });
+        if (from !== "window") return who.stale(req) ? send(res, 409, { error: who.money(req)?.error ?? ACCOUNT_WINDOW }) : send(res, 403, { error: ACCOUNT_WINDOW });
+        const b = await json(accountAct, 'Body must be JSON: {"action": "login", "name": "...", "password": "..."}.');
+        if (!b) return;
+        try {
+          const done = b.action === "create" ? await app.account.create(b.name, b.password, { mix: b.mix })
+            : b.action === "login" ? await app.account.login(b.name, b.password, { mix: b.mix })
+            : b.action === "recover" ? await app.account.recover(b.name, b.code, b.password, { mix: b.mix })
+            : b.action === "password" ? await app.account.changePassword(b.password, b.next)
+            : b.action === "logout" ? await app.account.logout()
+            : b.action === "delete" ? await app.account.remove(b.password)
+            : b.action === "save" ? await app.account.save()
+            : b.action === "look" ? app.account.look(b.look) : app.account.later();
+          return send(res, 200, { ok: true, ...(b.action === "look" ? {} : { ...(await app.account.status()), can: true }), ...(done ?? {}) });
+        } catch (e) {
+          const code = e instanceof AccountProblem ? e.code : undefined;
+          return send(res, 400, { error: app.logger.redact(e instanceof Error ? e.message : String(e)), ...(code ? { code } : {}) });
+        }
       }
       // The vault from the window (ADR-0374). No tool reaches this; the passphrase is neither logged nor sent back.
       if (route === "/v1/vault") {

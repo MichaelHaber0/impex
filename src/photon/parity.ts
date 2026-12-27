@@ -36,6 +36,7 @@ export const WINDOW_PARITY: Record<string, Way> = {
   "/v1/schedules/reminders/done": tools("cancel_schedule"),
   "/v1/settings": tools("settings_show", "settings_change"),
   "/v1/manage": tools("start_goal", "cancel_goal", "resume_goal", "automation_preset", "workflow_manage", "forget", "memory_correct", "memory_confirm", "delete_skill", "forget_lesson", "connect_service", "disconnect_service", "connection_reconnect", "vault_status"),
+  "/v1/account": only("the account's password is typed in the desktop app only, never in a text"),
   "/v1/vault": only("the vault's passphrase is typed in the window, never in a text; vault_status tells whether it is open"),
   "/v1/proposals": tools("proposals_show", "proposal_decide"),
   "/v1/memory/export": tools("memory_export"),

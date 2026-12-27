@@ -598,6 +598,10 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - IMPEX for Windows (ADR-0412, `src/desktop/app/`, `scripts/build-pc-app.ts`; first release 1.0.9, 2026-12-25): `IMPEX-Setup.exe` fetches the newest approved
   release, checks that this repository's workflow built it, updates at every start and goes back by itself when the new version does not answer.
   The user's name comes from `IMPEX_OWNER_NAME`. Tested on a Windows runner (`scripts/check-pc-app.ts`), without a model.
+- An IMPEX account in the desktop app (ADR-0424, `src/account/`, `src/public/saved.ts`): log in with a name and password, and settings, notes, contacts, lists, model
+  keys and the newest conversations are saved by themselves, encrypted with a key the service never gets, and come back after a reinstall or on another computer.
+  A recovery code, shown once, replaces a forgotten password. Reminders, schedules, goals and device sign-ins stay on the computer. Tested with two
+  computers and the real service code on one machine and in a real browser; not yet on the live service.
 - Setup guides: `docs/IMPEX-GUIDE.txt` (the PC), `docs/ORACLE-CLOUD-SETUP.txt` (the server), `docs/zero-cost-egress.md`,
   `docs/disaster-recovery.md`.
 

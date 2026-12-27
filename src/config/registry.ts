@@ -175,6 +175,7 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
   // ---- Window, local API and sign-in
   { name: "IMPEX_API_TOKEN", section: "window", where: "any", type: "text", values: "24 or more of letters, digits, _ . ~ -", secret: true, about: "The password of the window and the local API; npm run setup makes one." },
   { name: "IMPEX_API_PORT", section: "window", where: "any", type: "number", values: "a port number from 1 to 65535", default: "7700", about: "The port of the window and the local API, on 127.0.0.1." },
+  { name: "IMPEX_ACCOUNT_URL", section: "window", where: "pc", type: "url", values: "off, or an HTTPS origin", default: "https://public.theimpex.duckdns.org", about: "Where the IMPEX account of the desktop app is kept (ADR-0424); off: no account, everything stays on this computer." },
   { name: "IMPEX_LOGIN_EMAIL", section: "window", where: "server", type: "text", values: "an email address", secret: true, about: "Email-and-password sign-in to the hosted window: the address." },
   { name: "IMPEX_LOGIN_HASH", section: "window", where: "server", type: "text", values: "scrypt$salt$hash (base64url)", secret: true, about: "Email-and-password sign-in to the hosted window: the password's scrypt hash." },
   { name: "IMPEX_TRUST_PROXY", section: "window", where: "any", type: "choice", values: "cloudflare | xff | none", about: "Which proxy in front of this machine to believe for the sign-in lock-out's client address; unset, none (IMPEX_TUNNEL=on means cloudflare)." },

@@ -2856,6 +2856,211 @@ function vaultRow() {
   return row;
 }
 
+// The IMPEX account (ADR-0424): only IMPEX's desktop app can log in. Passwords go to IMPEX on this computer, which sends the service a
+// proof made from them, never the password. How the window looks is kept in this browser store, so it is handed over and taken back here.
+const LOOK = ["impex.theme", "impex.skin4", "impex.glass", "impex.ultracode", "impex.deepcode", "impex.recent", "impex.side"];
+const lookNow = () => Object.fromEntries(LOOK.map((k) => [k, store.get(k)]).filter(([, v]) => v !== null));
+const account = { now: undefined, listeners: new Set() };
+function accountIs(status) {
+  account.now = status;
+  const button = $("account-nav");
+  if (button) {
+    button.hidden = !status.can || status.service === "off";
+    button.querySelector("span").textContent = status.loggedIn ? status.name : "Log in";
+    button.classList.toggle("warn", Boolean(status.problem));
+    button.title = status.problem || (status.loggedIn ? "Your IMPEX account" : "Log in to your IMPEX account");
+  }
+  for (const f of [...account.listeners]) f();
+}
+/** The look of the account goes into this window; true when it was another one until now. */
+function takeLook(look) {
+  const same = () => LOOK.every((k) => (look[k] ?? null) === store.get(k));
+  if (!look || same()) return false;
+  for (const k of LOOK) store.set(k, look[k] ?? null);
+  return same(); // a browser that keeps nothing must not load the page again and again
+}
+let lookSent;
+async function giveLook() {
+  const look = lookNow(), text = JSON.stringify(look);
+  if (!account.now?.can || !account.now.loggedIn || text === lookSent) return;
+  try { await api("/v1/account", { action: "look", look }); lookSent = text; } catch { /* the next time */ }
+}
+/** One step of his; `mix` is asked when this computer holds the information of another account. */
+async function accountDo(body) {
+  try { return await api("/v1/account", body); } catch (e) {
+    if (e.data?.code === "other" && confirm(e.message + " Go on?")) return api("/v1/account", { ...body, mix: true });
+    throw e.data?.code === "other" ? new Error("Nothing was changed.") : e;
+  }
+}
+async function accountIn(r) {
+  accountIs(r);
+  const what = (r.restored || []).join(", ");
+  if (r.restart) {
+    toast("You are logged in. IMPEX starts again to use what came with your account.", 6000);
+    takeLook(r.look);
+    try { await api("/v1/restart", {}); } catch (e) { toast(e.message, 8000); }
+    return;
+  }
+  toast(what ? "You are logged in. Taken from your account: " + what + "." : "You are logged in.", 6000);
+  if (takeLook(r.look)) { await sleep(1200); location.reload(); return; }
+  refreshState();
+}
+
+/** The card. mode: login | create | forgot | password | delete. */
+function accountCard(mode = "login", first = false) {
+  document.querySelector("dialog.account")?.remove();
+  const box = el("dialog", "account");
+  box.setAttribute("aria-labelledby", "account-title");
+  const close = () => { box.close(); box.remove(); };
+  let code; // while the recovery code is on the screen
+  box.addEventListener("cancel", (e) => { e.preventDefault(); if (!code && !box.querySelector("button[type=submit]")?.disabled) later(); });
+  const later = () => { close(); if (first) void api("/v1/account", { action: "later" }).then(accountIs).catch(() => {}); };
+  const TEXT = {
+    login: ["Log in to IMPEX", "Your settings, notes, contacts, lists and conversations come back on this computer.", "Log in"],
+    create: ["Create your account", "It keeps your settings and information, encrypted with your password, so they are there again after a reinstall or on a new computer.", "Create account"],
+    forgot: ["Forgot your password", "Type the recovery code you got when you made the account, and a new password.", "Set the new password"],
+    password: ["Change your password", "Your other computers have to log in again. Your recovery code stays the same.", "Change password"],
+    delete: ["Delete your account", "What the account keeps is deleted for good. Everything on this computer stays.", "Delete the account"],
+  };
+  const draw = (m, name = "") => {
+    const [title, note, go] = TEXT[m];
+    const form = el("form", "login-card");
+    form.autocomplete = "on";
+    const h = el("h1", "", title);
+    h.id = "account-title";
+    const say = el("p", "login-note", note);
+    say.setAttribute("role", "status");
+    form.append(h, say);
+    const input = (label, type, complete, value = "") => {
+      const x = el("input");
+      Object.assign(x, { type, placeholder: label, autocomplete: complete, required: true, value, spellcheck: false });
+      x.setAttribute("aria-label", label);
+      form.appendChild(x);
+      return x;
+    };
+    const making = m === "create" || m === "forgot" || m === "password";
+    const who = m === "password" || m === "delete" ? undefined : input(m === "create" ? "Choose a name, or your email" : "Name or email", "text", "username", name);
+    const recovery = m === "forgot" ? input("Recovery code", "text", "off") : undefined;
+    const was = m === "forgot" ? undefined : m === "create" ? undefined : input(m === "password" ? "Your password now" : "Password", "password", "current-password");
+    const pass = making ? input("New password (10 characters or more)", "password", "new-password") : undefined;
+    const again = making ? input("The same password again", "password", "new-password") : undefined;
+    if (m === "delete") was.placeholder = "Your password";
+    const submit = el("button", m === "delete" ? "bad" : "", go);
+    submit.type = "submit";
+    form.appendChild(submit);
+    const link = (label, act) => { const b = el("button", "login-key-toggle", label); b.type = "button"; b.onclick = act; form.appendChild(b); return b; };
+    if (m === "login") { link("Create an account", () => draw("create", who.value)); link("I forgot my password", () => draw("forgot", who.value)); }
+    if (m === "create" || m === "forgot") link("I have an account and my password", () => draw("login", who.value));
+    link(first ? "Not now" : "Cancel", later);
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      if (submit.disabled) return;
+      if (again && again.value !== pass.value) { say.textContent = "The two passwords are not the same."; say.classList.add("bad"); again.focus(); return; }
+      const all = [...form.querySelectorAll("button")];
+      for (const b of all) b.disabled = true;
+      say.classList.remove("bad");
+      say.textContent = "One moment…";
+      try {
+        if (m === "create") {
+          await api("/v1/account", { action: "look", look: lookNow() });
+          const r = await accountDo({ action: "create", name: who.value, password: pass.value });
+          lookSent = JSON.stringify(lookNow());
+          showCode(r.recovery, r);
+        } else if (m === "login" || m === "forgot") {
+          const r = await accountDo(m === "login" ? { action: "login", name: who.value, password: was.value } : { action: "recover", name: who.value, code: recovery.value, password: pass.value });
+          close();
+          await accountIn(r);
+        } else {
+          accountIs(await api("/v1/account", m === "password" ? { action: "password", password: was.value, next: pass.value } : { action: "delete", password: was.value }));
+          close();
+          toast(m === "password" ? "Your password is changed." : "Your account is deleted. Everything on this computer is still here.", 5000);
+        }
+      } catch (err) {
+        for (const b of all) b.disabled = false;
+        say.textContent = err.message;
+        say.classList.add("bad");
+        void api("/v1/account").then(accountIs).catch(() => {}); // logged in, but the information did not come yet
+      }
+    };
+    box.replaceChildren(form);
+    (who && !who.value ? who : recovery ?? was ?? pass).focus();
+  };
+  const showCode = (recovery, r) => {
+    code = recovery;
+    const card = el("div", "login-card");
+    const h = el("h1", "", "Keep this recovery code");
+    h.id = "account-title";
+    const shown = el("output", "account-code", recovery);
+    const copy = el("button", "second", "Copy the code"), done = el("button", "", "I have kept it");
+    copy.type = done.type = "button";
+    copy.onclick = async () => { try { await navigator.clipboard.writeText(recovery); copy.textContent = "Copied"; } catch { getSelection().selectAllChildren(shown); toast("Press Ctrl+C to copy it."); } };
+    done.onclick = () => { code = undefined; close(); accountIs(r); toast(r.problem || "Your account is ready. IMPEX saves to it by itself.", 5000); };
+    card.append(h, el("p", "login-note", "It is shown only once. Without your password or this code nobody can open what your account keeps, not even IMPEX. Write it down or save it somewhere safe."), shown, copy, done);
+    box.replaceChildren(card);
+    copy.focus();
+  };
+  document.body.appendChild(box);
+  box.showModal();
+  draw(mode);
+}
+
+/** The first row of Settings. */
+function accountRow() {
+  const row = el("div", "set account-row"), grow = el("div", "grow");
+  row.appendChild(grow);
+  const draw = () => {
+    if (!row.isConnected && row.dataset.drawn) { account.listeners.delete(draw); return; }
+    const s = account.now;
+    row.hidden = !s || s.service === "off";
+    row.querySelector(":scope > .row")?.remove();
+    if (!s) return;
+    row.dataset.drawn = "1";
+    const name = el("div", "name", "IMPEX account");
+    name.appendChild(el("span", "badge" + (s.loggedIn ? (s.problem ? " warn" : " ok") : ""), s.loggedIn ? "logged in as " + s.name : "not logged in"));
+    const lines = [s.loggedIn
+      ? (s.savedAt ? "Last saved " + new Date(s.savedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) + ". " : "") + "Your settings, notes, contacts, lists, model keys and newest conversations are saved by themselves, encrypted with your password."
+      : "Log in and your settings and information are saved with your account, encrypted, so they are there again after a reinstall or on a new computer.",
+      "Reminders, schedules and goals stay on this computer, and so do sign-ins that belong to it."];
+    grow.replaceChildren(name, el("div", "desc", lines.join(" ")));
+    if (s.problem) grow.appendChild(el("div", "desc account-problem", s.problem));
+    if (!s.can) { grow.appendChild(el("div", "desc", "Open IMPEX from its desktop icon to log in or out.")); return; }
+    if (s.service === "away") grow.appendChild(el("div", "desc account-problem", "The account service can't be reached right now. Everything on this computer works as always."));
+    const buttons = el("div", "row");
+    const button = (label, act, cls = "") => {
+      const b = el("button", "btn sm" + cls, label);
+      b.type = "button";
+      b.onclick = async () => { b.disabled = true; try { await act(); } catch (e) { toast(e.message, 6000); api("/v1/account").then(accountIs).catch(() => {}); } b.disabled = false; };
+      buttons.appendChild(b);
+    };
+    if (s.loggedIn) {
+      button("Save now", async () => { await giveLook(); accountIs(await api("/v1/account", { action: "save" })); toast("Saved to your account."); });
+      button("Change password", () => accountCard("password"));
+      button("Log out", async () => { if (confirm("Log out? Everything on this computer stays here; it is no longer saved to your account.")) accountIs(await api("/v1/account", { action: "logout" })); });
+      button("Delete account", () => accountCard("delete"));
+    } else {
+      button("Log in", () => accountCard("login"), " go");
+      button("Create account", () => accountCard("create"));
+    }
+    row.appendChild(buttons);
+  };
+  account.listeners.add(draw);
+  draw();
+  api("/v1/account").then(accountIs).catch(() => {});
+  return row;
+}
+if (token) (async () => {
+  $("account-nav")?.addEventListener("click", () => (account.now?.loggedIn ? show("settings") : accountCard("login")));
+  try {
+    const s = await api("/v1/account");
+    accountIs(s);
+    if (!s.can) return;
+    if (s.loggedIn) { if (s.look && takeLook(s.look)) return void location.reload(); }
+    else if (s.service === "on" && !s.later && !s.name) accountCard("login", true);
+    await giveLook();
+    setInterval(giveLook, 20_000);
+  } catch { /* IMPEX is older than its window, or not there: no account now */ }
+})();
+
 // ---------------------------------------------------------------- settings are the chat (2026-11-16)
 // Everything is done by talking to IMPEX: connecting a service (its sign-in page pops up), schedules, goals,
 // models, memory and skills all still work, they just have no page.
@@ -2890,7 +3095,7 @@ renderView = async function (view) {
   if (view === "settings" && personality) {
     const restart = [...page.querySelectorAll(".set")].find((s) => /Restart/.test(s.querySelector(".name")?.textContent || ""));
     page.textContent = "";
-    page.append(head, el("h2", "", "Settings"), personality);
+    page.append(head, el("h2", "", "Settings"), accountRow(), personality);
     const go = el("button", "btn sm go", "Open Connectors");
     go.type = "button";
     go.onclick = () => show("connections");

@@ -37,6 +37,7 @@ export const OWN_STATE: readonly string[] = [
   "photon-queue.json", "telegram-queue.json", "whatsapp-queue.json", "photon-chats.json", "telegram.json", "whatsapp.json", "email.json", // his messages
   "inbox.json", "quiet-held.json", "quiet-hours.json", "notify-prefs.json", "push.json", "email-sent.json", // what reaches him, and what was sent
   "connections.json", "connections.device.json", "model-keys.json", "vault.json", "vault.json.sealed", "reminders-widget.key", "pc-bridge.key", "pc-bridge.ready", // what IMPEX is connected to
+  "account.json", "account.key", // his IMPEX account and this computer's login to it (ADR-0424)
   "paid-claude.json", // the locked key and the switch of the paid Claude models
   "outside-text.json", "private-files.json", // which files hold text from outside, and which hold something private
   "maintenance/products.json", "adapters/index.json", "tools/index.json", "businesses/stop.json", "businesses/constitution.json",
@@ -53,7 +54,7 @@ export const LEFT_OUT: Readonly<Record<string, string>> = {
   "code-scores.json": "measured", "model-limits.json": "measured", "model-rotation.json": "measured", "model-scout.json": "measured", "model-speed.json": "measured",
   "health.json": "last run", "automations.json": "last run", "telegram-offset.json": "last seen", "second-opinion.json": "count of a day", "photon-welcomed.json": "said once",
   "research-cache.json": "text from outside, read as such", "observer-hooks": "text from outside, read as such",
-  "voice-replies.json": "how an answer is spoken", "pet.json": "shown or not",
+  "voice-replies.json": "how an answer is spoken", "window-look.json": "how the window looks", "account-before": "copies of what a login replaced; nothing reads them back", "pet.json": "shown or not",
   "self-update.json": "written by the helper that restarts IMPEX", "relaunch-last.log": "written by the helper that restarts IMPEX", "impex.lock": "this process's lock",
   "photon-receipts.sqlite": "a database: its waiting rows are checked one by one (photon/receipts.ts)", "business.db": "a database", "engineering.sqlite": "a database",
 };
