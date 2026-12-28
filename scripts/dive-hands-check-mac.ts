@@ -464,7 +464,7 @@ const steps: Array<[string, () => Promise<string | void>]> = [
     await sleep(300);
     await theUser("move 60 0");
     expect(await running === "taken", "the user moved the mouse and it went on drawing");
-    return `${strokes.length} strokes in ${ms} ms, ${Math.round(share * 100)}% arrived, lines ${thickness(after).toFixed(1)} thick`;
+    return `${strokes.length} strokes in ${ms} ms, ${Math.round(share * 100)}% arrived, lines ${thickness(before, after, strokes, part.w, part.h).toFixed(1)} thick`;
   }],
 ];
 
