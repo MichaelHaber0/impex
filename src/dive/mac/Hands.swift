@@ -254,12 +254,13 @@ enum Taps {
         if code != 53 && (going > 0 || (!inOwn && tookAt >= 0 && now() - tookAt < 4000 && now() - ownKeyAt < 8000)), let copy = event.copy() {
             count(1)
             ownKeyAt = now()
+            took()
             back.async {
                 let to = tookFrom
+                if Apps.active() != to { rest(40) } // a letter of Dive's that is on its way still arrives where it belongs
                 if Apps.bring(to) { copy.setIntegerValueField(.eventSourceUserData, value: S.mine); copy.post(tap: .cghidEventTap); rest(8) }
                 count(-1)
             }
-            took()
             return true
         }
         if inOwn { return false }
@@ -1074,6 +1075,7 @@ enum Do {
                 }
                 pid = p; win = now; on = f
             }
+            try Mouse.check() // asking the program can take a while, and the user may have begun to write
             if c == "\n" { Keys.press(0x24, soft ? .maskShift : []) } else if c == "\t" { Keys.press(0x30) } else { Keys.write(c) }
             done += String(c).utf16.count
             // Some programs lose letters that come faster than they draw.
@@ -1191,6 +1193,10 @@ enum Do {
             func first(_ ok: (String) -> Bool) -> (String, URL)? { all.filter { ok($0.0.lowercased()) }.min { $0.0.count < $1.0.count } }
             guard let best = first({ $0 == low }) ?? first({ $0 == w }) ?? first({ $0.hasPrefix(w) }) ?? first({ $0.contains(w) }) ?? (w.count > 3 ? first({ w.contains($0) && $0.count > 3 }) : nil) else { throw Problem("No app called \"\(cut(what, 80))\" is installed.") }
             opened = best.0
+            // One that is only just starting cannot be asked to come to the front: macOS then says that it is not open anymore.
+            if let id = Bundle(url: best.1)?.bundleIdentifier {
+                for _ in 0..<150 where NSRunningApplication.runningApplications(withBundleIdentifier: id).contains(where: { !$0.isFinishedLaunching && !$0.isTerminated }) { try Mouse.pause(100) }
+            }
             NSWorkspace.shared.openApplication(at: best.1, configuration: how, completionHandler: ended)
         }
         if done.wait(timeout: .now() + 20) == .success, let why { throw Problem("It could not be opened: \(why)") }

@@ -117,6 +117,13 @@ func aside(_ bundle: String) {
         print("size \(one.rawValue), place \(two.rawValue)")
     }
 }
+/** How many windows a program has: 0 while it is only starting. */
+func windows(_ bundle: String) -> Int {
+    guard let a = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first(where: { !$0.isTerminated }) else { return 0 }
+    var v: CFTypeRef?
+    AXUIElementCopyAttributeValue(AXUIElementCreateApplication(a.processIdentifier), "AXWindows" as CFString, &v)
+    return (v as? [AXUIElement])?.count ?? 0
+}
 /** What a program tells macOS about its window, for looking into a failure. */
 func tree(_ bundle: String) {
     guard let a = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first else { print("it does not run"); return }
@@ -133,6 +140,7 @@ func tree(_ bundle: String) {
 }
 
 switch CommandLine.arguments.dropFirst().first ?? "" {
+case "windows": print(windows(CommandLine.arguments.last!))
 case "aside": aside(CommandLine.arguments.last!)
 case "tree": tree(CommandLine.arguments.last!)
 case "dock":

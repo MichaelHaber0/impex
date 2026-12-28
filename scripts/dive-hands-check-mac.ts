@@ -480,7 +480,7 @@ async function openPage(html = page()): Promise<void> {
   chrome?.kill();
   await sleep(1000);
   chrome = spawn("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", [`--user-data-dir=${path.join(folder, `chrome${Date.now()}`)}`, "--no-first-run", "--no-default-browser-check", "--disable-sync", "--use-mock-keychain", "--password-store=basic", "--window-position=0,30", "--window-size=1000,700", pathToFileURL(file).href], { stdio: "ignore" });
-  await sleep(3000);
+  await until("Chrome's window", 60_000, () => Number(execFileSync(program, ["windows", "com.google.Chrome"], { encoding: "utf8" })) > 0).catch(() => { shot("page"); throw new Error("Chrome did not open"); });
   await hands.open("Google Chrome"); // it runs, and comes to the front
   for (const t = Date.now(); ; await sleep(500)) {
     const front = await hands.front();
