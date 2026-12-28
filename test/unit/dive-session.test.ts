@@ -10,7 +10,7 @@ import type { Brain, BrainEvents, BrainSetup } from "../../src/dive/brain.ts";
 import { HandsError, type Hands, type HandsEvent, type Was } from "../../src/dive/hands.ts";
 import { createDive, type DiveOptions } from "../../src/dive/dive.ts";
 import { isPasswordWindow, type Box, type Control, type FileThere, type Front } from "../../src/dive/policy.ts";
-import { openDive, type DiveParts, type ToWindow } from "../../src/dive/session.ts";
+import { CLOSING, FromWindow, openDive, type DiveParts, type ToWindow } from "../../src/dive/session.ts";
 import { createDiveStore, type SettingsChange } from "../../src/dive/store.ts";
 import type { Autonomy } from "../../src/governor.ts";
 import type { z } from "zod";
@@ -43,11 +43,12 @@ class Canvas {
   }
 }
 
-function start(t: TestContext, o: { autonomy?: Autonomy; settings?: z.input<typeof SettingsChange>; world?: Partial<World>; noHands?: string; noLive?: string; halted?: () => string | undefined; eyes?: boolean; parts?: Partial<DiveParts>; answerLooks?: boolean; arm?: Promise<void> } = {}) {
+/** `helpers`: how many times Windows' helper can be started. */
+function start(t: TestContext, o: { helpers?: number; autonomy?: Autonomy; settings?: z.input<typeof SettingsChange>; world?: Partial<World>; noHands?: string; noLive?: string; halted?: () => string | undefined; eyes?: boolean; parts?: Partial<DiveParts>; answerLooks?: boolean; arm?: Promise<void> } = {}) {
   const world: World = { front: { app: "notepad", title: "Notes" }, under: { name: "Save", type: "Button" }, did: [], ...o.world };
   const store = createDiveStore(fs.mkdtempSync(path.join(os.tmpdir(), "impex-dive-")));
   store.change({ mode: "live", ...o.settings });
-  let handsEvent: (e: HandsEvent) => void = () => {};
+  let handsEvent: (e: HandsEvent) => void = () => {}, started = 0;
   const op = async (name: string) => { await sleep(1); await world.before?.(name); if (off) throw new HandsError("Stopped.", "stopped"); };
   let off = false;
   /** As the helper does right before a button or key goes down (Hands.cs, StillThere and StillWriting). */
@@ -84,7 +85,7 @@ function start(t: TestContext, o: { autonomy?: Autonomy; settings?: z.input<type
   const logger = { info: (e: string, d: unknown) => logs.push([e, d]), warn: (e: string, d: unknown) => logs.push([e, d]), error() {}, debug() {}, redact: (s: string) => s } as unknown as DiveParts["logger"];
   const session = openDive("s1", { screen: { x: 0, y: 0, w: 1001, h: 501 }, screens: 2, own: [7] }, {
     store, logger, autonomy: () => o.autonomy ?? "auto", halted: () => o.halted?.(), live: o.noLive ? () => o.noLive! : make("live"), private: make("private"),
-    hands: (on) => { handsEvent = on; return o.noHands ?? hands; }, sleep: () => sleep(1), ...(o.eyes ? { eyes: (on: (e: HandsEvent) => void) => { handsEvent = on; return hands; } } : {}), ...o.parts,
+    hands: (on) => { handsEvent = on; return o.noHands ?? (started++ < (o.helpers ?? 1) ? hands : "it does not start again"); }, sleep: () => sleep(1), ...(o.eyes ? { eyes: (on: (e: HandsEvent) => void) => { handsEvent = on; return hands; } } : {}), ...o.parts,
   }, (m) => {
     out.push(m);
     if (m.t === "look" && o.answerLooks !== false) setImmediate(() => session.from({ t: "frame", d: "AAAA", look: m.look, at: (o.parts?.now ?? Date.now)() }));
@@ -962,8 +963,14 @@ test("a goal ends honestly when nothing moves, and at once with Stop", async (t)
   d.brains[0]!.ev.ready();
   d.session.from({ t: "text", text: "fill in this long form for me" });
   await d.brains[0]!.ev.call({ id: "g", name: "goal", args: { state: "set" } });
+  const slowly = async (minutes: number) => { for (let i = 0; i < minutes; i++) { clock += 60_000; t.mock.timers.tick(60_000); await sleep(2); } };
   await on(12 * 60_000);
-  assert.ok(told() >= 9 && told() <= 11, String(told()));
+  assert.ok(told() >= 9 && told() <= 13, String(told()));
+  assert.equal(d.of("note").some((n) => /could not finish/.test(n.text)), false, "after seven minutes without a step it was over before");
+  await slowly(150);
+  assert.equal(d.of("note").some((n) => /could not finish/.test(n.text)), false);
+  await slowly(60);
+  assert.ok(told() < 45, String(told()));
   assert.match(d.of("note").at(-1)!.text, /I could not finish it .*no more steps/);
   d.session.from({ t: "text", text: "keep playing until you win" });
   await d.act({ do: "click", x: 500, y: 500, target: "Save" });
@@ -1113,13 +1120,219 @@ test("many steps for one wish become a goal by themselves, and a new wish counts
   d.brains[0]!.ev.ready();
   d.session.from({ t: "text", text: "rename these pictures by their date" });
   await six();
-  d.session.from({ t: "text", text: "put the old ones in a folder" });
-  await six();
+  await on(2000);
+  d.session.from({ t: "text", text: "now open the calculator" });
+  await d.act({ do: "move", x: 5, y: 5 }, { do: "move", x: 5, y: 5 });
   await on(20_000);
-  assert.deepEqual(told(), []);
+  assert.deepEqual(told(), [], "two steps are not a long job, and the job before made room");
   await six();
   await on(6000);
-  assert.match(told()[0] ?? "", /"put the old ones in a folder"/);
+  assert.match(told()[0] ?? "", /"now open the calculator"/);
+});
+
+test("a small job that is done stays quiet: it is asked once, says no second time that it is done, and nothing is noted", async (t) => {
+  let clock = 1_000_000;
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const on = async (ms: number) => { for (let i = 0; i < ms / 1000; i++) { clock += 1000; t.mock.timers.tick(1000); await sleep(2); } };
+  const d = start(t, { settings: { asks: false }, parts: { now: () => clock } }), ev = d.brains[0]!.ev;
+  const told = () => d.brains[0]!.told.filter((x) => x.includes("From IMPEX")).length;
+  ev.ready();
+  d.session.from({ t: "text", text: "put these three files in a folder" });
+  ev.thinking(true);
+  await d.act(...Array.from({ length: 4 }, () => ({ do: "move", x: 5, y: 5 })));
+  ev.said("All three are in the folder.", false); ev.said("", true); ev.thinking(false);
+  await on(6000);
+  assert.equal(told(), 1);
+  assert.match(String((await ev.call({ id: "g", name: "goal", args: { state: "reached", why: "done" } })).result), /otherwise say nothing/);
+  await on(60_000);
+  assert.equal(told(), 1);
+  assert.equal(d.of("said").map((m) => m.text).join(""), "All three are in the folder.");
+  assert.equal(d.of("note").filter((n) => n.text).length, 0);
+  // A model that never says so is not asked for minutes either.
+  d.session.from({ t: "text", text: "now sort them by name please" });
+  await d.act(...Array.from({ length: 3 }, () => ({ do: "move", x: 5, y: 5 })));
+  await on(20 * 60_000);
+  assert.ok(told() <= 5, String(told()));
+  assert.equal(d.of("note").filter((n) => n.text).length, 0);
+});
+
+test("the connection to Google breaks while nothing runs: it stays open, and the live model comes back soon (2026-12-28)", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let clock = 1_000_000;
+  const d = start(t, { settings: { asks: false }, parts: { now: () => clock } });
+  d.brains[0]!.ev.ready();
+  clock += 30 * 60_000;
+  d.brains[0]!.ev.ended("the connection ended (1006)", false);
+  assert.equal(d.ended(), 0);
+  assert.deepEqual(d.brains.map((b) => b.kind), ["live", "private"]);
+  d.brains[1]!.ev.ready();
+  t.mock.timers.tick(10_000);
+  assert.deepEqual(d.brains.map((b) => b.kind), ["live", "private", "live"]);
+});
+
+test("Windows' helper ends in the middle of a job: a new one takes over; the fourth time in ten minutes it is over", async (t) => {
+  const d = start(t, { helpers: 9, settings: { asks: false } });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "sort my notes by date" });
+  await d.act({ do: "click", x: 500, y: 500 });
+  for (let i = 0; i < 3; i++) {
+    const guards = d.world.did.filter((x) => x === "guard").length;
+    d.hands({ ev: "gone", why: "it ended" });
+    assert.equal(d.world.did.filter((x) => x === "guard").length, guards + 1, "the new one looks for passwords first");
+    await sleep(30);
+    assert.match(String((await d.act({ do: "click", x: 500, y: 500 })).result), /done/);
+  }
+  d.hands({ ev: "gone", why: "it ended" });
+  assert.match(String((await d.act({ do: "click", x: 500, y: 500 })).error), /cannot be used/);
+});
+
+test("IMPEX is started again in the middle of a long job: the window gives the job to the new one, which sends nothing twice", async (t) => {
+  let clock = 1_000_000;
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const on = async (ms: number) => { for (let i = 0; i < ms / 1000; i++) { clock += 1000; t.mock.timers.tick(1000); await sleep(2); } };
+  const mail = { front: { app: "outlook", title: "Mail" }, under: { name: "Send", type: "Button" } };
+  const a = start(t, { autonomy: "full", settings: { asks: false }, world: mail, parts: { now: () => clock } });
+  a.brains[0]!.ev.ready();
+  a.session.from({ t: "text", text: "send Sam a mail that I am late, and then sort the inbox until it is empty" });
+  await a.act({ do: "click", x: 5, y: 5, effect: "sends" });
+  const job = a.of("job").at(-1)!;
+  assert.deepEqual([job.words, job.own, job.did], ["send Sam a mail that I am late, and then sort the inbox until it is empty", false, ["send"]]);
+  a.session.close(CLOSING);
+  assert.deepEqual(a.of("end"), [{ t: "end", why: CLOSING, again: true }]);
+  const b = start(t, { autonomy: "full", settings: { asks: false }, world: mail, parts: { now: () => clock } });
+  b.session.from(FromWindow.parse({ t: "resume", words: job.words, own: job.own, did: job.did }));
+  b.brains[0]!.ev.ready();
+  await on(6000);
+  const told = b.brains[0]!.told.at(-1) ?? "";
+  assert.match(told, /sort the inbox until it is empty.*One was sent.*Do not do that again/s);
+  b.session.from({ t: "stop" });
+  await on(1000);
+  assert.deepEqual(b.of("job").at(-1), { t: "job" }, "after Stop nothing is kept");
+});
+
+/** A restart of IMPEX: what the window holds, as it gives it to the next one. */
+const held = (d: ReturnType<typeof start>) => { const j = d.of("job").at(-1); return j?.words ? FromWindow.parse({ ...JSON.parse(JSON.stringify(j)), t: "resume" }) : undefined; };
+const MAIL = { front: { app: "outlook", title: "Mail" }, under: { name: "Send", type: "Button" } };
+const free = { autonomy: "full" as const, settings: { asks: false } };
+const sent = (d: ReturnType<typeof start>) => d.world.did.filter((x) => x.startsWith("left")).length;
+const SEND = { do: "click", x: 5, y: 5, effect: "sends" };
+
+test("a limit they set on a long job holds after more than ten minutes and after a restart: nothing is sent without their yes", async (t) => {
+  let clock = 1_000_000;
+  const a = start(t, { ...free, world: MAIL, parts: { now: () => clock } });
+  a.brains[0]!.ev.ready();
+  a.session.from({ t: "text", text: "/goal write a mail to Sam that I am late and send it" });
+  a.session.from({ t: "text", text: "don't send it, I want to read it first" });
+  clock += 30 * 60_000;
+  void a.act(SEND);
+  await sleep(100);
+  assert.deepEqual([sent(a), a.of("review").length], [0, 1]);
+  const job = held(a)!;
+  a.session.close(CLOSING);
+  const b = start(t, { ...free, world: MAIL, parts: { now: () => clock } });
+  b.session.from(job);
+  b.brains[0]!.ev.ready();
+  void b.act(SEND);
+  await sleep(100);
+  assert.deepEqual([sent(b), b.of("review").length], [0, 1]);
+});
+
+test("each way to keep the last press for themselves holds as long as the job, not ten minutes", async (t) => {
+  for (const words of ["leave the sending to me", "just a draft please", "I'll send it myself"]) {
+    let clock = 1_000_000;
+    const d = start(t, { ...free, world: MAIL, parts: { now: () => clock } });
+    d.brains[0]!.ev.ready();
+    d.session.from({ t: "text", text: "/goal write a mail to Sam that I am late and send it" });
+    d.session.from({ t: "text", text: words });
+    clock += 30 * 60_000;
+    d.session.from({ t: "text", text: "use a blue font" });
+    assert.deepEqual(d.of("job").at(-1)!.since, [words, "use a blue font"]);
+    void d.act(SEND);
+    await sleep(60);
+    assert.equal(sent(d), 0, words);
+  }
+});
+
+test("the window hears of a send before the press, and takes it back only when the press surely did not happen", async (t) => {
+  for (const [code, did] of [["", ["send"]], ["changed", []], ["taken", []], ["elevated", ["send"]], ["gone", ["send"]], ["failed", ["send"]]] as const) {
+    const d = start(t, { ...free, world: MAIL });
+    d.brains[0]!.ev.ready();
+    d.session.from({ t: "text", text: "/goal send Sam a mail that I am late, and then sort the inbox" });
+    let before: unknown;
+    d.world.before = (op) => { if (op !== "click") return; before = d.of("job").at(-1)!.did; if (code) throw new HandsError("no", code); };
+    void d.act(SEND);
+    await sleep(100);
+    assert.deepEqual(before, ["send"], code);
+    assert.deepEqual(d.of("job").at(-1)!.did, did, code);
+  }
+});
+
+test("a job that was stopped or taken back is gone from the window at once, and one that is not taken over as well", async (t) => {
+  for (const how of ["stop", "never mind", "button", "esc"]) {
+    const d = start(t, free);
+    d.brains[0]!.ev.ready();
+    d.session.from({ t: "text", text: "/goal sort the old letters" });
+    assert.ok(held(d), how);
+    if (how === "button") d.session.from({ t: "stop" }); else if (how === "esc") d.hands({ ev: "stop" }); else d.session.from({ t: "text", text: how });
+    assert.equal(held(d), undefined, how);
+  }
+  const d = start(t, { ...free, parts: { unsaid: () => "" } });
+  d.session.from({ t: "resume", words: "sort the letters", own: false, did: [] });
+  assert.deepEqual(d.of("job"), [{ t: "job" }]);
+});
+
+test("the time they gave and the size of the job go on over a restart, and a word on a small job does not replace it", async (t) => {
+  let clock = 1_000_000;
+  const parts = { now: () => clock }, a = start(t, { ...free, parts });
+  a.brains[0]!.ev.ready();
+  a.session.from({ t: "text", text: "/goal play solitaire for two hours" });
+  clock += 110 * 60_000;
+  const b = start(t, { ...free, parts });
+  b.session.from(held(a)!);
+  b.brains[0]!.ev.ready();
+  assert.match(String((await b.brains[0]!.ev.call({ id: "1", name: "goal", args: { state: "reached" } })).result), /for 10 more minutes/);
+
+  const moves = (n: number) => Array.from({ length: n }, () => ({ do: "move", x: 5, y: 5 }));
+  const c = start(t, { ...free, parts });
+  c.brains[0]!.ev.ready();
+  c.session.from({ t: "text", text: "draw a house in Paint and save it" });
+  await c.act(...moves(4));
+  c.session.from({ t: "text", text: "make the roof blue" });
+  assert.deepEqual([c.of("job").at(-1)!.words, c.of("job").at(-1)!.since], ["draw a house in Paint and save it", ["make the roof blue"]]);
+  await c.act(...moves(10));
+  const e = start(t, { ...free, parts });
+  e.session.from(held(c)!);
+  e.session.from({ t: "text", text: "open the calculator" });
+  assert.equal(e.of("job").at(-1)!.words, "draw a house in Paint and save it", "a big job is not dropped by the next wish");
+});
+
+test("a line to Google that drops at once is asked for more and more slowly", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  let clock = 1_000_000, calls = 0;
+  const d = start(t, { ...free, parts: { now: () => clock } });
+  for (let s = 0; s < 1800; s++) {
+    const b = d.brains.at(-1)!;
+    if (b.kind === "live" && !b.closed) { calls++; b.ev.ready(); b.ev.ended("1006", false); }
+    clock += 1000;
+    t.mock.timers.tick(1000);
+  }
+  assert.ok(calls > 2 && calls < 8, String(calls));
+});
+
+test("a model that says it thinks and then is silent does not hold a goal up for ever", async (t) => {
+  let clock = 1_000_000;
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const on = async (ms: number) => { for (let i = 0; i < ms / 1000; i++) { clock += 1000; t.mock.timers.tick(1000); await sleep(1); } };
+  const d = start(t, { settings: { asks: false }, parts: { now: () => clock } });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "/goal sort these pictures" });
+  await sleep(20);
+  d.brains[0]!.ev.thinking(true);
+  const before = d.brains[0]!.told.length;
+  await on(4 * 60_000);
+  assert.equal(d.brains[0]!.told.length, before);
+  await on(2 * 60_000);
+  assert.ok(d.brains[0]!.told.length > before);
 });
 
 test("the connection is renewed in the middle of a job: it is told what the job is and goes on; not after Stop, not when it was done", async (t) => {
