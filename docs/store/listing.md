@@ -52,4 +52,4 @@ No subscription, no ads, no purchases.
 
 **Search terms:** AI assistant, agent, automation, chat, files, productivity, writing
 
-**Pictures:** at least one of 1366 x 768 or larger, from the artifact `store-pictures` (made with an invented name).
+**Pictures:** two of the real app with an invented name and invented bills (2732 x 1536) and the logo, in the project folder `store-page/`. The Store wants PNG, at least 1366 x 768.
