@@ -196,15 +196,7 @@ function changed(keep) {
   return !before || n >= 3;
 }
 const ready_ = () => Boolean(film.srcObject && film.videoWidth && film.readyState >= 2 && filmedAt !== undefined);
-/** Lines at even distances can look moved the wrong way for once: another way than just now counts when it is seen twice in a row. */
-let way = { dir: "", at: 0 }, other = 0;
-function scrolled(dir) {
-  other = dir === way.dir ? 0 : other + 1;
-  if (dir !== way.dir && other < 2 && Date.now() - way.at < 1500) return;
-  way = { dir, at: Date.now() };
-  other = 0;
-  send({ t: "scrolled", dir });
-}
+const way = {}; // which way the screen was scrolled last
 /** A look at the newest picture, on this computer only. The slower the computer, the fewer. */
 function glance() {
   clearTimeout(later);
@@ -219,7 +211,8 @@ function glance() {
   last = now;
   if (m.share >= 0.01) {
     movedAt = glancedAt;
-    if (m.scrolled) scrolled(m.scrolled);
+    const dir = direction(way, m, glancedAt);
+    if (dir) send({ t: "scrolled", dir });
     if (!moments.length || glancedAt - moments.at(-1).at >= MOMENT_MS) keepMoment();
   }
   gap = Math.min(1000, Math.max(GLANCE_MS, (performance.now() - began) * 12)); // at most a twelfth of one core

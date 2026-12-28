@@ -125,6 +125,19 @@ test("scrolling is told from other changes, up from down, also when only a part 
   assert.equal(motion(page(0), page(0, 0, 3)).scrolled, undefined, "another page is not scrolling");
 });
 
+test("lines at even distances fit both ways: they go on as before, and only a clear turn counts, seen twice", () => {
+  const { MOTION: { W, H }, motion, direction } = require(path.join(folder, "motion.js")) as { MOTION: { W: number; H: number }; motion(a: Uint8Array, b: Uint8Array): { share: number; scrolled?: string; even?: boolean }; direction(way: object, m: object, at: number): string | undefined };
+  const lines = (by: number) => Uint8Array.from({ length: W * H }, (_, i) => ((Math.floor(i / W) + by) % 10 < 4 ? 40 : 220));
+  const wrong = motion(lines(0), lines(8)); // 8 of 10 further down looks like 2 back
+  assert.deepEqual([wrong.scrolled, wrong.even], ["up", true]);
+  const way = {};
+  assert.equal(direction(way, { scrolled: "down" }, 0), "down");
+  for (const at of [3000, 5000, 7000]) assert.equal(direction(way, wrong, at), "down", "however slow the computer looks");
+  assert.equal(direction(way, { scrolled: "up" }, 9000), undefined);
+  assert.equal(direction(way, { scrolled: "up" }, 9200), "up");
+  assert.equal(direction(way, { scrolled: "down" }, 30_000), "down", "long after, it is a new scroll");
+});
+
 test("the shortcut is read before IMPEX is up, and both sides know the same ones", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-dive-"));
   assert.equal(places.shortcutIn(dir), DEFAULT_SHORTCUT);

@@ -11,13 +11,15 @@ function greyOf(rgba) {
   return out;
 }
 
-/** `share`: the part of the picture that changed, 0 to 1. `scrolled`: "down" when what is there went up, as after a turn of the wheel towards the user. */
+/** `share`: the part of the picture that changed, 0 to 1. `scrolled`: "down" when what is there went up, as after a turn of the wheel towards the user.
+ *  `even`: it fits nearly as well the other way, as lines at even distances do. */
 function motion(before, now, { W, H } = MOTION) {
   let n = 0;
   for (let i = 0; i < now.length; i++) if (Math.abs(now[i] - before[i]) > NOISE) n++;
   const share = n / now.length;
   if (share < 0.02) return { share };
   const wide = W / STRIPS, votes = new Map();
+  let even = false;
   for (let s = 0; s < STRIPS; s++) {
     const from = s * wide;
     let top = H, end = -1;
@@ -30,12 +32,25 @@ function motion(before, now, { W, H } = MOTION) {
     };
     const still = off(0);
     let best = still, by = 0;
-    for (let d = 1; d <= Math.min(FURTHEST, (end - top) * 0.7); d++) for (const way of [d, -d]) { const v = off(way); if (v < best) { best = v; by = way; } }
+    const each = { 1: still, [-1]: still }; // the best fit in either direction
+    for (let d = 1; d <= Math.min(FURTHEST, (end - top) * 0.7); d++) for (const way of [d, -d]) { const v = off(way); each[Math.sign(way)] = Math.min(each[Math.sign(way)], v); if (v < best) { best = v; by = way; } }
     // Only a clear fit: most of the difference is gone once the strip is moved.
-    if (by && best < still * 0.4) votes.set(Math.sign(by), (votes.get(Math.sign(by)) ?? 0) + 1);
+    if (by && best < still * 0.4) { if (each[-Math.sign(by)] < still * 0.55) even = true; votes.set(Math.sign(by), (votes.get(Math.sign(by)) ?? 0) + 1); }
   }
   const down = votes.get(1) ?? 0, up = votes.get(-1) ?? 0;
-  return { share, ...(down > up ? { scrolled: "down" } : up > down ? { scrolled: "up" } : {}) };
+  return { share, ...(even ? { even } : {}), ...(down > up ? { scrolled: "down" } : up > down ? { scrolled: "up" } : {}) };
 }
 
-if (typeof module !== "undefined") module.exports = { MOTION, greyOf, motion };
+/** Which way it goes, told from what was seen before (`way`: dir, at, other). Undefined: not sure yet. What fits both ways goes on as before;
+ *  another way than just now counts when it is seen twice in a row. */
+function direction(way, m, at) {
+  if (!m.scrolled) return undefined;
+  const lately = way.dir && at - way.at < 10_000;
+  const dir = m.even && lately ? way.dir : m.scrolled;
+  way.other = dir === way.dir ? 0 : (way.other ?? 0) + 1;
+  if (dir !== way.dir && way.other < 2 && lately) return undefined;
+  Object.assign(way, { dir, at, other: 0 });
+  return dir;
+}
+
+if (typeof module !== "undefined") module.exports = { MOTION, greyOf, motion, direction };
