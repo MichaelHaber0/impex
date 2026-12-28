@@ -95,6 +95,21 @@ function putInApplications(image: string): void {
   } finally { execFileSync("/usr/bin/hdiutil", ["detach", "-force", "-quiet", at]); }
   execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", bundle]);
 }
+// ---- Dive ----
+const openDive = () => open("--dive");
+/** What the helper said macOS allows, from IMPEX's log. */
+const access = () => { const f = path.join(app, "data", "log.jsonl"); return fs.existsSync(f) ? fs.readFileSync(f, "utf8").split("\n").filter((l) => l.includes("dive_access")).map((l) => JSON.parse(l) as { control: boolean; screen: boolean }) : []; };
+const helpers = () => execFileSync("/bin/ps", ["-axo", "command="], { encoding: "utf8" }).split("\n").filter((l) => l.includes("impex-hands") && !l.includes("--eyes"));
+/** What the two switches in System Settings write, for this very app: its signature, not only its name. This Mac lets its administrator do that. */
+function allow(): void {
+  const says = execFileSync("/bin/sh", ["-c", 'codesign -d -r- "$1" 2>&1', "sh", bundle], { encoding: "utf8" }), rule = /designated => (.+)/.exec(says)?.[1];
+  is(rule, `the app's own rule: ${says}`);
+  const bin = path.join(temp, "rule");
+  execFileSync("/usr/bin/csreq", [`-r=${rule}`, "-b", bin]);
+  const row = (service: string) => `INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, indirect_object_identifier_type, indirect_object_identifier, flags) VALUES ('${service}', 'org.duckdns.theimpex.app', 0, 2, 4, 1, X'${fs.readFileSync(bin).toString("hex")}', 0, 'UNUSED', 0);`;
+  execFileSync("/usr/bin/sudo", ["/usr/bin/sqlite3", "/Library/Application Support/com.apple.TCC/TCC.db", ["kTCCServiceAccessibility", "kTCCServiceScreenCapture"].map(row).join("\n")], { stdio: "inherit" });
+}
+const switches = () => execFileSync("/usr/bin/sudo", ["/usr/bin/sqlite3", "/Library/Application Support/com.apple.TCC/TCC.db", "SELECT service, client, auth_value, auth_reason FROM access WHERE client LIKE '%theimpex%'"], { encoding: "utf8" }).trim().replace(/\n/g, "; ");
 const logs = () => { for (const f of [path.join(home, "launcher.log"), path.join(home, "first-start.log"), path.join(os.homedir(), "Library", "Application Support", "IMPEX-App", "impex-output.log")]) if (fs.existsSync(f)) console.error(`--- ${f}\n${fs.readFileSync(f, "utf8").slice(-6000)}`); };
 
 if (process.argv.includes("--published")) {
@@ -180,6 +195,36 @@ try {
     is(all().filter((l) => l.startsWith(exe) && !l.includes("--type=")).length === 1, "opened again it brings the window forward");
   });
 
+  await check("Dive opens, and says which switch of macOS is missing (ADR-0463)", async () => {
+    fs.writeFileSync(path.join(app, "data", "dive.json"), JSON.stringify({ settings: { mode: "private" }, notes: [] }), { mode: 0o600 });
+    openDive();
+    await sleep(6000);
+    picture("dive-1-asks");
+    is(access().at(-1)?.control === false, `nobody allowed it yet: ${JSON.stringify(access())}`);
+    is(all().length && helpers().length === 1, `one helper: ${helpers().join(" | ")}`);
+  });
+  await check("once the person allows IMPEX, Dive goes on by itself", async () => {
+    allow();
+    // System Settings also tells every program that runs; whoever writes the switch by hand has to do that too.
+    execFileSync("/usr/bin/osascript", ["-l", "JavaScript", "-e", "ObjC.import('Foundation'); $.NSDistributedNotificationCenter.defaultCenter.postNotificationNameObjectUserInfoDeliverImmediately('com.apple.accessibility.api', $(), $(), true)"], { stdio: "ignore" });
+    const may = async () => { for (let i = 0; i < 15 && !(access().at(-1)?.control && access().at(-1)?.screen); i++) await sleep(1000); return Boolean(access().at(-1)?.control && access().at(-1)?.screen); };
+    if (!await may()) {
+      // macOS notes "asked, not allowed" when its own question comes up, which on a slow Mac is later than the row written above.
+      console.log(`    not at once: ${JSON.stringify(access().at(-1))}, the switches are ${switches()}; IMPEX is started again`);
+      await end();
+      allow();
+      execFileSync("/usr/bin/sudo", ["/usr/bin/killall", "tccd"]); // the program behind the switches reads them anew
+      await sleep(2000);
+      open();
+      await isUp("1.0.1");
+      openDive();
+      await may();
+    }
+    const a = access().at(-1);
+    picture("dive-2-allowed");
+    is(a?.control && a.screen, `allowed for IMPEX.app: ${JSON.stringify(access())}, the switches are ${switches()}`);
+  });
+
   fs.mkdirSync(path.dirname(work), { recursive: true });
   fs.writeFileSync(mine, "my notes");
   fs.writeFileSync(work, "my work");
@@ -199,6 +244,13 @@ try {
     await isUp("1.0.2");
     is(fs.existsSync(added) && kept(), "new code, the person's own files as they were");
     is(!asked.some((a) => a.includes("engine")), `the engine was not fetched again: ${asked.join(" ")}`);
+  });
+  await check("what the person allowed Dive holds after the update", async () => {
+    const n = access().length;
+    openDive();
+    for (let i = 0; i < 20 && access().length === n; i++) await sleep(1000);
+    picture("dive-3-after-update");
+    is(access().length > n && access().slice(n).every((a) => a.control && a.screen), JSON.stringify(access().slice(n)));
   });
 
   const three = await release("1.0.3", (a) => fs.writeFileSync(path.join(a, "src", "cli", "app.ts"), 'import fs from "node:fs";\nfs.writeFileSync("data/mine.json", "spoiled");\nthrow new Error("this release is broken");\n'));

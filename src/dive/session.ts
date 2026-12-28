@@ -73,7 +73,9 @@ export type ToWindow =
   | { t: "way"; x: number; y: number }
   /** The steps are over. `taken`: the user has the mouse or keyboard themselves, so the bar must not take the keyboard. */
   | { t: "acted"; taken?: true }
-  | { t: "note"; text: string }
+  /** `allow`: the switch in macOS' settings that is missing. */
+  | { t: "note"; text: string; allow?: "control" | "screen" }
+  | { t: "allowed" }
   /** While the screen is on the phone: passwords can be seen on it, or nobody can say whether some can. */
   | { t: "cover"; on: boolean; until?: number }
   | { t: "settings"; settings: DiveSettings }
@@ -279,6 +281,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   // Windows builds the helper each time: a second, or a quarter of a minute the first time after a start. Until it answers nobody can
   // say whether passwords are on the screen, so no picture goes out and no step begins.
   let eyes: Eyes | undefined = hands;
+  let allowed = { control: true, screen: true }; // by macOS; elsewhere nobody asks
   let up = !hands;
   let anew = false; // the film that runs is older than what the helper knows
   let sees = true; // it has looked long enough to know what a picture taken now shows
@@ -307,7 +310,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     handsGone = why;
     parts.logger.warn("dive_hands_failed", { detail: why.slice(0, 300) });
     acting?.abort();
-    say({ t: "note", text: `The Windows helper ${when}. Without it I ${hands ? "can't use the mouse and keyboard, and I " : ""}don't look at the screen, because I couldn't tell whether your passwords are on it. Close and open me to try again.` });
+    say({ t: "note", text: `The ${hands?.mac ? "Mac" : "Windows"} helper ${when}. Without it I ${hands ? "can't use the mouse and keyboard, and I " : ""}don't look at the screen, because I couldn't tell whether your passwords are on it. Close and open me to try again.` });
     isUp();
   }
   const revived: number[] = [];
@@ -324,13 +327,23 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     hands = eyes = next;
     letGo(true);
     starting();
-    if (!stopped) void arm(); else void next.secret(now()).then(isUp, () => {});
+    if (!stopped) void arm(); else void lookFirst(next, 3);
     return true;
   }
   function openEyes(): void {
     if (eyes || !(eyes = parts.eyes?.(onHands))) return;
     starting();
-    void eyes.secret(now()).then(isUp, (e: unknown) => lost(e instanceof Error ? e.message : String(e), "did not start"));
+    void lookFirst(eyes, 3);
+  }
+  /** The first question can be older than the helper's first look, and then nobody knows the answer: it is asked again. */
+  async function lookFirst(of: Eyes, tries: number): Promise<void> {
+    for (; ; tries--) {
+      try { await of.secret(now()); return isUp(); } catch (e) {
+        if (!allowed.screen) return isUp(); // it only waits for the user's switch
+        if (tries <= 1) return lost(e instanceof Error ? e.message : String(e), "did not start");
+        await sleep(400);
+      }
+    }
   }
   /** What the phone shows is a film, so it is asked again and again; other people may be in that call. */
   let onPhone = false, clearAt: number | undefined, asks: NodeJS.Timeout | undefined;
@@ -350,6 +363,17 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   }
   const arm = () => hands?.arm({ own: open.own, speed: settings.mouseSpeed }).catch((e: unknown) => lost(e instanceof Error ? e.message : String(e), "did not start")).finally(isUp);
 
+  /** A Mac lets nobody see the screen or use the mouse before the user has switched it on in its settings, once. */
+  let missing: "control" | "screen" | undefined;
+  function askForAccess(live: boolean): void {
+    const was = missing;
+    missing = hands && !allowed.control ? "control" : live && !allowed.screen ? "screen" : undefined;
+    if (missing === was) return;
+    if (missing === "control") say({ t: "note", allow: "control", text: "macOS asks you to let me use the mouse and keyboard: switch on IMPEX under Privacy & Security, Accessibility. I go on by myself then." });
+    else if (missing === "screen") say({ t: "note", allow: "screen", text: "macOS asks you to let me see the screen: switch on IMPEX under Privacy & Security, Screen Recording, and let it quit and reopen IMPEX. Then open me again." });
+    else if (was) { say({ t: "note", text: "" }); anew = true; }
+  }
+
   // ---------- the user ----------
   function onHands(e: HandsEvent): void {
     if (closed) return;
@@ -358,6 +382,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (e.ev === "taken") { taken = took = true; if (acting) show("paused"); return; }
     if (e.ev === "elsewhere") { for (const r of reviews.values()) r.wait(true); return; } // they went on working and may not have seen the question
     if (e.ev === "idle") { letGo(true); if (state === "paused") show(acting ? "working" : "listening"); return; }
+    if (e.ev === "access") { const saw = allowed.screen; allowed = e; parts.logger.info("dive_access", { control: e.control, screen: e.screen }); askForAccess(brain?.kind === "live"); if (!saw && e.screen) say({ t: "allowed" }); return; } // the window can ask for the film now
     if (e.ev === "gone" && !revive(e.why)) lost(e.why, up ? "ended" : "did not start");
   }
 
@@ -808,7 +833,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (secret && !unasked()) return { error: "This window holds passwords. The user has to do this part." };
     if (secret) { items = items.filter((c) => c.type !== "Document" && mayBeNamed(c.name)); front = { ...front, title: "a window with passwords" }; }
     listed = new Map(items.slice(0, LISTED).map((c, i) => [i + 1, { x: c.x, y: c.y, name: c.name, type: c.type }]));
-    if (!items.length) return { result: `${front.title.slice(0, 120) || front.app}: no controls${find ? ` with "${find}"` : ""} that Windows can name.` };
+    if (!items.length) return { result: `${front.title.slice(0, 120) || front.app}: no controls${find ? ` with "${find}"` : ""} that the computer can name.` };
     const lines = items.slice(0, LISTED).map((c, i) => { const p = toShare(c, screen); return `${i + 1}. ${c.type}${c.name ? ` "${c.name}"` : ""} (${p.x}, ${p.y})${c.on ? "" : " off"}`; });
     return { result: `Window: ${front.title.slice(0, 120)}${where(front)}\n${lines.join("\n")}${items.length > LISTED ? `\nand ${items.length - LISTED} more: use find` : ""}` };
   }
@@ -859,10 +884,11 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const mode = forced ?? settings.mode ?? "private"; // the window asks before the first time; without an answer nothing goes to Google
     const withHands = Boolean(hands && !handsGone);
     if (mode === "live") openEyes(); // only now somebody looks
+    askForAccess(mode === "live");
     const setup: BrainSetup = {
       hands: withHands, speed: settings.modelSpeed,
       instructions: divePrompt({
-        hands: withHands, asks: settings.asks !== false, pictures: mode === "live", screens: count(), now: new Date(now()), notes: settings.memory ? parts.store.notes() : [],
+        hands: withHands, ...(hands?.mac ? { mac: true } : {}), asks: settings.asks !== false, pictures: mode === "live", screens: count(), now: new Date(now()), notes: settings.memory ? parts.store.notes() : [],
         instructions: [settings.instructions, ...(parts.rules?.() ?? []).slice(0, 12)].filter(Boolean).join("\n"),
         ...(typeof handsOrWhy === "string" ? { noHands: handsOrWhy } : {}),
       }),

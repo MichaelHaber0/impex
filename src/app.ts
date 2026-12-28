@@ -2213,7 +2213,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
 
   // IMPEX Dive (ADR-0393). Its live model is no chat completion, so it is asked directly; every other model goes through the router.
   const liveKey = () => (registry.has("gemini") ? freeOn.find((p) => p.id === "gemini" && p.apiKey) : undefined);
-  const noHands = pcOn ? undefined : platform === "win32" ? "computer control is off: IMPEX_PC_CONTROL=on in .env" : "the mouse and keyboard work only on Windows";
+  const diveHere = platform === "win32" || platform === "darwin";
+  const noHands = pcOn || macOn ? undefined : diveHere ? "computer control is off: IMPEX_PC_CONTROL=on in .env" : "the mouse and keyboard work only on Windows and on a Mac";
   const dive = createDive({
     store: createDiveStore(config.dataDir, { now, asksByDefault: () => autonomy() !== "full", warn: (detail) => logger.warn("dive_file", { detail }) }),
     logger, now, autonomy, halted: () => halt.refusal("tool"), unsaid: (text) => safeword.clean(text),
@@ -2238,7 +2239,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     picture: createPictureMaker({ fetch: overrides.fetch ?? fetch }),
     hands: (onEvent) => noHands ?? startHands({ onEvent }),
     // Computer control off is about the mouse and keyboard; whether passwords are on the screen has to be known all the same.
-    ...(platform === "win32" ? { eyes: (onEvent: (e: HandsEvent) => void) => startHands({ onEvent, eyesOnly: true }) } : {}),
+    ...(diveHere ? { eyes: (onEvent: (e: HandsEvent) => void) => startHands({ onEvent, eyesOnly: true }) } : {}),
   });
 
   const app: App = {
@@ -2386,7 +2387,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     has: {
       gmail: Boolean(app.gmail), telegram: Boolean(config.secrets.telegramToken), sms: Boolean(config.secrets.twilio),
       groq: Boolean(config.secrets.groqApiKey), openai: Boolean(config.secrets.openaiApiKey), elevenlabs: Boolean(config.secrets.elevenLabsApiKey),
-      calendarFeed: Boolean(config.calendarIcs), pcControl: pcOn, browser: true, selfEdit: selfOn,
+      calendarFeed: Boolean(config.calendarIcs), pcControl: pcOn || macOn, dive: pcOn || macOn, browser: true, selfEdit: selfOn,
       publicServer: Boolean(process.env.IMPEX_PUBLIC_URL?.trim()), publishing: Boolean(app.tools.get("site_publish")),
       whatsapp: false,
     },

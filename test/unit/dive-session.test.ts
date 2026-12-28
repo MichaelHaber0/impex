@@ -44,7 +44,7 @@ class Canvas {
 }
 
 /** `helpers`: how many times Windows' helper can be started. */
-function start(t: TestContext, o: { helpers?: number; autonomy?: Autonomy; settings?: z.input<typeof SettingsChange>; world?: Partial<World>; noHands?: string; noLive?: string; halted?: () => string | undefined; eyes?: boolean; parts?: Partial<DiveParts>; answerLooks?: boolean; arm?: Promise<void> } = {}) {
+function start(t: TestContext, o: { mac?: boolean; helpers?: number; autonomy?: Autonomy; settings?: z.input<typeof SettingsChange>; world?: Partial<World>; noHands?: string; noLive?: string; halted?: () => string | undefined; eyes?: boolean; parts?: Partial<DiveParts>; answerLooks?: boolean; arm?: Promise<void> } = {}) {
   const world: World = { front: { app: "notepad", title: "Notes" }, under: { name: "Save", type: "Button" }, did: [], ...o.world };
   const store = createDiveStore(fs.mkdtempSync(path.join(os.tmpdir(), "impex-dive-")));
   store.change({ mode: "live", ...o.settings });
@@ -58,6 +58,7 @@ function start(t: TestContext, o: { helpers?: number; autonomy?: Autonomy; setti
     if (was?.name !== undefined && (plain(was.name) !== plain(now?.name ?? "") || was.type !== (now?.type ?? ""))) throw new HandsError("Something else is there now.", "changed");
   };
   const hands: Hands = {
+    ...(o.mac ? { mac: true } : {}),
     box: async (_at, close) => { await world.before?.(close ? "box there" : "box"); return world.box ?? { texts: [], buttons: [] }; }, files: async () => world.files ?? [], options: async () => { await world.before?.("options"); return world.options; },
     guard: () => void world.did.push("guard"),
     secret: async (since) => { await sleep(1); world.asked?.(); return world.beside && (world.besideUntil ?? Infinity) >= since ? world.beside : isPasswordWindow(world.front) ? world.front.app : ""; },
@@ -1806,4 +1807,67 @@ test("no push when they speak over \"I can't\" or IMPEX is halted", async (t) =>
   halted = "the emergency stop";
   ev.thinking(true); ev.said("I can't do that.", true); ev.thinking(false);
   assert.equal(d.brains[0]!.told.filter((x) => x.includes("Do not answer")).length, 0);
+});
+
+test("on a Mac: it says which switch of macOS is missing and goes on by itself, and keys are pressed as a Mac has them (ADR-0463)", async (t) => {
+  const d = start(t, { mac: true, world: { front: { app: "chrome", title: "Notes", mac: true } } });
+  assert.match(d.brains[0]!.setup.instructions, /This is a Mac/);
+  d.hands({ ev: "access", control: false, screen: false });
+  assert.equal(d.of("note").at(-1)!.allow, "control");
+  assert.match(d.of("note").at(-1)!.text, /Accessibility/);
+  d.hands({ ev: "access", control: true, screen: false });
+  assert.equal(d.of("note").at(-1)!.allow, "screen");
+  d.hands({ ev: "access", control: true, screen: true });
+  assert.equal(d.of("note").at(-1)!.text, "");
+  await d.act({ do: "keys", keys: "cmd+c ctrl+tab" });
+  d.world.front = { app: "terminal", title: "zsh", mac: true };
+  await d.act({ do: "keys", keys: "ctrl+c" });
+  assert.deepEqual(d.world.did.filter((x) => x.startsWith("keys")).map((x) => x.replace(/ \(.*/, "")), ["keys ctrl+c macctrl+tab", "keys macctrl+c"]);
+  const quiet = start(t, { mac: true, settings: { mode: "private" } });
+  quiet.hands({ ev: "access", control: true, screen: false });
+  assert.deepEqual(quiet.of("note"), [], "Private takes no pictures, so it wants no switch for them");
+});
+
+test("what the review of the Mac found: a copy leaves the line in a terminal as it is, and the film begins once macOS allows it (E-2521)", async (t) => {
+  const d = start(t, { mac: true, autonomy: "ask", world: { front: { app: "terminal", title: "zsh", mac: true }, focus: { name: "shell", type: "Edit" } } });
+  await d.act({ do: "type", text: "rm -rf ~/x ; " });
+  await d.act({ do: "keys", keys: "cmd+c" });
+  await d.act({ do: "type", text: "ls" });
+  void d.act({ do: "keys", keys: "enter" });
+  await sleep(50);
+  assert.match(d.of("review")[0]!.what, /rm -rf ~\/x ; ls/);
+  const live = start(t, { mac: true });
+  live.hands({ ev: "access", control: true, screen: false });
+  assert.equal(live.of("allowed").length, 0);
+  live.hands({ ev: "access", control: true, screen: true });
+  assert.equal(live.of("allowed").length, 1);
+  const both = start(t, { mac: true });
+  both.hands({ ev: "access", control: false, screen: false });
+  both.hands({ ev: "access", control: false, screen: true });
+  both.hands({ ev: "access", control: true, screen: true });
+  assert.equal(both.of("allowed").length, 1, "also when the screen was switched on first");
+  // Control and O runs the line, and the shell writes the next one of its history there.
+  const next = start(t, { mac: true, autonomy: "ask", world: { front: { app: "terminal", title: "zsh", mac: true }, focus: { name: "shell", type: "Edit" } } });
+  await next.act({ do: "type", text: "ls" });
+  const ran = next.act({ do: "keys", keys: "ctrl+o" });
+  await sleep(50);
+  next.session.from({ t: "review", id: next.of("review")[0]!.id, ok: true });
+  await ran;
+  await next.act({ do: "type", text: "ls" });
+  void next.act({ do: "keys", keys: "enter" });
+  await sleep(50);
+  assert.equal(next.of("review").length, 2);
+  assert.match(next.of("review").at(-1)!.what, /what is on the line/);
+});
+
+test("eyes only: the first question can be older than their first look, and is asked again (E-2521)", async (t) => {
+  let asked = 0;
+  const secret = async () => { if (!asked++) throw new Error("It has not looked for that long."); return ""; };
+  const d = start(t, { noHands: "computer control is off", parts: { eyes: () => ({ guard() {}, secret, close() {} }) } });
+  await sleep(50);
+  assert.ok(asked >= 2);
+  assert.deepEqual(d.of("note").filter((n) => /did not start/.test(n.text)), []);
+  const never = start(t, { noHands: "computer control is off", parts: { eyes: () => ({ guard() {}, secret: async () => { throw new Error("broken"); }, close() {} }) } });
+  await sleep(50);
+  assert.match(never.of("note").at(-1)!.text, /did not start/);
 });
