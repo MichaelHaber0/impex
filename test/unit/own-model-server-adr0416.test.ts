@@ -270,7 +270,7 @@ test("ADR-0416: the test of a model judges by code: right answers, not nice word
 });
 
 /** `oci` as a small program: it answers from a table and writes down what it was asked to make. */
-function oracle(o: { arm?: boolean; disk?: number; full?: number; refuse?: string; broken?: string; lost?: boolean; there?: boolean; rules?: number; unattended?: boolean; paid?: boolean; a1?: number; copies?: number; assigned?: boolean }) {
+function oracle(o: { arm?: boolean; disk?: number; full?: number; refuse?: string; broken?: string; lost?: boolean; there?: boolean; rules?: number; unattended?: boolean; paid?: boolean; a1?: number; copies?: number; assigned?: boolean; a2?: boolean; ruled?: boolean; stuck?: boolean }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-oci-"));
   const server = { id: "ocid1.instance.micro", "display-name": "main", "lifecycle-state": "RUNNING", shape: "VM.Standard.E2.1.Micro", "compartment-id": "ocid1.tenancy", "availability-domain": "AD-1" };
   const arm = { id: "ocid1.instance.arm", "display-name": "other", "lifecycle-state": "STOPPED", shape: "VM.Standard.A1.Flex", "shape-config": { ocpus: 1, "memory-in-gbs": 6 } };
@@ -284,7 +284,8 @@ function oracle(o: { arm?: boolean; disk?: number; full?: number; refuse?: strin
     ["compute instance list-vnics", data([{ "subnet-id": "ocid1.subnet", "public-ip": "203.0.113.9" }])],
     ["network subnet get", data({ "vcn-id": "ocid1.vcn" })], ["network nsg list", data([])], ["network nsg create", data({ id: "ocid1.nsg" })], ["network nsg rules list", o.rules ? data(Array(o.rules).fill({})) : ""], ["network nsg rules add", "{}"],
     ["compute image list", data([{ id: "ocid1.image" }])],
-    ["limits value list", data([{ name: "standard-a1-core-count", value: o.a1 ?? 2 }, { name: "standard-e2-1-micro-count", value: 2 }, { name: "gpu-a10-count", value: 0 }, { name: "standard-e4-core-count", value: o.paid ? 6 : 0 }])],
+    ["limits value list", data([{ name: "standard-a1-core-count", value: o.a1 ?? 2 }, { name: "standard-e2-1-micro-count", value: 2 }, { name: "gpu-a10-count", value: 0 }, { name: "standard-e4-core-count", value: o.paid ? 6 : 0 }, ...["AD-1", "AD-2"].map((z) => ({ name: "standard-a2-core-count", "scope-type": "AD", "availability-domain": z, value: o.a2 ? 8 : 0 }))])],
+    ["limits quota list", o.ruled ? data([{ id: "ocid1.quota" }]) : ""],
     ["os bucket list", ""], ["os bucket create", "{}"], ["iam dynamic-group list", ""], ["iam dynamic-group create", "{}"], ["iam policy list", ""],
     ["compute boot-volume-attachment list", data([{ "lifecycle-state": "ATTACHED", "boot-volume-id": "ocid1.bootvolume.micro" }])],
     ["get-volume-backup-policy-asset-assignment", o.assigned ? data([{ id: "a" }]) : ""],
@@ -306,6 +307,8 @@ case "$* " in
     if [ "$n" -lt ${o.full ?? 0} ]; then echo '{"status": 500, "message": "Out of host capacity."}' >&2; exit 1; fi
     for a in "$@"; do [ "$last" = --user-data-file ] && cp "$a" "${dir}/start.sh"; last="$a"; done
     printf '%s' '${data({ id: "ocid1.instance.new" })}';;
+  *"limits quota create"*|*"limits quota update"*) [ -n "${o.stuck ? "yes" : ""}" ] || touch "${dir}/locked"; echo '{}';;
+  *"resource-availability get"*"--limit-name standard-a2-core-count --availability-domain AD-"*) if [ -f "${dir}/locked" ]; then printf '%s' '${data({ available: 0, used: 0, "effective-quota-value": 0 })}'; else printf '%s' '${data({ available: 8, used: 0, "effective-quota-value": null })}'; fi;;
   *"os object put"*|*"iam policy create"*) for a in "$@"; do a="\${a#file://}"; case "$a" in */job.json) cp "$a" "${dir}/job";; */policy.json) cp "$a" "${dir}/policy";; esac; done; echo '{}';;
 ${cases}
   *) echo "not expected: $*" >&2; exit 9;;
@@ -397,6 +400,27 @@ test("ADR-0416: create.sh --unattended gives no right in an account that may hav
   assert.match(cores.stderr, /standard-a1-core-count=80/);
   for (const r of [paid, unsure, cores]) assert.ok(!r.changes.some((c) => /bucket|object|policy|dynamic-group/.test(c)), "nothing was made for it");
   assert.equal(oracle({ unattended: true, there: true }).stdout.trim().split("\n").at(-1), LINE, "the same line prints the last line once the server is there");
+});
+
+test("E-2186: create.sh --unattended locks the paid A2 kind Oracle lists for a free account, and goes on only when Oracle confirms the lock", { skip: bash ? false : "needs bash, jq and openssl" }, () => {
+  const quota = (r: ReturnType<typeof oracle>) => r.changes.filter((c) => c.includes("limits quota"));
+  const right = (r: ReturnType<typeof oracle>) => r.changes.some((c) => /bucket|object|iam policy|dynamic-group/.test(c));
+  const r = oracle({ unattended: true, a2: true });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /copies your running server's whole disk[\s\S]*THAT IS ALL/);
+  assert.equal(quota(r).length, 1, "locked once, also for the copies' question");
+  assert.match(quota(r)[0]!, /quota create .*--name impex-free-only .*\["set compute-core quota standard-a2-core-count to 0 in tenancy"\]/);
+  assert.ok(r.changes.findIndex((c) => c.includes("limits quota")) < r.changes.findIndex((c) => c.includes("dynamic-group")), "first the lock, then the right to ask");
+  assert.match(quota(oracle({ unattended: true, a2: true, ruled: true }))[0]!, /quota update --quota-id ocid1\.quota/);
+  for (const [o, why] of [[{ stuck: true }, /does not confirm it yet/], [{ broken: "resource-availability get" }, /standard-a2-core-count/], [{ broken: "limits quota create" }, /standard-a2-core-count/], [{ broken: "limits quota list" }, /standard-a2-core-count/], [{ paid: true }, /standard-a2-core-count standard-e4-core-count/], [{ a1: 16 }, /standard-a1-core-count=16/]] as const) {
+    const no = oracle({ unattended: true, a2: true, ...o });
+    assert.equal(no.status, 1, JSON.stringify(o));
+    assert.match(no.stderr, why);
+    assert.ok(!right(no), `no right was given: ${JSON.stringify(o)}`);
+  }
+  for (const o of [{ paid: true }, { a1: 16 }]) assert.deepEqual(quota(oracle({ unattended: true, a2: true, ...o })), [], "a paying account is left alone");
+  assert.deepEqual(quota(oracle({ unattended: true })), []);
+  assert.deepEqual(quota(oracle({ a2: true })), [], "the way with the open page gives no right, so it locks nothing");
 });
 
 test("ADR-0416: create.sh --unattended lets Oracle copy the running server's disk, never more than the 5 free copies, and nothing else waits for it", { skip: bash ? false : "needs bash, jq and openssl" }, () => {
