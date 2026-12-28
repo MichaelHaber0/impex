@@ -54,7 +54,7 @@ const DESTROYS: ReadonlyArray<readonly [Pick<RegExp, "test">, (words: string, us
 ];
 /** His word for a fresh start of IMPEX's own computer (ADR-0469), which deletes all that is on it. Never of "my computer": that is his. */
 const ITS_OWN = String.raw`(?:(?:your|its|the|that|own|cloud|linux|whole|entire|impex(?:['’ ]?s)?)\s+)*`;
-const FRESH_COMPUTER = new RegExp(String.raw`\b(?:reset|wipe|erase|empty|clear|reinstall)\s+${ITS_OWN}computer\b|\bstart\s+${ITS_OWN}computer\s+(?:fresh|over|from scratch|anew)\b|\bstart\s+(?:fresh|over|from scratch)\s+(?:on|with)\s+${ITS_OWN}computer\b|\b(?:delete|remove|wipe|erase|clear)\s+(?:everything|all)\b[^.!?;]*(?<!\bmy )(?<!\bmy own )\bcomputer\b|\byourself\s+a\s+(?:new|fresh)\s+computer\b`);
+const FRESH_COMPUTER = new RegExp(String.raw`\b(?:reset|wipe|erase|empty|clear|reinstall)\s+${ITS_OWN}computer\b|\bstart\s+${ITS_OWN}computer\s+(?:fresh|over|from scratch|anew)\b|\bstart\s+(?:fresh|over|from scratch)\s+(?:on|with)\s+${ITS_OWN}computer\b|\b(?:delete|remove|wipe|erase|clear)\s+(?:everything|all)\b(?![^.!?;]*\bmy\b[^.!?;]*\bcomputer\b)[^.!?;]*\bcomputer\b|\byourself\s+a\s+(?:new|fresh)\s+computer\b`);
 const SENDS_OUT = /\b(curl|wget)\b[^;|]*\s(-d|--data[\w-]*|-F|--form|-T|--upload-file|--post-(data|file))\b|-method\s+(post|put|patch|delete)\b|\b(scp|sftp|ncat|netcat|telnet)\b|\bnc\s|https?:\/\/[^\s"']*(\?[^\s"']*(\$|=@)|@)/i;
 /** curl and its like with a method or a body, wherever a pipe inside `$( )` stands between them. */
 const SENDS_MORE = /\b(?:curl|wget)\b[^;|]*\s(?:--json|-X\s*(?:post|put|patch|delete)|--request[\s=]+(?:post|put|patch|delete))\b/i;

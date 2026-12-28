@@ -504,6 +504,9 @@ export class WorkspaceBrowsers {
     for (const l of [...this.live.values()]) if (Date.now() - l.lastUsed > this.o.idleMs && !this.busy.has(l.ws.dir)) await this.close(l.ws);
   }
 
+  /** The ones on IMPEX's own computer: he took it away, so nothing goes on over the lines that are still open. */
+  async closeFar(): Promise<void> { for (const l of [...this.live.values()]) if (l.far) await this.close(l.ws); }
+
   async closeAll(): Promise<void> {
     for (const l of [...this.live.values()]) await this.close(l.ws);
     if (this.timer) { clearInterval(this.timer); delete this.timer; }

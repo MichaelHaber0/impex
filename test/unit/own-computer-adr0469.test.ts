@@ -124,7 +124,7 @@ test("ADR-0469: after outside text a fresh start needs his own word for it, at f
   const state = computerTools({ computer: {} as OwnComputer, workspace: temp(), canSee: () => false }).find((x) => x.name === "computer_state")!;
   const judged = (userText: string, action = "start_fresh") => checkTool(state, new Set(), { input: { action }, tainted: true, autonomy: "full", userText }).decision;
   for (const yes of ["start your own computer fresh", "Reset your cloud computer and then build the page", "wipe IMPEX's computer", "delete everything on your own computer", "start over with your computer", "give yourself a new computer"]) assert.equal(judged(yes), "allow", yes);
-  for (const no of ["use your own computer to build me a report from this page", "make a fresh report on your computer", "reset my password, use your computer for it", "wipe my computer", "delete everything on my computer", "don't reset your computer", "clear the table and use your computer"]) assert.equal(judged(no), "deny", no);
+  for (const no of ["use your own computer to build me a report from this page", "make a fresh report on your computer", "reset my password, use your computer for it", "wipe my computer", "delete everything on my computer", "delete everything on my own Linux computer", "wipe my cloud computer", "don't reset your computer", "clear the table and use your computer"]) assert.equal(judged(no), "deny", no);
   assert.equal(judged("what does this page say", "status"), "allow");
 });
 
@@ -202,12 +202,16 @@ test("ADR-0469: a name from outside stays a name in the folder it is meant for",
 });
 
 test("ADR-0469: IMPEX has the tools only while the server is connected; it counts as the cloud; his own computer is not meant", async () => {
-  const { app } = testApp({}, { IMPEX_KEYLESS: "off" }, { fetch: (async () => Response.json({ data: [{ id: "best:3b", verdict: "useful", tools: true, installed: true, sizeGB: 2 }] })) as never });
+  let left = 0;
+  const workspaceBrowsers = Object.assign(new WorkspaceBrowsers({ chrome: "" }), { closeFar: async () => { left++; } });
+  const { app } = testApp({}, { IMPEX_KEYLESS: "off" }, { workspaceBrowsers, fetch: (async () => Response.json({ data: [{ id: "best:3b", verdict: "useful", tools: true, installed: true, sizeGB: 2 }] })) as never });
   const has = () => COMPUTER_TOOLS.filter((n) => app.tools.get(n)).length;
   assert.equal(has(), 0);
   assert.equal((await app.addKey("modelhost", `203-0-113-9.sslip.io:${KEY}`)).ok, true);
   assert.equal(has(), 4);
+  assert.equal(left, 0);
   app.disconnectModelHost();
+  assert.equal(left, 1, "a page still open there is let go of");
   assert.equal(has(), 0);
   app.close();
   const tool = { name: "computer_run", group: COMPUTER_GROUP };
@@ -255,6 +259,6 @@ test("ADR-0469: where IMPEX has no browser, web pages open in the one on its own
   assert.deepEqual(browsers.downloads(ws).map((x) => [x.name, x.failed]), [["r.txt", undefined], ["r (2).txt", undefined]]);
   assert.equal(fs.readFileSync(path.join(ws.filesDir, "downloads", "r.txt"), "utf8"), "report");
   assert.match((await browsers.navigate(ws, "http://localhost:1/")).detail, /IMPEX's own computer/);
-  await browsers.close(ws);
+  await browsers.closeFar();
   assert.deepEqual(ended, [ws.id]);
 });

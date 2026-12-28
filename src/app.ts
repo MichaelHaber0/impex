@@ -2325,6 +2325,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       freeChosen.delete("modelhost");
       hostModels = [];
       tools.remove(COMPUTER_TOOLS);
+      void workspaceBrowsers.closeFar().catch(() => undefined);
       const { MODELHOST_API_KEY: kept, ...rest } = storedKeys(config.dataDir);
       if (kept) storeKeys(config.dataDir, rest);
       logger.info("provider_removed", { provider: "modelhost" });

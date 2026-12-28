@@ -69,12 +69,12 @@ jobs:
           done
           # The same over IPv6: a service of this machine on every address, asked for at the computer's own line.
           line="$(ip -o route get 10.89.77.2 | grep -o 'dev [^ ]*' | cut -d' ' -f2)"; own="$(ip -6 -o addr show dev "$line" scope link | grep -o 'fe80:[^/]*' | head -1)"
-          python3 -m http.server 8098 --bind :: --directory "$RUNNER_TEMP/page" >/dev/null 2>&1 &
+          python3 -m http.server 8099 --bind :: --directory "$RUNNER_TEMP/page" >/dev/null 2>&1 &
           sleep 2; echo "line $line, address ${own:-none}"
           run 'cat /proc/net/if_inet6' | tee /dev/stderr | jq -e '.stdout == ""'
           if [ -n "$own" ]; then
-            curl -sS -g -m 5 -o /dev/null "http://[$own%25$line]:8098/"
-            run "curl -sS -g -m 6 'http://[$own%25eth0]:8098/'" | tee /dev/stderr | jq -e '.code != 0'
+            curl -sS -g -m 5 -o /dev/null "http://[$own%25$line]:8099/"
+            run "curl -sS -g -m 6 'http://[$own%25eth0]:8099/'" | tee /dev/stderr | jq -e '.code != 0'
           fi
           run 'timeout 6 bash -c "</dev/tcp/smtp.gmail.com/587"' | jq -e '.code != 0'
           sudo ip addr del 169.254.169.254/32 dev lo
