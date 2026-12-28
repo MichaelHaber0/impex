@@ -693,7 +693,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   release, checks that this repository's workflow built it, updates at every start and goes back by itself when the new version does not answer.
   The user's name comes from `IMPEX_OWNER_NAME`. Tested on a Windows runner (`scripts/check-pc-app.ts`), without a model.
 - IMPEX for the Microsoft Store (ADR-0460, `src/desktop/store/`, `scripts/build-store-app.ts`): the same app as an MSIX package that Microsoft signs, so Smart App
-  Control takes it. Windows installs, updates and removes it; settings and files lie in `%LOCALAPPDATA%\IMPEX`. Tested on a Windows runner
+  Control takes it. Windows installs, updates and removes it; settings and files lie in `%LOCALAPPDATA%\IMPEX-Store`. Tested on a Windows runner
   (`scripts/check-store-app.ts`); not handed in yet (`docs/store/listing.md`).
 - IMPEX for Mac (ADR-0445, `src/desktop/mac/`, `scripts/build-mac-app.ts`): the same as a disk image for Apple chips and one for Intel, from the same release,
   with the same proof, trial start and way back. No Dive and no clicking in other apps there. Not signed by Apple. Tested on GitHub's Macs

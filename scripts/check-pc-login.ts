@@ -6,14 +6,14 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { installedAt } from "../src/setup/installed.ts";
+import { homeOf, installedAt } from "../src/setup/installed.ts";
 
 const MAC = process.platform === "darwin";
 if ((process.platform !== "win32" && !MAC) || !process.env.GITHUB_ACTIONS) throw new Error("Only for GitHub's computers: it uses the installed app and its data.");
 const there = MAC ? path.join(os.homedir(), "Library", "IMPEX") : path.join(process.env.LOCALAPPDATA!, "Programs", "IMPEX"), app = path.join(there, "app");
 /** The app from the Microsoft Store: Windows knows where it lies, and its files are not beside its code. */
 const store = process.argv.includes("--store") ? powershell("$p=Get-AppxPackage -Name '*IMPEX*'; [pscustomobject]@{folder=$p.InstallLocation;family=$p.PackageFamilyName}|ConvertTo-Json") as { folder: string; family: string } : undefined;
-const data = store ? path.join(process.env.LOCALAPPDATA!, "IMPEX", "data") : path.join(app, "data");
+const home = store ? homeOf(path.join(store.folder, "app")) : app, data = path.join(home, "data");
 const launcher = store ? installedAt(path.join(store.folder, "app"))!.launcher : path.join(there, MAC ? "IMPEX" : "IMPEX.exe");
 function powershell(script: string): unknown {
   const said = execFileSync("powershell", ["-NoProfile", "-Command", `$ProgressPreference='SilentlyContinue';${script}`], { encoding: "utf8", env: { ...process.env, PSModulePath: undefined } }).trim();
@@ -24,10 +24,12 @@ const PORT = 9555, name = "impex-check-" + randomBytes(5).toString("hex"), passw
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const say = (line: string) => console.log("ok  ", line);
 
+/** Where IMPEX listens: the Store app never has 7700. */
+const port = () => { try { return /^IMPEX_API_PORT=(\d+)/m.exec(fs.readFileSync(path.join(home, ".env"), "utf8"))?.[1] ?? "7700"; } catch { return "7700"; } };
 /** What the window's page answers; undefined while there is no page. */
 async function page(code: string): Promise<unknown> {
   const list = await fetch(`http://127.0.0.1:${PORT}/json/list`).then((r) => r.json(), () => []) as { type: string; url: string; webSocketDebuggerUrl: string }[];
-  const it = list.find((t) => t.type === "page" && /^http:\/\/(127\.0\.0\.1|localhost):7700/.test(t.url));
+  const it = list.find((t) => t.type === "page" && new RegExp(`^http://(127\\.0\\.0\\.1|localhost):${port()}/`).test(t.url));
   if (!it) return undefined;
   const socket = new WebSocket(it.webSocketDebuggerUrl);
   try {

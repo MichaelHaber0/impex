@@ -1,6 +1,6 @@
 # IMPEX in the Microsoft Store: what is handed in
 
-Everything Partner Center asks for, ready to copy (ADR-0460). The owner opens the account, shows the ID and accepts the agreements; nobody does that for him.
+Everything Partner Center asks for, ready to copy (ADR-0460). The owner opens the account, shows the ID and accepts the agreements; nobody else can do that.
 
 ## Order
 1. Partner Center, Apps and games, New product, **MSIX or PWA app**. Reserve the name `IMPEX` (else `IMPEX AI`, `IMPEX Assistant`).
@@ -24,7 +24,7 @@ location, no chat between users.
   keyboard for them.
 - **unvirtualizedResources**: IMPEX carries out tasks for the user on their PC, for example "install this program" or "change this program's setting". What
   it writes into AppData or the user's registry for such a task has to be visible to the other programs of the PC, or the task is not done. IMPEX writes there only for
-  what the user asked; its own files are in one folder, `%LOCALAPPDATA%\IMPEX`. It adds nothing to start with Windows by itself.
+  what the user asked; its own files are in one folder, `%LOCALAPPDATA%\IMPEX-Store`. It adds nothing to start with Windows by itself.
 
 ## Notes for certification
 No account or key is needed. Open IMPEX, type a name, press Start, wait until the window shows the chat (up to a minute), choose "Not now" on the login card, write

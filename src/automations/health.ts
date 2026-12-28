@@ -120,7 +120,7 @@ export function checkHealth(o: { dataDir: string; root: string; now: number; whe
     sweep(path.join(o.dataDir, "self-heal"), 14 * DAY, o.now, /^broken-/),
     // Only what the browser server names by itself (page-2026-12-24T00-17-35-550Z.yml). A file that was saved or downloaded there under a name is
     // Michael's, backup-2026-12-24T00-17-35-550Z.json too, and so is a page printed as PDF: nothing prints one by itself (E-1940, E-1941).
-    sweep(path.join(o.root, ".playwright-mcp"), 7 * DAY, o.now, /^(?:page|element|console|result|find|request|response|network|storage-state)-\d{4}-\d\d-\d\dT[\d-]+Z\.(?!pdf$)\w+$/),
+    sweep(path.join(homeOf(o.root), ".playwright-mcp"), 7 * DAY, o.now, /^(?:page|element|console|result|find|request|response|network|storage-state)-\d{4}-\d\d-\d\dT[\d-]+Z\.(?!pdf$)\w+$/),
   ].reduce((a, b) => ({ files: a.files + b.files, bytes: a.bytes + b.bytes }), { files: 0, bytes: 0 });
   if (swept.files) fixed.push(`Removed ${swept.files} old screenshot/backup file${swept.files === 1 ? "" : "s"} (${(swept.bytes / 1024 ** 2).toFixed(1)} MB).`);
   return { problems, fixed, lines };

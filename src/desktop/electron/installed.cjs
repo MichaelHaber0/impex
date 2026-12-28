@@ -23,8 +23,8 @@ function installedAt(root, platform = process.platform, env = process.env) {
   }
 }
 
-/** Where the person's settings, data and work lie: IMPEX's own folder, but nobody can write into that of the app from the Microsoft Store (StoreApp.cs). */
-const homeOf = (root, env = process.env) => (markOf(root).store === true && env.LOCALAPPDATA ? path.join(env.LOCALAPPDATA, "IMPEX") : root);
+/** Where the person's settings, data and work lie: IMPEX's own folder, but nobody can write into that of the app from the Microsoft Store (StoreApp.cs). Not %LOCALAPPDATA%\IMPEX: IMPEX for iMessage and a checkout's moved data live there. */
+const homeOf = (root, env = process.env) => (markOf(root).store === true && env.LOCALAPPDATA ? path.join(env.LOCALAPPDATA, "IMPEX-Store") : root);
 
 /** Whether this code came out of a download: such a copy is never the owner's (ADR-0412), whatever its settings say. */
 const isCopy = (root) => fs.existsSync(path.join(root, "pc-app.json"));

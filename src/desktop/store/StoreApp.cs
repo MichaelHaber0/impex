@@ -5,7 +5,7 @@
 //   --dive      opens IMPEX Dive
 //   --end       ends IMPEX and its window (the tray's "Quit IMPEX")
 //   --quiet [--name X]   the first start without questions
-// Nobody can write into the folder of a Store app, so settings, chats and work lie in %LOCALAPPDATA%\IMPEX (homeOf in installed.cjs).
+// Nobody can write into the folder of a Store app, so settings, chats and work lie in %LOCALAPPDATA%\IMPEX-Store (homeOf in installed.cjs).
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -24,7 +24,7 @@ using System.Windows.Forms;
 internal static class Program
 {
     private static readonly string Local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-    private static readonly string Home = Path.Combine(Local, "IMPEX");
+    private static readonly string Home = Path.Combine(Local, "IMPEX-Store");
     private static readonly string Self = Assembly.GetExecutingAssembly().Location;
     private static readonly string App = Path.Combine(Path.GetDirectoryName(Self), "app");
     private static readonly string Node = Path.Combine(App, "runtime", "node.exe");
@@ -87,10 +87,8 @@ internal static class Program
         if (clean.Length > 40) clean = clean.Substring(0, 40).Trim();
         var lines = new List<string> { "# Made when IMPEX was first opened. Keys do not go here: add them in IMPEX, under Models." };
         lines.Add("IMPEX_OWNER_NAME=\"" + (Regex.IsMatch(clean, @"\p{L}") ? clean : "friend") + "\"");
-        // The IMPEX from the website may be on this PC as well, even if it does not run now: that one has 7700, or one of 7720 to 7759.
-        bool other = File.Exists(Path.Combine(Local, "Programs", "IMPEX", "IMPEX.exe"));
-        int port = (other ? new int[0] : new[] { 7700 }).Concat(Enumerable.Range(7760, 40)).FirstOrDefault(Free);
-        if (port != 7700 && port != 0) lines.Add("IMPEX_API_PORT=" + port);
+        // Never 7700 or 7720 to 7759: another IMPEX on this PC has one of those, or takes it later while this one is closed.
+        lines.Add("IMPEX_API_PORT=" + Enumerable.Range(7760, 40).Where(Free).DefaultIfEmpty(7760).First());
         Directory.CreateDirectory(Home);
         File.WriteAllText(env, String.Join("\r\n", lines) + "\r\n", new UTF8Encoding(false));
         return true;

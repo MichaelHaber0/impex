@@ -39,7 +39,7 @@ const STORE = Boolean(INSTALLED?.store); // from the Microsoft Store (ADR-0460):
 const APP_ID = INSTALLED ? "IMPEX.App" : "IMPEX.Desktop";
 if (process.platform !== "darwin" && !STORE) app.setAppUserModelId(APP_ID);
 app.setName("IMPEX");
-if (INSTALLED) app.setPath("userData", path.join(app.getPath("appData"), STORE ? "IMPEX-Store" : "IMPEX-App")); // beside a checkout on the same PC it is an app of its own
+if (INSTALLED) app.setPath("userData", STORE ? path.join(HOME, "window") : path.join(app.getPath("appData"), "IMPEX-App")); // beside a checkout on the same PC it is an app of its own
 nativeTheme.themeSource = "dark"; // a dark title bar to match the app
 
 // ---------- IMPEX's settings, read each time (the token stays on this PC; it goes after "#" and is never sent) ----------
@@ -288,9 +288,12 @@ function handOver(...args) {
     quitting = true;
     return app.quit();
   }
-  spawn(INSTALLED.launcher, args, { detached: true, stdio: "ignore", cwd: path.dirname(INSTALLED.launcher) }).unref();
-  quitting = true;
-  app.quit();
+  // The Store app's own launcher, not its address outside the package: a person can switch that off in Windows' settings.
+  const file = STORE ? path.join(ROOT, "..", "IMPEX.exe") : INSTALLED.launcher;
+  const child = spawn(file, args, { detached: true, stdio: "ignore", cwd: path.dirname(file) });
+  child.once("error", (error) => notify("IMPEX is still running", `Its launcher did not start: ${error.message}`)); // the window stays: without it nothing could end IMPEX
+  child.once("spawn", () => { quitting = true; app.quit(); });
+  child.unref();
 }
 const update = () => handOver("--after", String(process.pid));
 

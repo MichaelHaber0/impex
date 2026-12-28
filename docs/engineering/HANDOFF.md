@@ -19,6 +19,7 @@ Format:
 
 ## 2026-12-28: IMPEX as a package for the Microsoft Store (Claude Code, branch claude/project-thread-nluo0n, PR #408; E-2500, ADR-0460)
 - Changed: new `src/desktop/store/`, `scripts/{build,check,certify}-store-app.ts`, `store-app.yml`, `docs/store/`; `homeOf` in `installed.cjs` (settings, data and work apart from the code), used by `cli/app.ts` and `main.cjs`. `IMPEX-Setup.exe` keeps its bytes.
+- Review (`/code-review`; the OpenCode reviewer posted nothing, its free model failed): 6 findings, all right, all repaired: a folder shared with IMPEX for iMessage, `git add .` of a goal in the person's folder, port 7700, "Quit IMPEX" without the alias, the window's profile left behind, browser leftovers never tidied.
 - Verified: `store-app.yml` on GitHub's Windows: install, first start, open, browser tools, Node and npx from IMPEX's commands, update, removal (8 steps); Microsoft's certification kit: no required test failed (one warning: the small first window is not sharp on scaled screens; the optional "blocked executables" test is for Windows in S mode).
 - Not verified: the Store's review, a person's PC, a model's answer in it.
 - Open: the owner opens the free developer account; then name and publisher go into `deploy/store.json` and the package is handed in (`docs/store/listing.md`).

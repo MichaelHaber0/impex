@@ -15,7 +15,7 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "impex-store-app-"));
 const ps = (script: string) => execFileSync("powershell", ["-NoProfile", "-Command", `$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';${script}`], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], env: { ...process.env, PSModulePath: undefined } }).trim();
 const local = process.env.LOCALAPPDATA!;
-const home = path.join(local, "IMPEX");
+const home = path.join(local, "IMPEX-Store");
 const alias = path.join(local, "Microsoft", "WindowsApps", "impex.exe");
 const id = identityNow();
 
@@ -38,7 +38,7 @@ const run = (args: string[], ms = 60_000) => new Promise<number>((resolve, rejec
 });
 const installed = () => JSON.parse(ps(`$p=Get-AppxPackage -Name '${id.identity}'; if($p){[pscustomobject]@{version="$($p.Version)";folder=$p.InstallLocation;family=$p.PackageFamilyName;status="$($p.Status)"}|ConvertTo-Json}else{'null'}`)) as { version: string; folder: string; family: string; status: string } | null;
 const processes = () => ps("Get-Process | Where-Object { $_.Path -like '*\\WindowsApps\\*\\app\\*' -or $_.Path -like '*\\LocalCache\\runtime-*' } | ForEach-Object { $_.ProcessName }").split(/\s+/).filter(Boolean);
-const port = () => Number(/^IMPEX_API_PORT=(\d+)/m.exec(fs.readFileSync(path.join(home, ".env"), "utf8"))?.[1] ?? 7700);
+const port = () => Number(/^IMPEX_API_PORT=(\d+)/m.exec(fs.readFileSync(path.join(home, ".env"), "utf8"))?.[1]);
 const get = async (route: string) => { const r = await fetch(`http://127.0.0.1:${port()}${route}`, { signal: AbortSignal.timeout(3000) }); is(r.ok, `${route} answers ${r.status}`); return r.text(); };
 async function isUp(): Promise<void> {
   for (const until = Date.now() + 3 * 60_000; ; await sleep(1000)) {
@@ -106,6 +106,8 @@ try {
     is((await run(["--quiet", "--name", "Anna <b>O'Neil</b>"])) === 0, "the launcher ended well");
     await isUp();
     const env = fs.readFileSync(path.join(home, ".env"), "utf8");
+    is(port() >= 7760 && port() < 7800, `a port that no other IMPEX takes: ${port()}`);
+    is(fs.existsSync(path.join(home, "window")) && !fs.existsSync(path.join(process.env.APPDATA!, "IMPEX-Store")), "the window keeps its files there too");
     is(/IMPEX_OWNER_NAME="Anna b O'Neil b"/.test(env) && /IMPEX_API_TOKEN=\S{20,}/.test(env), "settings of its own");
     const page = await get("/app.js");
     is(page.includes("Good morning, Anna b O") && !page.includes("Michael") && !(await get("/siri")).includes("duckdns"), "it greets the person who installed it, and names no server of the owner");
@@ -137,7 +139,10 @@ t("write", () => { try { fs.writeFileSync(app + "/x.txt", "x"); return "written"
   fs.writeFileSync(mine, "my notes");
   fs.writeFileSync(work, "my work");
   await check("it ends, and opens without a window", async () => {
-    await end();
+    // As "Quit IMPEX" does it: the launcher in the package, started by the app. Its address outside can be switched off in Windows' settings.
+    const { folder, family } = installed()!;
+    ps(`Invoke-CommandInDesktopPackage -PackageFamilyName '${family}' -AppId IMPEX -Command '${path.join(folder, "IMPEX.exe")}' -Args '--end'`);
+    for (const until = Date.now() + 60_000; processes().length; await sleep(1000)) is(Date.now() < until, `everything ended: ${processes().join(", ")}`);
     is((await run(["--hidden"])) === 0, "the launcher ended well");
     await isUp();
   });
@@ -163,7 +168,7 @@ t("write", () => { try { fs.writeFileSync(app + "/x.txt", "x"); return "written"
 } catch (e) {
   console.error(`FAILED ${e instanceof Error ? e.stack : String(e)}`);
   try { picture("failed"); } catch { /* no screen */ }
-  for (const f of [path.join(process.env.APPDATA!, "IMPEX-Store", "impex-output.log"), path.join(home, "data", "log.jsonl")]) if (fs.existsSync(f)) console.error(`--- ${f}\n${fs.readFileSync(f, "utf8").slice(-5000)}`);
+  for (const f of [path.join(home, "window", "impex-output.log"), path.join(home, "data", "log.jsonl")]) if (fs.existsSync(f)) console.error(`--- ${f}\n${fs.readFileSync(f, "utf8").slice(-5000)}`);
   process.exitCode = 1;
 }
 process.exit();

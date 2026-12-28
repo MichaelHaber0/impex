@@ -2,7 +2,7 @@
 
 Last changed: 2026-12-28. This is about the IMPEX app on your PC. The IMPEX website and texting number have [their own page](https://theimpex.duckdns.org/privacy).
 
-**On your PC.** Your chats, settings, notes, contacts, lists and the files IMPEX makes are kept in the folder `%LOCALAPPDATA%\IMPEX`. IMPEX has no
+**On your PC.** Your chats, settings, notes, contacts, lists and the files IMPEX makes are kept in the folder `%LOCALAPPDATA%\IMPEX-Store`. IMPEX has no
 advertising, no tracking and no usage statistics that are sent anywhere.
 
 **What goes to AI services.** IMPEX answers with the help of AI models that run at other companies. What you write, the earlier messages of that chat, and
@@ -22,7 +22,7 @@ there on another computer. They are encrypted on your PC first, and IMPEX cannot
 "Delete account" in the app erases them; encrypted backups are gone after 7 days.
 
 **Deleting.** Delete chats, notes and contacts in IMPEX. When you uninstall IMPEX, Windows removes the program, and your chats and files stay. Delete the
-folder `%LOCALAPPDATA%\IMPEX` to remove them too.
+folder `%LOCALAPPDATA%\IMPEX-Store` to remove them too.
 
 **AI makes mistakes.** Check what matters. To report a wrong, harmful or offensive answer, a problem, or to ask about privacy:
 right-click IMPEX beside the clock, "Report a problem or an answer", or open <https://github.com/MichaelHaber0/impex/issues>. That page is public, so leave
