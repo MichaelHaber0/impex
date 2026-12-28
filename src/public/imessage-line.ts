@@ -7,7 +7,9 @@ import { createPublicIMessage } from "./imessage-os.ts";
 import { defaultContactCard } from "./contact-card.ts";
 import type { Accounts } from "./accounts.ts";
 import type { createPlatform } from "./platform.ts";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { createCallRoutes } from "../call/routes.ts";
+import { createPcRelay } from "../phone/relay.ts";
 import { createPublicCalls } from "./calls.ts";
 import { readBody } from "./http.ts";
 import { createPhones } from "./iphone.ts";
@@ -86,8 +88,9 @@ export function createIMessageLine(o: IMessageLineOptions) {
   }, o.layer?.workEveryMs));
   const calls = o.callOrigin ? createPublicCalls({ origin: o.callOrigin, chat: platform.chat, line: (account) => imessageOs?.callLine(account), log, ...clock }) : undefined;
   const callRoutes = calls ? createCallRoutes({ desk: calls, voice: calls.voice, opensAMinute: 120, readBody, logger: calls.logger }) : undefined;
+  const pc = o.callOrigin ? o.accounts.attach((db) => createPcRelay({ db, origin: o.callOrigin!, say: (account, text) => void imessageOs?.deliver(account, text).catch(() => log("public_pc_word_failed")), log, ...clock })) : undefined;
   const abilities = lineAbilities({
-    state: platform.state, chat: platform.chat, work, modelTest: platform.modelTest, ...(calls ? { calls } : {}), ...(o.layer?.encodeVoice ? { encode: o.layer.encodeVoice } : {}),
+    ...(pc ? { pc } : {}), state: platform.state, chat: platform.chat, work, modelTest: platform.modelTest, ...(calls ? { calls } : {}), ...(o.layer?.encodeVoice ? { encode: o.layer.encodeVoice } : {}),
     background: async (account, choice) => await imessageOs?.background(account, choice) ?? false,
   });
   platform.chat.phones = phones;
@@ -96,7 +99,7 @@ export function createIMessageLine(o: IMessageLineOptions) {
   platform.chat.calls = Boolean(calls);
   platform.chat.site = o.cardUrl;
   // The chat first: an ending call texts what was not heard, and somebody who sent STOP gets nothing after the goodbye (E-1516).
-  const forget = (account: string) => { imessageOs?.forget(account); calls?.forget(account); platform.chat.recent.forget(account); work.forget(account); phones.forget(account); };
+  const forget = (account: string) => { imessageOs?.forget(account); calls?.forget(account); pc?.forget(account); platform.chat.recent.forget(account); work.forget(account); phones.forget(account); };
   const imessage = createIMessagePilot({
     config: { mode: o.mode, projectId: o.projectId, apiKey: o.apiKey, webhookSecret: o.webhookSecret, ...(o.capacity ? { capacity: o.capacity } : {}), ...(o.seatCeiling ? { seatCeiling: o.seatCeiling } : {}), ...(o.testHandles ? { testHandles: o.testHandles } : {}) },
     accounts: o.accounts, store: platform.store, jobs: platform.jobs, chat: platform.chat, control: platform.control,
@@ -124,7 +127,7 @@ export function createIMessageLine(o: IMessageLineOptions) {
     ready: (account, since, vision) => platform.chat.notBefore(account, since, vision),
     intercept: async (account, text, _signal, on) => {
       const x = await abilities.intercept(account, text, on), conversation = x.reply && imessage.conversation(account);
-      if (conversation) platform.store.tenant(account).addExchange(conversation, text, x.reply!.replace(/https:\/\/\S+\/call#\S+/g, "[a link that opens the call]"), o.now?.());
+      if (conversation) platform.store.tenant(account).addExchange(conversation, text, x.reply!.replace(/https:\/\/\S+\/call(?:\/pc)?#\S+/g, "[a link that opens the call]"), o.now?.());
       return x;
     },
     working: (account) => work.working(account),
@@ -139,9 +142,11 @@ export function createIMessageLine(o: IMessageLineOptions) {
   platform.chat.forgotten = (account, says) => layer.forgot(account, says);
   platform.chat.likelyZone = (account) => imessage.likelyZone(account);
   return {
-    imessage, imessageOs: layer, work, ...(calls ? { calls } : {}), ...(callRoutes ? { callRoutes } : {}),
+    imessage, imessageOs: layer, work, ...(calls ? { calls } : {}), ...(pc ? { pc } : {}),
+    /** The pages under /call: the person's own PC, and a call with IMPEX. `source`: the client's address. */
+    ...(callRoutes ? { callRoutes: async (req: IncomingMessage, res: ServerResponse, url: URL, source: string) => await pc?.http(req, res, url, source) || callRoutes(req, res, url) } : {}),
     /** Before the web server closes: an open call page would keep it from ever closing, and what a caller has not heard is texted. */
-    hangUp() { calls?.close(); work.close(); },
-    close() { calls?.close(); work.close(); layer.close(); imessage.close(); },
+    hangUp() { calls?.close(); pc?.close(); work.close(); },
+    close() { calls?.close(); pc?.close(); work.close(); layer.close(); imessage.close(); },
   };
 }

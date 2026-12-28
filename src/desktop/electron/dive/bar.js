@@ -254,6 +254,7 @@ $("keys").onkeydown = (e) => {
 };
 function gear(on) { $("settings").hidden = !on; $("gear").setAttribute("aria-expanded", String(on)); if (on) $("words").hidden = true; }
 $("gear").onclick = () => gear($("settings").hidden);
+$("phone").onclick = () => { gear(false); send({ t: "phone" }); };
 $("forget").onclick = () => send({ t: "forget" });
 $("live").onclick = () => choose("live");
 $("private").onclick = () => choose("private");
@@ -337,6 +338,7 @@ window.dive.on((m) => {
     case "review": review(m); break;
     case "reviewed": reviewed(); break;
     case "settings": use(m.settings); break;
+    case "mic": if (m.on) void micOn(); else micOff(); break; // the owner's phone has the word, or gives it back
     case "focus": box.focus(); break;
     case "offline": open = false; hush(); reviewed(); show("connecting"); words("note", m.text); break;
     case "ended": open = false; hush(); reviewed(); micOff(); show("off"); note(m.text); break;

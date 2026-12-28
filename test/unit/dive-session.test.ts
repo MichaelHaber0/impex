@@ -152,6 +152,65 @@ test("nobody asked for the send: it waits for a press; no means no, by hand or b
   assert.match(String((await p).result), /done/, "typed into IMPEX's own box it is the user's");
 });
 
+test("a yes written on the phone never lets go what waits for a click at the computer; a no does count (ADR-0457)", async (t) => {
+  for (const [name, front, asks] of [["Send", { app: "outlook", title: "Mail" }, true], ["Pay now", { app: "chrome", title: "Checkout" }, false]] as const) {
+    const d = start(t, { settings: { asks }, world: { under: { name, type: "Button" }, front } });
+    let done = false;
+    const p = d.act({ do: "click", x: 1, y: 1 }).finally(() => (done = true));
+    while (!d.of("review").length) await sleep(1);
+    for (const text of ["yes", "Yes please", "go ahead"]) d.session.from({ t: "text", text, from: "phone" });
+    await sleep(20);
+    assert.equal(done, false, name);
+    assert.equal(d.of("reviewed").length, 0);
+    assert.match(d.of("note").at(-1)!.text, /needs your click at the PC/);
+    d.session.from({ t: "text", text: "no", from: "phone" });
+    assert.match(String((await p).error), /The user said no/);
+    assert.equal(d.world.did.some((x) => x.startsWith("left")), false);
+  }
+});
+
+test("while the screen is on the phone it is covered as long as passwords can be seen, or nobody can say (ADR-0457)", async (t) => {
+  const d = start(t, { settings: { mode: "private" } }), covers = () => d.of("cover").map((c) => c.on).filter((on, i, all) => on !== all[i - 1]), until = async (n: number) => { while (covers().length < n) await sleep(5); };
+  await sleep(20);
+  assert.deepEqual(covers(), [], "nobody films");
+  d.session.from({ t: "phone", on: true });
+  await until(1);
+  d.world.beside = "KeePass";
+  await until(2);
+  delete d.world.beside;
+  await until(3);
+  assert.deepEqual(covers(), [false, true, false]);
+  d.hands({ ev: "gone", why: "it ended" });
+  await until(4);
+  assert.deepEqual(covers(), [false, true, false, true], "without the helper nobody knows");
+  d.brains[0]!.ev.voice(Buffer.alloc(4));
+  assert.equal(d.of("voice").length, 1, "on the phone it speaks, also when it is quiet at the PC");
+  d.session.from({ t: "phone", on: false });
+  d.brains[0]!.ev.voice(Buffer.alloc(4));
+  assert.equal(d.of("voice").length, 1);
+  const said = d.of("cover").length;
+  await sleep(600);
+  assert.equal(d.of("cover").length, said);
+});
+
+test("the phone's picture: each word says until when it holds, a helper that hangs or that is not there covers it (ADR-0457)", async (t) => {
+  let stuck = false;
+  const since: number[] = [];
+  const d = start(t, { noHands: "off", settings: { mode: "private" }, parts: { eyes: () => ({ secret: (at: number) => { since.push(at); return stuck ? new Promise<string>(() => {}) : Promise.resolve(""); }, guard() {}, close() {} }) as never } });
+  d.session.from({ t: "phone", on: true });
+  while (d.of("cover").length < 4) await sleep(5);
+  const words = d.of("cover") as Array<{ on: boolean; until?: number }>;
+  assert.ok(words.every((c) => !c.on && c.until! <= Date.now()));
+  assert.ok(words.slice(1).every((c, i) => c.until! > words[i]!.until! && since.includes(words[i]!.until!)), "asked without a gap");
+  stuck = true;
+  await sleep(1300);
+  assert.equal(d.of("cover").at(-1)!.on, true);
+  const none = start(t, { noHands: "not Windows", settings: { mode: "private" } });
+  none.session.from({ t: "phone", on: true });
+  while (!none.of("cover").length) await sleep(5);
+  assert.equal(none.of("cover")[0]!.on, true, "nobody can say");
+});
+
 test("the yes of the user counts for what they saw: a screen that changed meanwhile is not pressed", async (t) => {
   const d = start(t, { world: { under: { name: "Send", type: "Button" }, front: { app: "outlook", title: "Mail" } } });
   const p = d.act({ do: "click", x: 1, y: 1 });

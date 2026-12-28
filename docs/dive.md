@@ -50,6 +50,18 @@ A job that takes more than twelve steps becomes a goal by itself. Google ends ea
 turn-based and slow point-and-click games are what it is made for. Shooters, racing and anything that needs quick reactions are too fast for it. Games with a guard against
 cheating programs may block it or your account: do not use it in online games. No game has been played through with it yet.
 
+## On your iPhone
+See this PC on FaceTime and tell it what to do, from anywhere (ADR-0457). The PC has to be on, with IMPEX running.
+- **Once:** right-click IMPEX in the tray, "Use Dive from my iPhone" (also in Dive's settings). Scan the code with the iPhone's camera, connect with
+  Face ID, and text the line you get ("my pc 1234 5678") to IMPEX's number.
+- **Then:** text **FaceTime me**, tap the link, look at the phone. The first time it asks for a FaceTime link of yours: FaceTime app, Create Link, Copy.
+  Join the call and let "IMPEX" in. You see the whole screen, below it a close-up of where IMPEX works, and its words.
+- Speak, or text IMPEX during the call: IMPEX writes you when your texts begin to go to the PC and when that ends. "stop" stops it. Paying still needs the click at the PC. The picture is dark
+  while a window with passwords can be seen, and always on a PC without Windows, where IMPEX cannot tell. It runs half a second late for that.
+- Another FaceTime link: text it to IMPEX, or "Use another FaceTime link" on the page.
+- FaceTime does not work? "Show it here instead" on the same page shows and hears the same.
+- Lost the phone? "Forget all phones" in that window at the PC, or text "disconnect my pc".
+
 ## You stay in charge
 | You want | Do this |
 |-|-|

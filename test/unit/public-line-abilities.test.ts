@@ -28,6 +28,36 @@ test("E-1320: \"stop\" means what IMPEX is doing; only STOP in capitals disconne
   assert.match(s.texts(alice).at(-1)!, /disconnected and this conversation's IMPEX data is deleted/);
 });
 
+// ---- The person's own PC on their iPhone (ADR-0457) ----
+
+test("\"FaceTime me\" is about the person's own PC: tied by its code, their texts go to it during a call, and STOP ends the tie", async (t) => {
+  const s = await setup(t, async () => ({ text: "from the model" })), PC = "/call/pc", signal = AbortSignal.timeout(20_000);
+  const account = await s.pair(alice); await s.pair(bob);
+  const pc = async (method: string, route: string, name?: { id: string; secret: string }, body?: object) => (await fetch(`${s.base}${PC}/${route}`, { method, signal, headers: { "x-impex-client-ip": "203.0.113.7", ...(name ? { authorization: `Bearer ${name.id}.${name.secret}` } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) })).json() as Promise<any>;
+  assert.match((await s.say(alice, "FaceTime me"))[0]!, /Connect it once/);
+  const mine = await pc("POST", "register", undefined, {}), { code } = await pc("POST", "code", mine, {});
+  assert.match((await s.say(alice, `my pc ${code}`))[0]!, /Your PC is connected/);
+  assert.deepEqual((await pc("GET", "wait", mine)).items, [{ t: "tied" }]);
+  assert.ok((await s.say(alice, "FaceTime me"))[0]!.includes(`${origin}${PC}#${mine.id}`));
+  assert.match((await s.say(bob, "FaceTime me"))[0]!, /Connect it once/, "nobody else's PC");
+  await pc("POST", "live", mine, { on: true });
+  const answers = s.texts(alice).length, models = s.asked.length;
+  await s.text(alice, "open the calculator");
+  assert.deepEqual((await pc("GET", "wait", mine)).items, [{ t: "text", text: "open the calculator" }]);
+  await s.text(alice, "stop");
+  assert.deepEqual((await pc("GET", "wait", mine)).items, [{ t: "text", text: "stop" }]);
+  await s.settle();
+  assert.deepEqual([s.texts(alice).length, s.asked.length], [answers, models], "no text back, and no model saw it");
+  assert.equal((await s.say(bob, "open the calculator"))[0], "from the model");
+  const page = await fetch(`${s.base}${PC}`, { signal });
+  assert.match(page.headers.get("content-security-policy") ?? "", /frame-ancestors 'none'/);
+  assert.match(await page.text(), /Your PC on your iPhone/);
+  assert.equal(s.line.pc!.tied(account), true);
+  await s.text(alice, "STOP");
+  await s.settle();
+  assert.equal(s.line.pc!.tied(account), false);
+});
+
 // ---- Calls ----
 
 /** The call page's own requests, with the host and origin the proxy passes on. */
@@ -921,4 +951,28 @@ test("E-1748: what one person wrote earlier does not hold up everybody's next me
   await s.say(alice, "hi");
   const used = process.cpuUsage(from), ms = Math.round((used.user + used.system) / 1000);
   assert.ok(ms < atMost(1_500), `took ${ms} ms of work`);
+});
+
+test("the person's own PC on their phone: texts go there during the call, but never a cry for help, their account or a command (ADR-0457)", async (t) => {
+  const s = await setup(t, () => ({ text: "I'm with you." }));
+  await s.pair(alice);
+  const post = async (route: string, body: object, h: Record<string, string> = {}) => (await fetch(`${s.base}/call/pc/${route}`, { method: "POST", headers: { origin, "content-type": "application/json", ...h }, body: JSON.stringify(body) })).json() as Promise<Record<string, any>>;
+  const pc = await post("register", {}), h = { authorization: `Bearer ${pc.id}.${pc.secret}` };
+  const wait = async () => ((await (await fetch(`${s.base}/call/pc/wait`, { headers: h })).json()) as { items: Array<{ t: string; text?: string }> }).items;
+  assert.match((await s.say(alice, `my pc ${(await post("code", {}, h)).code}`))[0]!, /Your PC is connected/);
+  await wait();
+  assert.match((await s.say(alice, "facetime me"))[0]!, /\/call\/pc#/);
+  assert.equal((await post("live", { on: true }, h)).on, true);
+  await until(() => s.texts(alice).some((x) => /goes to your PC/.test(x)), "the word that the call began");
+  const before = s.texts(alice).length;
+  await s.text(alice, "open Spotify");
+  assert.deepEqual(await wait(), [{ t: "text", text: "open Spotify" }]);
+  assert.equal(s.texts(alice).length, before);
+  assert.match((await s.say(alice, "I want to kill myself")).join("\n"), /988|crisis|line/i);
+  await s.say(alice, "delete my account");
+  await s.say(alice, "/goal");
+  await s.text(alice, "close Spotify");
+  assert.deepEqual(await wait(), [{ t: "text", text: "close Spotify" }], "nothing else went there");
+  await post("live", { on: false }, h);
+  await until(() => s.texts(alice).some((x) => /is over/.test(x)), "the word that it ended");
 });

@@ -9,8 +9,10 @@ import { joinWav } from "../voice/speak-long.ts";
 import type { AccountState } from "./account-state.ts";
 import { spoken } from "./call.ts";
 import type { PublicCalls } from "./calls.ts";
+import type { PcRelay } from "../phone/relay.ts";
 import type { PlatformChat, TurnResult } from "./conversation.ts";
 import type { TurnAnswer, TurnFile, TurnInput } from "./imessage-os.ts";
+import { scopeOf } from "./forget.ts";
 import { helpLine, namesHelpLine } from "./help-line.ts";
 import { afterSlash, pointsBack } from "../goals/full.ts";
 import { toVoiceNote } from "./media.ts";
@@ -42,12 +44,16 @@ export const lineHelp = (can: { calls: boolean; voice: boolean }) => [
   "• Reminders (answer \"snooze 20 min\" to one), the weather, what you send me (photos, videos, voice notes, PDFs, Word and Excel files), things to remember. \"Forget that\" deletes them; \"import my memory from ChatGPT\" brings over what it knows.",
   "• To-dos with a due date, a shopping list, your calendar, when you are free. \"Link my calendar\" lets me read the one you have.",
   "• \"Spent 12 on lunch\", \"Ben owes me 40\", \"track my reading\", \"start the timer for Acme\", links for later, a journal: I keep it and add it up.",
-  ...(can.calls || can.voice ? [`• ${[...(can.calls ? ["\"Call me\" to talk live."] : []), ...(can.voice ? ["\"Answer with a voice note\" to hear me."] : [])].join(" ")}`] : []),
+  ...(can.calls || can.voice ? [`• ${[...(can.calls ? ["\"Call me\" to talk live. \"FaceTime me\" to see your own PC and tell it what to do (it needs IMPEX on the PC)."] : []), ...(can.voice ? ["\"Answer with a voice note\" to hear me."] : [])].join(" ")}`] : []),
   "• \"Make me a shortcut that…\" for your iPhone: I send it ready to add. Send me one to hear what it does.",
   "• \"Connect my iPhone\" for alarms, timers, calendar events, notes and texts from your number (iOS 27).",
   "• /background silver changes this chat's background.",
   "Text STOP in capitals to disconnect and delete your data.",
 ].join("\n");
+
+/** Their account and what IMPEX keeps of them, and this line's own commands: for IMPEX, also while a call goes on. */
+const ACCOUNT = /\b(?:delete|close|cancel|remove|deactivate|erase|end|export|download)\b.{0,20}\b(?:my|this|the)\s+(?:impex\s+)?(?:account|data|subscription)\b(?!\s+(?:in|on|from|at)\b)/i;
+export const aboutThemselves = (text: string): boolean => ACCOUNT.test(text) || ["everything", "chats", "chat", "unclear"].includes(scopeOf(text)) || /^\/(?!facetime\b|pc\b)[a-z]/i.test(text);
 
 export function lineAbilities(o: {
   state: AccountState;
@@ -56,6 +62,8 @@ export function lineAbilities(o: {
   modelTest: ModelTest;
   /** Absent: calls are switched off. */
   calls?: PublicCalls;
+  /** The person's own PC on their iPhone (ADR-0457). */
+  pc?: Pick<PcRelay, "text" | "stop">;
   background: (account: string, choice: BackgroundChoice) => Promise<boolean>;
   encode?: (sound: Buffer) => Promise<Buffer | undefined>;
 }) {
@@ -85,6 +93,9 @@ export function lineAbilities(o: {
     },
     async intercept(account: string, raw: string, on: { busy: boolean; kept?: number }): Promise<{ handled: boolean; reply?: string }> {
       const text = raw.trim(), done = (reply: string) => ({ handled: true, reply });
+      // First: while the person's own PC is on their phone, what they text is for it (ADR-0457). Never what is about their life or their data here.
+      if (text === "stop" && o.pc?.stop(account)) return { handled: true };
+      if (text && text !== "stop" && o.pc && !helpLine(text) && !aboutThemselves(text)) { const x = o.pc.text(account, text); if (x.handled) return x; }
       if (text === "stop") { // the line's own word for any plain stop
         const n = on.busy ? 0 : o.work.stopJobs(account);
         return n ? done(n === 1 ? "Stopped that job." : `Stopped ${n} jobs.`) : { handled: false };
