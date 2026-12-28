@@ -62,7 +62,7 @@ Format:
   release needs Windows and Mac green), `src/desktop/electron/main.cjs` (Mac menu, quit, no Dive), host commands on a Mac, paths compared without case there.
 - Verified: `mac-app.test.ts` (power cut at every step, forged proofs); the whole way on GitHub's Macs in the workflow.
 - Not verified: a person's Mac, a model's answer, notifications.
-- Open: the first release with Mac files, only then the buttons on the site.
+- Then: the buttons on the site, more tries for the build's downloads, and the smaller points of the review (`at`, `shortcuts`, script files, `find -delete`).
 
 ## 2026-12-27: the first website on the PC with a working Chrome passes, and what it showed (Claude Code, branch claude/project-thread-715u7p; E-2207)
 - Live on the PC, free models, main 947905ed: PASS in 482 s, 28 model calls, $0, one build and two checks (2026-12-26: failed after 849 s, 78 calls). One run, no rate. Three of four photo searches were refused, Wikimedia Commons was busy.
