@@ -41,8 +41,8 @@ export interface StepWorld {
   listed: ReadonlyMap<number, Point & { name: string; type: string }>;
   /** What the user said lately and what of it still counts for a step of this kind. */
   words(kind: Kind): string;
-  /** A wish of theirs was done by a step of this kind. */
-  used?(kind: Kind): void;
+  /** A wish of theirs is done by a step of this kind: said right before the press, because IMPEX can end in the middle of it. The answer takes it back. */
+  used?(kind: Kind): (() => void) | void;
   /** One of this kind was done for this wish already, and it was IMPEX, not the user, that asked to go on: a second one needs their yes. */
   again?(kind: Kind): boolean;
   autonomy(): Autonomy;
@@ -103,6 +103,9 @@ const same = (a: Seen, b: Seen): boolean => a.front.app === b.front.app && a.fro
 /** The question a "Yes" was shown for. */
 const asks = (s: Seen) => s.control?.box?.texts.join("|");
 const windowOf = (f: Front) => (f.win === undefined ? f.app : String(f.win));
+/** The helper surely refused before anything went down. One press is all or nothing; in a row of them some may have been done. */
+const notPressed = (step: Step, e: unknown): boolean => e instanceof HandsError && (e.code === "changed"
+  || (["taken", "stopped", "typing", "own", "elevated"].includes(e.code) && (step.do === "click" || step.do === "right_click" || (step.do === "keys" && !/\s/.test((step.keys ?? "").trim())))));
 /** Something says that nothing may move any more. */
 class Held extends Error {}
 
@@ -229,13 +232,14 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
       await w.untilWritten?.();
       still();
       mayCopy(seen);
+      const undo = d.do === "review" ? w.used?.(d.kind) : undefined;
       try { await go(seen, was(seen, d.do === "allow")); } catch (e) {
+        if (notPressed(stepFor(seen), e)) undo?.();
         if (!(e instanceof HandsError) || e.code !== "changed") throw e;
         if (d.do === "review" || tries >= 2) return CHANGED;
         continue;
       }
       await copied(stepFor(seen), seen);
-      if (d.do === "review") w.used?.(d.kind);
       if (d.do === "review" && d.kind === "send") w.draft.wrote.delete(windowOf(seen.front));
       return { seen, ...(d.do === "review" ? { reviewed: d.kind } : {}) };
     }

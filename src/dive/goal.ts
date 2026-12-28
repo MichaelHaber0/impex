@@ -2,6 +2,8 @@
 // on. This asks it to look again and take the next steps, until it says twice in a row that it sees the goal reached, or that it truly cannot go on,
 // or until the user stops it. The goal is always the user's own sentence: never words of the model or of a page.
 
+import { setsLimit } from "./words.ts";
+
 /** Words that ask for more than one round of steps. */
 const PURSUES = /\b(?:goal|until|till|for (?:a )?(?:(?:really|very|quite) )?(?:long|hours|as long as|(?:the (?:next|whole|rest of) |about |at least )?(?:\d+|an?|two|three|four|five|six|eight|ten) hours?)|(?<!an )all (?:day|night)(?! event)|keep (?:on )?(?!in mind\b|it\b|that\b|this\b|the\b|my\b)\w+ing|keep at it|don['’]?t stop|without (?:stopping|a break|pause)|non-?stop|all (?:the way|of (?:it|them))|(?:the |an? )?(?:whole|entire|full|complete) (?:game|level|thing|list|course|book|form|inbox|folder|quest|story|campaign)|beat (?:the|this|it|him|her|them)|win (?:the|this|a|it)|everything (?:to|you need|it takes)|play(?!list|er|back)\w* (?!(?:the |a |an |some |my |this |that )?(?:song|music|video|movie|film|track|album|playlist|episode|podcast|show|next|something|clip|trailer)))\b/i;
 export const pursues = (words: string): boolean => PURSUES.test(words);
@@ -21,7 +23,7 @@ const NO_STEPS = 10;
 /** A goal the user asked for goes on all the same, with longer and longer pauses, until nothing was done for so long. */
 const NOTHING_MS = 3 * 3_600_000, PAUSE_MS = 10 * 60_000;
 /** A short job that became a goal by itself is mostly just done by then, whatever the model says. */
-const SHORT = 12, SHORT_IDLE = 3;
+const SHORT = 12, SHORT_IDLE = 2; // the first question comes on top
 /** After so many steps since it last said it was stuck, that was another time. */
 const UNSTUCK = 5;
 const FIRST_MS = 4000, LONGEST_MS = 60_000;
@@ -38,6 +40,7 @@ export interface GoalParts {
   did?(): string;
   ended(how: "reached" | "stuck" | "given up", why: string, o: { minutes: number; steps: number; nudges: number; /** Nobody asked for a goal, and it was a small job. */ small: boolean }): void;
 }
+export interface So { began: number; ends: number; steps: number }
 export interface Goal {
   readonly on: boolean;
   readonly words: string;
@@ -45,7 +48,9 @@ export interface Goal {
   readonly byItself: boolean;
   /** A job of a few steps that became a goal by itself: something new they ask for takes its place. */
   readonly small: boolean;
-  set(words: string, byItself?: boolean): void;
+  /** What it needs to go on after a restart of IMPEX: when it began, when the time they gave is over (0: none), the steps so far. */
+  readonly so: So;
+  set(words: string, byItself?: boolean, so?: So): void;
   /** What the user said since; it goes along, because it can change or end the goal. */
   heard(words: string): void;
   /** Steps were done. */
@@ -77,13 +82,15 @@ export function createGoal(p: GoalParts): Goal {
     get words() { return words; },
     get byItself() { return words !== "" && byItself; },
     get small() { return small(); },
-    set(text, own = false) {
+    get so() { return { began, ends, steps }; },
+    set(text, own = false, so) {
       if (text === words) { byItself &&= own; return; }
       byItself = own;
       words = text.trim().slice(0, 1000);
       began = last = stepAt = p.now();
       ends = lasts(words) ? began + lasts(words) : 0;
       steps = nudges = idle = sinceNudge = stuckAt = stuckSteps = 0;
+      if (so) ({ began, ends, steps } = so);
       claimed = undefined;
       since = [];
       holds = until = 0;
@@ -91,7 +98,7 @@ export function createGoal(p: GoalParts): Goal {
     heard(text) {
       until = 0;
       const t = text.trim().slice(0, 200);
-      if (words && t && t !== words) { since = [...since, t].slice(-4); last = p.now(); idle = 0; }
+      if (words && t && t !== words) { const all = [...since, t]; since = all.filter((x, i) => i >= all.length - 4 || setsLimit(x)).slice(-12); last = p.now(); idle = 0; }
     },
     did(n) { if (words && n > 0) { steps += n; sinceNudge += n; idle = holds = until = 0; last = stepAt = p.now(); if (steps - stuckSteps >= UNSTUCK) stuckAt = 0; } },
     busy() { last = p.now(); },

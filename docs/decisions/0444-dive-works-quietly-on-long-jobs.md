@@ -53,11 +53,11 @@ The beginning of "I can't" can still be heard or read, since the words come whil
 
 ## Part five: nothing ends a long job by accident
 The owner, 2026-12-28 19:04Z: "allow skydive to work for a long amount of time without stopping". His log of that day (second PC, 1.0.136): seven sessions, 63 steps, not one goal; at 17:18Z the line to Google broke (1006) while nothing ran, and Dive closed itself.
-1. A broken line never closes Dive: the private brain stands in, and Google is asked again after 10 s, then more slowly.
-2. Three steps for one wish make it a goal (before: twelve). A small one (under twelve steps) stays quiet: it is asked at most three times, notes nothing, and makes room for the next wish.
+1. A broken line never closes Dive: the private brain stands in, and Google is asked again after 10 s when the line had worked for three minutes, otherwise after a minute, then more and more slowly.
+2. Three steps for one wish make it a goal (before: twelve). A small one (under twelve steps) stays quiet: it is asked at most three times, notes nothing, and makes room for the next job, not for a word on it ("make the roof blue").
 3. A goal the user asked for no longer ends after ten questions without a step (7 minutes): the pauses grow to 10 minutes, and it ends after three hours without one. "Stuck" counts five times in a row; five steps in between begin the count anew.
 4. "For two hours" is used up: "reached" does not count before (`lasts`).
-5. The window keeps the display awake while a job runs, and holds the job (his words, and how many sends, deletions and payments were done) in memory only. A restarted IMPEX gets it with `resume`; what was sent before is not sent again.
+5. The window keeps the display awake while a job runs, and holds the job in memory only: his words, what he said since, what he said no to, how many sends, deletions and payments were done, the steps, and when the time he gave is over. A restarted IMPEX gets it with `resume`; what was sent before is not sent again. A send is told before the press and taken back only when the press surely did not happen. Stop also works while IMPEX is away. A limit he set ("don't send it, I want to read it first") holds as long as the goal, not only ten minutes.
 6. The Windows helper is started again when it ends, three times in ten minutes. The new one says for the time before it started that it does not know, so no picture goes out and nothing is pressed until it has looked.
 7. A model that says it thinks and is silent for five minutes is asked again.
 8. The quiet time after which Dive closes counts from the end of a goal, not from the user's last words: it closed in the same moment.

@@ -177,7 +177,7 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
     silentSince ||= Date.now();
     const text = waiting(Date.now() - silentSince);
     if (!text) return over(why);
-    toBar({ t: "offline", text });
+    toBar({ t: "offline", text, job: Boolean(job) });
     phone?.({ t: "note", text });
     retry = setTimeout(what, 2000);
   }
@@ -210,7 +210,7 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
     switch (m.t) {
       case "cover": return;
       case "open": talkingSince = Date.now(); use(m.settings); if (phone) link.send({ t: "phone", on: true }); if (job) link.send({ ...job, t: "resume" }); break;
-      case "job": return works(m.words ? { words: m.words, own: Boolean(m.own), did: m.did ?? [] } : null);
+      case "job": return works(m.words ? m : null);
       case "settings": use(m.settings); break;
       case "mode": live = m.mode === "live"; void watchScreen(); break;
       case "look": {

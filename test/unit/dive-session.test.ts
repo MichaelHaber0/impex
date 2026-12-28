@@ -1121,13 +1121,13 @@ test("many steps for one wish become a goal by themselves, and a new wish counts
   d.session.from({ t: "text", text: "rename these pictures by their date" });
   await six();
   await on(2000);
-  d.session.from({ t: "text", text: "put the old ones in a folder" });
+  d.session.from({ t: "text", text: "now open the calculator" });
   await d.act({ do: "move", x: 5, y: 5 }, { do: "move", x: 5, y: 5 });
   await on(20_000);
   assert.deepEqual(told(), [], "two steps are not a long job, and the job before made room");
   await six();
   await on(6000);
-  assert.match(told()[0] ?? "", /"put the old ones in a folder"/);
+  assert.match(told()[0] ?? "", /"now open the calculator"/);
 });
 
 test("a small job that is done stays quiet: it is asked once, says no second time that it is done, and nothing is noted", async (t) => {
@@ -1158,8 +1158,10 @@ test("a small job that is done stays quiet: it is asked once, says no second tim
 
 test("the connection to Google breaks while nothing runs: it stays open, and the live model comes back soon (2026-12-28)", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const d = start(t, { settings: { asks: false } });
+  let clock = 1_000_000;
+  const d = start(t, { settings: { asks: false }, parts: { now: () => clock } });
   d.brains[0]!.ev.ready();
+  clock += 30 * 60_000;
   d.brains[0]!.ev.ended("the connection ended (1006)", false);
   assert.equal(d.ended(), 0);
   assert.deepEqual(d.brains.map((b) => b.kind), ["live", "private"]);
@@ -1206,6 +1208,99 @@ test("IMPEX is started again in the middle of a long job: the window gives the j
   b.session.from({ t: "stop" });
   await on(1000);
   assert.deepEqual(b.of("job").at(-1), { t: "job" }, "after Stop nothing is kept");
+});
+
+/** A restart of IMPEX: what the window holds, as it gives it to the next one. */
+const held = (d: ReturnType<typeof start>) => { const j = d.of("job").at(-1); return j?.words ? FromWindow.parse({ ...JSON.parse(JSON.stringify(j)), t: "resume" }) : undefined; };
+const MAIL = { front: { app: "outlook", title: "Mail" }, under: { name: "Send", type: "Button" } };
+const free = { autonomy: "full" as const, settings: { asks: false } };
+const sent = (d: ReturnType<typeof start>) => d.world.did.filter((x) => x.startsWith("left")).length;
+const SEND = { do: "click", x: 5, y: 5, effect: "sends" };
+
+test("a limit they set on a long job holds after more than ten minutes and after a restart: nothing is sent without their yes", async (t) => {
+  let clock = 1_000_000;
+  const a = start(t, { ...free, world: MAIL, parts: { now: () => clock } });
+  a.brains[0]!.ev.ready();
+  a.session.from({ t: "text", text: "/goal write a mail to Sam that I am late and send it" });
+  a.session.from({ t: "text", text: "don't send it, I want to read it first" });
+  clock += 30 * 60_000;
+  void a.act(SEND);
+  await sleep(100);
+  assert.deepEqual([sent(a), a.of("review").length], [0, 1]);
+  const job = held(a)!;
+  a.session.close(CLOSING);
+  const b = start(t, { ...free, world: MAIL, parts: { now: () => clock } });
+  b.session.from(job);
+  b.brains[0]!.ev.ready();
+  void b.act(SEND);
+  await sleep(100);
+  assert.deepEqual([sent(b), b.of("review").length], [0, 1]);
+});
+
+test("the window hears of a send before the press, and takes it back only when the press surely did not happen", async (t) => {
+  for (const [code, did] of [["", ["send"]], ["changed", []], ["taken", []], ["gone", ["send"]], ["failed", ["send"]]] as const) {
+    const d = start(t, { ...free, world: MAIL });
+    d.brains[0]!.ev.ready();
+    d.session.from({ t: "text", text: "/goal send Sam a mail that I am late, and then sort the inbox" });
+    let before: unknown;
+    d.world.before = (op) => { if (op !== "click") return; before = d.of("job").at(-1)!.did; if (code) throw new HandsError("no", code); };
+    void d.act(SEND);
+    await sleep(100);
+    assert.deepEqual(before, ["send"], code);
+    assert.deepEqual(d.of("job").at(-1)!.did, did, code);
+  }
+});
+
+test("a job that was stopped or taken back is gone from the window at once, and one that is not taken over as well", async (t) => {
+  for (const how of ["stop", "never mind", "button", "esc"]) {
+    const d = start(t, free);
+    d.brains[0]!.ev.ready();
+    d.session.from({ t: "text", text: "/goal sort the old letters" });
+    assert.ok(held(d), how);
+    if (how === "button") d.session.from({ t: "stop" }); else if (how === "esc") d.hands({ ev: "stop" }); else d.session.from({ t: "text", text: how });
+    assert.equal(held(d), undefined, how);
+  }
+  const d = start(t, { ...free, parts: { unsaid: () => "" } });
+  d.session.from({ t: "resume", words: "sort the letters", own: false, did: [] });
+  assert.deepEqual(d.of("job"), [{ t: "job" }]);
+});
+
+test("the time they gave and the size of the job go on over a restart, and a word on a small job does not replace it", async (t) => {
+  let clock = 1_000_000;
+  const parts = { now: () => clock }, a = start(t, { ...free, parts });
+  a.brains[0]!.ev.ready();
+  a.session.from({ t: "text", text: "/goal play solitaire for two hours" });
+  clock += 110 * 60_000;
+  const b = start(t, { ...free, parts });
+  b.session.from(held(a)!);
+  b.brains[0]!.ev.ready();
+  assert.match(String((await b.brains[0]!.ev.call({ id: "1", name: "goal", args: { state: "reached" } })).result), /for 10 more minutes/);
+
+  const moves = (n: number) => Array.from({ length: n }, () => ({ do: "move", x: 5, y: 5 }));
+  const c = start(t, { ...free, parts });
+  c.brains[0]!.ev.ready();
+  c.session.from({ t: "text", text: "draw a house in Paint and save it" });
+  await c.act(...moves(4));
+  c.session.from({ t: "text", text: "make the roof blue" });
+  assert.deepEqual([c.of("job").at(-1)!.words, c.of("job").at(-1)!.since], ["draw a house in Paint and save it", ["make the roof blue"]]);
+  await c.act(...moves(10));
+  const e = start(t, { ...free, parts });
+  e.session.from(held(c)!);
+  e.session.from({ t: "text", text: "open the calculator" });
+  assert.equal(e.of("job").at(-1)!.words, "draw a house in Paint and save it", "a big job is not dropped by the next wish");
+});
+
+test("a line to Google that drops at once is asked for more and more slowly", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  let clock = 1_000_000, calls = 0;
+  const d = start(t, { ...free, parts: { now: () => clock } });
+  for (let s = 0; s < 1800; s++) {
+    const b = d.brains.at(-1)!;
+    if (b.kind === "live" && !b.closed) { calls++; b.ev.ready(); b.ev.ended("1006", false); }
+    clock += 1000;
+    t.mock.timers.tick(1000);
+  }
+  assert.ok(calls > 2 && calls < 8, String(calls));
 });
 
 test("a model that says it thinks and then is silent does not hold a goal up for ever", async (t) => {

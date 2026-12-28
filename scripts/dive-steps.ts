@@ -234,12 +234,19 @@ export function diveSteps(h: Harness): Step[] {
       const before = h.live.talks.length;
       h.kill();
       await h.until("Dive says so", 20, async () => (await state()) === "connecting");
+      await h.until("Stop can be pressed while it waits", 5, () => inside("bar", 'return !document.getElementById("stop").hidden;') as Promise<boolean>);
       const s = await h.until("it listens again", 130, async () => h.live.talks.length > before && (await state()) === "listening");
       await h.until("the new one is asked to go on with the same job", 30, () => talk().got.some((m) => /From IMPEX.*sort all my old letters/s.test(String(m.realtimeInput?.text ?? ""))));
       h.expect(await awake(), "the computer may sleep in the middle of the job");
+      const once = h.live.talks.length;
+      h.kill();
+      await h.until("Dive says so again", 20, async () => (await state()) === "connecting");
       await inside("bar", 'document.getElementById("stop").click(); return 1;');
-      await h.until("after Stop the computer may sleep", 10, async () => !await awake());
-      return `listening again after ${s} s, with the same job`;
+      await h.until("after Stop the computer may sleep, also while IMPEX is away", 10, async () => !await awake());
+      await h.until("it listens again after Stop", 130, async () => h.live.talks.length > once && (await state()) === "listening");
+      await sleep(6000);
+      h.expect(!talk().got.some((m) => String(m.realtimeInput?.text ?? "").includes("old letters")), "the stopped job came back");
+      return `listening again after ${s} s, with the same job; stopped while IMPEX was away, it did not come back`;
     }],
     ["closed, everything is let go", async () => {
       await inside("bar", 'document.getElementById("close").click(); return 1;');
