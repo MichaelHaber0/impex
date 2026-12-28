@@ -49,11 +49,24 @@ const windowsStarts: ReadStarts = (pids) => {
   return out;
 };
 
+/** What macOS' ps prints for "pid=,lstart=", in English and UTC: "  123 Mon Dec 28 20:12:20 2026". */
+export function psStarts(text: string): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const [, pid, month, day, time, year] of text.matchAll(/^\s*(\d+) +[A-Z][a-z]{2} +([A-Z][a-z]{2}) +(\d+) +(\d\d:\d\d:\d\d) +(\d{4})\s*$/gm)) {
+    const at = Date.parse(`${day} ${month} ${year} ${time} UTC`);
+    if (Number.isFinite(at)) out.set(Number(pid), at);
+  }
+  return out;
+}
+const macStarts: ReadStarts = (pids) => psStarts(execFileSync("/bin/ps", ["-o", "pid=,lstart=", "-p", pids.join(",")], { encoding: "utf8", timeout: 10_000, stdio: ["ignore", "pipe", "ignore"], env: { LC_ALL: "C", TZ: "UTC" } }));
+
+const readers: Partial<Record<NodeJS.Platform, ReadStarts>> = { linux: linuxStarts, win32: windowsStarts, darwin: macStarts };
+
 /**
  * When the process `pid` began, or undefined when that cannot be told. This process is read the same way: when the
  * answer for it is off (a container whose clock files belong to the machine around it), no answer is trusted.
  */
-export function processStartedAt(pid: number, read: ReadStarts | undefined = process.platform === "linux" ? linuxStarts : process.platform === "win32" ? windowsStarts : undefined): number | undefined {
+export function processStartedAt(pid: number, read: ReadStarts | undefined = readers[process.platform]): number | undefined {
   if (!read || !Number.isSafeInteger(pid) || pid <= 0) return undefined;
   try {
     const starts = read([pid, process.pid]);

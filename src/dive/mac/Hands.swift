@@ -438,20 +438,26 @@ enum AX {
 
     // Chromium's programs describe their pages only once somebody asks for it.
     private static let waking = NSLock()
-    private static var awake: [pid_t: Double] = [:]
+    private static var awake: [pid_t: (first: Double, last: Double, heard: Double, listens: Bool)] = [:]
     static func wake(_ pid: pid_t) {
         waking.lock()
-        let known = awake[pid] != nil
-        if !known { awake[pid] = now() }
+        let t = now()
+        var a = awake[pid] ?? (t, -100_000, -100_000, false)
+        // Again and again at first: a browser that is only just starting does not hear it yet.
+        let ask = t - a.first < 20_000 && t - a.last > 700
+        if ask { a.last = t; awake[pid] = a }
         waking.unlock()
         let b = Apps.of(pid).bundle
-        if known || b.hasPrefix("com.apple.") || Apps.isOwn(pid) { return }
+        if !ask || b.hasPrefix("com.apple.") || Apps.isOwn(pid) { return }
         let app = AXUIElementCreateApplication(pid)
         let listens = AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success
         if chromium.contains(b) { AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue) }
-        if !listens && !Secrets.isBrowser(pid) { waking.lock(); awake[pid] = -100_000; waking.unlock() } // it has no page to wait for
+        // A program without pages is not waited for.
+        waking.lock()
+        if var a = awake[pid], listens && !a.listens || a.heard < 0 && Secrets.isBrowser(pid) { a.heard = now(); a.listens = listens; awake[pid] = a }
+        waking.unlock()
     }
-    static func justWoke(_ pid: pid_t) -> Bool { waking.lock(); defer { waking.unlock() }; return now() - (awake[pid] ?? 0) < 4000 }
+    static func justWoke(_ pid: pid_t) -> Bool { waking.lock(); defer { waking.unlock() }; return now() - (awake[pid]?.heard ?? -100_000) < 4000 }
 
     private static let wanted = [kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute, kAXValueAttribute, kAXPositionAttribute, kAXSizeAttribute, kAXEnabledAttribute, kAXChildrenAttribute]
     static func node(_ e: AXUIElement) -> Node? {
@@ -605,6 +611,8 @@ enum AX {
             if ["AXWindow", "AXScrollArea", "AXOutline", "AXTable", "AXBrowser", "AXToolbar", "AXSplitGroup"].contains(role) { return nil }
             var u = get(y, "AXURL") as? NSURL
             if u == nil && ["AXRow", "AXCell"].contains(role) { u = flat(y, cap: 14, until: now() + 300).lazy.compactMap { get($0.e, "AXURL") as? NSURL }.first }
+            // In a folder of pictures the one that is chosen is a group around the picture that knows its file.
+            if u == nil && role == "AXGroup", let g = node(y), small(g), g.children.count <= 3 { u = g.children.lazy.compactMap { get($0, "AXURL") as? NSURL }.first }
             if let u, u.isFileURL, let p = u.path { return u.hasDirectoryPath ? p + "/" : p }
             x = parent(y)
         }
