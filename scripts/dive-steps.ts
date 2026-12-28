@@ -280,8 +280,11 @@ export function diveSteps(h: Harness): Step[] {
       for (const on of [false, true]) {
         h.expect(await tick(on) === on, `the tick for questions is not ${on}`);
         await h.until(`questions ${on ? "on" : "off"}`, 10, () => (file() as Record<string, unknown>).asks === on);
+        // On a slow computer the answer to the click before can still come in between; what counts is what stays.
+        const shows = async () => await inside("bar", 'return document.querySelector("[data-key=asks]").checked;') === on;
+        await h.until(`the tick shows ${on}`, 5, shows);
         await sleep(300);
-        h.expect(await inside("bar", 'return document.querySelector("[data-key=asks]").checked;') === on, "the tick went back by itself");
+        h.expect(await shows(), "the tick went back by itself");
       }
       return "kept; Ctrl+Shift+Space is Dive's; questions off and on again";
     }],
