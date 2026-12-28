@@ -173,17 +173,23 @@ export function createGateway(o) {
       const error = e.code === "ECONNREFUSED" ? "IMPEX's own computer is not running: it is still being set up, or it is starting again" : "the line to IMPEX's own computer broke";
       if (!res.headersSent) json(res, 503, { error }); else if (long) res.end(JSON.stringify({ error })); else res.destroy();
     };
-    const up = http.request(`${computer}${req.url}`, { method: req.method, headers: { "x-impex-door": "1", ...(req.headers["content-length"] ? { "content-length": req.headers["content-length"] } : {}) } }, async (r) => {
+    const up = http.request(`${computer}${req.url}`, { method: req.method, headers: { "x-impex-door": "1", ...(req.headers["content-length"] ? { "content-length": req.headers["content-length"] } : {}) } }, (r) => void hand(r).catch((e) => { r.destroy(); fail(e); }));
+    /** What is still coming is read to its end first: Caddy passes on an answer that comes before it as an empty one. */
+    const rest = async () => { req.unpipe(up); req.resume(); await (long ? begun : ended.then(settled)); };
+    // Whatever the computer answers, it cannot end this program: it runs what others wrote.
+    const hand = async (r) => {
       const { "content-type": type = "application/json", "content-length": length } = r.headers;
+      if (req.method !== "GET") await rest();
       if (!long) {
-        if (req.method === "PUT") await settled();
         res.writeHead(r.statusCode, { "content-type": type, "cache-control": "no-store", ...(length ? { "content-length": length } : {}) });
-      } else await begun;
+      }
       clearInterval(beat);
       r.on("error", () => res.destroy()).pipe(res);
-    });
-    up.on("error", async (e) => { if (long) await begun; fail(e); });
-    res.on("close", () => { clearInterval(beat); if (!res.writableEnded) up.destroy(); });
+    };
+    const broke = async (e) => { if (req.method !== "GET") await rest(); fail(e); };
+    up.on("error", broke).on("upgrade", (_r, line) => { line.destroy(); void broke(new Error("not asked for")); });
+    res.on("close", () => { clearInterval(beat); if (!res.writableEnded || !up.writableEnded) up.destroy(); });
+    const ended = new Promise((resolve) => { req.once("end", resolve); });
     const begun = !long ? undefined : new Promise((resolve) => {
       req.on("end", async () => {
         await settled();

@@ -22,6 +22,8 @@ Format:
 - Verified: `own-computer-adr0469.test.ts` (offline); `model-host.yml` on Ubuntu 24.04 on Arm: the real setup, IMPEX's own tools straight and through a proxy, the wall (Oracle's 169.254.169.254, the machine itself, private addresses, mail ports), restart, fresh start.
 - Not verified: Oracle itself (no free server yet), speed on two cores, a model using it on a job.
 - Open: the owner's line (`docs/model-host.md`). A server set up before this was merged needs `install.sh` once more. The IMPEX on the first server needs the line too. Then run the probe.
+- Independent review: six findings on 73f9242f, all right and repaired with tests that failed before: large files go to the disk piece by piece (190 MB held 715 MB, now 185), the gateway survives any answer
+  and answers when the computer is down, a fresh start after outside text needs the owner's word, no IPv6 in the container, the door checks the name it is asked for.
 
 ## 2026-12-28: IMPEX as a package for the Microsoft Store (Claude Code, branch claude/project-thread-nluo0n, PR #408; E-2500, ADR-0460)
 - Changed: new `src/desktop/store/`, `scripts/{build,check,certify}-store-app.ts`, `store-app.yml`, `docs/store/`; `homeOf` in `installed.cjs` (settings, data and work apart from the code), used by `cli/app.ts` and `main.cjs`. `IMPEX-Setup.exe` keeps its bytes.

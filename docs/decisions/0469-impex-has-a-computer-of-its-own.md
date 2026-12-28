@@ -14,7 +14,7 @@ browser, office files, builds and programs with windows had to wait for the PC.
    E2B (needs a processor feature the free server lacks), Kasm (2.5 GB).
 3. **A wall around it.** A container with users of its own, 3 GB of memory, 1.5 cores, a disk of 25 GB that the models cannot fill and that cannot fill theirs; when memory runs
    out it goes before the models. It reaches the internet, but no private address, not the machine it stands on, not Oracle's `169.254.169.254` (which holds the server's password), and
-   no mail port. The rules are in the "mangle" table, before every rule that lets something through. A page in its browser cannot command the computer (`fromDoor`).
+   no mail port, and it has no IPv6. The rules are in the "mangle" table, before every rule that lets something through. A page in its browser cannot command the computer (`fromDoor`).
 4. **Web pages through the tools there are.** Where IMPEX finds no Chrome, `web_go`, `web_read` and `web_act` work in the browser of that computer: its line comes out on a port of
    IMPEX's machine, so the judging of clicks, the refusal of passwords and the message boxes stay the same code. Downloads come into the workspace, uploads go there. On the PC the local Chrome stays.
 5. **Four tools for the rest** (`src/computer/tools.ts`, group `computer`, only while connected): `computer_run`, `computer_files`, `computer_screen`, `computer_state`. All they return is outside text,
@@ -26,5 +26,5 @@ browser, office files, builds and programs with windows had to wait for the PC.
 - It exists once Oracle has a free Arm server; that can take days (ADR-0416).
 - Chromium's own inner fence is off (it needs rights the container does not get). The container is the fence, so nothing of the owner's may be kept there: no sign-ins, no keys.
 - Slow: two cores shared with the models. Beside a model of more than about 7 GB the server swaps.
-- `computer_state start_fresh` deletes everything on it. There is no copy.
+- `computer_state start_fresh` deletes everything on it. There is no copy. After outside text it needs his own word for it, at every autonomy level.
 - Nobody can watch the screen live; IMPEX sends pictures of it.

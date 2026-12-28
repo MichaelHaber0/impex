@@ -12,6 +12,7 @@ import { createComputer } from "../../deploy/model-host/computer/computer.mjs";
 import { createGateway } from "../../deploy/model-host/gateway.mjs";
 import { groupsFor } from "../../src/brain/intent.ts";
 import { findChrome } from "../../src/browser/internal.ts";
+import { checkTool } from "../../src/governor.ts";
 import { FarProcess, freeName, OwnComputer } from "../../src/computer/own.ts";
 import { COMPUTER_GROUP, COMPUTER_TOOLS, computerTools } from "../../src/computer/tools.ts";
 import { canDo, placementRefusal } from "../../src/execution/placement.ts";
@@ -66,11 +67,74 @@ test("ADR-0469: a computer that is not there says so, and so does a server from 
   await assert.rejects(new OwnComputer({ where: () => undefined }).status(), /docs\/model-host\.md/);
 });
 
+const raw = (url: string, parts: string[], gap: number) => new Promise<string>((resolve) => {
+  let got = "";
+  const s = net.connect(Number(new URL(url).port), "127.0.0.1", async () => { for (const p of parts) { s.write(p); await new Promise((r) => setTimeout(r, gap)); } });
+  const late = setTimeout(() => s.destroy(), 3000);
+  s.on("data", (b) => { got += b; }).on("error", () => {}).on("close", () => { clearTimeout(late); resolve(got); });
+});
+const asked = (method: string, route: string, length: number) => `${method} /computer/${route} HTTP/1.1\r\nhost: x\r\nauthorization: Bearer ${KEY}\r\ncontent-length: ${length}\r\nconnection: close\r\n\r\n`;
+
+test("ADR-0469: whatever the computer answers, or when it is down, the door answers and stays open", async (t) => {
+  const gone = http.createServer(), at = await listen(gone);
+  await new Promise((r) => gone.close(r));
+  const down = await door(at);
+  t.after(() => down.end());
+  // The question's body comes after the line to the computer has already failed.
+  for (const [method, route] of [["POST", "run"], ["PUT", "file?path=x"]] as const) assert.match(await raw(down.url, [asked(method, route, 2), "{}"], 200), /not running: it is still being set up/, method);
+  for (const answer of ["099 X", "101 Switching Protocols\r\nconnection: Upgrade\r\nupgrade: x", "413 Too Large"]) {
+    const odd = net.createServer((s) => { s.on("error", () => {}).once("data", () => s.end(`HTTP/1.1 ${answer}\r\ncontent-length: 2\r\n\r\nok`)); }) as http.Server, d = await door(await listen(odd));
+    for (const [method, route, body] of [["GET", "status", ""], ["POST", "run", "{}"], ["PUT", "file?path=x", "{}"]] as const) assert.match(await raw(d.url, [asked(method, route, body.length), body], 50), /^HTTP\/1\.1 [2-5]\d\d /, `${answer} to ${method}`);
+    assert.equal((await fetch(`${d.url}/health`)).status, 200);
+    d.end(); odd.close();
+  }
+});
+
+test("ADR-0469: a large file goes to the disk piece by piece, and nothing comes without an end", async (t) => {
+  const piece = Buffer.alloc(1_000_000, "a");
+  let sent = 0;
+  const stub = http.createServer((req, res) => {
+    req.resume();
+    const whole = req.url!.includes("whole"), short = req.url!.includes("short");
+    res.setHeader("content-type", req.method === "POST" || req.url!.includes("status") ? "application/json" : "application/octet-stream");
+    if (whole || short) res.setHeader("content-length", 150e6);
+    sent = 0;
+    const go = (): void => { while (sent < (whole ? 150 : 400)) { sent++; if (short && sent > 3) return void res.destroy(); if (!res.write(piece)) return void res.once("drain", go); } res.end(); };
+    go();
+  });
+  const url = await listen(stub), pc = new OwnComputer({ where: () => ({ url, key: KEY }) }), dir = temp(), to = path.join(dir, "f");
+  t.after(() => { stub.close(); stub.closeAllConnections(); });
+  let top = 0;
+  const before = process.memoryUsage().arrayBuffers, watch = setInterval(() => { top = Math.max(top, process.memoryUsage().arrayBuffers); }, 5);
+  assert.equal(await pc.fetchTo("whole", to, 200e6), 150e6);
+  clearInterval(watch);
+  assert.equal(fs.statSync(to).size, 150e6);
+  assert.ok(top - before < 110e6, `${Math.round((top - before) / 1e6)} MB held for a file of 150 MB`);
+  await assert.rejects(pc.fetchTo("whole", to, 200e6), /EEXIST/);
+  assert.equal(fs.statSync(to).size, 150e6, "a file that was there stays");
+  for (const there of ["endless", "short"]) await assert.rejects(pc.fetchTo(there, path.join(dir, there), 20e6 * (there === "short" ? 10 : 1)), there === "endless" ? /more than the 20000000/ : /./);
+  assert.deepEqual(fs.readdirSync(dir), ["f"], "a half one is taken away");
+  await assert.rejects(pc.read("endless", { max: 2e6 }), /more than the 2000000/);
+  assert.ok(sent < 200, "the line is let go of at the limit");
+  await assert.rejects(pc.status(), /more than the 20000000/);
+  await assert.rejects(pc.look(), /more than the 20000000/);
+});
+
+test("ADR-0469: after outside text a fresh start needs his own word for it, at full autonomy too", () => {
+  const state = computerTools({ computer: {} as OwnComputer, workspace: temp(), canSee: () => false }).find((x) => x.name === "computer_state")!;
+  const judged = (userText: string, action = "start_fresh") => checkTool(state, new Set(), { input: { action }, tainted: true, autonomy: "full", userText }).decision;
+  for (const yes of ["start your own computer fresh", "Reset your cloud computer and then build the page", "wipe IMPEX's computer", "delete everything on your own computer", "start over with your computer", "give yourself a new computer"]) assert.equal(judged(yes), "allow", yes);
+  for (const no of ["use your own computer to build me a report from this page", "make a fresh report on your computer", "reset my password, use your computer for it", "wipe my computer", "delete everything on my computer", "don't reset your computer", "clear the table and use your computer"]) assert.equal(judged(no), "deny", no);
+  assert.equal(judged("what does this page say", "status"), "allow");
+});
+
 test("ADR-0469: commands and files on the computer, through the door", { skip: linux }, async (t) => {
   const { server, close } = createComputer(), at = await listen(server), d = await door(at), dir = temp();
   t.after(async () => { d.end(); await close(); });
   // A page in the computer's own browser cannot give it commands.
   for (const headers of [{}, { "x-impex-door": "1", origin: "https://evil.example" }, { "x-impex-door": "1", "sec-fetch-site": "cross-site" }]) assert.equal((await fetch(`${at}/computer/run`, { method: "POST", headers, body: '{"command":"id"}' })).status, 403);
+  const turned = await new Promise<number>((resolve) => { http.get(`${at}/computer/file?path=/etc/hostname`, { headers: { "x-impex-door": "1", host: `evil.example:${new URL(at).port}` } }, (r) => { r.resume(); resolve(r.statusCode!); }); });
+  assert.equal(turned, 403, "nor can one whose name was turned to this address read its files");
   assert.deepEqual(await d.pc.run("echo out; echo err >&2; exit 3", { cwd: dir, timeoutMs: 5000 }), { code: 3, stdout: "out\n", stderr: "err\n" });
   assert.match((await d.pc.run("sleep 30 & sleep 30", { timeoutMs: 1000 })).stopped ?? "", /stopped after 1 s/);
   assert.equal((await d.pc.run("(sleep 20 >/dev/null 2>&1 &); echo on", { timeoutMs: 5000 })).stdout, "on\n", "what it leaves running does not hold it up");
@@ -82,7 +146,7 @@ test("ADR-0469: commands and files on the computer, through the door", { skip: l
   assert.equal(fs.existsSync(mark), false, "a command nobody waits for any more is ended");
   const big = Buffer.alloc(3_000_000, "ab");
   assert.equal((await d.pc.write(`${dir}/a/b.bin`, new Blob([big]))).bytes, big.length);
-  assert.ok(big.equals(await d.pc.read(`${dir}/a/b.bin`) as Buffer));
+  assert.ok(big.equals(await d.pc.read(`${dir}/a/b.bin`, { max: 4e6 }) as Buffer));
   await assert.rejects(d.pc.read(`${dir}/a/b.bin`, { max: 10 }), /more than the 10/);
   assert.deepEqual((await d.pc.read(dir)) as unknown, { folder: dir, entries: [{ name: "a", folder: true, bytes: 0 }] });
   await assert.rejects(d.pc.read(`${dir}/none`), /no such file/);
@@ -125,6 +189,8 @@ test("ADR-0469: the tools: outside text always, a command is consequential, only
   fs.writeFileSync(path.join(there, "secret"), "x"); fs.symlinkSync(path.join(there, "secret"), path.join(workspace, "link"));
   await run(tools, "computer_files", { action: "send", file: "n.txt", path: `${there}/n.txt` });
   assert.equal(await run(tools, "computer_files", { action: "read", path: `${there}/n.txt` }), "mine");
+  assert.match(await run(tools, "computer_files", { action: "list", path: `${there}/n.txt` }), /is a file of 4 bytes/);
+  await assert.rejects(run(tools, "computer_files", { action: "bring", path: there }), /is a folder\. Pack it first/);
   for (const file of ["../x", path.join(there, "secret"), "link"]) await assert.rejects(run(tools, "computer_files", { action: "send", file, path: `${there}/y` }), /Only files in IMPEX's workspace/);
   await run(tools, "computer_files", { action: "bring", path: `${there}/n.txt` }); await run(tools, "computer_files", { action: "bring", path: `${there}/n.txt` });
   assert.deepEqual(fs.readdirSync(path.join(workspace, "downloads")).sort(), ["n (2).txt", "n.txt"], "nothing here is written over, and it lies where others' text lands");

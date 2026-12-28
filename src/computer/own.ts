@@ -24,7 +24,25 @@ export interface Folder { folder: string; entries: Array<{ name: string; folder:
 export interface Act { action: string; text?: string | undefined; file?: string | undefined; x?: number | undefined; y?: number | undefined; toX?: number | undefined; toY?: number | undefined }
 
 export const MAX_FILE = 200_000_000;
+/** Words, a folder's list or a picture of the screen: never more than this. The server that asks has 956 MB for everything it runs. */
+const MAX_ANSWER = 20_000_000;
 const NONE = "IMPEX has no computer of its own yet. It comes with the free Oracle server for his own models: docs/model-host.md says how to get it.";
+
+/** The answer's bytes as they come, never more than `max`, whatever length it was said to have. */
+async function* upTo(r: Response, max: number, what: string): AsyncGenerator<Uint8Array> {
+  let size = 0;
+  if (r.body) for await (const part of r.body as unknown as AsyncIterable<Uint8Array>) {
+    size += part.length;
+    if (size > max) throw new Error(`${what} has more than the ${max} bytes that fit here.`); // leaving the loop ends the line
+    yield part;
+  }
+}
+async function whole(r: Response, max: number, what: string): Promise<Buffer> {
+  const parts: Uint8Array[] = [];
+  for await (const part of upTo(r, max, what)) parts.push(part);
+  return Buffer.concat(parts);
+}
+const words = async (r: Response): Promise<string> => (await whole(r, MAX_ANSWER, "The answer of IMPEX's own computer")).toString("utf8");
 
 /** Stands for the process of a browser that runs on the other machine. */
 export class FarProcess extends EventEmitter {
@@ -51,13 +69,13 @@ export class OwnComputer {
     const r = await this.fetch(`${at.url}/computer/${route}`, { method, signal, redirect: "error", headers: { authorization: `Bearer ${at.key}`, "content-type": "application/json" }, ...(o.body === undefined ? {} : { body: o.body }) })
       .catch((e: Error) => { o.signal?.throwIfAborted(); throw new Error(`IMPEX's own computer did not answer (${e.name === "TimeoutError" ? "too slow" : e.message})`); });
     if (r.ok) return r;
-    const said = await r.json().catch(() => undefined) as { error?: string } | undefined;
+    const said = await words(r).then((t) => JSON.parse(t) as unknown).catch(() => undefined) as { error?: string } | undefined;
     // The model server is older than the computer: its door knows no such way.
     if (r.status === 404 && (!said || said.error === "not offered here")) throw new Error("The model server runs, but IMPEX's own computer is not set up on it yet (docs/model-host.md, \"IMPEX's own computer\").");
     throw new Error(said?.error ?? `IMPEX's own computer answered HTTP ${r.status}`);
   }
   private async json<T>(method: "GET" | "POST" | "PUT", route: string, o: { body?: string | Blob; signal?: AbortSignal | undefined; ms?: number } = {}): Promise<T> {
-    const r = await this.ask(method, route, o), text = await r.text();
+    const text = await words(await this.ask(method, route, o));
     let said: T & { error?: string };
     try { said = JSON.parse(text) as T & { error?: string }; } catch { throw new Error("The line to IMPEX's own computer broke before the answer was whole."); }
     if (said.error) throw new Error(said.error); // a long answer has begun before its end is known, so its error comes in a 200
@@ -73,14 +91,29 @@ export class OwnComputer {
   /** Everything on it goes, and a new one starts from the image. */
   fresh(signal?: AbortSignal): Promise<{ ok: true }> { return this.json("POST", "fresh", { body: "{}", signal }); }
 
-  /** A file of its own as bytes, or what a folder holds. */
+  /** A file there, its bytes still on the way, or what a folder holds. */
+  private async open(file: string, signal?: AbortSignal): Promise<Folder | { size: number; r: Response }> {
+    const r = await this.ask("GET", `file?path=${encodeURIComponent(file)}`, { signal, ms: 600_000 });
+    if (r.headers.get("content-type")?.startsWith("application/json")) return JSON.parse(await words(r)) as Folder;
+    return { size: Number(r.headers.get("content-length") ?? NaN), r };
+  }
+  private async fits(file: string, max: number, at: { size: number; r: Response }): Promise<void> {
+    if (at.size > max) { await at.r.body?.cancel(); throw new Error(`${file} has ${at.size} bytes, more than the ${max} that fit here.`); }
+  }
+  /** What a folder holds, or how many bytes a file has. */
+  async list(file: string, signal?: AbortSignal): Promise<Folder | number> {
+    const at = await this.open(file, signal);
+    if (!("r" in at)) return at;
+    await at.r.body?.cancel();
+    return at.size;
+  }
+  /** A file of its own as bytes, or what a folder holds. All of it is in memory: a large one goes with `fetchTo`. */
   async read(file: string, o: { signal?: AbortSignal | undefined; max?: number } = {}): Promise<Folder | Buffer> {
-    const r = await this.ask("GET", `file?path=${encodeURIComponent(file)}`, { signal: o.signal, ms: 600_000 });
-    if (r.headers.get("content-type")?.startsWith("application/json")) return await r.json() as Folder;
-    const size = Number(r.headers.get("content-length")), max = o.max ?? MAX_FILE;
-    if (size > max) { await r.body?.cancel(); throw new Error(`${file} has ${size} bytes, more than the ${max} that fit here.`); }
-    const data = Buffer.from(await r.arrayBuffer());
-    if (data.length !== size) throw new Error("The file did not come whole.");
+    const at = await this.open(file, o.signal), max = o.max ?? 2_000_000;
+    if (!("r" in at)) return at;
+    await this.fits(file, max, at);
+    const data = await whole(at.r, max, file);
+    if (data.length !== at.size) throw new Error("The file did not come whole.");
     return data;
   }
   write(file: string, data: string | Blob, signal?: AbortSignal): Promise<{ path: string; bytes: number }> {
@@ -127,12 +160,19 @@ export class OwnComputer {
     return { port: (door.address() as net.AddressInfo).port, proc, files };
   }
 
-  /** A file from there into `file` here, which must not exist yet. */
-  async fetchTo(there: string, file: string, max: number): Promise<number> {
-    const data = await this.read(there, { max });
-    if (!Buffer.isBuffer(data)) throw new Error(`${there} is a folder.`);
-    fs.writeFileSync(file, data, { flag: "wx" });
-    return data.length;
+  /** A file from there into `file` here, which must not exist yet. It goes to the disk piece by piece; a half one is taken away again. */
+  async fetchTo(there: string, file: string, max: number, signal?: AbortSignal): Promise<number> {
+    const at = await this.open(there, signal);
+    if (!("r" in at)) throw new Error(`${at.folder} is a folder. Pack it first with computer_run (zip -r), then bring the zip.`);
+    await this.fits(there, max, at);
+    const out = await fs.promises.open(file, "wx").catch(async (e: Error) => { await at.r.body?.cancel(); throw e; });
+    let size = 0;
+    try {
+      for await (const part of upTo(at.r, max, there)) { await out.writeFile(part); size += part.length; }
+      if (size !== at.size) throw new Error("The file did not come whole.");
+      await out.close();
+    } catch (e) { await out.close().catch(() => undefined); fs.rmSync(file, { force: true }); throw e; }
+    return size;
   }
   async sendFrom(file: string, there: string): Promise<string> { return (await this.write(there, await fs.openAsBlob(file))).path; }
 }

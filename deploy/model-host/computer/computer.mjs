@@ -20,8 +20,9 @@ export const FRESH = 86;
 /**
  * A page in this computer's own browser can send requests to this port as well. A browser always says where such a request comes from, and
  * sends a header of its own making only after asking, which nobody here allows.
+ * The name asked for is the door's own as well: a page whose name was turned to this address keeps its own name.
  */
-const fromDoor = (req) => req.headers["x-impex-door"] === "1" && !req.headers.origin && !Object.keys(req.headers).some((h) => h.startsWith("sec-"));
+const fromDoor = (req) => req.headers.host === `127.0.0.1:${req.socket.localPort}` && req.headers["x-impex-door"] === "1" && !req.headers.origin && !Object.keys(req.headers).some((h) => h.startsWith("sec-"));
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const nap = (ms) => new Promise((r) => setTimeout(r, ms));
 const json = (res, status, body) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };

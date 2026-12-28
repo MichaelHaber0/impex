@@ -69,22 +69,20 @@ export function computerTools(o: { computer: OwnComputer; workspace: string; can
         const r = await computer.write(i.path, await fs.openAsBlob(file), ctx.signal);
         return `Sent ${i.file} to ${r.path} (${r.bytes} bytes) on IMPEX's own computer.`;
       }
-      const got = await computer.read(i.path, { signal: ctx.signal, max: i.action === "read" ? 2_000_000 : MAX_FILE });
+      if (i.action === "bring") {
+        // "downloads" is where others' text lands: what is read from there later counts as that (trust.ts).
+        const dir = path.join(path.resolve(o.workspace), "downloads");
+        fs.mkdirSync(dir, { recursive: true });
+        const file = freeName(dir, path.posix.basename(i.path));
+        return `Brought ${i.path} to ${file} (${await computer.fetchTo(i.path, file, MAX_FILE, ctx.signal)} bytes).`;
+      }
+      const got = i.action === "list" ? await computer.list(i.path, ctx.signal) : await computer.read(i.path, { signal: ctx.signal });
+      if (typeof got === "number") return `${i.path} is a file of ${got} bytes.`;
       if (!Buffer.isBuffer(got)) {
-        if (i.action === "bring") throw new Error(`${got.folder} is a folder. Pack it first with computer_run (zip -r), then bring the zip.`);
         return `${got.folder}:\n${got.entries.map((e) => (e.folder ? `${e.name}/` : `${e.name} ${e.bytes} bytes`)).join("\n") || "(empty)"}`;
       }
-      if (i.action === "list") return `${i.path} is a file of ${got.length} bytes.`;
-      if (i.action === "read") {
-        if (got.includes(0)) throw new Error(`${i.path} is not a text file (${got.length} bytes). Bring it into the workspace, or turn it into text there with computer_run.`);
-        return clip(got.toString("utf8"));
-      }
-      // "downloads" is where others' text lands: what is read from there later counts as that (trust.ts).
-      const dir = path.join(path.resolve(o.workspace), "downloads");
-      fs.mkdirSync(dir, { recursive: true });
-      const file = freeName(dir, path.posix.basename(i.path));
-      fs.writeFileSync(file, got, { flag: "wx" });
-      return `Brought ${i.path} to ${file} (${got.length} bytes).`;
+      if (got.includes(0)) throw new Error(`${i.path} is not a text file (${got.length} bytes). Bring it into the workspace, or turn it into text there with computer_run.`);
+      return clip(got.toString("utf8"));
     },
   };
 
