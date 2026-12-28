@@ -5,12 +5,14 @@ import { loadStoredKeys } from "../config/keys.ts";
 import { guarded } from "../self/guard.ts";
 import { ensureFirstRun } from "../setup/first-run.ts";
 import { finishPendingDataMove } from "../setup/data-folder.ts";
+import { homeOf } from "../setup/installed.ts";
 import { TURNED_AWAY_CODE } from "../shared/stopping.ts";
 import { openImpexWindow } from "../desktop/launch.ts";
 export { appBrowser } from "../desktop/launch.ts";
 // Nothing else is imported up here: what loads before the guard below is on, a broken change to it is not caught (E-1558).
 
-process.chdir(path.resolve(import.meta.dirname, "../..")); // the icon may start us from anywhere
+const root = path.resolve(import.meta.dirname, "../.."), home = homeOf(root);
+process.chdir(home); // the icon may start us from anywhere
 // First start (ADR-0103): a copy that was never set up makes its own .env (a private sign-in code, the recommended
 // defaults, no keys). One that has been set up is not touched.
 try {
@@ -21,6 +23,7 @@ try {
 }
 loadEnvFile(".env");
 loadStoredKeys();
+if (home !== root) process.env.IMPEX_MCP_CONFIG ??= path.join(root, "impex.mcp.json"); // it comes with the code
 
 const port = Number(process.env.IMPEX_API_PORT) || 7700;
 const token = process.env.IMPEX_API_TOKEN?.trim();
@@ -53,8 +56,8 @@ if (!token) {
   // Restarted by itself (ADR-0029): the window is already open and reconnects.
   // Under the self-heal guard (ADR-0065): a change to IMPEX's code that stops it from starting is rolled back.
   await guarded({
-    root: path.resolve(import.meta.dirname, "../.."),
-    dataDir: process.env.IMPEX_DATA_DIR ?? "./data",
+    root,
+    dataDir: path.resolve(process.env.IMPEX_DATA_DIR ?? "data"),
     port,
     start: async (onRunning, onFailed, onCrash) => {
       const { runInterfaces } = await import("./boot.ts");

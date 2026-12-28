@@ -1,0 +1,58 @@
+# IMPEX for the Microsoft Store (ADR-0460): checked end to end on a real Windows, then built as the file that is handed in at Partner Center. It
+# publishes nothing: the file is kept with the run for a week. No key and no certificate: the Store signs it.
+name: store-app
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/store-app.yml"
+      - "src/desktop/store/**"
+      - "src/desktop/electron/installed.cjs"
+      - "src/desktop/electron/main.cjs"
+      - "scripts/build-store-app.ts"
+      - "scripts/check-store-app.ts"
+      - "scripts/build-pc-app.ts"
+      - "deploy/store.json"
+      - "src/cli/app.ts"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: store-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: node scripts/check-store-app.ts
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: store-pictures
+          path: dist/store-app-pictures/
+          if-no-files-found: ignore
+          retention-days: 7
+      - run: node scripts/build-store-app.ts --version=1.0.${{ github.run_number }}
+      # Microsoft's own check of a package, the one its reviewers run too.
+      - run: node scripts/certify-store-app.ts dist/store-app/IMPEX.msix
+        timeout-minutes: 25
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: store-app
+          path: |
+            dist/store-app/IMPEX.msix
+            dist/store-app/report.xml
+          compression-level: 0
+          retention-days: 7

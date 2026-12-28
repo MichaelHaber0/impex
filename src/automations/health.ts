@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import type { App } from "../app.ts";
+import { homeOf } from "../setup/installed.ts";
 import { readStart } from "../shared/read-start.ts";
 import type { Tool } from "../tools/registry.ts";
 
@@ -110,7 +111,7 @@ export function checkHealth(o: { dataDir: string; root: string; now: number; whe
       if (mode) { fs.chmodSync(path.join(o.root, ".env"), 0o600); fixed.push(".env could be read by other users of this machine; it is now readable by IMPEX only."); }
     } catch { /* no .env here */ }
   }
-  const leaks = findLeakedKeys([path.join(o.dataDir, "sites"), path.join(o.root, "workspace", "downloads"), path.join(o.root, "workspace")]);
+  const leaks = findLeakedKeys([path.join(o.dataDir, "sites"), path.join(homeOf(o.root), "workspace", "downloads"), path.join(homeOf(o.root), "workspace")]);
   if (leaks.length) problems.push(`What looks like a secret key is in ${leaks.length} file${leaks.length === 1 ? "" : "s"} outside .env: ${leaks.slice(0, 3).join(", ")}${leaks.length > 3 ? " …" : ""}. Published or shared files must never hold keys.`);
   lines.push(`Security: ${fails} wrong sign-in${fails === 1 ? "" : "s"} in the last day; ${leaks.length ? `${leaks.length} file(s) with a key-like string` : "no keys found in shared files"}.`);
   // Tidy IMPEX's own leftovers (not when only looking, as self_status does).
