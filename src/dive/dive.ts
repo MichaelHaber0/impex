@@ -8,7 +8,7 @@
 import type http from "node:http";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { FromWindow, openDive, OpenRequest, type DiveParts, type DiveSession, type ToWindow } from "./session.ts";
+import { FromWindow, CLOSING, openDive, OpenRequest, type DiveParts, type DiveSession, type ToWindow } from "./session.ts";
 import { SettingsChange, SHORTCUT, type DiveSettings, type DiveStore } from "./store.ts";
 
 export interface DiveStatus {
@@ -82,7 +82,7 @@ export function createDive(o: DiveOptions): Dive {
         if (typeof hands !== "string") await hands.front();
       } catch { /* above */ } finally { if (typeof hands !== "string") hands.close(); }
     },
-    close: () => current?.close("IMPEX is closing."),
+    close: () => current?.close(CLOSING),
   };
 }
 
