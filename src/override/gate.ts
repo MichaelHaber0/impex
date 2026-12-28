@@ -59,7 +59,8 @@ export interface StepBefore {
   held?: Hold;
   review?: string;
   verdict: Verdict;
-  /** It is the no-guardrails setting that is open, not his word: the tool itself refuses a change of the safety code, so he is not asked about one. */
+  /** It is the no-guardrails setting that is open, not his word: the tool itself refuses a change of the safety code, so he is not asked about one,
+   *  and what IMPEX may do by itself (`fullAccessIsYes`: his level, which still decides about money) is asked as ever. */
   setting?: boolean;
   /** Rules he already said yes to in this task. */
   agreed: ReadonlySet<string>;
@@ -102,7 +103,7 @@ export function withFullAccess(s: StepBefore): StepAfter {
     ...(s.verdict.decision === "deny" ? [s.verdict.why!] : []),
   ].join(" Also: ");
   const review = s.review && s.tainted && !own ? s.review : undefined;
-  const asks = s.verdict.decision === "ask" && !(s.tool.fullAccessIsYes && !s.tainted) ? s.verdict.reason : undefined;
+  const asks = s.verdict.decision === "ask" && !(s.tool.fullAccessIsYes && !s.tainted && !s.setting) ? s.verdict.reason : undefined;
   const aside = [rule, change?.rule, s.verdict.decision === "deny" ? "a doubt he was asked about" : undefined].filter((x) => x !== undefined);
   const verdict: Verdict = against ? { decision: "ask", reason: against, why: against }
     : review ?? asks ? { decision: "ask", reason: (review ?? asks)!, why: (review ?? asks)! }

@@ -487,7 +487,6 @@ export function isChitChat(text: string, wantedGroups: string[]): boolean {
 }
 
 export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
-  const chosen = (): { chosenAutonomy?: Autonomy } => { const level = opts.chosenAutonomy?.(); return level ? { chosenAutonomy: level } : {}; };
   const autonomyNow = (): Autonomy => (typeof opts.autonomy === "function" ? opts.autonomy() : (opts.autonomy ?? "ask"));
   // Fixed for the life of the process (the prompt cache depends on it): email tools exist from start-up or not at all.
   const base = opts.systemPrompt ?? systemPromptFor(opts.tools.get("email_send") !== undefined);
@@ -516,7 +515,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
     const origin: TaskOrigin = { said: [rawText, plan.said], wrote: [plan.said, rawText], request: () => [plan.said, rawText], everWrote: all, freeOnly: true, listed: true };
     opts.rehearsals!.store.forget(session.id); // whatever happens now, it does not run a second time
     const r = await runWithOrigin(origin, () => runTask({
-      router: play.router, tools: opts.tools, logger: opts.logger, system: "", ...(opts.grants ? { grants: opts.grants } : {}), autonomy: autonomyNow(), ...chosen(),
+      router: play.router, tools: opts.tools, logger: opts.logger, system: "", ...(opts.grants ? { grants: opts.grants } : {}), autonomy: autonomyNow, ...(opts.chosenAutonomy ? { chosenAutonomy: opts.chosenAutonomy } : {}),
       maxTokens: opts.maxTokens, sessionId: session.id, limits: withTime(opts.limits, h.maxTimeMs), tasksFile: opts.tasksFile, ...(opts.now ? { now: opts.now } : {}), ...(opts.fetch ? { fetch: opts.fetch } : {}),
       onStep: (s) => { play.onStep(s); h.onStep?.(s); }, finding: () => "settled", noResume: true, freeOnly: true, traceWords: words, ...(plan.outside ? { outside: true, knownUrls: urlsIn(words) } : {}), ...(plan.private ? { privateQuote: true } : {}),
       ...(h.signal ? { signal: h.signal } : {}), ...(h.talk ? { talk: h.talk } : {}), ...(opts.directives ? { directives: opts.directives.gate } : {}), ...(opts.standing ? { standing: opts.standing } : {}), ...(opts.people ? { people: opts.people } : {}),
@@ -725,7 +724,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(compactBase !== undefined && !ultra && !deep ? { plainSystem: [mine(compactBase), h.systemHint ?? "", ruleNote ?? "", h.spoken ? mine(SPOKEN_PROMPT) : "", compactNotes, turnNote].filter(Boolean).join("\n\n") } : {}),
           ...(earlier ? { earlierTalk: earlier } : {}),
           ...(opts.grants ? { grants: opts.grants } : {}),
-          autonomy, ...chosen(),
+          autonomy: autonomyNow, ...(opts.chosenAutonomy ? { chosenAutonomy: opts.chosenAutonomy } : {}),
           maxTokens: opts.maxTokens, sessionId: session.id, limits: withTime(deep ? deepLimits(opts.limits) : opts.limits, h.maxTimeMs), tasksFile: opts.tasksFile,
           ...(deep ? { deep: true } : {}),
           ...(opts.now ? { now: opts.now } : {}), ...(opts.fetch ? { fetch: opts.fetch } : {}),

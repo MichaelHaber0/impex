@@ -237,9 +237,10 @@ export interface TaskOptions {
   signal?: AbortSignal;
   onlyProvider?: ProviderId;
   grants?: ReadonlySet<string>; // reversible tools allowed without asking
-  autonomy?: Autonomy; // Michael's setting: ask (default) | auto | full
+  /** Michael's setting: ask (default) | auto | full. A function is asked before every step, so what he changes counts for a running task too. */
+  autonomy?: Autonomy | (() => Autonomy);
   /** The level he chose, where the no-guardrails setting (ADR-0478) makes `autonomy` "full": it still decides about money and stored secrets. */
-  chosenAutonomy?: Autonomy;
+  chosenAutonomy?: () => Autonomy | undefined;
   approve?: (req: ApprovalRequest) => Promise<boolean>; // the interface asks Michael
   ask?: AskHim; // the interface puts a question of the task to him itself (E-1410)
   /** Full access he opened himself (ADR-0404), for this task only: a sub-agent does not get it. */
@@ -1159,7 +1160,11 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     || (Boolean(opts.continues) && history.some((m) => m.role === "user" && m.internal === true && m.untrusted === true));
   if (tainted) record.tainted = true;
   taintedNow = () => tainted;
-  const levelFor = (tool: Tool<any>, input: unknown, risk: Risk): Autonomy | undefined => (opts.chosenAutonomy && staysShut(tool, input, risk, userText) ? opts.chosenAutonomy : opts.autonomy);
+  const levelNow = (): Autonomy | undefined => (typeof opts.autonomy === "function" ? opts.autonomy() : opts.autonomy);
+  const levelFor = (tool: Tool<any>, input: unknown, risk: Risk): Autonomy | undefined => {
+    const chosen = opts.chosenAutonomy?.();
+    return chosen && staysShut(tool, input, risk, userText) ? chosen : levelNow();
+  };
   const heardOutside = history.some((m) => m.untrusted === true); // from an earlier request of this conversation (ADR-0404)
   // Every email address the task can trace (E-256, ADR-0280), read in order: his messages, the results of tools that ran
   // (whole, from the saved conversation, not the shortened copy the model sees), the system prompt (his memory and rules, not
@@ -2329,7 +2334,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         try { if (tool?.riskFor && valid.ok) risk = tool.riskFor(valid.input); } catch { risk = "consequential"; }
         // Full access he opened himself (ADR-0404). It changes nothing for a step that moves money or touches stored secrets.
         const free = !started && tool && valid.ok && opts.fullAccess?.open() === true && !staysShut(tool, valid.input, risk, userText);
-        const autonomy: Autonomy | undefined = free ? "full" : tool && valid.ok ? levelFor(tool, valid.input, risk) : opts.autonomy;
+        const autonomy: Autonomy | undefined = free ? "full" : tool && valid.ok ? levelFor(tool, valid.input, risk) : levelNow();
         let held = !started && tool && valid.ok && opts.directives ? opts.directives.check({ tool: call.name, input: valid.input, risk, earlier: record.steps, ...(free ? { his: true as const } : {}) }) : undefined;
         // A control that needs Michael's own yes for this call (a business rule, approval mode: ADR-0091) asks at every autonomy level.
         const review = !held && !started && tool && valid.ok ? opts.directives?.review?.({ tool: call.name, input: valid.input, risk, earlier: record.steps }) : undefined;

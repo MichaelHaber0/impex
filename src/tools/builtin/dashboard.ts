@@ -49,7 +49,7 @@ export function dashboardTools(app: App): Tool<any>[] {
     fullAccessIsYes: true,
     askWhenTainted: () => true,
     async run({ changes }) {
-      if ("guardrails" in changes) throw new NotAttempted(`${WHERE} He puts them back on there too. Nothing was changed.`); // no tool, whoever asks (ADR-0478)
+      if ("guardrails" in changes || "guardrailsOwed" in changes) throw new NotAttempted(`${WHERE} He puts them back on there too. Nothing was changed.`); // no tool, whoever asks (ADR-0478)
       const settings = app.settings.set(changes);
       if ("autonomy" in changes) app.logger.warn("autonomy_changed", { level: app.autonomy(), via: "chat" });
       if ("privateRouting" in changes) app.logger.warn("private_routing_changed", { mode: settings.privateRouting ?? "strict", via: "chat" });

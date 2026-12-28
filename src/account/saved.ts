@@ -59,7 +59,7 @@ const THINGS: Record<string, { file: string; label: string }> = {
 /** How much IMPEX may do without asking belongs to one computer: it follows him when he logs in, and is never changed behind his back. */
 const ALLOW = ["autonomy", "privateRouting"];
 /** Stays on the computer where he turned it on: a login never switches the guardrails off (ADR-0478). */
-const HERE = ["guardrails"];
+const HERE = ["guardrails", "guardrailsOwed"];
 const CHAT = "chat/";
 const SETTINGS = "settings.json", KEYS = "model-keys.json";
 const CHATS_MOST = 200, CHAT_BYTES = 1024 * 1024, CHATS_BYTES = 12 * 1024 * 1024;

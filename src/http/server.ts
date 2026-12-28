@@ -973,17 +973,18 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         const patch = await json(z.record(z.string(), z.unknown()), "Body must be a JSON object of settings.");
         if (!patch) return;
         try {
-          const { guardrails, relayed, ...rest } = patch;
+          const { guardrails, relayed, guardrailsOwed: _own, ...rest } = patch;
           if (guardrails !== undefined) {
             if (guardrails !== "off" && guardrails !== "on" && guardrails !== null) return send(res, 400, { error: 'guardrails: "on" or "off".' });
             const no = guardrails === "off" ? who.money(req) : undefined;
             if (no) return send(res, no.status, { error: no.status === 409 ? no.error : WHERE });
+            if (guardrails === "off" && relayed !== true && await app.hands.justNow()) return send(res, 409, { error: TYPED_MYSELF });
           }
           const settings = app.settings.set(unsaid(rest));
           if (guardrails !== undefined) app.guardrails.set(guardrails === "off", relayed === true);
           if ("autonomy" in patch) app.logger.warn("autonomy_changed", { level: app.autonomy() });
           if ("privateRouting" in patch) app.logger.warn("private_routing_changed", { mode: settings.privateRouting ?? "strict" });
-          return send(res, 200, { settings: guardrails === undefined ? settings : app.settings.get(), autonomy: app.autonomy(), guardrails: app.guardrails.off() ? "off" : "on" });
+          return send(res, 200, guardrails === undefined ? { settings, autonomy: app.autonomy() } : { settings: app.settings.get(), autonomy: app.autonomy(), guardrails: app.guardrails.off() ? "off" : "on" });
         } catch (e) {
           return send(res, 400, { error: e instanceof Error ? e.message : String(e) });
         }

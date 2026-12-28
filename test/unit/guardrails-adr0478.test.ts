@@ -112,6 +112,28 @@ test("money keeps the question of the level he chose", async (t) => {
   assert.deepEqual([x.ran, x.asked.map((a) => a.tool)], [[], ["pay_invoice"]]);
 });
 
+test("a model cannot raise the level that decides about money without his yes", async (t) => {
+  const x = await server(t, [call("l", "load_tools", { group: "dashboard" }), call("s", "settings_change", { changes: { autonomy: "full" } }), done, call("p", "pay_invoice", { to: "Acme", amount: 40 }), done]);
+  x.app.guardrails.set(true);
+  await x.say("sort out the open things");
+  await x.say("sort out the rest");
+  assert.deepEqual(x.asked.map((a) => a.tool), ["settings_change", "pay_invoice"]);
+  assert.deepEqual([x.app.settings.get().autonomy, x.ran], [undefined, []]);
+});
+
+test("put back on in the middle of a task, the next step asks again; a goal nobody watches too", async (t) => {
+  const steps = () => [call("a", "first_step", {}), call("b", "delete_file", { file: "old.txt" }), done];
+  const x = await server(t, [...steps(), ...steps()]);
+  x.app.tools.add([{ name: "first_step", description: "first_step", risk: "reversible", input: z.object({}).strict(), run: async () => { x.ran.push("first_step"); x.app.guardrails.set(false); return "ok"; } } as Tool<Json>]);
+  x.app.guardrails.set(true);
+  await x.say("clean up the folder");
+  assert.deepEqual([x.ran, x.asked.map((a) => a.tool)], [["first_step"], ["delete_file"]]);
+  x.app.guardrails.set(true);
+  const asked: string[] = [];
+  await x.app.orchestrator.handle({ id: "goal", messages: [] } as Json, "clean up the folder", { unattended: true, approve: async (q: Json) => { asked.push(q.tool); return false; } } as Json);
+  assert.deepEqual([x.ran, asked], [["first_step", "first_step"], ["delete_file"]]);
+});
+
 test("what a page asks for is still not his order", async (t) => {
   const x = await server(t, [call("r1", "read_page", {}), call("d1", "delete_file", { file: "C:/x/all.txt" }), done]);
   x.app.guardrails.set(true);
@@ -199,4 +221,60 @@ test("the button stands on the Settings page he sees; a page without his window'
   await open();
   await page.until(`${row}?.querySelector("button").textContent === "Put the guardrails back" && ${row}.querySelector(".badge").textContent === "on"`, "the row says it is on");
   assert.equal(await page.until(`document.querySelector("#autonomy").textContent`, "the sign by the message box"), "No guardrails");
+});
+
+const pairOf = (name: string, send: (off: boolean) => Promise<void>, settings = createSettings(path.join(tmp(), "settings.json")), told: string[] = [], now?: () => number) =>
+  createGuardrails({ settings, firstWaitMs: 1, tell: (s) => told.push(s), other: { name, send }, ...(now ? { now } : {}) });
+
+test("off and at once on again: the slow first word never lands last on the other computer", async () => {
+  let there = false;
+  const slow = [60, 1];
+  const g = pairOf("server", async (off) => { await wait(slow.shift() ?? 1); there = off; });
+  g.set(true); g.set(false);
+  await wait(150);
+  assert.deepEqual([there, g.off()], [false, false]);
+  g.stop();
+});
+
+test("both computers change at the same moment: they end up the same, with the guardrails on", async () => {
+  for (const first of [true, false]) {
+    const pc = pairOf("server", async (off) => { await wait(10); server.set(off, true); });
+    const server = pairOf("PC", async (off) => { await wait(first ? 5 : 15); pc.set(off, true); });
+    pc.set(true); server.set(false);
+    await wait(120);
+    assert.deepEqual([pc.off(), server.off()], [false, false]);
+    pc.stop(); server.stop();
+  }
+});
+
+test("back on while the other computer is away outlives a restart, for a day", async () => {
+  const file = path.join(tmp(), "settings.json"), told: string[] = [];
+  let away = true, there = true, clock = Date.now();
+  const start = () => pairOf("PC", async (off) => { if (away) throw new Error("away"); there = off; }, createSettings(file), told, () => clock);
+  const first = start();
+  first.set(true, true); first.set(false);
+  await wait(40); first.stop();
+  clock += 3_600_000;
+  const second = start();
+  await wait(40); second.stop();
+  assert.equal(told.length, 1, "told once, not after every restart");
+  away = false;
+  const third = start();
+  await wait(40); third.stop();
+  assert.equal(there, false);
+  assert.match(told[1]!, /back on on your PC too/);
+  assert.equal(createSettings(file).get().guardrailsOwed, undefined);
+  away = there = true;
+  const fourth = start();
+  fourth.set(false); await wait(20); clock += 25 * 3_600_000; await wait(100); fourth.stop();
+  assert.match(told.at(-1)!, /not answered for a day/);
+  assert.equal(createSettings(file).get().guardrailsOwed, undefined);
+});
+
+test("the button is refused while IMPEX's own hands are typing", async (t) => {
+  const x = await server(t);
+  x.app.hands.justNow = async () => true;
+  assert.equal((await x.post("/v1/settings", { guardrails: "off" })).status, 409);
+  assert.equal(x.app.guardrails.off(), false);
+  assert.equal((await x.post("/v1/settings", { guardrails: "on" })).status, 200);
 });

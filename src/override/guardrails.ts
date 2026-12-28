@@ -26,6 +26,10 @@ export const ON_NOW = "Guardrails are back on. Your autonomy level in Settings c
 export const WHERE = 'Only you can turn the guardrails off, and only in the IMPEX window or your own chat with me: open Settings there, or type "guardrails off".';
 export const statusLine = (off: boolean): string => (off ? 'Guardrails are off. "Guardrails on" puts them back.' : 'Guardrails are on. "Guardrails off" in the IMPEX window turns them off.');
 
+const DAY = 24 * 3_600_000;
+/** By then he has been told that the other computer does not answer. */
+const TOLD_BY = 10 * 60_000;
+
 export interface Guardrails {
   off(): boolean;
   /** `told`: his other computer says so, so it is not told again. */
@@ -50,27 +54,50 @@ export function createGuardrails(o: {
 }): Guardrails {
   const now = o.now ?? Date.now;
   const off = () => o.settings.get().guardrails === "off";
-  let turn = 0, timer: NodeJS.Timeout | undefined;
-  /** Putting them back on is tried for a day; turning them off only three times, so that nothing opens long after he said it. */
-  const carry = async (value: boolean, mine: number) => {
-    const { name, send } = o.other!, since = now();
-    for (let wait = o.firstWaitMs ?? 2_000, failed = 0; mine === turn;) {
-      try { await send(value); if (failed >= 3 && mine === turn) o.tell?.(`Guardrails are now ${value ? "off" : "back on"} on your ${name} too.`); return; } catch {
-        if (mine !== turn) return;
-        if (++failed === 3) o.tell?.(value ? `Guardrails are off here, but your ${name} did not answer, so they are still on there. Turn them off there too when it is back.` : `Guardrails are back on here, but your ${name} does not answer, so they may still be off there. I keep trying for a day.`);
-        if ((value && failed >= 3) || now() - since > 24 * 3_600_000) return;
-        await new Promise<void>((next) => { timer = setTimeout(next, wait); timer.unref(); });
-        wait = Math.min(wait * 3, 60_000);
+  const first = o.firstWaitMs ?? 2_000;
+  /** What his other computer still has to hear; only the newest counts. `sending`: what is on its way there right now. */
+  let job: { off: boolean; since: number } | undefined, sending: boolean | undefined, busy = false, stopped = false, wake: (() => void) | undefined, timer: NodeJS.Timeout | undefined;
+  const heard = () => { job = undefined; if (o.settings.get().guardrailsOwed !== undefined) o.settings.set({ guardrailsOwed: null }); };
+  /** One send at a time, so that an older one never lands last. Back on is tried for a day, also after a restart; off only three times, so that nothing opens long after he said it. */
+  const work = async () => {
+    if (busy) return;
+    busy = true;
+    const { name, send } = o.other!;
+    for (let mine = job, wait = first, failed = 0; job && !stopped;) {
+      if (mine !== job) { mine = job; wait = first; failed = 0; }
+      sending = mine.off;
+      const ok = await send(mine.off).then(() => true, () => false);
+      sending = undefined;
+      if (stopped || job !== mine) continue;
+      const age = now() - mine.since, told = failed >= 3 || age > TOLD_BY; // that the other one did not answer, perhaps before a restart
+      if (ok) {
+        heard();
+        if (told) o.tell?.(`Guardrails are now ${mine.off ? "off" : "back on"} on your ${name} too.`);
+        continue;
       }
+      failed++;
+      if (age > DAY && !mine.off) { heard(); o.tell?.(`Your ${name} has not answered for a day, so its guardrails may still be off. Say "guardrails on" again when it is back.`); continue; }
+      if (failed === 3 && !told) o.tell?.(mine.off ? `Guardrails are off here, but your ${name} did not answer, so they are still on there. Turn them off there too when it is back.` : `Guardrails are back on here, but your ${name} does not answer, so they may still be off there. I keep trying for a day.`);
+      if (mine.off && failed >= 3) { heard(); continue; }
+      await new Promise<void>((go) => { wake = go; timer = setTimeout(go, wait); timer.unref(); });
+      clearTimeout(timer);
+      wait = Math.min(wait * 3, 60_000);
     }
+    busy = false;
   };
+  const carry = (off: boolean, since: number) => { job = { off, since }; wake?.(); void work(); };
+  const owed = o.settings.get().guardrailsOwed;
+  if (owed !== undefined && o.other && !off()) carry(false, owed);
   return {
     off,
     set(value, told = false) {
-      if (value !== off()) { o.settings.set({ guardrails: value ? "off" : null }); o.changed?.(value); }
-      const mine = ++turn;
-      if (!told && o.other) void carry(value, mine);
+      // The other computer says one thing while the opposite is on its way there: on wins, on both.
+      if (told && sending !== undefined && sending !== value) value = told = false;
+      const tells = !told && o.other !== undefined, since = now(), was = off();
+      o.settings.set({ guardrails: value ? "off" : null, guardrailsOwed: tells && !value ? since : null });
+      if (value !== was) o.changed?.(value);
+      if (tells) carry(value, since); else job = undefined;
     },
-    stop() { turn++; clearTimeout(timer); },
+    stop() { stopped = true; clearTimeout(timer); wake?.(); },
   };
 }

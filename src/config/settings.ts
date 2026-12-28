@@ -14,6 +14,8 @@ const schema = z
     autonomy: z.enum(AUTONOMY_LEVELS).optional(),
     /** "off": his no-guardrails setting (ADR-0478). Changed only through src/override/guardrails.ts. */
     guardrails: z.enum(["on", "off"]).optional(),
+    /** Since when (ms) his other computer has not heard yet that the guardrails are back on (ADR-0478); guardrails.ts goes on telling it. */
+    guardrailsOwed: z.number().optional(),
     /** Where work runs (ADR-0097): both (IMPEX picks per job), computer use only, or cloud only. Unset is both. */
     executionMode: z.enum(EXECUTION_MODES).optional(),
     /**
