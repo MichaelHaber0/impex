@@ -1237,8 +1237,24 @@ test("a limit they set on a long job holds after more than ten minutes and after
   assert.deepEqual([sent(b), b.of("review").length], [0, 1]);
 });
 
+test("each way to keep the last press for themselves holds as long as the job, not ten minutes", async (t) => {
+  for (const words of ["leave the sending to me", "just a draft please", "I'll send it myself"]) {
+    let clock = 1_000_000;
+    const d = start(t, { ...free, world: MAIL, parts: { now: () => clock } });
+    d.brains[0]!.ev.ready();
+    d.session.from({ t: "text", text: "/goal write a mail to Sam that I am late and send it" });
+    d.session.from({ t: "text", text: words });
+    clock += 30 * 60_000;
+    d.session.from({ t: "text", text: "use a blue font" });
+    assert.deepEqual(d.of("job").at(-1)!.since, [words, "use a blue font"]);
+    void d.act(SEND);
+    await sleep(60);
+    assert.equal(sent(d), 0, words);
+  }
+});
+
 test("the window hears of a send before the press, and takes it back only when the press surely did not happen", async (t) => {
-  for (const [code, did] of [["", ["send"]], ["changed", []], ["taken", []], ["gone", ["send"]], ["failed", ["send"]]] as const) {
+  for (const [code, did] of [["", ["send"]], ["changed", []], ["taken", []], ["elevated", ["send"]], ["gone", ["send"]], ["failed", ["send"]]] as const) {
     const d = start(t, { ...free, world: MAIL });
     d.brains[0]!.ev.ready();
     d.session.from({ t: "text", text: "/goal send Sam a mail that I am late, and then sort the inbox" });

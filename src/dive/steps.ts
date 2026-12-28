@@ -103,9 +103,10 @@ const same = (a: Seen, b: Seen): boolean => a.front.app === b.front.app && a.fro
 /** The question a "Yes" was shown for. */
 const asks = (s: Seen) => s.control?.box?.texts.join("|");
 const windowOf = (f: Front) => (f.win === undefined ? f.app : String(f.win));
-/** The helper surely refused before anything went down. One press is all or nothing; in a row of them some may have been done. */
+/** The helper surely refused before anything went down. One press is all or nothing; in a row of them some may have been done.
+ *  "elevated" is not among them: it is also said when only the release was refused, and then the press has worked. */
 const notPressed = (step: Step, e: unknown): boolean => e instanceof HandsError && (e.code === "changed"
-  || (["taken", "stopped", "typing", "own", "elevated"].includes(e.code) && (step.do === "click" || step.do === "right_click" || (step.do === "keys" && !/\s/.test((step.keys ?? "").trim())))));
+  || (["taken", "stopped", "typing", "own"].includes(e.code) && (step.do === "click" || step.do === "right_click" || (step.do === "keys" && !/\s/.test((step.keys ?? "").trim())))));
 /** Something says that nothing may move any more. */
 class Held extends Error {}
 
