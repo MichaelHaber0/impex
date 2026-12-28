@@ -47,11 +47,11 @@ function compiler(): string {
 }
 
 /** What Windows and antivirus programs show about the file (E-2112). The same in every release: a file whose bytes change is unknown to them again. */
-const ABOUT = `using System.Reflection;
+const about = (does: string) => `using System.Reflection;
 [assembly: AssemblyTitle("IMPEX")]
 [assembly: AssemblyProduct("IMPEX")]
 [assembly: AssemblyCompany("IMPEX, github.com/${REPOSITORY}")]
-[assembly: AssemblyDescription("Installs IMPEX for the person who starts it, and brings it up to date. Its source: github.com/${REPOSITORY}/tree/main/src/desktop/app")]
+[assembly: AssemblyDescription("${does}")]
 [assembly: AssemblyCopyright("IMPEX")]
 [assembly: AssemblyVersion("1.0.0.0")]
 [assembly: AssemblyFileVersion("1.0.0.0")]
@@ -60,11 +60,11 @@ const ABOUT = `using System.Reflection;
 const FRAMEWORK = path.join(process.env.WINDIR ?? "C:\\Windows", "Microsoft.NET", "Framework64", "v4.0.30319");
 const REFERENCES = ["mscorlib", "System", "System.Core", "System.Drawing", "System.Windows.Forms", "System.Web.Extensions", "System.IO.Compression", "System.IO.Compression.FileSystem", "Microsoft.CSharp"];
 
-export function compile(out: string, sources: string[], trust: Trust, o: { window: boolean; work: string }): void {
+export function compile(out: string, sources: string[], trust: Trust, o: { window: boolean; work: string; does?: string }): void {
   const config = path.join(o.work, "BuildConfig.cs");
   const field = (name: string, value: string) => `internal const string ${name} = ${JSON.stringify(value)};`;
   fs.mkdirSync(o.work, { recursive: true });
-  fs.writeFileSync(config, `${ABOUT}internal static class BuildConfig { ${field("Feed", trust.feed)} ${field("Authority", trust.authority)} ${field("Issuer", trust.issuer)} ${field("Workflow", trust.workflow)} ${field("Repository", trust.repository)} }\n`);
+  fs.writeFileSync(config, `${about(o.does ?? `Installs IMPEX for the person who starts it, and brings it up to date. Its source: github.com/${REPOSITORY}/tree/main/src/desktop/app`)}internal static class BuildConfig { ${field("Feed", trust.feed)} ${field("Authority", trust.authority)} ${field("Issuer", trust.issuer)} ${field("Workflow", trust.workflow)} ${field("Repository", trust.repository)} }\n`);
   fs.mkdirSync(path.dirname(out), { recursive: true });
   execFileSync("dotnet", [
     compiler(), "/nologo", "/noconfig", "/nostdlib", "/deterministic", "/optimize+", "/langversion:5", "/warnaserror", "/platform:anycpu", `/target:${o.window ? "winexe" : "exe"}`,
@@ -79,9 +79,9 @@ export const LAUNCHER = ["App.cs", "Attestation.cs", "Updates.cs"].map((f) => pa
 
 const copy = (from: string, to: string) => { fs.mkdirSync(path.dirname(to), { recursive: true }); fs.cpSync(from, to, { recursive: true }); };
 
-/** IMPEX's code. Not in it: tests, docs, deploy files, the sources of the Windows programs, and the profile of the owner's own business. */
+/** IMPEX's code. Not in it: tests, docs, deploy files, the sources of the Windows programs, what only the Microsoft Store needs, and the profile of the owner's own business. */
 export function appFiles(tracked: string[]): string[] {
-  return tracked.filter((f) => f === "package.json" || f === "impex.mcp.json" || (f.startsWith("src/") && !/^src\/desktop\/.*\.cs$/.test(f) && f !== "src/business-os/saunders.ts"));
+  return tracked.filter((f) => f === "package.json" || f === "impex.mcp.json" || (f.startsWith("src/") && !/^src\/desktop\/(?:.*\.cs$|store\/)/.test(f) && f !== "src/business-os/saunders.ts"));
 }
 
 /** The folders under node_modules that IMPEX needs to run, from the lock file. */
@@ -114,7 +114,7 @@ function zip(file: string, folder: string): { sha256: string; size: number } {
   return { sha256: sha256(fs.readFileSync(file)), size: fs.statSync(file).size };
 }
 
-function buildEngine(stage: string): string {
+export function buildEngine(stage: string): string {
   const node = path.dirname(process.execPath); // the folder of Node's official Windows download, as actions/setup-node unpacks it
   for (const f of ["node.exe", "npm", "npm.cmd", "npx", "npx.cmd", "LICENSE", "node_modules/npm"]) copy(path.join(node, f), path.join(stage, "runtime", f));
   const lock = fs.readFileSync(path.join(ROOT, "package-lock.json"), "utf8");
@@ -124,6 +124,16 @@ function buildEngine(stage: string): string {
   const languages = path.join(stage, "node_modules", "electron", "dist", "locales");
   for (const f of fs.readdirSync(languages)) if (f !== "en-US.pak") fs.rmSync(path.join(languages, f));
   return sha256(`${ENGINE_FORM}\n${process.version}\n${process.arch}\n${lock}`).slice(0, 16);
+}
+
+/** IMPEX's code into `app`, with the mark that makes it a copy of its own. */
+export function stageApp(app: string, mark: { version: string; commit: string; store?: true }, edit?: (app: string) => void): void {
+  for (const f of appFiles(git("ls-files").split("\n"))) copy(path.join(ROOT, f), path.join(app, f));
+  fs.writeFileSync(path.join(app, "pc-app.json"), `${JSON.stringify(mark)}\n`);
+  edit?.(app);
+  const texts = fs.readdirSync(app, { recursive: true, encoding: "utf8" }).filter((f) => /\.(?:[cm]?[jt]s|json|html|css|md|txt|py|ps1|webmanifest)$/.test(f));
+  const found = secretsIn(texts.map((name) => ({ name, text: fs.readFileSync(path.join(app, name), "utf8") })));
+  if (found.length) throw new Error(`Nothing was built. Found: ${found.join("; ")}`);
 }
 
 /** Everything into `out`. `edit` changes the code before it is packed (the check makes a release that does not start). */
@@ -139,13 +149,8 @@ export function build(o: { version: string; out: string; trust?: Trust; assets: 
   if (!fs.existsSync(setup)) compile(setup, LAUNCHER, o.trust ?? REAL, { window: true, work });
 
   const app = path.join(work, "app");
-  for (const f of appFiles(git("ls-files").split("\n"))) copy(path.join(ROOT, f), path.join(app, f));
+  stageApp(app, { version: o.version, commit }, o.edit);
   copy(setup, path.join(app, "launcher", "IMPEX.exe"));
-  fs.writeFileSync(path.join(app, "pc-app.json"), `${JSON.stringify({ version: o.version, commit })}\n`);
-  o.edit?.(app);
-  const texts = fs.readdirSync(app, { recursive: true, encoding: "utf8" }).filter((f) => /\.(?:[cm]?[jt]s|json|html|css|md|txt|py|ps1|webmanifest)$/.test(f));
-  const found = secretsIn(texts.map((name) => ({ name, text: fs.readFileSync(path.join(app, name), "utf8") })));
-  if (found.length) throw new Error(`Nothing was built. Found: ${found.join("; ")}`);
 
   const part = (name: string, folder: string, key: string): Part => {
     const file = `impex-${name}-${name === "app" ? o.version : key}.zip`;

@@ -11,6 +11,9 @@ import { installedAt } from "./installed.ts";
 
 const root = path.resolve(import.meta.dirname, "../..");
 
+/** The app from the Microsoft Store starts with Windows through Windows' own settings (ADR-0460): a shortcut of ours would outlive it. */
+export const startsByWindows = (): boolean => Boolean(installedAt(root)?.store);
+
 export interface Shortcut {
   folder: "Desktop" | "Programs" | "Startup";
   file: string;

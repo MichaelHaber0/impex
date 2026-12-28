@@ -5,7 +5,7 @@
 import { LOADED_FROM_FILES, backupEnvFile, duplicateSettings, readEnvText, withoutDuplicates, writeEnvText } from "../config/env-file.ts";
 import { finishDataMove, heldByRunningImpex, planDataMove, prepareDataMove, readMoveRecord, readMoveRequest, syncServiceOf, type Where } from "./data-folder.ts";
 import { scrubCredentials, type Redact, type ScrubReport } from "./credentials.ts";
-import { autostartState, enableImpexAutostart, enableOllamaAutostart, type AutostartWhere, type RunShell, runShell } from "./autostart.ts";
+import { autostartState, enableImpexAutostart, enableOllamaAutostart, type AutostartWhere, type RunShell, runShell, startsByWindows } from "./autostart.ts";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -35,6 +35,8 @@ export interface ChoreContext extends Where {
   /** For tests: whether a file exists (the Startup folder check), and whether Task Manager has a shortcut switched off. */
   exists?: (p: string) => boolean;
   switchedOff?: (lnk: string) => boolean;
+  /** For tests: Windows' settings start this IMPEX, not a shortcut (the app from the Microsoft Store). */
+  startsByWindows?: boolean;
 }
 
 /** IMPEX_DATA_DIR is set outside .env (a shell, a service file), where .env cannot change it. */
@@ -114,7 +116,7 @@ function autostartChores(c: ChoreContext): Chore[] {
   const a = autostartState(w);
   if (!a) return [];
   const out: Chore[] = [];
-  if (!a.impex) {
+  if (!a.impex && !(c.startsByWindows ?? startsByWindows())) {
     out.push({
       id: "autostart", level: "info", title: "IMPEX does not start when Windows starts",
       detail: `After a restart or a power cut IMPEX stays off until someone opens it, so reminders, goals and messages to it wait. ${a.impexOff ? "It is in your Startup folder, but switched off in Task Manager (Startup apps). This switches it on again; the same page switches it off." : "This puts IMPEX in your Startup folder (a shortcut, nothing else); delete that shortcut, or run npm run setup:desktop -- --no-autostart, to undo it."}`,

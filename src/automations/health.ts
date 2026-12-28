@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import type { App } from "../app.ts";
+import { homeOf } from "../setup/installed.ts";
 import { readStart } from "../shared/read-start.ts";
 import type { Tool } from "../tools/registry.ts";
 
@@ -110,7 +111,7 @@ export function checkHealth(o: { dataDir: string; root: string; now: number; whe
       if (mode) { fs.chmodSync(path.join(o.root, ".env"), 0o600); fixed.push(".env could be read by other users of this machine; it is now readable by IMPEX only."); }
     } catch { /* no .env here */ }
   }
-  const leaks = findLeakedKeys([path.join(o.dataDir, "sites"), path.join(o.root, "workspace", "downloads"), path.join(o.root, "workspace")]);
+  const leaks = findLeakedKeys([path.join(o.dataDir, "sites"), path.join(homeOf(o.root), "workspace", "downloads"), path.join(homeOf(o.root), "workspace")]);
   if (leaks.length) problems.push(`What looks like a secret key is in ${leaks.length} file${leaks.length === 1 ? "" : "s"} outside .env: ${leaks.slice(0, 3).join(", ")}${leaks.length > 3 ? " …" : ""}. Published or shared files must never hold keys.`);
   lines.push(`Security: ${fails} wrong sign-in${fails === 1 ? "" : "s"} in the last day; ${leaks.length ? `${leaks.length} file(s) with a key-like string` : "no keys found in shared files"}.`);
   // Tidy IMPEX's own leftovers (not when only looking, as self_status does).
@@ -119,7 +120,7 @@ export function checkHealth(o: { dataDir: string; root: string; now: number; whe
     sweep(path.join(o.dataDir, "self-heal"), 14 * DAY, o.now, /^broken-/),
     // Only what the browser server names by itself (page-2026-12-24T00-17-35-550Z.yml). A file that was saved or downloaded there under a name is
     // Michael's, backup-2026-12-24T00-17-35-550Z.json too, and so is a page printed as PDF: nothing prints one by itself (E-1940, E-1941).
-    sweep(path.join(o.root, ".playwright-mcp"), 7 * DAY, o.now, /^(?:page|element|console|result|find|request|response|network|storage-state)-\d{4}-\d\d-\d\dT[\d-]+Z\.(?!pdf$)\w+$/),
+    sweep(path.join(homeOf(o.root), ".playwright-mcp"), 7 * DAY, o.now, /^(?:page|element|console|result|find|request|response|network|storage-state)-\d{4}-\d\d-\d\dT[\d-]+Z\.(?!pdf$)\w+$/),
   ].reduce((a, b) => ({ files: a.files + b.files, bytes: a.bytes + b.bytes }), { files: 0, bytes: 0 });
   if (swept.files) fixed.push(`Removed ${swept.files} old screenshot/backup file${swept.files === 1 ? "" : "s"} (${(swept.bytes / 1024 ** 2).toFixed(1)} MB).`);
   return { problems, fixed, lines };

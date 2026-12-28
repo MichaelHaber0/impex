@@ -253,7 +253,7 @@ function pathFits(pattern: string, file: string, inside = false): boolean {
 function patternRefusal(o: ProtectedOptions, dataDir: string, pattern: string, removes: boolean): string | undefined {
   const code = safetyFiles(o.selfRoot!).find((f) => pathFits(pattern, f));
   if (code) return SAFETY_REFUSAL(shown(o, code));
-  const state = [path.join(o.selfRoot!, ".env"), ...[...PERMISSION_FILES].map((n) => path.join(dataDir, n)), path.join(dataDir, "photon-receipts.sqlite")].find((f) => pathFits(pattern, f))
+  const state = [...settingsFiles(o.selfRoot!), ...[...PERMISSION_FILES].map((n) => path.join(dataDir, n)), path.join(dataDir, "photon-receipts.sqlite")].find((f) => pathFits(pattern, f))
     ?? CLOSED_FOLDERS.map((n) => path.join(dataDir, n)).find((f) => pathFits(pattern, f, true) && pattern.split(/[\\/]/).length > dataDir.split(/[\\/]/).length)
     ?? (removes ? [dataDir, ...foldersOf(guardNow()).map((e) => path.join(o.selfRoot!, e))].find((f) => pathFits(pattern, f)) : undefined);
   if (state) return STATE_REFUSAL(shown(o, state));

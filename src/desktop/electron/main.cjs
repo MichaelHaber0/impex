@@ -16,12 +16,13 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { createAddress, createSettings } = require("./address.cjs");
 const { watchFolder } = require("./changes.cjs");
-const { installedAt, NEWER } = require("./installed.cjs");
+const { installedAt, homeOf, NEWER } = require("./installed.cjs");
 const { createKeeper, createOutput, helperAtWork, nodeProgram } = require("./keeper.cjs");
 const { createDive } = require("./dive/dive.cjs");
 const { createPhone } = require("./dive/phone/phone.cjs");
 
 const ROOT = path.resolve(__dirname, "../../..");
+const HOME = homeOf(ROOT); // the person's settings, data and work
 const WEB = path.join(ROOT, "src", "http", "web");
 const SELF = __dirname;
 const ICON = path.join(SELF, "icon.png");
@@ -34,14 +35,15 @@ delete process.env.IMPEX_WINDOW_KEY; // no program this app starts finds it, but
 
 const INSTALLED = installedAt(ROOT); // the downloaded app (ADR-0412): its launcher starts and updates it
 const MAC = process.platform === "darwin" ? globalThis.impexMac : undefined; // the Mac app this window belongs to (src/desktop/mac/main.cjs, ADR-0445)
+const STORE = Boolean(INSTALLED?.store); // from the Microsoft Store (ADR-0460): Windows knows the app by itself, and the Store updates it
 const APP_ID = INSTALLED ? "IMPEX.App" : "IMPEX.Desktop";
-if (process.platform !== "darwin") app.setAppUserModelId(APP_ID);
+if (process.platform !== "darwin" && !STORE) app.setAppUserModelId(APP_ID);
 app.setName("IMPEX");
-if (INSTALLED) app.setPath("userData", path.join(app.getPath("appData"), "IMPEX-App")); // beside a checkout on the same PC it is an app of its own
+if (INSTALLED) app.setPath("userData", STORE ? path.join(HOME, "window") : path.join(app.getPath("appData"), "IMPEX-App")); // beside a checkout on the same PC it is an app of its own
 nativeTheme.themeSource = "dark"; // a dark title bar to match the app
 
 // ---------- IMPEX's settings, read each time (the token stays on this PC; it goes after "#" and is never sent) ----------
-const setting = createSettings(path.join(ROOT, ".env"));
+const setting = createSettings(path.join(HOME, ".env"));
 const address = createAddress({ setting, key: handedKey });
 const NODE = MAC?.node || arg("node") || process.env.IMPEX_NODE || "node";
 const output = createOutput(path.join(app.getPath("userData"), "impex-output.log")); // what IMPEX prints when this app started it
@@ -76,7 +78,7 @@ function startImpex() {
   const out = output.open();
   try {
     const child = spawn(nodeProgram(NODE), [path.join(ROOT, "src", "cli", "app.ts")], {
-      cwd: ROOT, detached: true, stdio: ["ignore", out, out], windowsHide: true, env: { ...process.env, ...address.fresh(), IMPEX_NO_WINDOW: "1" },
+      cwd: HOME, detached: true, stdio: ["ignore", out, out], windowsHide: true, env: { ...process.env, ...address.fresh(), IMPEX_NO_WINDOW: "1" },
     });
     child.unref();
     return child;
@@ -86,7 +88,7 @@ function startImpex() {
 }
 
 /** Read from .env each time: it can move while this app runs. */
-const dataDir = () => path.resolve(ROOT, setting("IMPEX_DATA_DIR") || "data");
+const dataDir = () => path.resolve(HOME, setting("IMPEX_DATA_DIR") || "data");
 /** IMPEX is restarting itself. */
 const restarting = () => helperAtWork(path.join(dataDir(), "relaunch-last.log"));
 
@@ -157,7 +159,7 @@ function createWindow(wake) {
     title: "IMPEX", icon: ICON, backgroundColor: WINDOW_BACKGROUND, autoHideMenuBar: true, show: false,
     webPreferences: { contextIsolation: true, sandbox: true, spellcheck: true, backgroundThrottling: false },
   });
-  if (process.platform === "win32") {
+  if (process.platform === "win32" && !STORE) {
     win.setAppDetails({
       appId: APP_ID,
       appIconPath: path.join(SELF, "shortcut.ico"),
@@ -286,15 +288,19 @@ function handOver(...args) {
     quitting = true;
     return app.quit();
   }
-  spawn(INSTALLED.launcher, args, { detached: true, stdio: "ignore", cwd: path.dirname(INSTALLED.launcher) }).unref();
-  quitting = true;
-  app.quit();
+  // The Store app's own launcher, not its address outside the package: a person can switch that off in Windows' settings.
+  const file = STORE ? path.join(ROOT, "..", "IMPEX.exe") : INSTALLED.launcher;
+  const child = spawn(file, args, { detached: true, stdio: "ignore", cwd: path.dirname(file) });
+  child.once("error", (error) => notify("IMPEX is still running", `Its launcher did not start: ${error.message}`)); // the window stays: without it nothing could end IMPEX
+  child.once("spawn", () => { quitting = true; app.quit(); });
+  child.unref();
 }
 const update = () => handOver("--after", String(process.pid));
 
 let offered = false; // once while the window runs: the next start brings the update anyway
 /** The installed app: is there a newer release? Its launcher knows, and checks where it comes from. */
 function lookForRelease(byHand) {
+  if (STORE) return byHand && shell.openExternal("ms-windows-store://downloadsandupdates");
   const ask = MAC ? (_file, _args, _o, done) => void MAC.look().then((yes) => done(yes ? { code: NEWER } : null), done) : execFile;
   ask(INSTALLED.launcher, ["--check", "--quiet"], { timeout: 60_000 }, (error) => {
     if (error?.code === NEWER) {
@@ -333,7 +339,9 @@ function makeTray() {
     { label: "Check for updates", click: () => checkForUpdates(true) },
     { label: "Restart IMPEX", click: () => void restartByHand().then((why) => { if (why) notify("IMPEX did not restart", why); }) },
     { type: "separator" },
-    { label: MAC ? "Open when I sign in" : "Start with Windows", type: "checkbox", checked: app.getLoginItemSettings(atLogin()).openAtLogin, click: (i) => app.setLoginItemSettings({ openAtLogin: i.checked, ...atLogin() }) },
+    STORE ? { label: "Start with Windows…", click: () => shell.openExternal("ms-settings:startupapps") }
+      : { label: MAC ? "Open when I sign in" : "Start with Windows", type: "checkbox", checked: app.getLoginItemSettings(atLogin()).openAtLogin, click: (i) => app.setLoginItemSettings({ openAtLogin: i.checked, ...atLogin() }) },
+    ...(STORE ? [{ label: "Report a problem or an answer", click: () => shell.openExternal("https://github.com/MichaelHaber0/impex/issues/new") }] : []),
     { type: "separator" },
     INSTALLED ? { label: "Quit IMPEX", click: () => handOver("--end") } : { label: "Quit the app (IMPEX keeps running)", click: () => { quitting = true; app.quit(); } },
   ]));
@@ -372,7 +380,7 @@ app.whenReady().then(() => {
   else { dive.start(); phone.start(); }
   if (!MAC && process.argv.includes("--dive")) dive.open();
   // A right click on IMPEX in the taskbar.
-  if (process.platform === "win32") app.setUserTasks([{ program: process.execPath, arguments: `"${SELF}" --node="${NODE}" --dive`, iconPath: path.join(SELF, "shortcut.ico"), iconIndex: 0, title: "Open Dive", description: "Talk to IMPEX about your screen" }]);
+  if (process.platform === "win32") app.setUserTasks([{ ...(STORE ? { program: INSTALLED.launcher, arguments: "--dive" } : { program: process.execPath, arguments: `"${SELF}" --node="${NODE}" --dive` }), iconPath: path.join(SELF, "shortcut.ico"), iconIndex: 0, title: "Open Dive", description: "Talk to IMPEX about your screen" }]);
   watch(WEB, () => { reloadWaiting = true; applyWaiting(); publishPhoneInBackground(); });
   watch(SELF, () => { relaunchWaiting = true; applyWaiting(); });
   // IMPEX no longer restarts itself on every new commit: with several people and sessions committing in this checkout it

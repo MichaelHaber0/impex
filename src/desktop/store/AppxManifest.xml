@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- IMPEX in the Microsoft Store (ADR-0460). What stands in {} is filled in by scripts/build-store-app.ts from deploy/store.json. -->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap5 desktop desktop6 rescap">
+  <Identity Name="{identity}" Publisher="{publisher}" Version="{version}" ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>{name}</DisplayName>
+    <PublisherDisplayName>{publisherName}</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+    <!-- What IMPEX does for the person in AppData and in their registry is real for the other programs of the PC too. -->
+    <desktop6:FileSystemWriteVirtualization>disabled</desktop6:FileSystemWriteVirtualization>
+    <desktop6:RegistryWriteVirtualization>disabled</desktop6:RegistryWriteVirtualization>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+  <Applications>
+    <Application Id="IMPEX" Executable="IMPEX.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="{name}" Description="A free AI assistant that works on this PC." BackgroundColor="transparent" Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" />
+      </uap:VisualElements>
+      <Extensions>
+        <!-- The one place of the launcher that stays the same through updates. -->
+        <uap5:Extension Category="windows.appExecutionAlias" Executable="IMPEX.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap5:AppExecutionAlias>
+            <uap5:ExecutionAlias Alias="impex.exe" />
+          </uap5:AppExecutionAlias>
+        </uap5:Extension>
+        <!-- Off until the person switches it on in Windows' settings, Apps, Startup. -->
+        <desktop:Extension Category="windows.startupTask" Executable="IMPEX-Startup.exe" EntryPoint="Windows.FullTrustApplication">
+          <desktop:StartupTask TaskId="IMPEX" Enabled="false" DisplayName="{name}" />
+        </desktop:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+  <Capabilities>
+    <Capability Name="internetClient" />
+    <rescap:Capability Name="runFullTrust" />
+    <rescap:Capability Name="unvirtualizedResources" />
+    <DeviceCapability Name="microphone" />
+  </Capabilities>
+</Package>

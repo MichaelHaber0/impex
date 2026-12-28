@@ -7,11 +7,15 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { appFiles, REAL, runtimePackages, secretsIn } from "../../scripts/build-pc-app.ts";
+import { identityNow, manifestFor } from "../../scripts/build-store-app.ts";
+import { checkHealth } from "../../src/automations/health.ts";
+import { guardEngineFolder } from "../../src/tools/engine-folder.ts";
 import { loadConfig } from "../../src/config/index.ts";
 import { STATIC_PAGES } from "../../src/http/server.ts";
 import type { ModelRequest } from "../../src/models/types.ts";
 import { AUTONOMY_PROMPT, systemPromptFor } from "../../src/orchestrator.ts";
-import { installedAt, isCopy } from "../../src/setup/installed.ts";
+import { findChores } from "../../src/setup/chores.ts";
+import { homeOf, installedAt, isCopy } from "../../src/setup/installed.ts";
 import { cleanName, namedTools, ownerNameFor, nameOwner, pageFor } from "../../src/shared/owner-name.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
@@ -98,4 +102,49 @@ test("an installed app is known by its mark and its launcher; a checkout is none
   assert.deepEqual(installedAt(app), { version: "1.0.4", launcher: path.join(home, "IMPEX.exe") });
   assert.equal(installedAt(ROOT), null);
   assert.ok(isCopy(app) && !isCopy(ROOT));
+});
+
+test("the app from the Microsoft Store: code that nobody can write into, and a folder of the person's own", async (t) => {
+  const there = fs.mkdtempSync(path.join(os.tmpdir(), "impex-store-"));
+  t.after(() => fs.rmSync(there, { recursive: true, force: true }));
+  const app = path.join(there, "app"), env = { LOCALAPPDATA: path.join(there, "Local") };
+  fs.mkdirSync(app);
+  fs.writeFileSync(path.join(there, "IMPEX.exe"), "");
+  fs.writeFileSync(path.join(app, "pc-app.json"), '{"version":"1.0.4"}');
+  assert.equal(homeOf(app, env), app, "the one from the website keeps them beside its code");
+  fs.writeFileSync(path.join(app, "pc-app.json"), '{"version":"1.0.4","store":true}');
+  const home = path.join(there, "Local", "IMPEX-Store");
+  assert.equal(homeOf(app, env), home, "not Local\\IMPEX: IMPEX for iMessage lives there and deletes it when it goes");
+  const before = process.env.LOCALAPPDATA;
+  t.after(() => { if (before === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = before; });
+  process.env.LOCALAPPDATA = env.LOCALAPPDATA;
+  // It works in that folder, so a goal's "git add ." without a folder would take the settings and the data (E-373).
+  const shell = guardEngineFolder({ name: "shell", run: async () => "ok" } as never, { selfRoot: app, unattended: () => "goal", goalRun: "goal", processCwd: () => home });
+  await assert.rejects(async () => shell.run({ command: "git init && git add ." } as never, {} as never), /Not run/);
+  assert.equal(await shell.run({ command: "git add .", cwd: path.join(home, "workspace", "a") } as never, {} as never), "ok");
+  // What the browser tools leave there is tidied there.
+  const old = path.join(home, ".playwright-mcp", "page-2026-12-01T00-00-00-000Z.yml");
+  fs.mkdirSync(path.dirname(old), { recursive: true });
+  fs.writeFileSync(old, "x");
+  fs.utimesSync(old, 0, 0);
+  checkHealth({ dataDir: path.join(home, "data"), root: app, now: Date.now(), where: "Your PC" });
+  assert.ok(!fs.existsSync(old));
+  assert.deepEqual(installedAt(app, "win32", env), { version: "1.0.4", launcher: path.join(there, "Local", "Microsoft", "WindowsApps", "impex.exe"), store: true });
+  assert.equal(homeOf(ROOT, env), ROOT, "a checkout");
+  assert.ok(!appFiles(tracked.concat("src/desktop/store/AppxManifest.xml", "src/desktop/store/assets/a.png")).some((f) => f.startsWith("src/desktop/store/")));
+});
+
+test("Windows' settings start the app from the Store: no shortcut is offered that would outlive it", () => {
+  const ask = (startsByWindows: boolean) => findChores({ dataDir: os.tmpdir(), platform: "win32", env: { APPDATA: "C:\\a" }, exists: () => false, switchedOff: () => false, startsByWindows }).map((c) => c.id);
+  assert.ok(ask(false).includes("autostart") && !ask(true).includes("autostart"));
+});
+
+test("the Store's manifest names the app as deploy/store.json does", () => {
+  const xml = manifestFor({ identity: "1Name.IMPEX", publisher: "CN=A", publisherName: "Tom & Co", name: "IMPEX" }, "1.0.7");
+  assert.match(xml, /<Identity Name="1Name\.IMPEX" Publisher="CN=A" Version="1\.0\.7\.0"/);
+  assert.match(xml, /<PublisherDisplayName>Tom &#38; Co</);
+  assert.doesNotMatch(xml, /\{\w+\}|<!--/);
+  assert.throws(() => manifestFor(identityNow(), "0.1.2"), /version/);
+  assert.throws(() => manifestFor({ ...identityNow(), publisher: "" }, "1.0.0"), /publisher/);
+  for (const [, file] of xml.matchAll(/Assets\\(\w+)\.png/g)) assert.ok(fs.existsSync(path.join(ROOT, "src/desktop/store/assets", `${file}.scale-100.png`)), file);
 });
