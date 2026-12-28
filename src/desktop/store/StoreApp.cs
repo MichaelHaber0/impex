@@ -15,6 +15,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -27,7 +28,12 @@ internal static class Program
     private static readonly string Self = Assembly.GetExecutingAssembly().Location;
     private static readonly string App = Path.Combine(Path.GetDirectoryName(Self), "app");
     private static readonly string Node = Path.Combine(App, "runtime", "node.exe");
+    /** Node and npm once more, where every program may start them: Windows lets only the app itself into its folder, not a command it runs. */
+    private static readonly string Tools = Path.Combine(OwnFolder(), "runtime-" + FileVersionInfo.GetVersionInfo(Node).FileVersion);
     private static string[] args;
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetCurrentPackageFamilyName(ref int length, StringBuilder name);
 
     [STAThread]
     public static int Main(string[] given)
@@ -45,6 +51,7 @@ internal static class Program
                 try
                 {
                     if (!FirstStart()) return 1;
+                    if (!Directory.Exists(Tools)) Prepare();
                     Open();
                     return 0;
                 }
@@ -95,12 +102,58 @@ internal static class Program
         catch (SocketException) { return false; }
     }
 
+    /** The folder that Windows keeps for this app and removes with it. */
+    private static string OwnFolder()
+    {
+        int length = 256;
+        var family = new StringBuilder(length);
+        int error = GetCurrentPackageFamilyName(ref length, family);
+        if (error != 0) throw new Exception("IMPEX has to be opened from the Start menu (Windows error " + error + ").");
+        return Path.Combine(Local, "Packages", family.ToString(), "LocalCache");
+    }
+
+    /** At the first start, and after an update that brings another Node. Without it IMPEX runs too, only its commands find no Node. */
+    private static void Prepare()
+    {
+        var work = new Thread(() =>
+        {
+            try
+            {
+                foreach (string old in Directory.GetDirectories(OwnFolder(), "runtime-*")) try { Directory.Delete(old, true); } catch (Exception) { } // in use: next time
+                Copy(Path.Combine(App, "runtime"), Tools + ".new");
+                Directory.Move(Tools + ".new", Tools); // whole or not at all
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        });
+        if (Hidden) { work.Start(); work.Join(); return; }
+        using (var form = new Form())
+        {
+            Look.Apply(form, new Size(420, 96));
+            form.ControlBox = false;
+            form.Controls.Add(new Label { Text = "Getting IMPEX ready\u2026", Location = new Point(24, 20), Size = new Size(372, 24) });
+            form.Controls.Add(new ProgressBar { Location = new Point(24, 54), Size = new Size(372, 14), Style = ProgressBarStyle.Marquee });
+            var look = new System.Windows.Forms.Timer { Interval = 200 };
+            look.Tick += delegate { if (!work.IsAlive) { look.Stop(); form.Close(); } };
+            form.Load += delegate { work.Start(); look.Start(); };
+            Application.Run(form);
+            work.Join();
+        }
+    }
+
+    private static void Copy(string from, string to)
+    {
+        Directory.CreateDirectory(to);
+        foreach (string f in Directory.GetFiles(from)) File.Copy(f, Path.Combine(to, Path.GetFileName(f)));
+        foreach (string d in Directory.GetDirectories(from)) Copy(d, Path.Combine(to, Path.GetFileName(d)));
+    }
+
     private static void Open()
     {
         string line = Quote(Path.Combine(App, "src", "desktop", "electron")) + " " + Quote("--node=" + Node) + (Hidden ? " --hidden" : "") + (Has("--dive") ? " --dive" : "");
         var info = new ProcessStartInfo(Path.Combine(App, "node_modules", "electron", "dist", "electron.exe"), line) { WorkingDirectory = Home, UseShellExecute = false };
         // IMPEX finds the Node (and npx) that came with it first, and nothing on this PC changes how that runs.
-        info.EnvironmentVariables["PATH"] = Path.Combine(App, "runtime") + ";" + info.EnvironmentVariables["PATH"];
+        info.EnvironmentVariables["PATH"] = Tools + ";" + info.EnvironmentVariables["PATH"];
         foreach (string name in new[] { "NODE_OPTIONS", "ELECTRON_RUN_AS_NODE", "IMPEX_STARTED_BY" }) info.EnvironmentVariables.Remove(name);
         Process.Start(info).Dispose();
     }
@@ -108,7 +161,7 @@ internal static class Program
     /** Only programs that came with this IMPEX: not what the person made and runs. */
     private static bool Mine(Process p)
     {
-        try { return p.MainModule.FileName.StartsWith(App + "\\", StringComparison.OrdinalIgnoreCase); }
+        try { return new[] { App, Tools }.Any(d => p.MainModule.FileName.StartsWith(d + "\\", StringComparison.OrdinalIgnoreCase)); }
         catch (Exception) { return false; } // gone, or another user's
     }
 
@@ -132,15 +185,7 @@ internal sealed class WelcomeForm : Form
 
     internal WelcomeForm(string suggestion)
     {
-        Text = "IMPEX";
-        Font = new Font("Segoe UI", 9.75f);
-        BackColor = Color.White;
-        ClientSize = new Size(500, 370);
-        AutoScaleMode = AutoScaleMode.None;
-        FormBorderStyle = FormBorderStyle.FixedDialog;
-        MaximizeBox = MinimizeBox = false;
-        StartPosition = FormStartPosition.CenterScreen;
-        try { Icon = Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location); } catch (ArgumentException) { }
+        Look.Apply(this, new Size(500, 370));
         var title = new Label { Text = "Welcome to IMPEX", Font = new Font("Segoe UI Semibold", 17), Location = new Point(24, 18), AutoSize = true };
         var text = new Label
         {
@@ -161,5 +206,21 @@ internal sealed class WelcomeForm : Form
         AcceptButton = start;
         CancelButton = cancel;
         ActiveControl = start;
+    }
+}
+
+internal static class Look
+{
+    internal static void Apply(Form f, Size size)
+    {
+        f.Text = "IMPEX";
+        f.Font = new Font("Segoe UI", 9.75f);
+        f.BackColor = Color.White;
+        f.ClientSize = size;
+        f.AutoScaleMode = AutoScaleMode.None;
+        f.FormBorderStyle = FormBorderStyle.FixedDialog;
+        f.MaximizeBox = f.MinimizeBox = false;
+        f.StartPosition = FormStartPosition.CenterScreen;
+        try { f.Icon = Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location); } catch (ArgumentException) { }
     }
 }
