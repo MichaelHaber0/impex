@@ -39,7 +39,7 @@ const TOOL_SCOPE: Array<[Scope, RegExp]> = [
   ["access_accounts", /^connect_|^connection_|(?:^|_)(?:login|sign_?in|oauth)(?:_|$)/],
   ["create_artifacts", /^(?:create_artifact|write_document|generate_image|qr_code|data_table|make_event|make_contact|make_shortcut)$/],
   ["edit_files", /^(?:write_file|edit_code|write_code|edit_file|apply_patch)$/],
-  ["run_code", /^(?:run_command|shell|run_checks|run_tool|process_start)$/],
+  ["run_code", /^(?:run_command|computer_run|shell|run_checks|run_tool|process_start)$/],
 ];
 
 export interface StandCall extends ActionCall {}

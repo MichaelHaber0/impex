@@ -7,6 +7,7 @@
 // The job text arrives on stdin only, never on the command line, so nothing in it is ever run by a shell.
 import path from "node:path";
 import { loadEnvFile } from "../config/env-file.ts";
+import { storedKeys } from "../config/keys.ts";
 import { detectMachine } from "../execution/machine.ts";
 
 process.chdir(path.resolve(import.meta.dirname, "../.."));
@@ -15,7 +16,7 @@ const say = (o: unknown) => process.stdout.write(`${JSON.stringify(o)}\n`);
 const dataDir = path.resolve(process.env.IMPEX_DATA_DIR?.trim() || "data");
 
 if (process.argv[2] === "machine") {
-  say(detectMachine({ dataDir, pcControl: process.env.IMPEX_PC_CONTROL?.trim() === "on" }));
+  say(detectMachine({ dataDir, pcControl: process.env.IMPEX_PC_CONTROL?.trim() === "on", ownComputer: Boolean(process.env.MODELHOST_API_KEY?.trim() || storedKeys(dataDir).MODELHOST_API_KEY) }));
 } else if (process.argv[2] === "task") {
   const chunks: Buffer[] = [];
   for await (const c of process.stdin) chunks.push(c as Buffer);

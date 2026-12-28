@@ -24,6 +24,14 @@ Format:
 - Not verified: a person's Mac, Google's real model on a Mac, two monitors, the iPhone call from a Mac, other languages of macOS.
 - Known: macOS keeps the two switches for IMPEX.app only as long as its signature stays; the app is not signed by Apple, so a newly downloaded one has to be allowed again.
 
+## 2026-12-28: IMPEX has a computer of its own (Claude Code, branch claude/project-thread-r80sze, PR #410; E-2560, ADR-0469)
+- Changed: new `deploy/model-host/computer/` (Debian with screen, browser, office), `src/computer/`, `scripts/probe-own-computer.ts`; `gateway.mjs` hands on `/computer/`, `install.sh` sets it up last; `src/workspace/browser.ts` works in that browser where there is no Chrome.
+- Verified: `own-computer-adr0469.test.ts` (offline); `model-host.yml` on Ubuntu 24.04 on Arm: the real setup, IMPEX's own tools straight and through a proxy, the wall (Oracle's 169.254.169.254, the machine itself, private addresses, mail ports), restart, fresh start.
+- Not verified: Oracle itself (no free server yet), speed on two cores, a model using it on a job.
+- Open: the owner's line (`docs/model-host.md`). A server set up before this was merged needs `install.sh` once more. The IMPEX on the first server needs the line too. Then run the probe.
+- Independent review: six findings on 73f9242f, all right and repaired with tests that failed before: large files go to the disk piece by piece (190 MB held 715 MB, now 185), the gateway survives any answer
+  and answers when the computer is down, a fresh start after outside text needs the owner's word, no IPv6 in the container, the door checks the name it is asked for.
+
 ## 2026-12-28: Dive works for hours without stopping (Claude Code, branch claude/project-thread-ldmy06; ADR-0444 part five)
 - Cause, from the owner's log on his second PC: the line to Google broke (1006) while nothing ran and Dive closed itself; none of his jobs counted as a goal (that began at twelve steps).
 - Changed: `src/dive/{goal,session,dive,prompt}.ts`, `dive.cjs`, `link.cjs`: goals from three steps on, no end after 7 idle minutes, "for two hours", a broken line, a dead helper and a restarted IMPEX go on with the job, the computer stays awake.

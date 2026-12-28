@@ -20,10 +20,18 @@ other free model can answer, or when you name one of its models ("ask qwen3 8b: 
 
 The server then downloads its models by itself for about an hour.
 
+## IMPEX's own computer
+The same server also carries a computer that belongs to IMPEX: Linux with a screen, a browser, an office and room for files, always on, also when your PC is off.
+There is nothing more to do: the line you paste connects both. IMPEX uses it for web pages, programs and files when your PC is not there, or when you say so ("do it on your own computer").
+Your sign-ins and files are not on it. "How is your own computer?" shows how it stands; "start your own computer fresh" deletes all that is on it.
+It is ready about ten minutes after the models' door. Decision and limits: [ADR-0469](decisions/0469-impex-has-a-computer-of-its-own.md).
+
+The always-on IMPEX on the first server needs the line as well: paste it there too (open IMPEX at its web address, **Settings**, **Models**), or be signed in to the same IMPEX account on both.
+
 ## What it is
 `deploy/model-host/`: `create.sh` (asks Oracle for the server), `install.sh` (runs on it by itself), `ask.mjs` with
 `impex-model-ask.{service,timer}` (runs on the owner's server and asks for the free one), `gateway.mjs` (the door: password, list, one question
-at a time), `models.json` (the checked list). Decision and limits: [ADR-0416](decisions/0416-own-open-models-on-oracle.md). Test results:
+at a time), `models.json` (the checked list), `computer/` (IMPEX's own computer). Decision and limits: [ADR-0416](decisions/0416-own-open-models-on-oracle.md). Test results:
 [own-models-2026-12-27.md](evals/own-models-2026-12-27.md).
 
 ## What Oracle gives for free, and what is used
@@ -31,7 +39,7 @@ Oracle's list, read 2026-12-27: [Always Free Resources](https://docs.oracle.com/
 
 | Free | Used for |
 |-|-|
-| 2 Arm cores, 12 GB of memory | all of it: the model server, once Oracle has one free |
+| 2 Arm cores, 12 GB of memory | all of it: the model server and IMPEX's own computer, once Oracle has one free |
 | 200 GB of disk | all of it: the running server, and whatever is left (150 GB at most) for the models |
 | 5 copies of a disk | up to 4: the same line lets Oracle copy the running server's disk every night (one a day kept a day, one a week kept eight days) |
 | 2 small servers (1 GB each) | one runs IMPEX. A second one would take 50 GB of disk from the models and is too small to run one |
@@ -44,6 +52,8 @@ The new server has a new public address: set it at duckdns.org for IMPEX's names
 ## When something is wrong
 - "in use already": the account has an Arm server. "only N GB are left": old disks take up the 200 free GB. Nothing was made in either case.
 - The Models page cannot reach it after 20 minutes: in Cloud Shell, `ssh -i ~/.ssh/impex-models ubuntu@<address>` and `sudo tail -50 /var/log/impex-models-install.log`.
+- "IMPEX's own computer is not running" after half an hour: there, `sudo journalctl -u impex-computer -n 40`; `sudo bash /opt/impex-computer/setup.sh build` sets it up again and keeps its files.
+- To try all of it: `MODEL_HOST_KEY=... node scripts/probe-own-computer.ts --url https://<address>`.
 - Asking without a page: `/var/lib/impex-model-ask.json` on the server says how it stands. To end it early, and always before
   you upgrade the Oracle account to a paid one, delete the policy `impex-models-ask` in
   Oracle's Identity page.

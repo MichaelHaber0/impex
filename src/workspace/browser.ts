@@ -6,6 +6,8 @@
 // A human-only guard refuses typing into password, one-time-code and card fields and touching robot checks.
 // A workspace's browser has one page, so its calls go one after the other (`alone`); one that a killed IMPEX left running is
 // closed before a new one starts (`endLeftover`).
+// Where IMPEX has no Chrome (its server), the browser runs on IMPEX's own computer (`far`, ADR-0469). All the rest is the same: its line comes
+// out on a port of this machine. That computer has a wall of its own in place of the proxy, and files go to and from it.
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -14,6 +16,7 @@ import { childEnv } from "../tools/builtin/pc.ts";
 import { Cdp, findChrome } from "../browser/internal.ts";
 import { startEgressProxy, type EgressPolicy, type EgressProxy } from "./egress.ts";
 import { RunLimiter } from "./sandbox.ts";
+import { freeName, type FarProcess, type OwnComputer } from "../computer/own.ts";
 import type { Workspace } from "./store.ts";
 
 export interface BrowserOptions {
@@ -23,11 +26,15 @@ export interface BrowserOptions {
   policy?: EgressPolicy;
   upstreamProxy?: string;
   headless?: boolean;
+  /** IMPEX's own computer, for when there is no Chrome here. */
+  far?: OwnComputer;
 }
 
 interface Live {
   ws: Workspace;
-  proc: ChildProcess;
+  proc: ChildProcess | FarProcess;
+  /** It runs on IMPEX's own computer; files for it and from it lie in this folder there. */
+  far?: { computer: OwnComputer; files: string };
   port: number;
   page: Cdp;
   pageId: string;
@@ -279,8 +286,11 @@ export class WorkspaceBrowsers {
     try { return await f(); } finally { this.busy.delete(ws.dir); done(); }
   }
 
+  private far(): OwnComputer | undefined { return !(this.o.chrome ?? findChrome()) && this.o.far?.on() ? this.o.far : undefined; }
+
   status(): { state: "available" | "unavailable"; reason: string } {
     const chrome = this.o.chrome ?? findChrome();
+    if (this.far()) return { state: "available", reason: `Chromium on IMPEX's own computer in the cloud, at most ${this.o.maxLive} at once.` };
     return chrome
       ? { state: "available", reason: `Headless Chrome per workspace (${path.basename(chrome)}), at most ${this.o.maxLive} at once, behind a proxy that blocks local and private addresses.` }
       : { state: "unavailable", reason: "No Chrome, Edge or Chromium was found on this computer (IMPEX_BROWSER_PATH can point at one)." };
@@ -305,6 +315,11 @@ export class WorkspaceBrowsers {
       const all = [...this.live.values()].sort((a, b) => a.lastUsed - b.lastUsed);
       await this.close((all.find((l) => !this.busy.has(l.ws.dir)) ?? all[0]!).ws);
     }
+    const far = this.far();
+    if (far) {
+      const { port, proc, files } = await far.browser(ws.id).catch((e: Error) => { throw new BrowserError(e.message); });
+      try { return await this.connect(ws, proc, port, { computer: far, files }); } catch (e) { proc.kill(); throw e; }
+    }
     const chrome = this.o.chrome ?? findChrome();
     if (!chrome) throw new BrowserError(this.status().reason);
     const proxy = await this.egress();
@@ -324,11 +339,11 @@ export class WorkspaceBrowsers {
     const plan = fencedPlan(chrome, args, { write: [profile] });
     const proc = spawn(plan.file, plan.args, { stdio: "ignore", windowsHide: true, detached: false, env: childEnv() }); // no IMPEX keys in Chrome
     proc.on("error", () => {});
-    try { return await this.connect(ws, proc, profile); } catch (e) { try { proc.kill("SIGKILL"); } catch { /* it ended */ } throw e; } // never one that nobody closes
+    try { return await this.connect(ws, proc, await this.portOf(proc, profile)); } catch (e) { try { proc.kill("SIGKILL"); } catch { /* it ended */ } throw e; } // never one that nobody closes
   }
 
-  private async connect(ws: Workspace, proc: ChildProcess, profile: string): Promise<Live> {
-    const port = await new Promise<number>((resolve, reject) => {
+  private portOf(proc: ChildProcess, profile: string): Promise<number> {
+    return new Promise<number>((resolve, reject) => {
       const until = Date.now() + 20_000;
       const tick = () => {
         try {
@@ -341,14 +356,17 @@ export class WorkspaceBrowsers {
       };
       tick();
     });
+  }
+
+  private async connect(ws: Workspace, proc: Live["proc"], port: number, far?: Live["far"]): Promise<Live> {
     const version = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json() as { webSocketDebuggerUrl: string };
     const browser = await Cdp.open(version.webSocketDebuggerUrl);
     const downloads = new Map<string, { name: string; bytes: number; done: boolean; failed?: boolean }>();
     const dlDir = path.join(ws.filesDir, "downloads");
     fs.mkdirSync(dlDir, { recursive: true });
-    await browser.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: dlDir, eventsEnabled: true });
+    await browser.send("Browser.setDownloadBehavior", far ? { behavior: "allowAndName", downloadPath: far.files, eventsEnabled: true } : { behavior: "allow", downloadPath: dlDir, eventsEnabled: true });
     const page = await this.firstPage(port);
-    const live: Live = { ws, proc, port, page: page.cdp, pageId: page.id, browser, controls: new Map(), asked: new Map(), lastUsed: Date.now(), downloads, boxes: [] };
+    const live: Live = { ws, proc, ...(far ? { far } : {}), port, page: page.cdp, pageId: page.id, browser, controls: new Map(), asked: new Map(), lastUsed: Date.now(), downloads, boxes: [] };
     this.listenDownloads(live);
     await this.watchBoxes(live);
     await this.prepare(live);
@@ -452,10 +470,22 @@ export class WorkspaceBrowsers {
           d.failed = true; d.done = true;
           void l.browser.send("Browser.cancelDownload", { guid: m.params!.guid }).catch(() => {});
         }
+        if (m.params!.state === "completed" && l.far && !d.done) return void this.bring(l, l.far, String(m.params!.guid), d, room);
         if (m.params!.state === "completed") { d.done = true; l.ws.markUntrusted([`downloads/${d.name}`]); }
         if (m.params!.state === "canceled") { d.done = true; d.failed = true; }
       }
     });
+  }
+
+  /** What a browser on IMPEX's own computer saved there under its number comes here under its name. */
+  private async bring(l: Live, far: NonNullable<Live["far"]>, guid: string, d: { name: string; done: boolean; failed?: boolean }, room: number): Promise<void> {
+    try {
+      const file = freeName(path.join(l.ws.filesDir, "downloads"), d.name);
+      await far.computer.fetchTo(`${far.files}/${guid}`, file, room);
+      d.name = path.basename(file);
+      l.ws.markUntrusted([`downloads/${d.name}`]);
+    } catch { d.failed = true; }
+    d.done = true;
   }
 
   async close(ws: Workspace): Promise<void> {
@@ -465,7 +495,7 @@ export class WorkspaceBrowsers {
     try { await l.browser.send("Browser.close", {}, 3000); } catch { /* already gone */ }
     l.page.close(); l.browser.close();
     if (l.proc.exitCode === null) {
-      await new Promise<void>((r) => { const t = setTimeout(() => { try { l.proc.kill("SIGKILL"); } catch { /* */ } r(); }, 3000); l.proc.once("exit", () => { clearTimeout(t); r(); }); });
+      await new Promise<void>((r) => { const t = setTimeout(() => { try { l.proc.kill("SIGKILL"); } catch { /* */ } r(); }, 3000); l.proc.once("exit", () => { clearTimeout(t); r(); }); if (l.far) l.proc.kill(); });
     }
     try { fs.rmSync(path.join(ws.dir, "browser-profile", PORT_FILE), { force: true }); } catch { /* the workspace is gone */ }
   }
@@ -473,6 +503,9 @@ export class WorkspaceBrowsers {
   async closeIdle(): Promise<void> {
     for (const l of [...this.live.values()]) if (Date.now() - l.lastUsed > this.o.idleMs && !this.busy.has(l.ws.dir)) await this.close(l.ws);
   }
+
+  /** The ones on IMPEX's own computer: he took it away, so nothing goes on over the lines that are still open. */
+  async closeFar(): Promise<void> { for (const l of [...this.live.values()]) if (l.far) await this.close(l.ws); }
 
   async closeAll(): Promise<void> {
     for (const l of [...this.live.values()]) await this.close(l.ws);
@@ -595,7 +628,8 @@ export class WorkspaceBrowsers {
     const port = Number(url.port) || (url.protocol === "https:" ? 443 : 80);
     const refused = (await this.blocked()).slice(before).filter((b) => b.host === url.hostname.replace(/^\[|\]$/g, "").toLowerCase() && b.port === port);
     if (refused.length) return { ok: false, detail: `Blocked: ${url.hostname} (${refused[0]!.why}).` };
-    if (r.errorText) return { ok: false, detail: `The page did not load: ${r.errorText}.` };
+    const near = l.far && /^(?:localhost|127\.[\d.]+|\[::1\])$/i.test(url.hostname) ? " This browser runs on IMPEX's own computer in the cloud: there, this address is a server started on it with computer_run." : "";
+    if (r.errorText) return { ok: false, detail: `The page did not load: ${r.errorText}.${near}` };
     this.noteLastPage(ws, url.href);
     return { ok: true, detail: `Opened ${url.href}.` };
   }
@@ -694,7 +728,7 @@ export class WorkspaceBrowsers {
     const r = await l.page.send("Runtime.evaluate", { expression: `globalThis.__impex.get(${JSON.stringify(ref)})`, contextId: l.world });
     if (!r.result?.objectId) throw new BrowserError(`No element ${ref}; take a new snapshot.`);
     await l.page.send("DOM.enable");
-    await l.page.send("DOM.setFileInputFiles", { files: [file], objectId: r.result.objectId });
+    await l.page.send("DOM.setFileInputFiles", { files: [l.far ? await l.far.computer.sendFrom(file, `${l.far.files}/${path.basename(file)}`) : file], objectId: r.result.objectId });
     return `Attached ${rel} to ${ref}.`;
   }
 
