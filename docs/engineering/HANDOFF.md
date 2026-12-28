@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-28: IMPEX as a package for the Microsoft Store (Claude Code, branch claude/project-thread-nluo0n, PR #408; E-2500, ADR-0460)
+- Changed: new `src/desktop/store/`, `scripts/{build,check,certify}-store-app.ts`, `store-app.yml`, `docs/store/`; `homeOf` in `installed.cjs` (settings, data and work apart from the code), used by `cli/app.ts` and `main.cjs`. `IMPEX-Setup.exe` keeps its bytes.
+- Verified: RESULT
+- Not verified: the Store's review, a person's PC, a model's answer in it.
+- Open: the owner opens the free developer account; then name and publisher go into `deploy/store.json` and the package is handed in (`docs/store/listing.md`).
+
 ## 2026-12-27: the PC on the owner's iPhone by FaceTime, steered by voice or text (Claude Code, branch claude/project-thread-wjcrjg; E-2480..E-2483, ADR-0457)
 - Changed: new `src/phone/` (server), `src/desktop/electron/dive/phone/` (PC); hooks in `dive.cjs`, `bar.*`, `main.cjs`, `src/dive/session.ts` (`from: "phone"`, `cover`), `src/public/{imessage-line,line-abilities,server}.ts`, `protected.ts`.
 - Verified: `phone-pc`, `phone-words`, `dive-session`, `public-line-abilities` tests; `scripts/check-phone.ts` (real Electron, stand-ins for Apple and the iPhone): 14 of 14 steps on Linux; seven findings of the independent review closed (E-2483); Apple's real page up to "Waiting to be let in…".

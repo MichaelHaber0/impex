@@ -1,7 +1,5 @@
 // IMPEX for the Microsoft Store from end to end (ADR-0460), on a throwaway Windows (CI): the package is signed with a certificate made up here,
 // as the Store signs it with its own, then installed, opened, updated and removed by Windows. Real Node, Electron and IMPEX; no model is asked.
-//
-//   node scripts/check-store-app.ts [--keep]     --keep leaves it installed and running, for check-pc-login.ts --store
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -151,9 +149,11 @@ t("write", () => { try { fs.writeFileSync(app + "/x.txt", "x"); return "written"
     is((await run([])) === 0, "the launcher ended well");
     await isUp();
     is(kept() && /Anna/.test(fs.readFileSync(path.join(home, ".env"), "utf8")), "settings and files as they were");
-    fs.copyFileSync(two, path.join(temp, "two.msix"));
   });
-  if (!process.argv.includes("--keep")) await check("Windows removes it; the person's files stay", async () => {
+  await check("a person can log in, and Windows seals the login", () => {
+    execFileSync(process.execPath, [path.join(ROOT, "scripts", "check-pc-login.ts"), "--store"], { stdio: "inherit", timeout: 12 * 60_000 });
+  });
+  await check("Windows removes it; the person's files stay", async () => {
     ps(`Get-AppxPackage -Name '${id.identity}' | Remove-AppxPackage`);
     is(installed() === null && processes().length === 0 && !fs.existsSync(alias), "the program is gone");
     is(ps("$r='HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'; (Get-Item $r).Property | Where-Object { (Get-ItemProperty $r).$_ -match 'impex' }") === "", "nothing starts with Windows");

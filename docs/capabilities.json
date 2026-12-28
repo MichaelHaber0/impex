@@ -1876,6 +1876,28 @@
    "gaps": "Seen on a Windows runner (scripts/check-pc-app.ts), not on a person's PC. Not checked: a model's answer in an installed copy. The file has no paid certificate, so Windows warns on the first start."
   },
   {
+   "id": "windows-store",
+   "area": "operations",
+   "name": "IMPEX for Windows as a package for the Microsoft Store, which signs, installs and updates it (ADR-0460)",
+   "status": "partially-verified",
+   "paths": [
+    "src/desktop/store/StoreApp.cs",
+    "src/desktop/store/AppxManifest.xml",
+    "src/desktop/electron/installed.cjs",
+    "scripts/build-store-app.ts",
+    ".github/workflows/store-app.yml"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/pc-app.test.ts"
+    ]
+   },
+   "issues": [
+    "E-2500"
+   ],
+   "gaps": "Seen on a Windows runner (scripts/check-store-app.ts) with a test certificate. Not in the Store yet: the owner's account, name and publisher are missing, and Microsoft has not reviewed it. A model's answer in it was not checked."
+  },
+  {
    "id": "mac-download",
    "area": "operations",
    "name": "IMPEX for Mac is a download that installs the newest approved release and updates itself at every start (ADR-0445)",
