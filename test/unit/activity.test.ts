@@ -87,14 +87,17 @@ test("the days are his days, a day given as the end counts whole, and a log that
   assert.equal(empty.noLog, true);
 });
 
-test("an old log is not read to its beginning, and a damaged line does no harm", () => {
+test("an old log is not read to its beginning, and a damaged line does no harm", (t) => {
   const s = setup();
   for (let i = 0; i < 20_000; i++) s.task("2026-11-01T15:00:00Z", [step("remember", { text: "x".repeat(200) })]);
   fs.appendFileSync(s.file, "{ cut off\n[]\nnull\n");
   s.task("2026-12-30T15:00:00Z", [step("remember", { text: "new" }), null as never]);
-  const t0 = performance.now();
+  // Counted in bytes, not in time: a busy computer needed 102 ms for the same little work.
+  const read = t.mock.method(fs, "readSync"), whole = t.mock.method(fs, "readFileSync"), size = fs.statSync(s.file).size;
   assert.equal(s.app.activity.find({})!.found.length, 1);
-  assert.ok(performance.now() - t0 < 50, `${performance.now() - t0} ms`);
+  const bytes = read.mock.calls.reduce((n, c) => n + Number(c.result ?? 0), 0);
+  assert.ok(bytes > 0 && bytes < size / 10, `${bytes} of ${size} bytes`);
+  assert.ok(!whole.mock.calls.some((c) => String(c.arguments[0]) === s.file), "never read whole");
 });
 
 test("a mail sent at its time by code is in it, and secrets are not shown", async () => {

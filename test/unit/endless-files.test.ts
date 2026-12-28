@@ -9,7 +9,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { findFilesIn } from "../../src/tools/builtin/pc.ts";
+import { findFilesIn, pcTools } from "../../src/tools/builtin/pc.ts";
 import { codeTools, walk } from "../../src/tools/builtin/code.ts";
 import { headsUpText } from "../../src/automations/index.ts";
 import { htmlFindings } from "../../src/brain/deliverables.ts";
@@ -406,4 +406,37 @@ test("E-1767: the start of a file is read by what is there, not by the size it r
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a name in an old encoding is said to be one, not listed as if it opened and not left out in silence (GitHub 295)", { skip: process.platform !== "linux" }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-odd-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const raw = (name: string) => Buffer.concat([Buffer.from(`${dir}/`), Buffer.from(name, "latin1")]);
+  fs.writeFileSync(raw("caf\xe9.txt"), "latin");
+  fs.mkdirSync(raw("sub\xff"));
+  fs.writeFileSync(path.join(dir, "ok.txt"), "ok");
+  fs.writeFileSync(path.join(dir, "really \uFFFD.txt"), "this one opens");
+  const tools = pcTools({ workspace: dir, exec: async () => ({ stdout: "", stderr: "", code: 0 }) } as never);
+  const run = async (name: string, input: object) => String(await (tools.find((x) => x.name === name)!.run as (i: object, c: object) => Promise<unknown>)(input, { signal: new AbortController().signal, now: Date.now, fetch }).catch((e: Error) => e.message));
+  const list = await run("list_dir", { path: dir });
+  assert.match(list, /caf\uFFFD\.txt \[the name holds letters in an old encoding/);
+  assert.match(list, /sub\uFFFD\/ \[the name holds/);
+  assert.match(list, /really \uFFFD\.txt \(14 bytes\)/);
+  const found = await run("find_files", { folder: dir, name: "*" });
+  assert.match(found, /ok\.txt[\s\S]*\[2 entries were not looked at in [^:]*: the name holds letters/);
+  assert.match(await run("find_files", { folder: dir, name: "caf" }), /Nothing[\s\S]*2 entries were not looked at/);
+  const read = await run("read_file", { path: path.join(dir, "caf\uFFFD.txt") });
+  assert.match(read, /is in .*, but the name holds letters in an old encoding/);
+  assert.doesNotMatch(read, /closest names/);
+  // A link to nothing is there and does not open either, and its name has nothing to do with it.
+  fs.symlinkSync("/nowhere/at-all.txt", path.join(dir, "report.txt"));
+  const link = await run("read_file", { path: path.join(dir, "report.txt") });
+  assert.match(link, /“report\.txt” in .* is a link, and what it leads to is not there/);
+  assert.doesNotMatch(link, /encoding/);
+  // Where they are: the folder he searched is not the one that shows them.
+  fs.mkdirSync(path.join(dir, "old", "scans"), { recursive: true });
+  fs.renameSync(raw("caf\xe9.txt"), Buffer.concat([Buffer.from(`${dir}/old/scans/`), Buffer.from("caf\xe9.txt", "latin1")]));
+  fs.rmdirSync(raw("sub\xff"));
+  const deep = await run("find_files", { folder: dir, name: "*" });
+  assert.ok(deep.includes(`[1 entry was not looked at in ${path.join(dir, "old", "scans")}: `), deep);
 });

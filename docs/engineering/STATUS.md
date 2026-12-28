@@ -2,8 +2,8 @@
 
 Where IMPEX stands for the three coding agents. Facts only; "verified" means a command someone ran, quoted with its result.
 Keep it to one screen: history goes to `HANDOFF.md`, bugs to `ISSUES.md`, work to `TASKS.md`, decisions to `DECISIONS.md`.
-Last updated 2026-12-24 against `main` 1c32542 by the deploy thread (checks, what runs where; the open pull requests are of 2026-12-22, the
-benchmark is still the one of 2026-12-13). Update it whenever one of these facts changes.
+Last updated 2026-12-27 with the last release of the day (PR 400). **The owner closed development with it**: nothing is in progress, what stays open has a
+row with its reason in `ISSUES.md`, and new work starts only when the owner asks for it.
 
 ## Team
 | Agent | Role | Where it runs | Branch |
@@ -19,13 +19,12 @@ two independent verifiers. It replaced the earlier split where Codex was tester 
 Neither verifier changes application code without the owner's written exception (none granted so far; see `DECISIONS.md`).
 Not covered by anyone: live-provider checks and anything needing real keys or accounts (owner only).
 
-## Build and checks (GitHub Actions on `main` 1c32542, 2026-12-23)
-- `npm run check`: 3,705 tests. Linux 3,697 pass, 0 fail, 8 skipped (10 min with the evals); Windows 3,681 pass, 0 fail, 24 skipped (15 min).
-  The real window with a real IMPEX on Windows (`npm run check:window`, job `window`): 11 of 11 steps.
-  Typecheck clean; the seven evals pass (reliability 50/50, questions 81/81, planning 25/25).
-- Skipped on Linux: what needs a real Windows (`.cmd` shim, account sealer, PowerShell). Skipped on Windows: mostly tests that need symbolic links (E-11, E-403, E-432, E-437, E-441).
+## Build and checks (GitHub Actions on release 100f8bcd, 2026-12-27)
+- `npm run check`: 7,692 tests. Linux 7,662 pass, 0 fail, 30 skipped; Windows 7,521 pass, 0 fail, 171 skipped. Typecheck clean, the seven evals pass.
+  The real window, IMPEX Dive with real hands, and the browser on a real Windows (jobs `window`, `dive`, `browser`): green. The last release has the same checks on its own commit (PR 400).
+- Skipped on Linux: what needs a real Windows (`.cmd` shim, account sealer, PowerShell). Skipped on Windows: mostly tests that need symbolic links (E-11, E-403, E-432, E-437, E-441) or Linux's `/proc`.
 - CI: `check.yml` (Linux) on every pull request and push to `main`; `windows.yml` on pushes to `main` and on pull requests that touch
-  Windows-sensitive code; `opencode-review.yml` comments on ready pull requests and never blocks. Node 24.13 or newer (Node 22 cancels many tests).
+  Windows-sensitive code; `pc-app.yml` builds and tries the downloads for Windows and Mac; `opencode-review.yml` comments and never blocks.
 
 ## Benchmark baseline (2026-12-13, main a1ed6ad + benchmark; details `docs/benchmark/RESULTS.md`, gates `docs/benchmark/GATES.md`)
 - `npm run benchmark`: 368 cases, weighted 90.8 with the live record (92.5 over measured cases; mocked only 85.3 / 95.5). Target 95, each category 90: not met.
@@ -38,13 +37,15 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
   "Verified capabilities vs not" below and in `docs/evals/`.
 - `docs/capabilities.json`: 75 capabilities in five classes, checked by `test/unit/acceptance.test.ts`.
 
-## What runs where (2026-12-27 03:40 UTC, from the deploy reports; `HANDOFF.md`)
-| Where | Runs `main` | Since (UTC) | Way back |
+## What runs where (2026-12-27 20:58 UTC, from the deploy reports)
+| Where | Runs | Since (UTC) | Way back |
 |-|-|-|-|
-| Owner's PC (folder `impex-core` on the Desktop, no longer under OneDrive; Node 24.24) | bef5c59 | 2026-12-27 01:24 | quit the window, `git reset --hard 4c88a41c` in that folder, move `data\self-heal` aside, start again. Copy of `.env` and `data/`: `pc-predeploy-20261227T012333Z` in the PC's backups folder |
-| Server, owner's agent (`impex.service`) | 94507ab | 2026-12-27 09:53 | by itself (updater), or the release folder `owner-82e54c0cb19d` before it; `.env` stays as it is |
-| Server, public iMessage line and its broker | 273d91a | 2026-12-26 22:52 | `"line"` on df7c4370 in `deploy/live.json`, by the updater |
-| Server, public website (`impex-public.service`) | 94507ab | 2026-12-27 09:54 | by itself (updater); public AI is off there, its broker is still 0cbd3cd |
+| Owner's PC (folder `impex-core` on the Desktop; Node 24.24) | main 01571730 | 2026-12-27 20:51 | quit the window, `git reset --hard 947905ed` in that folder, `npm ci`, start again. Copies of `.env` and `data/`: the `pc-predeploy-…` folders in the PC's backups folder |
+| Server, owner's agent (`impex.service`) | 100f8bcd | 2026-12-27 20:41 | the updater, back to 97efbade |
+| Server, public iMessage line and its broker | 100f8bcd | 2026-12-27 20:48 | `"line"` on 97efbade in `deploy/live.json`, by the updater |
+| Server, public website (`impex-public.service`) | 100f8bcd | 2026-12-27 20:53 | the updater, back to 97efbade |
+
+The last release (PR 400) goes to the same four places after this page was written: `deploy/live.json` and `deploy/live-pc.json` on `main` name the commit.
 
 - **"Not deployed" in an older row, entry or pull request is out of date when its change is on `main` before these commits.** Check:
   `git merge-base --is-ancestor <commit> <what runs there>`. Deployed is not live-verified: see "Verified capabilities vs not".
@@ -71,13 +72,12 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
   Not part of the deployed app; cycles are in `docs/exec/reports/`. Whether the tasks are registered is not checked here.
 - Deploys are the owner's call and are done with a backup and rollback script; never copy `.env` or `impex.mcp.json` to the server.
 
-## Open pull requests (2026-12-22; drafts of threads that are working now are not listed)
+## Open pull requests (2026-12-27, after the last release)
 | PR | What | State |
 |-|-|-|
-| #135 | `codex/universal-excellence`: bounded task-specific quality review | open since 2026-12-11, changes application code, needs a decision |
-| #83 | `codex/owner-only-restart`: an explicit operator restart | open since 2026-12-06, changes application code, needs a decision |
-| #29 | `opencode-qa`: audit, benchmarks and findings, no product code | open since 2026-12-03 |
-| #32, #40, #42 | documents of 2026-12-03 (engineering state, reviewer hand-off, reviewer directive) | outdated by later merges; close when the owner agrees |
+| #135 | `codex/universal-excellence`: bounded task-specific quality review | open since 2026-12-11, not needed by anything; the owner decides |
+| #83 | `codex/owner-only-restart`: an explicit operator restart | open since 2026-12-06, not needed by anything; the owner decides |
+| #29, #32, #40, #42 | audit, engineering state, reviewer hand-off and directive of 2026-12-03 | outdated by later merges; close when the owner agrees (E-16) |
 | #9 | `codex/cloud-migration`: 12k-line archive from an early Codex run | **do not merge**; close when the owner agrees |
 
 ## Verified capabilities vs not
@@ -91,8 +91,9 @@ Live-verified 2026-12-24 in a cloud container on keyless free models with invent
 
 Live on the server 2026-12-25, public iMessage line on 8815500c and then df7c4370: made-up voice notes (15 s and 300 s), a 12-megapixel picture and a PDF went through its own ffmpeg and pdftotext under the 180 MB limit; three real answers delivered on the first of the two (3.3, 3.5 and 23.5 s). Not seen there with a real message yet: a voice note, a picture, a PDF, a call, the weather.
 Live-verified 2026-12-23/24 in a cloud container, public iMessage line with invented people on four keyless free models (PR 205, `npm run eval:talk:live`, `docs/evals/public-talk-2026-12-23.md`): 570 of 578 checks in seven runs, half of the answers within 6 to 8 s (37 s in one slow hour); reminders, files, jobs, weather, forgetting and a model limit judged by what was really there. A pretend phone stood in for Photon; the server's Groq and Gemini were not part of it.
-Not live-verified (owner access needed): Business OS with real Brevo/Gmail/web research, the paid help from Claude (ADR-0401: built, never
-used, waits for the owner's key; E-1892), studio voice, Twilio, ElevenLabs, a completed OAuth sign-in, a real sign-up, rollback after a failed self-restart,
+Live-verified on the owner's PC 2026-12-27, 947905ed: the website test PASS in 482 s (28 model calls, $0). On a copy of his data, with his own free models, nothing sent: a photo of a receipt read right, a mail that waits taken back with "undo that", backup and restore (43 notes back), Windows drawing a scanned page. A mail to himself "tomorrow at 9" failed there; its repair (E-2319) is tried with stand-ins only.
+Never tried by anybody: the public number with "remind me tomorrow at 8am" since the repair, IMPEX Dive with a real password manager or a game played through, the Mac app on a person's own Mac, the features of 2026-12-27 (compare, flashcards, rehearsal, folder watch) with a real model.
+Not live-verified (owner access needed): Business OS with real Brevo/Gmail/web research, the paid help from Claude in daily use (ADR-0401: on since 2026-12-27, one real call so far, $0.031421), studio voice, Twilio, ElevenLabs, a completed OAuth sign-in, a real sign-up, rollback after a failed self-restart,
 real-provider quota wording (ISSUES E-06). Public AI for other people is **off** by design (ADR-0100): it waits for the owner's
 review of one provider's free terms and for the model broker to be switched on.
 

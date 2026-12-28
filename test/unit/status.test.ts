@@ -145,7 +145,7 @@ test("E-392: the autonomy line never sends the owner to a Settings control that 
 
 test("Dive's row says whether its keys work and what is missing (E-1839)", () => {
   const settings = { mode: "live", shortcut: "Control+Shift+Space" } as DiveStatus["settings"];
-  const all: DiveStatus = { settings, notes: [], live: true, hands: true, hears: true, keys: { shortcut: "Control+Shift+Space", ok: true } };
+  const all: DiveStatus = { settings, notes: [], skills: [], live: true, hands: true, hears: true, keys: { shortcut: "Control+Shift+Space", ok: true } };
   const row = (d: Partial<DiveStatus>, o: Partial<StatusInput> = {}) => item(buildStatus(base({ dive: { ...all, ...d }, ...o })), "dive");
   assert.deepEqual([row({}).state, row({}).title], ["assumed", "Dive is ready: press Ctrl+Shift+Space"]);
   const taken = row({ keys: { shortcut: "Control+Super+J", ok: false }, hands: false });

@@ -154,6 +154,21 @@ export function diveSteps(h: Harness): Step[] {
       h.expect(dark < total * 0.9, `the picture is black (${dark} of ${total} dots)`);
       return "words in the bar, the drawings on the pane, and neither in the picture it looks at";
     }],
+    ["with two monitors: one picture of both, and it goes to the other one", async () => {
+      const n = Number(await h.ask("return electron.screen.getAllDisplays().length;"));
+      if (n < 2) return "one monitor here: not checked";
+      const before = talk().pictures;
+      talk().all.length = 0;
+      const said = await call("what is on my monitors?", "look", {});
+      await h.until("the picture of both and the sharp one", 15, () => talk().pictures >= before + 3);
+      if (h.shots) for (const [i, p] of talk().all.entries()) fs.writeFileSync(path.join(h.shots, `3-monitors-${i}.jpg`), p);
+      const wide = talk().all.map((p) => p.length);
+      const other = await call("look at the other monitor", "look", { screen: 2 });
+      const at = await h.ask(`const b = ${page("bar")}.getBounds(), d = electron.screen.getDisplayMatching(b), p = electron.screen.getPrimaryDisplay(); return d.id !== p.id;`);
+      h.expect(/new picture/.test(said) && /screen 2/.test(other) && at === true, `${said} ${other} ${at}`);
+      await call("back to the first", "look", { screen: 1 });
+      return `${n} monitors, pictures of ${wide.join(", ")} bytes, the bar went along`;
+    }],
     ["a goal: the model stops, is asked to go on with a new picture, and the end is said in the bar", async () => {
       const asked = () => talk().got.filter((m) => String(m.realtimeInput?.text ?? "").includes("From IMPEX")).length, pictures = talk().pictures;
       scripts.set("sort all my pictures", (t) => t.say({ serverContent: { outputTranscription: { text: "I began." }, turnComplete: true } }));

@@ -109,6 +109,7 @@ export function createLiveBrain(o: LiveOptions): Brain {
   let retryTimer: NodeJS.Timeout | undefined;
   let waiting: string[] = []; // what was typed before it listened
   const calls = new Set<string>(); // asked for and not answered yet
+  let leaving = false; // Google closes this connection soon, and a step still runs
   let round = 0; // which connection an answer belongs to
 
   const send = (message: object): boolean => {
@@ -139,7 +140,7 @@ export function createLiveBrain(o: LiveOptions): Brain {
   function start(): void {
     if (closed) return;
     const mine = ++round;
-    open = false;
+    open = leaving = false;
     let socket: Socket;
     try { socket = connect(liveUrl(o.baseUrl, o.key)); } catch (e) { const why = redact(e instanceof Error ? e.message : String(e)); return queueMicrotask(() => finish(why, true)); }
     ws = socket;
@@ -207,12 +208,14 @@ export function createLiveBrain(o: LiveOptions): Brain {
       if (known.length) ev.cancelled();
     }
     if (m.toolCall?.functionCalls?.length) void answer(m.toolCall.functionCalls, mine);
-    if (m.goAway) { // the same talk goes on over a new connection, before this one is cut
-      const old = ws;
-      if (calls.size) return; // not in the middle of a step: the close itself comes later and does the same
-      start();
-      try { old?.close(1000); } catch { /* gone */ }
-    }
+    if (m.goAway) { leaving = true; move(); }
+  }
+  /** The same talk goes on over a new connection, before this one is cut; a step that runs is finished and answered first. */
+  function move(): void {
+    if (!leaving || calls.size || closed) return;
+    const old = ws;
+    start();
+    try { old?.close(1000); } catch { /* gone */ }
   }
 
   async function answer(asked: Array<{ id?: string; name?: string; args?: unknown }>, mine: number): Promise<void> {
@@ -227,6 +230,7 @@ export function createLiveBrain(o: LiveOptions): Brain {
       if (mine !== round || !calls.delete(key)) continue; // cancelled, or asked over a connection that is gone
       send({ toolResponse: { functionResponses: [{ id, name: call.name ?? "", response }] } });
     }
+    if (mine === round) move();
   }
 
   start();

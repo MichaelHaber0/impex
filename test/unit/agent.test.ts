@@ -92,6 +92,7 @@ test("without an approval channel, consequential tools are denied and the model 
   const toolMsg = anthropic.calls[1]?.messages.at(-1);
   assert.equal(toolMsg?.isError, true);
   assert.match(toolMsg?.text ?? "", /needs explicit approval/);
+  assert.match(toolMsg?.text ?? "", /Do not make this call again[\s\S]*write_file makes missing folders itself[\s\S]*end now and say/); // it went round until it was ended (GitHub 231)
   assert.equal(r.record.steps[0]?.denied, true);
 });
 

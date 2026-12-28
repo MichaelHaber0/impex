@@ -74,7 +74,7 @@ export function asksToDeleteFile(words: string): boolean {
 const ANY_FILE = /^(?:(?:the|that|this|my|your|a|only|last)\s+)*(?:files?|documents?|docs?|pdfs?|spreadsheets?|sheets?|short ?cuts?|attachments?|text|it|that|this)$/i;
 
 /** `hidden`: ids of kept texts that are no documents of the person's (the plans of shortcuts made here). */
-export function keptFileTools(o: { tenant: Tenant; conversation: string; web: WebTurn; userText: string; hidden?: ReadonlySet<string> }): { read: Tool<z.infer<typeof readInput>>; forget: Tool<z.infer<typeof forgetInput>> } {
+export function keptFileTools(o: { tenant: Tenant; conversation: string; web: WebTurn; userText: string; hidden?: ReadonlySet<string>; /** Its copy at hand goes too. */ gone?: (name: string) => void }): { read: Tool<z.infer<typeof readInput>>; forget: Tool<z.infer<typeof forgetInput>> } {
   const files = () => o.tenant.files(o.conversation).filter((f) => !o.hidden?.has(f.id));
   /** `sure`: to delete it, where the only file there is does not stand for any name a model gives (E-1782). */
   const pick = (name: string | undefined, sure = false): KeptFile => {
@@ -108,6 +108,7 @@ export function keptFileTools(o: { tenant: Tenant; conversation: string; web: We
         if (!asksToDeleteFile(o.userText)) throw new NotAttempted("Not deleted: they ask for something in a file to go, or for somebody else to delete it, not for the file here. To change it, read it with read_file, then make the changed file under its name. If they do mean the file itself, ask.");
         const f = pick(name, true);
         o.tenant.forgetFile(f.id);
+        o.gone?.(f.name);
         return `Deleted “${plainName(f.name)}”. I can't open it any more.${/\.shortcut$/i.test(f.name) ? " If it was added to the iPhone it is still there: in Shortcuts, touch and hold it, then Delete." : ""}`;
       },
     },

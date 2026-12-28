@@ -72,7 +72,8 @@ function named(rest: string, sure: boolean): string | undefined {
 export function safewordCommand(text: string, set = true): Command | undefined {
   if (text.length > 600) return undefined;
   const said = text.trim().replace(/[‘’]/g, "'").replace(/[“”„]/g, '"').replace(/^(?:(?:hey|hi|yo|ok(?:ay)?|please|impex|so|um)\b[\s,:!]*)+/i, "");
-  const plain = said.replace(/(?:[\s.!?,]+|\s(?:please|now|again|for\s+now|thanks|thank\s+you))+$/i, "");
+  // One sign at a time: a run of them ("wait.......... what", a line of dots in a receipt) can be cut in 2^n ways otherwise (E-2350).
+  const plain = said.replace(/(?:[\s.!?,]|\s(?:please|now|again|for\s+now|thanks|thank\s+you))+$/i, "");
   if (set) {
     if (CLOSE.test(plain)) return { kind: "close" };
     if (ASK.test(plain)) return { kind: "ask" };

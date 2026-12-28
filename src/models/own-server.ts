@@ -86,6 +86,6 @@ type Asked = { state?: unknown; id?: unknown; why?: unknown; denied?: unknown };
 function newsOf(s: Asked): { key: string; text: string } | undefined {
   if (s.state === "made") return { key: String(s.id), text: "Oracle gave you the free server for your own AI models. It sets itself up now. In about 10 minutes, paste the same line as before into Oracle's Cloud Shell; it prints one last line. Paste that one in IMPEX, Settings, Models, \"Your own model server\"." };
   if (s.state === "refused" || s.state === "ended") return { key: String(s.why), text: `I am not asking Oracle for the free server for your own AI models at the moment: ${String(s.why).slice(0, 200)}. Nothing costs money.` };
-  if (s.state === "asking" && Number(s.denied) > 0 && Date.now() - Number(s.denied) > 86_400_000) return { key: `denied ${Number(s.denied)}`, text: "For a day now Oracle has not let me ask for the free server for your own AI models: the permission is missing. Paste the line with --unattended into Oracle's Cloud Shell once more. Nothing costs money." };
+  if (s.state === "asking" && Number(s.denied) > 0 && Date.now() - Number(s.denied) > 86_400_000) return { key: `denied ${Number(s.denied)}`, text: `For a day now I could not ask Oracle for the free server for your own AI models: ${String(s.why).slice(0, 200)}. The permission may be missing. Paste the line with --unattended into Oracle's Cloud Shell once more. Nothing costs money.` };
   return undefined;
 }

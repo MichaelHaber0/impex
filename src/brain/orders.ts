@@ -3,6 +3,7 @@
 // is read here, from his own words, and the answer only for whether it asks, declines, explains or offers instead. Read narrowly on purpose:
 // an order missed is what it was before, while a wrong one costs a model call. Songs, code, questions and words he wants written are no orders.
 // Pure code.
+import { isNow } from "../email/later.ts";
 import { askedToAddContact, toReachSomeone } from "../governor-asked.ts";
 import { readable } from "../shared/typos.ts";
 import { YES } from "./initiative.ts";
@@ -222,6 +223,9 @@ export function orderOf(asked: readonly string[], talk: readonly Exchange[], sam
 
 /** IMPEX's own tools that write something down, make a file or send a message: none of them does anything at a time he names. */
 const KEEPS = /^(?:remember|list_\w+|contact_\w+|save_note|learn_lesson|save_skill|email_(?:send|draft|compose)|data_table|(?:make|write)_(?:document|spreadsheet|file|code)|edit_code|create_artifact|generate_image|qr_code|(?:workspace|site)_\w+)$/;
+/** He wants it by mail: "email me tomorrow at 9", "remind me by email". A mail kept until then is what he ordered (E-2319). */
+const BY_MAIL = /\b(?:e-?mail|mail) (?:me|us)\b|\b(?:by|with|via|in) (?:an? )?(?:e-?mail|mail)\b/i;
+const mailWaits = (tool: string, input: unknown): boolean => { const at = tool === "email_send" ? (input as { at?: unknown } | undefined)?.at : undefined; return typeof at === "string" && !isNow(at); };
 const hasTime = (said: readonly string[]): boolean => said.some((t) => new RegExp(WHEN, "i").test(t));
 /** Can this step have carried out the order? A tool that nobody listed here counts: IMPEX knows its own tools, not every connected one. */
 export function carriesOut(order: Order, said: readonly string[], { tool, changes, input }: { tool: string; changes?: boolean; input?: unknown }): boolean {
@@ -230,6 +234,7 @@ export function carriesOut(order: Order, said: readonly string[], { tool, change
   // A new note beside the old one leaves the old one there; one that takes its place does not (E-2216).
   if (order === "forget") return tool === "remember" ? Boolean((input as { replaces?: unknown } | undefined)?.replaces) : !/^(?:list_add|save_note|learn_lesson|contact_save)$/.test(tool);
   const timed = order === "recurring" || order === "calendar" || ((order === "reminder" || order === "call") && hasTime(said));
+  if (order === "reminder" && mailWaits(tool, input) && said.some((t) => BY_MAIL.test(t))) return true;
   return !(timed ? KEEPS : /^remember$/).test(tool);
 }
 

@@ -103,12 +103,25 @@ function createDive({ address, dataDir, tell }) {
   async function picture(m) {
     const to = link;
     if (LISTS) await listWindows();
-    to?.send({ t: "frame", d: Buffer.from(m.d).toString("base64"), at: m.at, ...(m.look === undefined ? {} : { look: m.look }), ...(LISTS && lists.length > 1 ? { windows: lists.flat() } : {}) });
+    to?.send({ t: "frame", d: Buffer.from(m.d).toString("base64"), at: m.at, ...(m.all ? { all: true } : {}), ...(m.look === undefined ? {} : { look: m.look }), ...(LISTS && lists.length > 1 ? { windows: lists.flat() } : {}) });
   }
+  /** One picture of all screens, side by side as they stand and with their numbers; the bar puts it together. Then the sharp one of the watched screen. */
+  let together = null;
+  async function overview() {
+    if (!live) return;
+    const all = displays(), at = Date.now(); // before the pictures are taken: nothing seen in them is newer than what the helper is asked about
+    try {
+      const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 1280, height: 1280 } });
+      const pics = all.map((d, i) => { const s = sources.find((x) => x.display_id === String(d.id)) ?? (sources.length === all.length ? sources[i] : undefined); return { n: i + 1, x: d.bounds.x, y: d.bounds.y, w: d.bounds.width, h: d.bounds.height, here: d.id === shown.id, ...(s && !s.thumbnail.isEmpty() ? { d: s.thumbnail.toJPEG(80) } : {}) }; });
+      if (!live || pics.filter((p) => p.d).length < 2) return;
+      await new Promise((resolve) => { const t = setTimeout(resolve, 1500); together = () => { clearTimeout(t); resolve(); }; toBar({ t: "overview", pics, at }); });
+    } catch { /* the sharp picture comes all the same */ }
+  }
+  const shapes = () => displays().map(pixels);
   function goTo(display, look) {
     shown = display;
     place();
-    link?.send({ t: "screen", screen: pixels(display), n: displays().findIndex((d) => d.id === display.id) + 1 });
+    link?.send({ t: "screen", screen: pixels(display), all: shapes(), n: displays().findIndex((d) => d.id === display.id) + 1 });
     void watchScreen(look);
   }
 
@@ -134,7 +147,7 @@ function createDive({ address, dataDir, tell }) {
       },
     });
     link = mine;
-    void mine.open({ screen: pixels(shown), screens: displays().length, own: [process.pid] });
+    void mine.open({ screen: pixels(shown), screens: displays().length, all: shapes(), own: [process.pid] });
   }
 
   /** IMPEX is starting, restarting or was updated: a while of trying, then it is the user's turn. */
@@ -175,6 +188,7 @@ function createDive({ address, dataDir, tell }) {
       case "look": {
         const other = m.screen ? displays()[m.screen - 1] : undefined;
         if (other && other.id !== shown.id) return goTo(other, m.look); // the picture comes from the new screen
+        if (m.all && displays().length > 1) return void overview().then(() => toBar(m));
         break;
       }
       case "pointer": case "draw": return toGlass({ ...m, from: share(screen.getCursorScreenPoint()) });
@@ -270,7 +284,7 @@ function createDive({ address, dataDir, tell }) {
       case "ready": if (!ready) { ready = true; place(); bar.show(); bar.focus(); glass.showInactive(); silentSince = 0; void begin(); } break;
       case "size": size = { w: Math.ceil(m.w), h: Math.ceil(m.h) }; place(); break;
       case "sound": link?.send({ t: "audio", d: Buffer.from(m.d).toString("base64") }); break;
-      case "picture": void picture(m); break;
+      case "picture": void picture(m).then(() => { if (m.all) { together?.(); together = null; } }); break;
       case "text": typedLast = true; if (link) link.send({ t: "text", text: m.text }); break;
       case "spoken": typedLast = false; break;
       case "busy": busy = Boolean(m.on); break;

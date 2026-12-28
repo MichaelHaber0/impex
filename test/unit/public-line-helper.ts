@@ -45,6 +45,7 @@ export async function setup(t: TestContext, script: Script, o: { dir?: string; k
     speech: { provider: "groq", speakProvider: "cloudflare", transcribe: async (audio) => (speech.heard++, audio.subarray(44, 60)).toString("utf8").replace(/\0+$/, "") === "stop" ? "Stop." : "what is my dog called",
       ...(o.speak === false ? {} : { synthesize: async (text: string) => { spokenTexts.push(text); if (speech.broken) throw new Error("no voice"); return { audio: Buffer.from("mp3:" + text), mime: "audio/mpeg" }; } }) },
     providers: () => ({ async complete(req: AdapterRequest) {
+      await new Promise((r) => setTimeout(r, 0)); // a real model answers over the network: meanwhile the others are served (E-1751 measures that)
       asked.push(structuredClone({ ...req, signal: undefined }) as unknown as AdapterRequest);
       const r = await script(req, req.messages.at(-1)!.text);
       return { text: r.text ?? "", toolCalls: (r.tools ?? []).map(([name, input], i) => ({ id: `c${asked.length}_${i}`, name, input })), model: "m", stopReason: "end", tokens: { input: 5, output: 5, cacheRead: 0, cacheWrite: 0 }, native: null };

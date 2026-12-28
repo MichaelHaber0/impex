@@ -7,6 +7,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { paper, sheet } from "../src/dive/draw.ts";
+import { arrived, disturbed, gridFor, inked, sketch, thickness } from "../src/dive/sketch.ts";
 import { HandsError, startHands, was, type HandsEvent } from "../src/dive/hands.ts";
 
 if (process.platform !== "win32" || !process.env.CI) {
@@ -150,7 +152,9 @@ const steps: Array<[string, () => Promise<string | void>]> = [
   }],
   ["scrolling and dragging", async () => {
     await hands.scroll(mid("Numbers"), 3);
-    await until("three notches", 3000, () => seen.filter((s) => s.e === "wheel" && s.v === -120).length === 3);
+    // Windows may join notches when the window is busy (-240 instead of -120 twice): the way counts, not the number of messages.
+    const turned = () => seen.filter((s) => s.e === "wheel").reduce((n, s) => n + Number(s.v), 0);
+    await until("three notches", 5000, () => turned() === -360).catch(() => { throw new Error(`three notches: ${JSON.stringify(seen.filter((s) => s.e === "wheel").map((s) => s.v))}`); });
     const p = mid("Your name"), title = { x: p.x, y: p.y - 66 };
     await hands.drag(title, { x: title.x + 90, y: title.y + 60 });
     await until("the window moved", 3000, () => { const a = seen.findLast((s) => s.e === "at"); return Boolean(a) && Math.abs(a!.x - 210) <= 3 && Math.abs(a!.y - 140) <= 3; }).catch(() => { throw new Error(`it is at ${JSON.stringify(seen.findLast((s) => s.e === "at"))}`); });
@@ -551,6 +555,67 @@ while ((Get-Date) -lt $end) { $f = New-Object Windows.Forms.Form; $f.TopMost = $
     const said = { page: await see(), settings: await go("edge://settings/profiles"), before: await see(), passwords: await link(), after: await see(), back: await go("edge://settings/profiles"), then: await see() };
     expect(/^"" /.test(said.page) && /^"" /.test(said.before) && /^"[^"]+" after /.test(said.after) && /^"" /.test(said.then), JSON.stringify(said));
     return JSON.stringify(said);
+  }],
+  ["a drawing in the real Paint: a picture file becomes strokes, they arrive on the paper, and the user can stop it (ADR-0444)", async () => {
+    form.kill(); edge?.kill(); // they stand in front of everything
+    await sleep(500);
+    await arm([], "fast");
+    // A person who does not exist, made by the picture service Dive uses ("realistic portrait of an invented woman").
+    const file = path.join(import.meta.dirname, "..", "test", "fixtures", "dive-portrait.jpg");
+    try { await hands.open("Paint"); } catch (e) { return `no Paint on this Windows (${e instanceof Error ? e.message : String(e)}): not checked`; }
+    await sleep(3000);
+    await hands.keys([["win", "up"]]);
+    await sleep(1000);
+    const front = await hands.front(), all = { x: 0, y: 0, w: 1024, h: 768 };
+    const bounds = JSON.stringify((await hands.controls(all)).items.filter((i) => /pencil|canvas|brush|size/i.test(i.name)).slice(0, 12));
+    const middle = { x: 300, y: 400 };
+    const screen = await hands.grey(all, 256, 192);
+    const free = paper(screen, all, middle);
+    expect(Boolean(free), `no paper in ${front.title} (${front.app}); ${bounds}`);
+    const on = sheet(free!), size = gridFor(on.w, on.h), strokes = sketch(await hands.picture(fs.readFileSync(file), size.w, size.h), on.w, on.h);
+    const shot = () => hands.grey(on, Math.ceil(on.w / 4), Math.ceil(on.h / 4));
+    // As Dive does it: Paint begins with a thick brush, that is noticed after 40 strokes, the canvas is emptied and the pencil taken.
+    const empty = await shot();
+    await hands.strokes({ x: on.x, y: on.y }, front.win, strokes.slice(0, 40));
+    await sleep(500);
+    const brush = thickness(empty, await shot(), strokes.slice(0, 40), on.w, on.h);
+    await hands.keys([["ctrl", "a"], ["delete"]]);
+    const pencil = (await hands.controls(all, "pencil")).items.find((c) => /^pencil$/i.test(c.name));
+    expect(Boolean(pencil), `no pencil: ${bounds}`);
+    await hands.click({ x: pencil!.x, y: pencil!.y }, "left", 1);
+    await hands.move({ x: 900, y: 660 });
+    await sleep(500);
+    const before = await shot(), t = Date.now();
+    let fine = 0;
+    const there = await hands.at({ x: on.x + 60, y: on.y + 60 }), inside = (await hands.controls(on)).items.filter((c) => c.x >= on.x && c.x <= on.x + on.w && c.y >= on.y && c.y <= on.y + on.h).map((c) => `${c.type} ${c.name}`);
+    let guards = 0, other = 0;
+    for (let i = 0; i < strokes.length; i += 40) {
+      await hands.strokes({ x: on.x, y: on.y }, front.win, strokes.slice(i, i + 40));
+      const g = Date.now();
+      await hands.at({ x: on.x + strokes[i]![0]!, y: on.y + strokes[i]![1]! });
+      if (disturbed(before, await shot(), inked(strokes.slice(0, i + 40), on.w, on.h, before.w, before.h))) other++;
+      guards += Date.now() - g;
+      if (i === 0) { await sleep(300); fine = thickness(before, await shot(), strokes.slice(0, 40), on.w, on.h); }
+    }
+    const ms = Date.now() - t;
+    await sleep(500);
+    const share = arrived(before, await shot(), inked(strokes, on.w, on.h, before.w, before.h));
+    fs.mkdirSync("dive-pictures", { recursive: true });
+    await theUser(`shot ${path.resolve("dive-pictures", "paint.png")}`);
+    const said = `${front.app}: ${strokes.length} strokes in ${ms} ms on ${on.w} x ${on.h}, ${Math.round(share * 100)}% arrived, lines ${brush.toFixed(1)} points thick with the brush, ${fine.toFixed(1)} with the pencil, looking between them ${guards} ms, "something else" ${other} times; there: ${there.type} "${there.name}", "${there.front.title}"; in the part: ${inside.join(", ") || "nothing"}; ${bounds}`;
+    expect(share > 0.85 && brush > 2.7 && fine > 0.5 && fine < 2 && other === 0 && !inside.length, said);
+    const wrong = await code(hands.strokes({ x: on.x, y: on.y }, 1, [[1, 1, 9, 9]]));
+    expect(wrong === "failed", `a drawing in another window: ${wrong}`);
+    const running = code(hands.strokes({ x: on.x, y: on.y }, front.win, strokes.slice(0, 400)));
+    await sleep(300);
+    await theUser("move 60 0");
+    expect(await running === "taken", "the user moved the mouse and it went on drawing");
+    await until("they are done", 5000, () => events.at(-1)?.ev === "idle");
+    await arm();
+    await hands.keys([["alt", "f4"]]); await sleep(1500);
+    if (/paint/i.test((await hands.front()).title)) await hands.keys([["n"]]); // "Don't save"
+    await sleep(800);
+    return said;
   }],
 ];
 

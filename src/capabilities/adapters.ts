@@ -27,7 +27,7 @@ import type { Tool } from "../tools/registry.ts";
 import type { CapabilityEntry } from "./registry.ts";
 
 export const ADAPTER_GROUP = "adapters";
-export const ADAPTER_GROUP_DESCRIPTION = "build, test and run small sandboxed adapters for a capability no tool has";
+export const ADAPTER_GROUP_DESCRIPTION = "sandboxed adapters for a capability no tool has";
 
 const MAX_ADAPTERS = 30;
 const MAX_CODE = 20_000;

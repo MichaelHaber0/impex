@@ -5,6 +5,9 @@
 import { setTimeout as pause } from "node:timers/promises";
 import type { Autonomy } from "../governor.ts";
 import { EFFECTS, parseKeys, toPixel, toShare, type Point, type Rect, type Step } from "./actions.ts";
+import { COARSE, ends, isPress, overlap, paper, readLines, sheet } from "./draw.ts";
+import { arrived, disturbed, gridFor, inked, sketch, thickness, type Grey, type Stroke } from "./sketch.ts";
+import type { PictureMaker } from "./picture.ts";
 import { HandsError, was, type Hands, type Was } from "./hands.ts";
 import { BUTTON, changesLine, copiesHere, copiesSecret, enterSends, isLauncher, isPasswordWindow, isTerminal, judge, LOOKUP_FIELD, mayBeNamed, moves, mustSay, notWritten, presses, takesLines, writes, type Control, type Decision, type Front, type Kind, type Lacking, type RuleOf } from "./policy.ts";
 
@@ -25,6 +28,8 @@ export interface Draft {
   secret?: { clip: number | undefined };
   /** That was so once in this talk: Windows can keep a list of what was copied. */
   secretBefore?: boolean;
+  /** A drawing that is not finished, or was just now. */
+  drawing?: { what: string; win: number | undefined; title: string; on: Rect; strokes: Stroke[]; done: number; at: number; before?: Grey };
 }
 export const newDraft = (): Draft => ({ wrote: new Map() });
 const DRAFT_MS = 15 * 60_000;
@@ -38,6 +43,8 @@ export interface StepWorld {
   words(kind: Kind): string;
   /** A wish of theirs was done by a step of this kind. */
   used?(kind: Kind): void;
+  /** One of this kind was done for this wish already, and it was IMPEX, not the user, that asked to go on: a second one needs their yes. */
+  again?(kind: Kind): boolean;
   autonomy(): Autonomy;
   /** The user wants no questions (their setting). */
   unasked?(): boolean;
@@ -59,6 +66,8 @@ export interface StepWorld {
   halted(): string | undefined;
   signal: AbortSignal;
   sleep?(ms: number): Promise<void>;
+  /** Makes a picture of these words to draw after. */
+  picture?: PictureMaker;
 }
 
 export interface Outcome { lines: string[]; done: number; all: boolean; front?: Front }
@@ -75,6 +84,14 @@ const ANSWERS: Record<Exclude<Answer, "yes">, string> = {
   none: "The user did not answer, so it was not done. Tell them it is ready and waiting for their yes.",
 };
 const SAY = `Say in effect what this press itself does (${EFFECTS.join(", ")}), as you see it in the picture, and do it again.`;
+/** Here a line with the button down would press, choose or move something. */
+const NO_CANVAS = /^(?:Button|SplitButton|Hyperlink|MenuItem|Menu|MenuBar|ListItem|DataItem|TreeItem|TabItem|CheckBox|RadioButton|ComboBox|Edit|Slider|ScrollBar|Thumb|ToolBar|TitleBar|Header|HeaderItem|Spinner)$/i;
+/** What to do with strokes that went wrong. The canvas may hold the user's own picture beside them. */
+const CLEAN = "If the picture was empty before, empty it (in Paint keys ctrl+a, then delete). If anything else is on it, never empty it: take the strokes back with ctrl+z, or open a new, empty picture without saving over the old one.";
+/** A picture drawn with thicker lines becomes one dark blot. Measured in the real Paint: 3.2 with the brush it begins with, 1.0 with the pencil; a line of two points gives 2.4. */
+const THICK = 2.7;
+/** Strokes between two looks at the user, and after how many it is looked whether the canvas takes them. */
+const AT_ONCE = 40, TRIAL = 80;
 const WRITTEN_IN = /^(?:Edit|ComboBox|Group|Custom|Pane|Text)$/i;
 /** What a key or a click meets. */
 interface Seen { control?: Control; front: Front; at?: Point; end?: Point; to?: { control: Control; front: Front }; listed?: { name: string; type: string }; item?: Control }
@@ -191,7 +208,9 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
     for (let tries = 0; ; tries++) {
       let seen = await look();
       front = seen.front;
-      const d = await judged(stepFor(seen), seen);
+      const first = await judged(stepFor(seen), seen);
+      const twice = first.do === "review" && w.again?.(first.kind) === true;
+      const d: Decision = first.do === "review" && twice ? { do: "review", kind: first.kind, what: first.what, hold: true } : first;
       if (d.do === "refuse") return d.why;
       if (d.do === "allow" && mustSay(stepFor(seen), seen.front, seen.control)) return SAY;
       if (d.do === "review") {
@@ -336,6 +355,127 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
     return `${into ? ` into ${quoted(into)}` : ""}: done (${typed} characters).`;
   }
 
+  /** A drawing with the mouse (ADR-0444): only on empty paper in the one window that was looked at, and what arrived there is measured, not believed. */
+  async function draw(step: Step): Promise<string | { why: string }> {
+    const at = place(step), words = step.text?.trim() ?? "", own = step.lines?.trim();
+    if (!at) return { why: "Give x and y: a place in the middle of the empty canvas." };
+    if (!own && words.length < 3) return { why: "Say in text what to draw, or give lines." };
+    const box = step.to_x === undefined || step.to_y === undefined ? undefined : (() => {
+      const to = toPixel({ x: step.to_x!, y: step.to_y! }, w.screen());
+      return { x: Math.min(at.x, to.x), y: Math.min(at.y, to.y), w: Math.abs(to.x - at.x), h: Math.abs(to.y - at.y) };
+    })();
+    const lines = own ? readLines(own) : undefined;
+    const middle = box ? { x: box.x + Math.round(box.w / 2), y: box.y + Math.round(box.h / 2) } : at;
+    const where = async (p: Point): Promise<Seen> => {
+      let found = await w.hands.at(p);
+      if (found.front.own) { await w.makeWay(toShare(p, w.screen())); found = await w.hands.at(p); }
+      const { front: there, x: _x, y: _y, ...control } = found;
+      front = there;
+      if (there.app === "explorer" || isTerminal(there, control) || NO_CANVAS.test(control.type)) throw new Error(`There is ${quoted(control.name || control.type || there.title)}, not an empty canvas. Open a drawing program such as Paint first.`);
+      return { control, front: there, at: p };
+    };
+    /** A line with the button down can press what is under it. So nothing may stand in the part that a click would not simply be allowed on. */
+    const harmless = async (seen: Seen) => {
+      const d = await judged({ do: "click" } as Step, seen);
+      if (d.do !== "allow" || BUTTON.test(seen.control?.type ?? "")) throw new Error(`${quoted(seen.control?.name || seen.control?.type || seen.front.title)} stands in that part, and drawing there would press it. Give a part of the canvas alone.`);
+    };
+    const onlyCanvas = async (on: Rect, points: readonly Point[]) => {
+      const { items, front: there } = await w.hands.controls(on);
+      for (const c of items) {
+        if (c.x < on.x || c.x > on.x + on.w || c.y < on.y || c.y > on.y + on.h) continue;
+        if (NO_CANVAS.test(c.type)) throw new Error(`${quoted(c.name || c.type)} stands in that part. Give a part of the canvas alone.`);
+        if (c.name) await harmless({ control: { name: c.name, type: c.type, around: [] }, front: there, at: { x: c.x, y: c.y } });
+      }
+      const nine = [0.02, 0.5, 0.98].flatMap((fx) => [0.02, 0.5, 0.98].map((fy) => ({ x: Math.round(on.x + fx * on.w), y: Math.round(on.y + fy * on.h) })));
+      for (const p of [...nine, ...points.map((q) => ({ x: on.x + q.x, y: on.y + q.y }))]) await harmless(await where(p));
+    };
+    const first = await where(middle);
+    const title = (f: Front) => f.title.replace(/[*•●]/g, "").trim();
+    /** The paper is as it was, but for what was drawn: no other page, box or button came there. */
+    const untouched = (before: Grey, now: Grey, on: Rect, strokes: readonly Stroke[]) => !disturbed(before, now, inked(strokes, on.w, on.h, before.w, before.h));
+    const seenAt = async (): Promise<Rect | undefined> => {
+      const s = w.screen();
+      return paper(await w.hands.grey(s, Math.ceil(s.w / COARSE), Math.ceil(s.h / COARSE)), s, middle);
+    };
+    const shot = (on: Rect): Promise<Grey> => w.hands.grey(on, Math.ceil(on.w / COARSE), Math.ceil(on.h / COARSE));
+    const share = async (before: Grey, on: Rect, strokes: readonly Stroke[]) => arrived(before, await shot(on), inked(strokes, on.w, on.h, before.w, before.h));
+
+    let job = w.draft.drawing;
+    let done = 0;
+    const goesOn = async (): Promise<boolean> => {
+      if (own || !job?.before || job.what !== words || job.win !== first.front.win || job.title !== title(first.front) || job.done === 0 || job.done >= job.strokes.length || Date.now() - job.at >= DRAFT_MS) return false;
+      const did = job.strokes.slice(0, job.done), now = await shot(job.on);
+      return untouched(job.before, now, job.on, did) && arrived(job.before, now, inked(did, job.on.w, job.on.h, now.w, now.h)) > 0.6;
+    };
+    if (await goesOn()) done = job!.done;
+    else {
+      const free = await seenAt();
+      const on = own && box ? box : free && (box ? overlap(free, box) : own ? free : sheet(free));
+      if (!on) return { why: "There is no empty paper at that place. Make a new, empty picture that is large enough, zoom to 100%, and give a place in the middle of it." };
+      let strokes: Stroke[];
+      if (lines) strokes = lines.map((l) => l.map((v, i) => Math.round((v / 1000) * ((i % 2 ? on.h : on.w) - 1))));
+      else {
+        if (!w.picture) return { why: "There is no picture to draw after here. Draw it with lines of your own." };
+        const file = await w.picture(words, on, w.signal);
+        still();
+        const size = gridFor(on.w, on.h);
+        strokes = sketch(await w.hands.picture(file, size.w, size.h), on.w, on.h);
+        if (strokes.length < 20) return { why: "The picture to draw after was almost empty. Say in more words what to draw." };
+      }
+      if (strokes.some(isPress)) strokes = strokes.filter((s) => !isPress(s));
+      if (!strokes.length) return { why: "Every line has to be at least a few points long: a dot would be a click." };
+      job = { what: words, win: first.front.win, title: title(first.front), on, strokes, done: 0, at: Date.now() };
+      if (!own) w.draft.drawing = job;
+    }
+    const { on, strokes } = job!, from = done;
+    await onlyCanvas(on, own ? ends(strokes) : []);
+    const look = async (): Promise<Seen> => {
+      const [a, b] = [await where({ x: on.x + 2, y: on.y + 2 }), await where({ x: on.x + on.w - 3, y: on.y + on.h - 3 })];
+      if (a.front.win !== first.front.win || b.front.win !== first.front.win) throw new Error(CHANGED);
+      return { ...a, end: b.at!, to: { control: b.control!, front: b.front } };
+    };
+    let share1 = 0, bad = false, thick = 0;
+    const did = await safely({ ...step, do: "drag" }, look, async () => {
+      const before = job!.before && from > 0 ? job!.before : await shot(on);
+      job!.before = before;
+      w.pointer(toShare({ x: on.x, y: on.y }, w.screen()), step);
+      while (done < strokes.length) {
+        await w.untilWritten?.();
+        still();
+        const some = strokes.slice(done, done + AT_ONCE);
+        if (done > from) {
+          const now = await where({ x: on.x + some[0]![0]!, y: on.y + some[0]![1]! });
+          await harmless(now);
+          if (now.front.win !== first.front.win || title(now.front) !== title(first.front) || !untouched(before, await shot(on), on, strokes.slice(0, done))) throw new Error("Something else came up where the drawing is, so I stopped. Look at the screen.");
+        }
+        await w.hands.strokes({ x: on.x, y: on.y }, first.front.win, some);
+        done += some.length;
+        job!.done = done;
+        job!.at = Date.now();
+        if (!own && done === AT_ONCE) {
+          await sleep(300);
+          thick = thickness(before, await shot(on), strokes.slice(0, done), on.w, on.h);
+          if (thick > THICK) return;
+        }
+        if (done - from === TRIAL || done >= strokes.length) {
+          await sleep(300);
+          share1 = await share(before, on, strokes.slice(from, done));
+          if (share1 < 0.5) { bad = true; return; }
+        }
+      }
+    });
+    if (typeof did === "string") return { why: did };
+    if (thick > THICK) {
+      w.draft.drawing = undefined;
+      return { why: `The line is about ${Math.round(thick)} points thick, and the picture would become one dark blot, so I stopped after ${done} strokes. ${CLEAN} Then choose the Pencil or the thinnest size and black, and draw again.` };
+    }
+    if (bad) {
+      w.draft.drawing = undefined;
+      return { why: `Only ${Math.round(share1 * 100)}% of the first ${done - from} strokes can be seen, so I stopped. The canvas does not take them. ${CLEAN} Then choose the Pencil or a thin brush and black, zoom to 100%, and draw again.` };
+    }
+    return `: done. ${strokes.length} strokes, ${Math.round(share1 * 100)}% of them can be seen on the canvas. Compare it with what the user wants.`;
+  }
+
   async function one(step: Step): Promise<string | { why: string }> {
     switch (step.do) {
       case "wait": await sleep(Math.min(60, Math.max(0.1, Math.abs(step.amount ?? 1))) * 1000); return ": done.";
@@ -353,6 +493,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
         const at = place(step) ?? (step.do !== "drag" && !step.target ? await w.hands.cursor() : undefined);
         return at ? press(step, at) : { why: "Give x and y (0 to 1000), or the number of a control." };
       }
+      case "draw": return draw(step);
       case "move": {
         const at = place(step);
         if (!at) return { why: "Give x and y (0 to 1000), or the number of a control." };

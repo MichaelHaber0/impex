@@ -29,8 +29,8 @@ export interface Scans {
   picture(bytes: Buffer, name: string, signal: AbortSignal): Promise<string>;
 }
 
-export function createScans(ask: AskModel, deps: { pages?: typeof pdfPages; smaller?: typeof toJpeg; now?: () => number } = {}): Scans {
-  const pages = deps.pages ?? pdfPages, smaller = deps.smaller ?? toJpeg, now = deps.now ?? Date.now;
+export function createScans(ask: AskModel, deps: { pages?: typeof pdfPages; smaller?: typeof toJpeg; now?: () => number; windows?: boolean } = {}): Scans {
+  const pages = deps.pages ?? pdfPages, smaller = deps.smaller ?? toJpeg, now = deps.now ?? Date.now, windows = deps.windows ?? process.platform === "win32";
   async function look(image: ImagePart, signal: AbortSignal): Promise<{ words: string; by: string }> {
     const r = await ask({ system: SYSTEM, messages: [{ role: "user", text: "Copy out this page.", images: [image] }], maxTokens: 4_000, sessionId: "read-scan", effort: "low", signal, mustSee: true, freeOnly: true, privateData: true });
     const words = r.text.trim();
@@ -55,7 +55,7 @@ export function createScans(ask: AskModel, deps: { pages?: typeof pdfPages; smal
     },
     async pdf(bytes, { from = 1, signal, goOn = "go on with" }) {
       const began = now(), images = await pages(bytes, from, SCAN_PAGES + 1);
-      if (!images) throw new Error("This PDF is a scan: it holds pictures of pages and no text. To look at those I need pdftoppm (part of poppler, like pdftotext), and a file that is not damaged or locked. A photo of the page works without it.");
+      if (!images) throw new Error(`This PDF is a scan: it holds pictures of pages and no text. ${windows ? "Windows could not open it to show them to me: most likely it is damaged or locked with a password." : "To look at those I need pdftoppm (part of poppler, like pdftotext), and a file that is not damaged or locked."} A photo of the page works without it.`);
       if (!images.length) throw new Error(from > 1 ? `This PDF has no page ${from}.` : "This PDF has no page that can be shown.");
       const out: string[] = [];
       let by = "", stopped = "";

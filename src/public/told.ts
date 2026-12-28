@@ -19,7 +19,7 @@ const OTHER_WORDS: [RegExp, string][] = [
 /** The user's own words ask to have something deleted. */
 export const ASKS_TO_DELETE = new RegExp(`${FIRST_VERB.source}|\\b(?:deleted|erased|removed|wiped|forgotten|deletion|erasure|reset (?:(?:your|the|this|our) )?(?:memory|chat|conversation|history))\\b|\\b${STRONGER}`, "iu");
 
-/** Nothing but these words and signs. One character or one phrase at a time: linear. */
+/** Nothing but these words and signs. One character or one phrase at a time: linear, as long as no word stands in the list twice. One that does is tried both ways each time it comes: 40 "ok" in a line took hours (E-2350). */
 const only = (words: string): RegExp => new RegExp(`^(?:[^\\p{L}\\p{N}]|(?:${words})(?![\\p{L}\\p{N}]))*$`, "iu");
 /** Said before the word for it, and IMPEX is still the one who is told. */
 const TO_YOU = [
@@ -44,8 +44,9 @@ const TO_DO = /\bto\s+(?!(?:me|you|u|my|the|an?|your|his|her|our|their|this|that
 /** A new part of a sentence, and not one more thing of the same kind: "forget my name, my birthday and where I live" is one part. */
 const SAME = "(?!(?:my|your|his|her|our|their|the|an?|any|all|every|some|where|what|when|how|who|that|which|was|que|lo|ce|les?|la|mis?|mes|ma|mon|meine?n?)\\b)";
 const NEXT_PART = new RegExp(`,\\s+${SAME}|\\s+(?=(?:and|then|so(?! far\\b)|but|because|cause|y|et|und)\\s+${SAME})`, "iu");
-/** Words that end an order and change nothing about it. */
-const POLITE = "(?:please|pls|plz|now|right (?:now|away)|rn|asap|at once|immediately|for good|once and for all|forever|completely|permanently|i mean it|i'?m serious|seriously|really|for real|fr|thanks|thank you|thx|ty|tysm|ok|okay|impex|bro|man|dude)";
+/** Words that end an order and change nothing about it: those that `TO_YOU` does not have, and with them those that it has too. */
+const AT_THE_END = "right away|rn|asap|at once|for good|once and for all|forever|completely|permanently|i mean it|i'?m serious|seriously|really|for real|fr|tysm";
+const POLITE = `(?:${AT_THE_END}|please|pls|plz|now|right now|immediately|thanks|thank you|thx|ty|ok|okay|impex|bro|man|dude)`;
 const POLITE_END = new RegExp(`(?:[ ,(–—-]{1,3}(?:and )?${POLITE}(?![\\p{L}\\p{N}])){1,6}$`, "iu"), ONLY_POLITE = new RegExp(`^(?:[^\\p{L}\\p{N}]|(?:and|${POLITE})(?![\\p{L}\\p{N}]))*$`, "iu");
 /** Without the signs at its end; a question mark stays. */
 function trimmed(s: string): string {
@@ -75,7 +76,7 @@ export interface Deletion {
   lead: string; rest: string;
 }
 
-const HELLO = only(`${TO_YOU}|there|again|everyone|bye|goodbye|good (?:morning|afternoon|evening|night)|please and thank you|(?:thanks|thank you|thx|ty) for \\p{L}+(?: \\p{L}+){0,3}|${POLITE}`);
+const HELLO = only(`${TO_YOU}|there|again|everyone|bye|goodbye|good (?:morning|afternoon|evening|night)|(?:thanks|thank you|thx|ty) for \\p{L}+(?: \\p{L}+){0,3}|${AT_THE_END}`);
 /** A greeting, a thanks, or nothing. */
 export const isHello = (words: string): boolean => words.length <= 160 && HELLO.test(words);
 /** A quotation mark opens and closes; an apostrophe within a word does neither. */

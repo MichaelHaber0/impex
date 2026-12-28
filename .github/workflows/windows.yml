@@ -48,6 +48,9 @@ on:
       - "src/shared/json-store.ts"
       - "test/unit/json-store.test.ts"
       - "test/unit/handy.test.ts"
+      # Windows draws the pages of a scanned PDF itself where poppler is missing (E-2316).
+      - "src/shared/windows-pdf.ts"
+      - "test/unit/read-scan.test.ts"
       - "test/unit/coding.test.ts"
       - "test/unit/mcp.test.ts"
       - "test/unit/vault-sync.test.ts"

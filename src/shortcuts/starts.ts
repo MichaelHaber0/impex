@@ -247,7 +247,8 @@ export function timesPromised(description: string, starts: readonly string[], st
   return times?.length && times.length <= MOST_TIMES && times.join() !== starts.join() ? times : undefined;
 }
 /** The hours and days a start holds for, and what is left of the text without them: "charger at night", "leave work on weekdays". */
-export function onlyIn(text: string): Pick<Start, "days" | "between"> & { rest: string } {
+export function onlyIn(given: string): Pick<Start, "days" | "between"> & { rest: string } {
+  const text = given.replace(/\s+/g, " "); // both patterns begin with blanks: a long run of them is read again from each of its places (E-2350)
   const m = SPAN.exec(text);
   const [from, until] = !m ? [] : m[1] ? [clockIn(m[1]), clockIn(m[2])] : /after|from/i.test(m[3]!) ? [clockIn(m[4]), (clockIn(m[4]) ?? "") >= "20:00" ? "05:00" : "00:00"] : ["00:00", clockIn(m[4])];
   const part = m ? undefined : partOfDay(text);

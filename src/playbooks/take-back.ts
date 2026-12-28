@@ -166,6 +166,8 @@ const CLEAR_AT = [...CLEARS, ...SMALL].map((f) => units([f]));
 const FIRST_YES = /^(?:(?:hm+|oh|ah|ugh+|oops|well|and|so|then|i mean[t]?) )*(?:y(?:es|eah|ep|up|ea)|ok(?:ay)?|sure|absolutely|definitely|of course|s[ií]|oui)\b/i;
 /** He is not done with it: "yes but shorter", "ok let me read it", "perfect, one more thing: add the date". */
 const NOT_DONE = /\b(?:but|except|change|(?:make|write|draft) (?:it|that|this|one|another)|add|remove|include|put|mention|fix|use (?!(?:it|this|that)\b)|short(?:en|er)|long(?:er)?|more|less|instead|first|again|rewrite|rephrase|(?:let me|lemme)(?! know)|one (?:more )?thing|wait|about|start|(?:i['’]?ll|i will|i want to|i need to|i have to) (?:just )?(?:look|check|read|review|see|think|get back|go over|let you know|tell you))\b/i;
+/** He asks for another version of what he was shown. */
+export const changesIt = (message: string): boolean => NOT_DONE.test(message);
 /** "Ok when Rita says yes", "yes, that's wrong", "yeah not sure": it begins like a go-ahead and is none. Not "yes, when he answers text me". */
 const YES_BUT = /\b(?:wrong|missing|not (?:sure|it|right|good|final|ready)|don['’]?t know|(?:is|are|looks?|sounds?) (?:old|outdated|off|bad|too \w+))\b|^\W*(?:y(?:es|eah|ep|up)|ok(?:ay)?|sure|fine|good)\W+(?:if|when|after|once|until|as soon as)\b(?! (?:you|possible)\b| (?:it|that|this)(?:['’]?s| is) (?:ready|done|finished|possible|ok(?:ay)?|good|fine|al(?:l )?right|correct|right)\b)(?!.*\b(?:me|us)\b)/i;
 /** "Nothing to change", "no more changes", "nothing wrong with it", "I don't want to change anything". */
@@ -268,6 +270,8 @@ const receivers = (input: unknown): string[] => {
   const i = (input ?? {}) as Record<string, unknown>;
   return [...new Set([...recipientsOf({}, input), ...[i.to, i.cc, i.bcc].flat().filter((x): x is string => typeof x === "string")])];
 };
+/** These words are about a mail for someone this call writes to: "draft an email to bob". */
+export const meantFor = (message: string, input: unknown): boolean => receivers(input).some((r) => names(message, r));
 /** "To rita@example.com", "send it to rita instead", "it's rita@example.com": a clause that says nothing but whom the mail is for. */
 const GIVES = new RegExp(String.raw`^(?:no (?=(?:the|it|i|send|to)\b))?(?:(?:but|and|just|only|please|actually|rather|instead|(?:send|e?mail) (?:it|this|that)|use|it['’]?s|it is|i mean[t]?|(?:the |his |her )?(?:right |correct )?(?:e?-?mail )?address is|make it)\s+)*(?:to\s+)?${NAME}(?:\s+(?:instead|please|pls|thanks))?$`, "iu");
 /** His message gives whom this call writes to: "not to bob, to rita@example.com". Not "no, I will write to bob myself". */

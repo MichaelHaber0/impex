@@ -39,6 +39,8 @@ export interface TaskOrigin {
   answered?: string;
   /** The same for the message before it, `said[1]`: "no" to "Should I cc Rita?" took nothing back, so "1850" after it does not wait. */
   answeredBefore?: string;
+  /** His last messages before this one, the newest first: what he held back in them stays held until he lets it go. What he allowed is read from `said` alone. */
+  earlier?: ReadonlyArray<{ text: string; answered?: string }>;
   /** Everything he wrote in this conversation (E-1414): which facts are his. What he allowed is read from `said` alone. */
   everWrote?: () => string[];
   /** The request as he wrote it himself (E-1298): this message, what he added since and the task it goes on with; never IMPEX's own offer, notes or evidence. */
@@ -58,6 +60,8 @@ export interface TaskOrigin {
   roomFirst?: true;
   /** What Michael wrote in this very task, also while it ran: never an older message or an offer of IMPEX's (ADR-0402). */
   wrote?: string[];
+  /** What this task sends is only written on a list he is shown, or is on the list he let go (ADR-0438): "don't send it yet" is about before that. */
+  listed?: true;
   /** This task gets free models only, and so does what it hands on. */
   freeOnly?: true;
 }

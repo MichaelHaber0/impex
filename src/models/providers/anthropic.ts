@@ -15,6 +15,8 @@ export interface AnthropicProviderOptions {
   baseURL?: string;
   /** Read the reply as it is written: a long one outlasts a connection on which nothing moves. It is still returned whole. */
   stream?: boolean;
+  /** Default true. False when no later call will begin the same way: what is kept for one costs a quarter more to send. */
+  cache?: boolean;
 }
 
 const STOP: Record<string, StopReason> = {
@@ -70,10 +72,12 @@ export class AnthropicProvider implements ProviderAdapter {
   private readonly client: Anthropic;
   private readonly effort: Effort;
   private readonly stream: boolean;
+  private readonly cache: boolean;
 
   constructor(opts: AnthropicProviderOptions) {
     this.effort = opts.effort;
     this.stream = opts.stream ?? false;
+    this.cache = opts.cache ?? true;
     this.client = new Anthropic({
       apiKey: opts.apiKey,
       maxRetries: 0, // the router owns retries and fallback
@@ -95,7 +99,7 @@ export class AnthropicProvider implements ProviderAdapter {
           ? { tools: req.tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema as Anthropic.Beta.Messages.BetaTool.InputSchema })) }
           : {}),
         output_config: { effort: req.effort ?? this.effort },
-        cache_control: { type: "ephemeral" as const },
+        ...(this.cache ? { cache_control: { type: "ephemeral" as const } } : {}),
         // Server-side refusal fallback: a safety decline is retried on another Claude model in the same call.
         // Not every model has one (Haiku 5.5 doesn't); there a refusal is reported as a refusal.
         ...(req.model.serverFallback === false ? {} : { fallbacks: "default" as const, betas: ["server-side-fallback-2026-07-01"] }),

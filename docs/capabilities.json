@@ -1029,6 +1029,8 @@
      "performance.acceptance-t08-concurrent-missions-keep-their-own-context"
     ],
     "units": [
+     "test/unit/goal-command-adr0448.test.ts",
+     "test/unit/public-goal-adr0448.test.ts",
      "test/unit/goals-durable.test.ts",
      "test/unit/goals-long-run.test.ts",
      "test/unit/goals.test.ts",
@@ -1043,7 +1045,7 @@
     "E-820"
    ],
    "gaps": "Not run on the owner's PC, Windows or his keys: `npm run live:verify -- --only live-goal --limit-min 120` there after a deploy. A goal that sleeps through a limit of every model, wakes and goes on was seen with scripted models only: live it woke, and the limit was still there. One run each, not a rate.",
-   "liveEvidence": "2026-12-22 to 24, cloud container, free models without a key: four goals, across SIGKILL, clean restarts, power cuts and model limits (docs/evals/live-goals-2026-12-22.md)."
+   "liveEvidence": "2026-12-22 to 24, cloud container, free models without a key: four goals, across SIGKILL, clean restarts, power cuts and model limits (docs/evals/live-goals-2026-12-22.md); 2026-12-27: /goal once in an own IMPEX and on the public line (same file)."
   },
   {
    "id": "interrupted-task-resume",
@@ -1807,6 +1809,11 @@
     "src/dive/dive.ts",
     "src/dive/session.ts",
     "src/dive/goal.ts",
+    "src/dive/quiet.ts",
+    "src/dive/learn.ts",
+    "src/dive/draw.ts",
+    "src/dive/sketch.ts",
+    "src/dive/picture.ts",
     "src/dive/policy.ts",
     "src/dive/names.ts",
     "src/dive/words.ts",
@@ -1943,6 +1950,60 @@
    "gaps": "Scripted models only. Titles of saved pages are not fetched, no import from a bank, no undo on the public number."
   },
   {
+   "id": "pdf-work",
+   "area": "operations",
+   "name": "PDFs joined, split, turned and forms filled in, on both lines (ADR-0452)",
+   "status": "partially-verified",
+   "paths": [
+    "src/pdf/file.ts",
+    "src/pdf/form.ts",
+    "src/pdf/work.ts",
+    "src/tools/builtin/edit-files.ts",
+    "src/public/recent-files.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/edit-files.test.ts"
+    ]
+   },
+   "gaps": "Scripted models only. Printed text cannot be changed; no password, no XFA-only forms."
+  },
+  {
+   "id": "photo-video",
+   "area": "operations",
+   "name": "Photos changed by rule and videos looked at in moments, on both lines (ADR-0453)",
+   "status": "partially-verified",
+   "paths": [
+    "src/shared/photo.ts",
+    "src/shared/heic.ts",
+    "src/shared/video.ts",
+    "src/public/film.ts",
+    "src/tools/builtin/own-files.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/edit-files.test.ts"
+    ]
+   },
+   "gaps": "Scripted models only, no real phone. Nothing is removed from or added to a photo; MP4 and MOV only; needs ffmpeg."
+  },
+  {
+   "id": "bring-memory",
+   "area": "operations",
+   "name": "What ChatGPT or Claude knows brought over, on both lines (ADR-0451)",
+   "status": "partially-verified",
+   "paths": [
+    "src/shared/memory-import.ts",
+    "src/tools/builtin/own-files.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/edit-files.test.ts"
+    ]
+   },
+   "gaps": "No answer of a real ChatGPT or Claude was pasted yet."
+  },
+ {
    "id": "compare-documents",
    "area": "operations",
    "name": "What changed between two documents, on both lines (ADR-0436)",

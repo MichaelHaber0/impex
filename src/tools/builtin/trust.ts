@@ -209,8 +209,8 @@ const LEFT_OUT = [
   new RegExp(String.raw`(?<=^|[\n;|&(])[ \t]*(?:(?:then|else|do|sudo)[ \t]+)*(?:rm|rmdir|unlink|mkdir|touch|Remove-Item)(?=[ \t])(?:[ \t]+(?!-[A-Za-uw-z]*v|--verbose|${ALL_OF_IT})${WORD}(?=[\s;|&()]|$))+`, "gi"),
 ];
 
-/** The word before which this text ends goes to a program that takes it as it is, or is written to. */
-const TAKEN_AS_IT_IS = /(?:^|[\n;|&({])[ \t]*(?:(?:if|then|else|do|while|until|!|sudo|time)[ \t]+)*(?:cat|cd|pushd|ls|find|mkdir|rmdir|rm|touch|cp|mv|ln|head|tail|wc|grep|sort|diff|stat|chmod|test|\[|Set-Location|sl|Push-Location|Get-ChildItem|gci|Get-Content|gc|New-Item|ni|Remove-Item|ri|Copy-Item|Move-Item|Set-Content|Out-File|Test-Path)(?:[ \t]+[^\n;|&(){}"'`$<>]+)*[ \t]+["']?$|>[ \t]*["']?$/i;
+/** The word before which this text ends goes to a program that takes it as it is, or is written to. A blank belongs to no word: 30 file names could be cut in 2^30 ways (E-2350). */
+const TAKEN_AS_IT_IS = /(?:^|[\n;|&({])[ \t]*(?:(?:if|then|else|do|while|until|!|sudo|time)[ \t]+)*(?:cat|cd|pushd|ls|find|mkdir|rmdir|rm|touch|cp|mv|ln|head|tail|wc|grep|sort|diff|stat|chmod|test|\[|Set-Location|sl|Push-Location|Get-ChildItem|gci|Get-Content|gc|New-Item|ni|Remove-Item|ri|Copy-Item|Move-Item|Set-Content|Out-File|Test-Path)(?:[ \t]+[^ \t\n;|&(){}"'`$<>]+)*[ \t]+["']?$|>[ \t]*["']?$/i;
 
 /** A word of a command that names a path where others' text lands. */
 function namesThirdPartyPath(given: string): boolean {

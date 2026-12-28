@@ -14,6 +14,8 @@ import { SettingsChange, SHORTCUT, type DiveSettings, type DiveStore } from "./s
 export interface DiveStatus {
   settings: DiveSettings;
   notes: string[];
+  /** What it learned to do, by name. */
+  skills: string[];
   /** Whether the live model can be asked at all, and if not, why. */
   live: boolean;
   liveWhy?: string;
@@ -56,7 +58,7 @@ export function createDive(o: DiveOptions): Dive {
     store: o.store,
     status() {
       const liveWhy = o.noLive();
-      return { settings: o.store.settings(), notes: o.store.notes(), live: !liveWhy, ...(liveWhy ? { liveWhy } : {}), hands: !o.noHands, ...(o.noHands ? { handsWhy: o.noHands } : {}), hears: o.hears,
+      return { settings: o.store.settings(), notes: o.store.notes(), skills: o.store.skills(), live: !liveWhy, ...(liveWhy ? { liveWhy } : {}), hands: !o.noHands, ...(o.noHands ? { handsWhy: o.noHands } : {}), hears: o.hears,
         ...(keys && now() - keys.at < KEYS_MS ? { keys: { shortcut: keys.shortcut, ok: keys.ok } } : {}) };
     },
     keys(said) {

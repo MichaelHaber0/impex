@@ -46,6 +46,7 @@ import { createExperience, type Experience } from "./memory/experience.ts";
 import { createInsightStore, insightTools, keywords, LEARNING_DESCRIPTION, LEARNING_GROUP, type InsightStore } from "./memory/insights.ts";
 import { appendTask, recentTasks } from "./memory/tasks.ts";
 import { PROVIDER_NAMES, type TaskRecord } from "./brain/agent.ts";
+import { pause } from "./shared/sleep.ts";
 import { groupsFor, wantsOwnFolder } from "./brain/intent.ts";
 import { makerGroups } from "./brain/deliverables.ts";
 import { isCorrection, proposeLesson, worthPostmortem } from "./brain/postmortem.ts";
@@ -67,7 +68,7 @@ import { createHalt, type Halt } from "./shared/halt.ts";
 import { besideAnother } from "./shared/running.ts";
 import { setOwnerName } from "./shared/owner.ts";
 import { goalTools, GOALS_DESCRIPTION, GOALS_GRANTED, GOALS_GROUP } from "./goals/tools.ts";
-import { goalCommand, goalLine } from "./goals/words.ts";
+import { goalCommand, goalLine, slashGoal } from "./goals/words.ts";
 import { memoryTools, MEMORY_TOOL_NAMES } from "./memory/tools.ts";
 import { createSkillStore, seedSkills, skillTools, type SkillStore } from "./memory/skills.ts";
 import { createProposalStore, type ProposalStore } from "./memory/proposals.ts";
@@ -113,6 +114,8 @@ import { createHands, type Hands } from "./tools/builtin/hands.ts";
 import { WORLD_DESCRIPTION, WORLD_GROUP, worldTools } from "./tools/builtin/world.ts";
 import { LINKS_DESCRIPTION, LINKS_GROUP, LOOKUP_DESCRIPTION, LOOKUP_GROUP, lookupTools } from "./tools/builtin/lookup.ts";
 import { SONG_DESCRIPTION, SONG_GROUP, songCall, songCheck, SongDesk, songTool } from "./tools/builtin/song.ts";
+import { bringMemoryTools, EDIT_DESCRIPTION, EDIT_GROUP, ownFileTools } from "./tools/builtin/own-files.ts";
+import { asksToBring } from "./shared/memory-import.ts";
 import { LIBRARY_DESCRIPTION, LIBRARY_GROUP, libraryTools } from "./tools/builtin/library.ts";
 import { imageTools } from "./tools/builtin/image.ts";
 import { officeTools } from "./tools/builtin/office.ts";
@@ -181,6 +184,8 @@ import { startHands, type HandsEvent } from "./dive/hands.ts";
 import { createLiveBrain } from "./dive/live.ts";
 import { standingRule } from "./dive/policy.ts";
 import { createPrivateBrain } from "./dive/private.ts";
+import { createTeacher } from "./dive/learn.ts";
+import { createPictureMaker } from "./dive/picture.ts";
 import { createDiveStore } from "./dive/store.ts";
 import { applyOwnerMessage, changeNote } from "./directives/owner.ts";
 import { applyMuteMessage, createMuteStore, muteNote, muteTools, termMatches, type MuteStore } from "./notify/mutes.ts";
@@ -1541,7 +1546,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...authzTools(standing, { now, knows: (kind, id) => (kind === "mission" ? goalsRef?.get(id)?.title : kind === "job" && id.startsWith("maint-") ? maintenance.get(id.slice(6))?.name : schedule.list().find((j) => j.id === id)?.objective) }),
     ...muteTools(mutes, RULES_GROUP),
     ...businessTools(businessOs, { origin: () => (currentTaskOrigin()?.unattended ? "agent" : "owner") }),
-    getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), ...ownerMakers({ dataDir: config.dataDir, said: hisWords }), getWeather, createWebSearch({ agentSearch: true, encyclopedia: true, ...searchService }), fetchUrl,
+    getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), ...ownerMakers({ dataDir: config.dataDir, said: hisWords }), ...bringMemoryTools({ memory, said: hisWords }), getWeather, createWebSearch({ agentSearch: true, encyclopedia: true, ...searchService }), fetchUrl,
     ...memoryTools(memory, undefined, { crossProject: () => config.crossProjectLinks, talk, privateOpen: () => settings.get().privateRouting === "off" }), ...contactTools(contacts), ...ownerPeopleTools(people, contacts).map(restrain),
     ...contactFileTools({ store: contacts, people, workspace: path.resolve("workspace"), keep(f) {
       const name = artifactName(f.name), kept = storeArtifact(config.dataDir, { name, bytes: f.bytes, contentType: f.mime, tenant: "owner" });
@@ -1896,7 +1901,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const workspaceFor = (objective: string) => hostOn && /\bworkspace\b/i.test(objective) && !groupsFor(objective, tools.groups()).some((g) => g === CODE_GROUP || g === SELF_GROUP) ? workspaceLine : "";
   const inner = createOrchestrator({
     rehearsals: { store: createRehearsals(path.join(config.dataDir, "rehearsals.json"), now, (detail) => logger.warn("rehearsals_damaged", { detail })), roots: [path.resolve("workspace"), process.cwd()] },
-    router, tools, logger, maxTokens: config.maxTokens, limits: config.limits, paid: claude.lane, ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+    router, tools, logger, persist: { pause: overrides.sleep ?? pause }, maxTokens: config.maxTokens, limits: config.limits, paid: claude.lane, ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
     tasksFile,
     ...(config.ownerName ? { ownerName: config.ownerName } : {}),
     standing: standingGate(standing, (mission, call) => repairSubject(mission, call)),
@@ -1975,14 +1980,15 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     },
     grants, // IMPEX may edit its own memory without asking
     autonomy,
-    firstCall: ({ sessionId, ...m }) => songCall(songs, sessionId, m, now()),
+    firstCall: ({ sessionId, ...m }) => songCall(songs, sessionId, m, now()) ?? (asksToBring(m.text) ? { name: "memory_request", input: {}, otherwise: "" } : undefined),
     checkAnswer: ({ sessionId, ...m }) => songCheck(songs, sessionId, m, now()),
     preload: (objective) => {
       // "dog" is an answer while a quiz waits for one (ADR-0437).
       const wanted = [...new Set([...groupsFor(objective, tools.groups()), ...(cards.asking(now()) ? [STUDY_GROUP] : [])])];
       return [...wanted, ...makerGroups(objective, wanted, tools.groups())];
     },
-    command: async (text, { freeOnly, sessionId }) => goalCommand(goals, text, { now, freeOnly, halted: () => Boolean(halt.refusal("background")) })
+    command: async (text, { freeOnly, sessionId }) => slashGoal(goals, text, { now, freeOnly, sessionId, maxRounds: config.goals.maxRounds, halted: () => Boolean(halt.refusal("background")), elsewhere: () => Boolean(cloudRunner) && executionMode() === "cloud" })
+      ?? goalCommand(goals, text, { now, freeOnly, halted: () => Boolean(halt.refusal("background")) })
       ?? activity.answer(text)
       // After an email or anything else that left the computer, "undo that" may mean that: the model says what can be done.
       ?? (halt.refusal("background") ? undefined : undoCommand(changes, sessionId, text, (recorded) => lastRecord.get(sessionId)?.steps.some((s) =>
@@ -2021,7 +2027,14 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...(h.approve ? { approve: (req) => { if (taskHoldsPrivate()) privateWords.note(approvalQuestion(req)); return h.approve!(req); } } : {}),
     ...(h.onPlan ? { onPlan: (plan) => { if (taskHoldsPrivate()) for (const s of plan.steps) privateWords.name(s.title); h.onPlan!(plan); } } : {}),
   });
-  const handle = keepClaudeKeysOut((s, text, h) => inner.handle(s, text, h), { save: (s) => sessions.save(savedForm(s, (t) => logger.redact(t), (t) => redactCode(t, secrets))), logger, now, copy: Boolean(config.ownerName) });
+  /** "Email me ...", "... to my inbox": which address is his has to be known before a step is judged; after a start nobody had asked Gmail yet (E-2319). */
+  let askedWhoHeIs = 0;
+  const learnHim = async (text: string) => {
+    if (!/\b(?:e-?mails?|mail|send|forward)\b/i.test(text) || !/\b(?:me|my|myself)\b/i.test(text) || now() - askedWhoHeIs < 10 * 60_000 || mailAccounts.list().every((a) => a.address)) return;
+    askedWhoHeIs = now();
+    await mailAccounts.learnAddresses(AbortSignal.timeout(4_000)).catch(() => undefined);
+  };
+  const handle = keepClaudeKeysOut(async (s, text, h) => { await learnHim(text); return inner.handle(s, text, h); }, { save: (s) => sessions.save(savedForm(s, (t) => logger.redact(t), (t) => redactCode(t, secrets))), logger, now, copy: Boolean(config.ownerName) });
   const testModels = (session: Session, text: string, test: { again: boolean }, h: HandleOptions = {}) => directTurn(session, text, {
     tool: STRESS_TOOL, input: { ...test },
     run: async () => {
@@ -2090,6 +2103,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const closers: Array<() => void> = [() => talk.close(), () => dive.close(), () => clearInterval(wordWatch), () => pcNews?.stop(), () => calls.close(), () => clearInterval(quietTimer), () => courier.stop(), () => proactive.stop(), () => sessionLog?.stop(), () => connections.close(), () => account.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), ...siteClosers, () => maintenanceJob.stop(), () => { processes.stopAll(); releaseOwn(protect.dataDir!); forgetDoor(); }];
   let closed = false;
   // Documents (ADR-0073): Word and web pages by code; PDFs printed by IMPEX's own Chrome.
+  tools.add(ownFileTools({ dataDir: config.dataDir, workspace: path.resolve("workspace"), host: hostOn, ask: (req) => router.complete(req), hear: () => voice.canTranscribe() ? (a, m, s) => voice.transcribe(a, m, s) : undefined }));
+  tools.describeGroup(EDIT_GROUP, EDIT_DESCRIPTION);
   tools.add([transcribeTool({ workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, transcribe: (a, m, s) => voice.transcribe(a, m, s), can: () => voice.canTranscribe() })]);
   tools.add([compareTool({ workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, windows: platform === "win32", ...(hostOn ? { exec: hostShell } : {}) })]);
   tools.add(documentTools({ workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, ...(ownBrowser.printPdf ? { printPdf: (html: string) => ownBrowser.printPdf!(html) } : {}) }));
@@ -2206,6 +2221,13 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       setup, tools, events, isPhantom, redact: (t) => logger.redact(t), complete: (req) => router.complete(req),
       ...(voice.canTranscribe() ? { transcribe: async (wav: Buffer, signal: AbortSignal) => safeword.clean(await voice.transcribe(wav, "audio/wav", signal)) } : {}),
     }),
+    // Learning and drawing (ADR-0444): general words go to a web search and a free model, and to the free picture service.
+    teach: createTeacher({
+      search: (query, signal) => searchUrls(webSearch, query, 5, { signal, fetch: overrides.fetch ?? fetch, now }),
+      async read(url, signal) { const page = await fetchUrl.run({ url, maxChars: 5000 }, { signal, fetch: overrides.fetch ?? fetch, now }); return typeof page === "string" ? page : page.failed ? "" : page.text; },
+      complete: (req) => router.complete(req),
+    }),
+    picture: createPictureMaker({ fetch: overrides.fetch ?? fetch }),
     hands: (onEvent) => noHands ?? startHands({ onEvent }),
     // Computer control off is about the mouse and keyboard; whether passwords are on the screen has to be known all the same.
     ...(platform === "win32" ? { eyes: (onEvent: (e: HandsEvent) => void) => startHands({ onEvent, eyesOnly: true }) } : {}),

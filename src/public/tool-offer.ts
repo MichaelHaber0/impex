@@ -3,6 +3,7 @@
 // them failed and fell to the next model (or to nothing). The registry still holds every tool: only the list sent to the
 // model is cut, to what the message is about. A tool the model was not offered cannot be called (the registry's own
 // run is untouched, but the model never sees its name).
+import { PDF_WORDS, PHOTO_WORDS } from "../shared/edit-words.ts";
 import { STRESS_TOOL } from "../models/stress.ts";
 import type { ToolSpec } from "../models/types.ts";
 import type { ShortcutTalk } from "./shortcuts.ts";
@@ -90,6 +91,9 @@ const TOPICS: { tools: readonly string[]; words: RegExp | ((text: string) => boo
   { tools: ["make_qr"], words: /\b(?:qr|bar ?codes?|scan(?:nable)? codes?)\b/i },
   { tools: ["make_chart"], words: /\b(?:charts?|graphs?|plot(?:s|ted)?|histograms?|visuali[sz]e|pie|diagrams?|infographics?)\b/i },
   { tools: ["make_picture"], words: PICTURE_WORDS },
+  // Work on a PDF or a photo they sent (ADR-0451).
+  { tools: ["edit_pdf"], words: PDF_WORDS },
+  { tools: ["edit_photo"], words: PHOTO_WORDS },
   { tools: ["run_program"], words: PROGRAM_WORDS },
   { tools: ["find_places", "directions"], words: PLACE_WORDS.test },
   { tools: ["one_tap_link"], words: LINK_WORDS },

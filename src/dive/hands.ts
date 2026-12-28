@@ -5,10 +5,11 @@ import { spawn, type ChildProcess } from "node:child_process";
 import path from "node:path";
 import { childEnv } from "../tools/builtin/pc.ts";
 import type { Rect } from "./actions.ts";
+import type { Grey, Stroke } from "./sketch.ts";
 import { SECRET_WINDOWS, type Box, type Control, type FileThere, type Front } from "./policy.ts";
 
 const SOURCE = path.join(import.meta.dirname, "windows", "Hands.cs");
-const REFERENCES = ["System", "System.Core", "System.Web.Extensions", "WindowsBase", "UIAutomationClient", "UIAutomationTypes"];
+const REFERENCES = ["System", "System.Core", "System.Web.Extensions", "System.Drawing", "WindowsBase", "UIAutomationClient", "UIAutomationTypes"];
 
 /** Why a step did not run: `taken` the user moved the mouse or typed, `stopped` they pressed Esc twice or Stop, `own` it would hit IMPEX's own window,
  *  `typing` they are writing to IMPEX, `changed` something else is there than what was looked at (nothing was done yet), `moved` the same in the middle. */
@@ -52,6 +53,12 @@ export interface Hands extends Eyes {
   click(at: { x: number; y: number }, button: "left" | "right", count: number, was?: Was): Promise<void>;
   move(at: { x: number; y: number }): Promise<void>;
   drag(from: { x: number; y: number }, to: { x: number; y: number }, was?: Was): Promise<void>;
+  /** Freehand lines with the button down, from the corner `at`. They end at once when another window than `win` is there. */
+  strokes(at: { x: number; y: number }, win: number | undefined, lines: readonly Stroke[]): Promise<void>;
+  /** How light each spot of the screen is there. For comparing in here; it goes to no model. */
+  grey(part: Rect, cols: number, rows: number): Promise<Grey>;
+  /** The same of a picture file, cut to this shape. */
+  picture(file: Buffer, cols: number, rows: number): Promise<Grey>;
   scroll(at: { x: number; y: number } | undefined, notches: number): Promise<void>;
   type(text: string, newline: "enter" | "shift", was?: Was): Promise<number>;
   keys(chords: string[][], was?: Was): Promise<void>;
@@ -139,8 +146,13 @@ export function startHands(o: HandsOptions): Hands {
   });
   const later = (op: string, more: object = {}) => { if (gone === undefined) child.stdin!.write(`${JSON.stringify({ id: 0, op, ...more })}\n`); };
 
+  const grey = (m: Record<string, unknown>, w: number, h: number): Grey => {
+    const d = new Uint8Array(Buffer.from(String(m.grey ?? ""), "base64"));
+    if (d.length !== w * h) throw new HandsError("Windows did not show the picture.", "failed");
+    return { w, h, d };
+  };
   const strings = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : []);
-  const front = (m: Record<string, unknown>): Front => ({ app: String(m.app ?? "").toLowerCase(), title: String(m.title ?? ""), ...(m.win ? { win: Number(m.win) } : {}), ...(m.clip ? { clip: Number(m.clip) } : {}), ...(m.own ? { own: true } : {}), ...(m.elevated ? { elevated: true } : {}) });
+  const front = (m: Record<string, unknown>): Front => ({ app: String(m.app ?? "").toLowerCase(), title: String(m.title ?? ""), ...(m.win ? { win: Number(m.win) } : {}), ...(typeof m.mid_x === "number" && typeof m.mid_y === "number" ? { mid: { x: m.mid_x, y: m.mid_y } } : {}), ...(m.clip ? { clip: Number(m.clip) } : {}), ...(m.own ? { own: true } : {}), ...(m.elevated ? { elevated: true } : {}) });
   const control = (m: Record<string, unknown>): Control => ({ name: String(m.name ?? ""), type: String(m.type ?? ""), ...(m.password ? { password: true } : {}), around: strings(m.around), ...(typeof m.high === "number" ? { h: m.high } : {}), ...(typeof m.value === "string" ? { value: m.value } : {}),
     ...(m.tip ? { tip: String(m.tip) } : {}), ...(typeof m.lines === "boolean" ? { lines: m.lines } : {}), ...(Array.isArray(m.options) ? { options: strings(m.options) } : {}), ...(m.choice ? { choice: true } : {}),
     ...(m.fixed ? { fixed: true } : {}), ...(m.copied === "files" ? { copied: "files" as const } : {}) });
@@ -154,6 +166,9 @@ export function startHands(o: HandsOptions): Hands {
     click: async (at, button, count, w) => void (await ask("click", { ...at, button, count, was: w })),
     move: async (at) => void (await ask("move", at)),
     drag: async (from, to, w) => void (await ask("drag", { ...from, to_x: to.x, to_y: to.y, was: w })),
+    strokes: async (at, win, lines) => void (await ask("strokes", { ...at, win: win ?? 0, strokes: lines }, 60_000)),
+    grey: async (part, cols, rows) => grey(await ask("grey", { ...part, cols, rows }), cols, rows),
+    picture: async (file, cols, rows) => grey(await ask("picture", { data: file.toString("base64"), cols, rows }), cols, rows),
     scroll: async (at, notches) => void (await ask("scroll", { ...(at ?? { here: true }), notches })),
     type: async (text, newline, w) => Number((await ask("type", { text, newline, was: w }, 30_000 + text.length * 60)).typed ?? 0),
     keys: async (chords, w) => void (await ask("keys", { chords, was: w })),

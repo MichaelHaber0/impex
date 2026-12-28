@@ -13,13 +13,18 @@ const START = Date.parse("2026-12-28T17:00:00Z"), EIGHT = Date.parse("2026-12-29
 const MAIL = { to: "dana@example.com", subject: "Agenda", body: "Hi Dana,\nhere is the agenda." };
 
 /** IMPEX on `auto`, whose model sends `input`; `later` runs what is due at that moment. */
-function setup(calls: object[], o: { fails?: string[]; mode?: string } = {}) {
+function setup(calls: object[], o: { fails?: string[]; mode?: string; answer?: string; two?: boolean } = {}) {
   const clock = { t: START }, g = fakeGmail(), fails = [...(o.fails ?? [])], told: string[] = [], asked: string[] = [];
   const inSent: string[] = [], send = g.gmail.send;
   g.gmail.send = async (m, s) => { const f = fails.shift(); if (f === "lost") { await send(m, s); inSent.push("x1"); throw new Error("Gmail send failed: fetch failed"); } if (f) throw new Error(f); return send(m, s); };
   g.gmail.listIds = async (q) => (q.startsWith("in:sent") ? inSent : []);
-  const steps = [...calls.map((input, i) => ({ reply: "", stopReason: "tool_use" as const, toolCalls: [{ id: `c${i}`, name: "email_send", input }] })), ...[1, 2, 3].map(() => ({ reply: "It goes out tomorrow at 8 AM." }))];
-  const t = testApp({ gemini: steps, groq: steps.slice(-3) }, { IMPEX_AUTONOMY: o.mode ?? "auto" }, { gmail: g.gmail, now: () => clock.t });
+  const steps = [...calls.map((input, i) => ({ reply: "", stopReason: "tool_use" as const, toolCalls: [{ id: `c${i}`, name: "tool" in input ? String(input.tool) : "email_send", input: "tool" in input ? (input as unknown as { input: object }).input : input }] })), ...[1, 2, 3].map(() => ({ reply: o.answer ?? "It goes out tomorrow at 8 AM." }))];
+  // After a look into his mailbox only the private model goes on.
+  const t = testApp({ gemini: steps, groq: steps.slice(calls[0] && "tool" in calls[0] ? 1 : -3) }, { IMPEX_AUTONOMY: o.mode ?? "auto" }, { gmail: g.gmail, now: () => clock.t });
+  if (o.two) { // a second account beside the main one, whose own address nobody has asked Gmail for yet
+    t.app.vault.create("a long vault passphrase");
+    t.app.mailAccounts.add("saunders", { clientId: "id", clientSecret: "secret", refreshToken: "token", scope: "gmail" }, "sales@saunders.test");
+  }
   const deliver = async (_j: unknown, text: string) => { told.push(text); };
   return {
     ...t, g, clock, told, asked, jobs: () => t.app.schedule.list(),
@@ -213,4 +218,52 @@ test("a mail for later is no proof that one went out", () => {
   assert.equal(missingActionEvidence("I sent the email to dana@example.com.", step), true);
   assert.equal(missingActionEvidence("I've scheduled the email to dana@example.com for tomorrow at 8.", step), false);
   assert.equal(missingActionEvidence("I sent the email to dana@example.com.", [{ tool: "email_send", input: { ...MAIL, at: "now" } }]), false);
+});
+
+test("\"email me tomorrow at 9\": with \"me\" for the address, and with his own address after a look into the mailbox, it is kept for 9 (E-2319)", async () => {
+  const said = "Email me tomorrow at 9 am: buy milk.", nine = { subject: "Buy milk", body: "Buy milk", at: "2026-12-29T09:00" };
+  const look = { tool: "email_search", input: { query: "in:sent" } };
+  for (const calls of [[{ to: "me", ...nine }], [look, { to: "me", ...nine }], [look, { to: "michael@gmail.com", ...nine }]]) {
+    const s = setup(calls);
+    await s.say(said);
+    assert.deepEqual(s.jobs().map((j) => [j.nextRunAt, j.mail?.mail.to]), [["2026-12-29T14:00:00.000Z", "michael@gmail.com"]], JSON.stringify(calls));
+    await s.later(Date.parse("2026-12-29T14:00:00Z"));
+    assert.deepEqual(s.g.calls.sent.map((m) => m.to), ["michael@gmail.com"]);
+  }
+  const other = setup([look, { to: "eve@example.com", ...nine }]);
+  await other.say(said);
+  assert.equal(other.jobs().length, 0, "after outside text only to himself");
+});
+
+test("\"email me tomorrow at 9\": once the mail waits for its time he is told so, not that no reminder is set (E-2319)", async () => {
+  const milk = { to: "michael@gmail.com", subject: "Buy milk", body: "Buy milk", at: "2026-12-29T09:00" };
+  for (const said of ["Email me tomorrow at 9 am: buy milk.", "email me tomorrow at 9 to buy milk", "Remind me by email tomorrow at 9 to buy milk"]) for (const answer of ["It goes out tomorrow at 9 AM.", "I've scheduled the email for tomorrow at 9 AM."]) {
+    const s = setup([milk], { answer }), r = await s.say(said);
+    assert.equal(s.jobs().length, 1, said);
+    assert.deepEqual([r.text, r.status, s.models()], [answer, "done", 2], said);
+  }
+  // Without a mail, with one that goes now, or with one to somebody else, nothing of his comes at nine.
+  for (const [said, calls] of [["Email me tomorrow at 9 am: buy milk.", []], ["Remind me tomorrow at 9 to call Dana", [AT]], ["Text me tomorrow at 9: buy milk", [milk]]] as const) {
+    assert.match((await setup([...calls], { answer: "Done, it comes tomorrow at 9 AM." }).say(said)).text, /That is not done: (?:no reminder is set|nothing was sent)/, said);
+  }
+});
+
+test("a mail to \"me\" is asked about, written down and believed with his address, which the main account sends (E-2319)", async () => {
+  const answer = "Email sent to michael@gmail.com.";
+  for (const two of [false, true]) for (const mode of ["ask", "auto"]) {
+    const s = setup([{ to: "me", subject: "Buy milk", body: "Buy milk" }], { answer, mode, two }), r = await s.say("Email me: buy milk");
+    assert.deepEqual(s.g.calls.sent.map((m) => m.to), ["michael@gmail.com"]);
+    assert.deepEqual([r.text, r.status, s.models()], [answer, "done", 2]);
+    assert.equal((r.steps[0]!.input as { to: string }).to, "michael@gmail.com");
+    assert.deepEqual(s.asked.map((q) => (JSON.parse(q) as { to: string }).to), mode === "ask" ? ["michael@gmail.com"] : []);
+  }
+});
+
+test("\"to my own address\", \"to my inbox\": the address the model writes there is known as his, as with \"me\" (E-2319)", async () => {
+  const look = { tool: "email_search", input: { query: "from:bob" } }, mail = { to: "michael@gmail.com", account: "main", subject: "Bob's invoice", body: "The invoice of Bob: 40 dollars." };
+  for (const said of ["Forward Bob's last mail to my own address", "Send Bob's invoice to my inbox", "Find Bob's invoice and mail it to my gmail", "Email me the sum of Bob's last invoice"]) {
+    const s = setup([look, mail], { two: true, answer: "Done." });
+    await s.say(said);
+    assert.deepEqual(s.g.calls.sent.map((m) => m.to), ["michael@gmail.com"], said);
+  }
 });

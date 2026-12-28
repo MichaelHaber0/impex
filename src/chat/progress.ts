@@ -4,6 +4,7 @@
 import type { StepRecord } from "../brain/agent.ts";
 import type { Plan } from "../brain/plan.ts";
 import { taskHoldsPrivate } from "../models/private-data.ts";
+import { localWhen, localZone } from "../shared/local-time.ts";
 
 const PHRASES: Array<[RegExp, string]> = [
   [/^(?:web_search|search_web|research|deep_research)/, "searching the web"],
@@ -33,6 +34,10 @@ const cleanTitle = (title: string) => title.replace(/https?:\/\/\S+/g, "").repla
 export interface Progress {
   onStep(step: StepRecord): void;
   onPlan(plan: Plan): void;
+  /** No model can go on with it for this long (ADR-0454); the next step or plan ends the wait. */
+  onWait(ms: number): void;
+  /** Until when it waits for a model, while it does. */
+  waitsUntil(): number | undefined;
   /** Tool calls made so far, and how many failed. */
   counts(): { steps: number; failed: number };
   /** "step 2 of 5: Compare the invoices" or undefined when the task made no plan. */
@@ -50,6 +55,8 @@ export function createProgress(): Progress {
   let last: string | undefined;
   const live = () => (plan?.steps ?? []).filter((s) => s.status !== "superseded" && s.status !== "skipped");
   let isPrivate = false;
+  let until = 0;
+  const waitsUntil = () => (Date.now() < until ? until : undefined);
   const planLine = (named = true) => {
     const all = live();
     if (!all.length) return undefined;
@@ -63,16 +70,20 @@ export function createProgress(): Progress {
     const p = planLine(named);
     if (p) parts.push(p);
     if (last) parts.push(`last: ${last}`);
+    if (waitsUntil()) parts.push(`waiting for a model until about ${localWhen(until, localZone())}`);
     if (!parts.length) return steps ? `${steps} actions so far` : "just getting started";
     return parts.join("; ") + (steps > 3 ? ` (${steps} actions so far)` : "");
   };
   return {
     onStep(step) {
+      until = 0;
       steps++;
       if (!step.ok && !step.denied) failed++;
       last = stepPhrase(step.tool);
     },
-    onPlan(next) { plan = next; isPrivate ||= taskHoldsPrivate(); },
+    onPlan(next) { until = 0; plan = next; isPrivate ||= taskHoldsPrivate(); },
+    onWait(ms) { until = Date.now() + ms; },
+    waitsUntil,
     counts: () => ({ steps, failed }),
     planLine: () => planLine(),
     line: () => line(),

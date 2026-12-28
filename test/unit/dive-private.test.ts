@@ -13,7 +13,7 @@ function start(answers: Array<ModelResponse | ((r: ModelRequest) => ModelRespons
   const asked: ModelRequest[] = [];
   const log: unknown[][] = [];
   const events: BrainEvents = {
-    ready: (n) => log.push(["ready", n]), heard: (t) => log.push(["heard", t]), said: (t, done) => { if (!done) log.push(["said", t]); }, voice() {},
+    failed: (why: string) => log.push(["failed", why]), ready: (n) => log.push(["ready", n]), heard: (t) => log.push(["heard", t]), said: (t, done) => { if (!done) log.push(["said", t]); }, voice() {},
     call: o.call ?? (async (c) => { log.push(["call", c.name]); return { result: "Window: Notes\n1. Button \"Save\" (1, 2)" }; }),
     cancelled() {}, thinking: (on) => log.push(["thinking", on]), used() {}, ended() {},
   };
@@ -71,7 +71,8 @@ test("without a model it says so instead of going silent, and works again afterw
   await sleep(5);
   brain.tell("again");
   await sleep(5);
-  assert.deepEqual(log.filter((l) => l[0] === "said").map((l) => l[1]), ["I can't go on right now: every private model is at its limit", "Here."]);
+  assert.deepEqual(log.filter((l) => l[0] === "said").map((l) => l[1]), ["Here."]);
+  assert.deepEqual(log.filter((l) => l[0] === "failed").map((l) => l[1]), ["every private model is at its limit"]);
   assert.match(String(log.find((l) => l[0] === "ready")![1]), /type to me/);
   brain.close();
 });

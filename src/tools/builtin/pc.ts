@@ -220,6 +220,7 @@ export function isInside(dir: string, p: string): boolean {
 // path is wrong nor what is there instead, and Michael was told a file does not exist that he had only spelled differently.
 // Here the first missing part of the path is named, with the names closest to it; no tool opens one of those by itself.
 const isFolder = (p: string) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
+const isLink = (p: string) => { try { return fs.lstatSync(p).isSymbolicLink(); } catch { return false; } };
 const stem = (name: string) => path.parse(name).name;
 
 /** The names closest to this one, whatever their ending ("budget.pdf" for budget.xlsx); those with the same ending first. */
@@ -228,6 +229,10 @@ function closestNames(name: string, names: readonly string[]): string[] {
   const place = (n: string) => rank.indexOf(stem(n)) * 2 + Number(path.extname(n).toLowerCase() !== ending);
   return names.filter((n) => rank.includes(stem(n))).sort((a, b) => place(a) - place(b)).slice(0, 5);
 }
+
+/** Linux keeps names as bytes; one in an old encoding (from an old archive) shows with this sign and opens under no name that text can say (GitHub 295). */
+const oddName = (dir: string, name: string): boolean => name.includes("\uFFFD") && !fs.existsSync(path.join(dir, name));
+const ODD_NAME = "the name holds letters in an old encoding, so it does not open as written here; a command reaches it with * in place of the odd letter, for example to rename it";
 
 /**
  * The error for a path that does not exist. `folder`: a folder was wanted. `marked`: the tool marks what it says about this
@@ -242,8 +247,11 @@ export function notThere(p: string, o: { folder?: boolean; marked?: boolean } = 
     if (o.marked || !thirdPartyPlace(path.join(at, "x")))
       names = readdirChecked(at).slice(0, 5_000).filter((e) => e.isDirectory() === folder && !e.name.startsWith(".") && !isSensitivePath(path.join(at, e.name))).map((e) => e.name);
   } catch { /* a folder this tool may not list: only what was asked for is named */ }
-  const near = closestNames(path.basename(gone), names);
-  return new NotAttempted(`There is no ${folder ? "folder" : "file"} called “${path.basename(gone)}” in ${at}.${near.length ? ` The closest names there: ${near.join(", ")}.` : ""}`);
+  const wanted = path.basename(gone);
+  if (names.includes(wanted) && oddName(at, wanted)) return new NotAttempted(`“${wanted}” is in ${at}, but ${ODD_NAME}.`);
+  if (names.includes(wanted) && isLink(gone)) return new NotAttempted(`“${wanted}” in ${at} is a link, and what it leads to is not there.`);
+  const near = closestNames(wanted, names);
+  return new NotAttempted(`There is no ${folder ? "folder" : "file"} called “${wanted}” in ${at}.${near.length ? ` The closest names there: ${near.join(", ")}.` : ""}`);
 }
 
 /** Throws that error unless there is a folder of this name. */
@@ -379,6 +387,7 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
       mustBeFolder(dir, { marked: true });
       const entries = readdirChecked(dir);
       const lines = entries.slice(0, 500).map((e) => {
+        if (oddName(dir, e.name)) return `${e.name}${e.isDirectory() ? "/" : ""} [${ODD_NAME}]`;
         if (e.isDirectory()) return `${e.name}/`;
         let size = "";
         try {
@@ -713,6 +722,7 @@ export async function findFilesIn(
   const needle = o.contains?.toLowerCase();
   const hits: Array<{ file: string; size: number; mtime: number; line?: string }> = [];
   let scanned = 0;
+  const odd: string[] = []; // the folder of each
   let stopped = "";
   const queue: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }];
   mustBeFolder(root, { marked: true });
@@ -733,6 +743,7 @@ export async function findFilesIn(
       else if (hits.length >= o.max * 5) stopped = "enough matches";
       if (stopped) break;
       const full = path.join(dir, e.name);
+      if (oddName(dir, e.name)) { odd.push(dir); continue; }
       if (e.isDirectory()) {
         if (depth < 8 && !SKIP_DIRS.has(e.name.toLowerCase()) && !e.name.startsWith(".") && !PRETEND_FILES.has(full)) queue.push({ dir: full, depth: depth + 1 });
         continue;
@@ -764,13 +775,15 @@ export async function findFilesIn(
       }
     }
   }
+  const places = [...new Set(odd)];
+  const left = odd.length ? `\n[${odd.length} ${odd.length === 1 ? "entry was" : "entries were"} not looked at in ${places.slice(0, 3).join(", ")}${places.length > 3 ? ` and ${places.length - 3} more folders` : ""}: ${ODD_NAME}.]` : "";
   if (hits.length === 0) {
     const near = wanted ? closestNames(wanted, [...others.keys()]).map((n) => others.get(n)!).filter((f) => !isSensitivePath(f)) : [];
     const late = stopped === "the time limit" ? " before the time limit; try a smaller folder" : "";
-    return near.length ? `Nothing is called “${wanted}” in ${root}${late}. The closest names: ${near.join(", ")}` : `Nothing found in ${root}${late}.`;
+    return near.length ? `Nothing is called “${wanted}” in ${root}${late}. The closest names: ${near.join(", ")}${left}` : `Nothing found in ${root}${late}.${left}`;
   }
   hits.sort((a, b) => b.mtime - a.mtime);
   const lines = hits.slice(0, o.max).map((h) => `${h.file} (${h.size} bytes, ${new Date(h.mtime).toISOString().slice(0, 10)})${h.line ? `\n   ${h.line}` : ""}`);
   const more = hits.length > o.max ? `\n[${hits.length - o.max} more matches not shown]` : "";
-  return `${lines.join("\n")}${more}${stopped === "the time limit" ? "\n[stopped at the time limit: there may be more]" : ""}\n(${scanned} files checked)`;
+  return `${lines.join("\n")}${more}${stopped === "the time limit" ? "\n[stopped at the time limit: there may be more]" : ""}\n(${scanned} files checked)${left}`;
 }

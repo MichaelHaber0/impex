@@ -28,6 +28,8 @@ export interface PaidRequest {
   tools: ToolSpec[];
   messages: readonly ChatMessage[];
   effort: "low" | "medium";
+  /** No later call begins like this one, so nothing is paid for keeping it in Claude's cache. */
+  once?: boolean;
   sessionId: string;
   signal?: AbortSignal;
 }
@@ -152,7 +154,7 @@ export function createLane(o: LaneOptions): Lane {
       const model = findModel("anthropic", id)!;
       const call: PaidCall = { task: r.task, taskCap: usdToMicro(r.capUsd), why: r.why };
       // The client holds no key: the gate writes the headers itself, and takes nothing from the environment.
-      const claude = new AnthropicProvider({ apiKey: "held-by-the-gate", effort: r.effort, timeoutMs: TIMEOUT_MS, stream: true, baseURL: "https://api.anthropic.com", fetch: o.gate.fetchFor(call) });
+      const claude = new AnthropicProvider({ apiKey: "held-by-the-gate", effort: r.effort, timeoutMs: TIMEOUT_MS, stream: true, cache: !r.once, baseURL: "https://api.anthropic.com", fetch: o.gate.fetchFor(call) });
       const signal = r.signal ?? new AbortController().signal;
       const started = now();
       let res: AdapterResult;
@@ -171,6 +173,7 @@ export function createLane(o: LaneOptions): Lane {
       const latencyMs = now() - started;
       const response: ModelResponse = {
         ...res, native: undefined, provider: "anthropic", model: id, costUsd: microToUsd(call.cost ?? 0), priceEstimated: false, latencyMs,
+        sent: { form: "full", system: r.system.length, tools: r.tools.length ? JSON.stringify(r.tools).length : 0, messages: JSON.stringify(messages.map((m) => [m.text, m.toolCalls])).length },
         attempts: [{ provider: "anthropic", model: id, outcome: "ok", latencyMs }],
       };
       try { o.usage.record(response, r.sessionId); } catch { /* the spending count is what holds; this record is for the reports */ }
