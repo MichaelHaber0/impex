@@ -21,7 +21,7 @@ import { renameRetry } from "../shared/fs-retry.ts";
 import { DAY_OF_YEAR, DAY_WORDS, TOUCH_WORDS } from "../shared/people-words.ts";
 import { quotedFrom } from "../shared/quoted.ts";
 import { z } from "zod";
-import type { FullAccessTask } from "../override/gate.ts";
+import { openByWord, type FullAccessTask } from "../override/gate.ts";
 import type { Tool } from "../tools/registry.ts";
 
 export type InitiativeKind = "schedule" | "goal" | "list" | "people";
@@ -69,8 +69,8 @@ export interface TaskOrigin {
 const store = new AsyncLocalStorage<TaskOrigin>();
 export const runWithOrigin = <T>(origin: TaskOrigin, fn: () => T): T => store.run(origin, fn);
 export const currentTaskOrigin = (): TaskOrigin | undefined => store.getStore();
-/** He has full access open for the task that is running now (ADR-0404). */
-export const fullAccessOpen = (): boolean => currentTaskOrigin()?.fullAccess?.open() === true;
+/** He has said his safeword for the task that is running now (ADR-0404); the no-guardrails setting alone does not count (ADR-0478). */
+export const fullAccessOpen = (): boolean => openByWord(currentTaskOrigin()?.fullAccess);
 
 /** The words of his own request for the task that runs now, for a check that lets only those leave; "" when nobody knows them. */
 export const requestWords = (): string => (currentTaskOrigin()?.request?.() ?? []).map(ownWords).join("\n");

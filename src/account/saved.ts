@@ -58,6 +58,8 @@ const THINGS: Record<string, { file: string; label: string }> = {
 };
 /** How much IMPEX may do without asking belongs to one computer: it follows him when he logs in, and is never changed behind his back. */
 const ALLOW = ["autonomy", "privateRouting"];
+/** Stays on the computer where he turned it on: a login never switches the guardrails off (ADR-0478). */
+const HERE = ["guardrails"];
 const CHAT = "chat/";
 const SETTINGS = "settings.json", KEYS = "model-keys.json";
 const CHATS_MOST = 200, CHAT_BYTES = 1024 * 1024, CHATS_BYTES = 12 * 1024 * 1024;
@@ -192,7 +194,7 @@ export function readHere(p: Places): Entries {
   for (const [name, { file }] of Object.entries(THINGS)) put(name, readDoc(path.join(p.dataDir, file)));
   // From the files, not from what runs: a missing file is no answer, an empty one says that he put everything back.
   const settings = readDoc(path.join(p.dataDir, SETTINGS));
-  put("settings", settings && pick(settings, (k) => !ALLOW.includes(k)));
+  put("settings", settings && pick(settings, (k) => !ALLOW.includes(k) && !HERE.includes(k)));
   put("allow", settings && pick(settings, (k) => ALLOW.includes(k)));
   // What he entered on the Models page, and what stands in .env where he entered nothing (E-2277): a new computer needs both.
   const keys = readDoc(path.join(p.dataDir, KEYS)), set = setKeys(p.env);
@@ -422,7 +424,7 @@ export function writeHere(p: Places, j: Joined, mode: Mode, aside: string): { ch
       restart = true;
     }
     else {
-      const was = p.settings.get() as Doc, ours = (k: string) => (name === "allow") === ALLOW.includes(k);
+      const was = p.settings.get() as Doc, ours = (k: string) => !HERE.includes(k) && (name === "allow") === ALLOW.includes(k);
       if (mode !== "quiet" && Object.keys(was).length) keep("settings", was);
       const patch: Doc = { ...Object.fromEntries(Object.keys(was).filter(ours).map((k) => [k, null])), ...pick(e.v, ours) };
       try { p.settings.set(patch); } catch {

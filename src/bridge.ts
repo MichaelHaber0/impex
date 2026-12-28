@@ -18,7 +18,7 @@ import { NotAttempted } from "./tools/outcome.ts";
 import { fingerprint, type PcControl } from "./pc-control.ts";
 import { pcFilesIn, savedName } from "./pc-files.ts";
 import { allScopes } from "./pc-scopes.ts";
-import type { FullAccessTask } from "./override/gate.ts";
+import { openByWord, type FullAccessTask } from "./override/gate.ts";
 import { PC_CLOSED, PC_SILENT } from "./override/says.ts";
 import type { ClaudeHelper } from "./config/paid.ts";
 import { PROOF, PROOF_NOTE, type Who } from "./http/who.ts";
@@ -218,7 +218,7 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
       // With his safeword the switch and the parts he turned off do not stand in his way, and the PC gives this one job full
       // access. Not after outside text: what a page put into the job goes the ordinary way.
       const full = ctx.tainted ? undefined : o.fullAccess?.();
-      const open = full?.open() === true;
+      const open = openByWord(full);
       const refusal = o.control?.gate();
       if (refusal && !open) {
         o.control?.audit({ event: "refused", outcome: "switched off" });

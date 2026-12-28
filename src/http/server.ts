@@ -43,6 +43,7 @@ import type { AddressInfo } from "node:net";
 import { z } from "zod";
 import { clientKey, createLoginGuard, trustedProxy, type LoginGuardOptions, type TrustedProxy } from "./login-guard.ts";
 import { allowedHosts, hostAllowed, hostName } from "./host-guard.ts";
+import { guardrailsCommand, WHERE } from "../override/guardrails.ts";
 import { createWho, PROOF_NOTE, type Who } from "./who.ts";
 import os from "node:os";
 import type { App } from "../app.ts";
@@ -367,8 +368,9 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
    * What he typed in the window, heard for his safeword (ADR-0404) before anything keeps it. `left`: what is still to do, undefined
    * when it is dealt with; `note`: what to tell him; `shown`: what his own message shows from now on, when the word was in it.
    */
-  const hear = (text: string, session?: string): { left?: string; note?: string; shown?: string } => {
-    const heard = app.safeword.hear(text, "window", session);
+  const hear = (text: string, session?: string, no?: unknown): { left?: string; note?: string; shown?: string } => {
+    // The words that turn the guardrails off are no secret, so they count only from his window or phone (`no`: why this is neither, ADR-0478).
+    const heard = app.safeword.hear(text, no && guardrailsCommand(text) ? "elsewhere" : "window", session);
     const said = heard.act?.();
     // The word alone also answers what this conversation asks him; with more words he may want something else instead.
     const asked = heard.alone && session && app.safeword.access.until() ? app.approvals.opened(session) : undefined;
@@ -400,6 +402,8 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       current: next ? { provider: next.provider, name: next.providerName, model: next.model } : null,
       autonomy: app.autonomy(),
       autonomyFromEnv: app.config.autonomy,
+      /** "off": his no-guardrails setting (ADR-0478). */
+      guardrails: app.guardrails.off() ? "off" : "on",
       /** Until when his safeword keeps full access open (ms), or null (ADR-0404). */
       fullAccess: app.safeword.access.until() ?? null,
       budget: { spentUsd: spent, dailyUsd: app.config.dailyBudgetUsd, left: plan.budgetLeft },
@@ -933,7 +937,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         const sid = b.session, text = b.text.trim().slice(0, 20_000);
         if (!hasInk(text)) return send(res, 400, { error: "session and text are needed." });
         if (!onlyStops(text) && await app.hands.justNow()) return send(res, 409, { error: TYPED_MYSELF });
-        const { left, ...rest } = hear(text, sid);
+        const { left, ...rest } = hear(text, sid, who.money(req));
         const told = { ...rest, ...(left !== text ? { text: left ?? "" } : {}) };
         if (left === undefined) return send(res, 200, { steered: true, ...told });
         if (!steerable.has(sid) || (app.claude.status().state === "on" && who.money(req))) return send(res, 200, { steered: false, ...told }); // nothing running that would read it: the window sends it as a message
@@ -969,10 +973,17 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         const patch = await json(z.record(z.string(), z.unknown()), "Body must be a JSON object of settings.");
         if (!patch) return;
         try {
-          const settings = app.settings.set(unsaid(patch));
+          const { guardrails, relayed, ...rest } = patch;
+          if (guardrails !== undefined) {
+            if (guardrails !== "off" && guardrails !== "on" && guardrails !== null) return send(res, 400, { error: 'guardrails: "on" or "off".' });
+            const no = guardrails === "off" ? who.money(req) : undefined;
+            if (no) return send(res, no.status, { error: no.status === 409 ? no.error : WHERE });
+          }
+          const settings = app.settings.set(unsaid(rest));
+          if (guardrails !== undefined) app.guardrails.set(guardrails === "off", relayed === true);
           if ("autonomy" in patch) app.logger.warn("autonomy_changed", { level: app.autonomy() });
           if ("privateRouting" in patch) app.logger.warn("private_routing_changed", { mode: settings.privateRouting ?? "strict" });
-          return send(res, 200, { settings, autonomy: app.autonomy() });
+          return send(res, 200, { settings: guardrails === undefined ? settings : app.settings.get(), autonomy: app.autonomy(), guardrails: app.guardrails.off() ? "off" : "on" });
         } catch (e) {
           return send(res, 400, { error: e instanceof Error ? e.message : String(e) });
         }
@@ -1243,7 +1254,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       if (parsed.session && !running.has(parsed.session) && !app.sessions.load(parsed.session)) return gone(parsed.session, `Unknown session ${parsed.session}.`);
       const sessionId = parsed.session ?? fresh!.id;
       const his = !parsed.relayed && !parsed.via;
-      const { left, note, shown } = his && !parsed.spoken ? hear(parsed.text, parsed.session) : strip(parsed.text);
+      const { left, note, shown } = his && !parsed.spoken ? hear(parsed.text, parsed.session, who.money(req)) : strip(parsed.text);
       const text = left || (parsed.images?.length ? "What is in this picture?" : "(empty)");
       // First of all, before the page keeps anything of what he typed. With nothing left to do the note is the answer itself.
       const told = shown === undefined ? undefined : { type: "heard", text: shown, ...(note && left !== undefined ? { note } : {}) };
