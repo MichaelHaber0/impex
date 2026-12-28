@@ -114,6 +114,17 @@ test("Dive goes on trying for longer than IMPEX's window needs to bring IMPEX ba
   assert.equal(waiting(11 * 60_000), "", "a microphone does not come on by itself hours later");
 });
 
+test("scrolling is told from other changes, up from down, also when only a part of the screen moves", () => {
+  const { MOTION: { W, H }, motion } = require(path.join(folder, "motion.js")) as { MOTION: { W: number; H: number }; motion(a: Uint8Array, b: Uint8Array): { share: number; scrolled?: string } };
+  /** A page of lines of text, `by` rows further down; left of `from` something that stands still. */
+  const page = (by: number, from = 0, seed = 7) => Uint8Array.from({ length: W * H }, (_, i) => { const x = i % W, y = Math.floor(i / W); if (x < from || y < 16) return 200; const r = Math.sin((y + by) * seed * 12.9898 + (x >> 2) * 78.233) * 43758.5453; return (r - Math.floor(r)) * 255; });
+  assert.deepEqual(motion(page(0), page(0)), { share: 0 });
+  assert.equal(motion(page(0), page(9)).scrolled, "down");
+  assert.equal(motion(page(30), page(5)).scrolled, "up");
+  assert.equal(motion(page(0, 24), page(12, 24)).scrolled, "down");
+  assert.equal(motion(page(0), page(0, 0, 3)).scrolled, undefined, "another page is not scrolling");
+});
+
 test("the shortcut is read before IMPEX is up, and both sides know the same ones", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-dive-"));
   assert.equal(places.shortcutIn(dir), DEFAULT_SHORTCUT);

@@ -18,7 +18,14 @@ button:hover:not(:disabled) { border-color: var(--accent); }
 #pill #stop { background: var(--accent); color: #000; }
 #pill #stop:hover { background: #fff2a0; }
 #stop svg { fill: currentColor; stroke: none; }
-#mic .off { display: none; }
+/* The eye: a red dot that breathes while pictures go out, orange when it is not looking for a while, crossed out when it is off. */
+#pill #eye { position: relative; }
+#eye .off, #mic .off { display: none; }
+#eye i { position: absolute; right: 3px; top: 3px; width: 9px; height: 9px; border-radius: 50%; display: none; }
+#eye[data-eye="live"] i, #eye[data-eye="slow"] i { display: block; background: #ff3b30; box-shadow: 0 0 8px rgba(255, 59, 48, .9); animation: beat 1.2s ease-in-out infinite alternate; }
+#eye[data-eye="hidden"] i, #eye[data-eye="lost"] i { display: block; background: #ff9d2e; }
+#eye[data-eye="off"], #eye[data-eye="none"] { color: var(--bad); }
+#eye[data-eye="off"] .off, #eye[data-eye="none"] .off { display: inline; }
 #mic[aria-pressed="false"] { color: var(--bad); }
 #mic[aria-pressed="false"] .off { display: inline; }
 #text { flex: 1; min-width: 0; height: 40px; border: 0; background: none; outline: none; font-size: 15px; user-select: text; }
@@ -69,4 +76,4 @@ input[type="checkbox"] { width: 19px; height: 19px; accent-color: var(--accent);
 #review { border-color: #ff9d2e; }
 .buttons { display: flex; gap: 8px; justify-content: flex-end; }
 .go { background: var(--accent); color: #000; border-color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
-@media (prefers-reduced-motion: reduce) { #orb i { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { #orb i, #eye i { animation: none !important; } }

@@ -62,6 +62,7 @@ while ($null -ne ($l = [Console]::In.ReadLine())) {
   $a = $l.Split(' ')
   if ($a[0] -eq 'move') { 1..6 | % { [U.I]::mouse_event(1, [int]$a[1], [int]$a[2], 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 15 } }
   if ($a[0] -eq 'click') { [void][U.I]::SetCursorPos([int]$a[1], [int]$a[2]); Start-Sleep -Milliseconds 60; [U.I]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40; [U.I]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
+  if ($a[0] -eq 'wheel') { [U.I]::mouse_event(0x800, 0, 0, [uint32]([BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$a[1]), 0)), [UIntPtr]::Zero) }
   if ($a[0] -eq 'key') { [U.I]::keybd_event([byte]$a[1], 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 30; [U.I]::keybd_event([byte]$a[1], 0, 2, [UIntPtr]::Zero) }
   # GitHub's Windows sometimes opens these by itself (about its paging file, the first out of the second), and they stay in front of the test window.
   if ($a[0] -eq 'tidy') { 1..5 | % { foreach ($t in 'Performance Options', 'System Properties') { $h = [T.I]::FindWindowW([IntPtr]::Zero, $t); if ($h -ne [IntPtr]::Zero) { [void][T.I]::PostMessageW($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero); Start-Sleep -Milliseconds 300 } } } }
@@ -115,6 +116,33 @@ const steps: Array<[string, () => Promise<string | void>]> = [
     expect(beside.name === "Press me" && Math.abs(beside.y - p.y) < 12, `beside it: ${JSON.stringify(beside)}`);
     const secret = await hands.at(mid("Password"));
     expect(secret.password === true, `the password field: ${JSON.stringify(secret)}`);
+  }],
+  ["it tells what the user does and what the windows do, by programs' names only, and nothing of its own", async () => {
+    const all = () => events.flatMap((e) => (e.ev === "saw" ? e.what : [])), has = (k: string, more: (n: any) => boolean = () => true) => () => all().some((n) => n.k === k && more(n));
+    await sleep(1200);
+    events.length = 0;
+    const p = mid("Your name");
+    await hands.click(p, "left", 1);
+    await sleep(700);
+    expect(!all().some((n) => ["click", "keys", "mouse"].includes(n.k)), `its own click counts as the user's: ${JSON.stringify(all())}`);
+    await sleep(1200);
+    const took: string[] = [];
+    await theUser(`click ${p.x + 100} ${p.y}`);
+    took.push(`click ${await until("the click", 3000, has("click", (n) => Math.abs(n.x - p.x - 100) < 3 && Math.abs(n.y - p.y) < 3))} ms`);
+    await theUser("wheel -120");
+    took.push(`wheel ${await until("the wheel", 3000, has("wheel", (n) => n.n < 0))} ms`);
+    await theUser("key 65");
+    took.push(`key ${await until("the key", 3000, has("keys", (n) => n.n === 1))} ms`);
+    await vaultDoes("cover");
+    took.push(`window ${await until("the window opens", 3000, has("opened", (n) => n.app === "powershell"))} ms`);
+    await vaultDoes("half");
+    await until("it moves", 3000, has("moved"));
+    await vaultDoes("gone");
+    await until("it closes", 3000, has("closed"));
+    expect(!/In the way|Hands check|KeePass/.test(JSON.stringify(all())), "a title is in what it tells");
+    await hands.keys([["ctrl", "a"]]); await hands.keys([["delete"]]);
+    await sleep(300);
+    return took.join(", ");
   }],
   ["click, right click, double click", async () => {
     const t = Date.now();

@@ -2,7 +2,7 @@
 // and a glass pane over the watched screen for its drawings. This file has the windows, the shortcut and the screens; bar.js has the
 // microphone and the pictures; IMPEX itself (src/dive/) thinks and moves the mouse. Nothing that is seen or heard is written down here.
 "use strict";
-const { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, powerSaveBlocker, screen, session, shell } = require("electron");
+const { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, powerMonitor, powerSaveBlocker, screen, session, shell } = require("electron");
 const { randomBytes } = require("node:crypto");
 const os = require("node:os");
 const path = require("node:path");
@@ -24,6 +24,8 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
   let typedLast = false; // the last wish was typed, so the text box gets the keyboard back
   let live = false;
   let shortcut = "", held = false; // the keys, and whether Windows gave them to this window
+  let hidden = false, hideKeys = "", hideHeld = false; // the bar is out of sight, Dive goes on; the keys for that, taken only while it is open
+  let sign = { eye: "none", mic: false }, says = "", saysTimer = null;
   let retry = null;
   let silentSince = 0, talkingSince = 0; // no answer from IMPEX, or a session with it
   let ready = false; // the bar's page listens
@@ -83,11 +85,11 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
     clearInterval(listTimer);
     lists = [];
     if (phone) void showPhone();
-    if (!live) return toBar({ t: "watch" });
+    if (!live || settings.watch === false) return toBar({ t: "watch" });
     if (LISTS) { await listWindows(); clearInterval(listTimer); listTimer = setInterval(() => void listWindows(), 700); }
     try {
       toBar({ t: "watch", ...await sourceOf(shown), ...(look === undefined ? {} : { look }) });
-    } catch { toBar({ t: "note", text: "I can't see the screen: Windows gave no picture of it." }); }
+    } catch { toBar({ t: "watch-failed" }); }
   }
   async function sourceOf(display) {
     const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 0, height: 0 } });
@@ -109,12 +111,14 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
   async function listWindows() {
     let names = [];
     try { names = (await desktopCapturer.getSources({ types: ["window"], thumbnailSize: { width: 0, height: 0 } })).map((s) => s.name.slice(0, 1000)); } catch { /* none */ }
-    lists = names.length ? [...lists, names].slice(-3) : []; // the bar itself is one, so an empty list says that this computer gives none
+    lists = names.length ? [...lists, { at: Date.now(), names }].slice(-40) : []; // the bar itself is one, so an empty list says that this computer gives none
   }
   async function picture(m) {
     const to = link;
     if (LISTS) await listWindows();
-    to?.send({ t: "frame", d: Buffer.from(m.d).toString("base64"), at: m.at, ...(m.all ? { all: true } : {}), ...(m.look === undefined ? {} : { look: m.look }), ...(LISTS && lists.length > 1 ? { windows: lists.flat() } : {}) });
+    // Every list since a moment before it was taken: a sheet of the last seconds shows more than what is there now.
+    const since = m.from - 2100, seen = lists.length > 1 && lists[0].at <= m.from ? lists.filter((l) => l.at >= since).flatMap((l) => l.names) : [];
+    to?.send({ t: "frame", d: Buffer.from(m.d).toString("base64"), at: m.at, ...(m.all ? { all: true } : {}), ...(m.sheet ? { sheet: true } : {}), ...(m.look === undefined ? {} : { look: m.look }), ...(LISTS && seen.length ? { windows: [...new Set(seen)].slice(0, 1000) } : {}) });
   }
   /** One picture of all screens, side by side as they stand and with their numbers; the bar puts it together. Then the sharp one of the watched screen. */
   let together = null;
@@ -169,7 +173,7 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
   }
 
   /** It is the user's turn. On the phone too. */
-  function over(text) { works(null); toBar({ t: "ended", text }); phone?.({ t: "state", state: "stopped" }); phone?.({ t: "note", text }); }
+  function over(text) { tuck(false); works(null); toBar({ t: "ended", text }); phone?.({ t: "state", state: "stopped" }); phone?.({ t: "note", text }); }
 
   /** IMPEX is starting, restarting or was updated: a while of trying, then it is the user's turn. */
   function tryAgain(what, why) {
@@ -197,7 +201,10 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
   }
 
   function use(next) {
+    const looked = settings.watch !== false;
     settings = next;
+    if (looked !== (next.watch !== false)) void watchScreen();
+    if (next.hideKeys && (next.hideKeys !== hideKeys || !hideHeld)) takeHide(next.hideKeys);
     if (next.shortcut !== shortcut) register(next.shortcut);
     toGlass({ t: "settings", settings: next });
   }
@@ -209,6 +216,9 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
     if (phone && m.t === "voice") return;
     switch (m.t) {
       case "cover": return;
+      case "happened": if (m.click) follow(); break;
+      case "said": case "note": if (hidden && m.text) whisper(m.text, m.t === "said"); break;
+      case "review": tuck(false); break; // it needs an answer
       case "open": talkingSince = Date.now(); use(m.settings); if (phone) link.send({ t: "phone", on: true }); if (job) link.send({ ...job, t: "resume" }); break;
       case "job": return works(m.words ? m : null);
       case "settings": use(m.settings); break;
@@ -252,7 +262,7 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
   /** The hands are about to press where the bar is: it goes to the other end of the screen, and back a little after the job. */
   function makeWay(m) {
     const p = { x: shown.bounds.x + (m.x / 1000) * shown.bounds.width, y: shown.bounds.y + (m.y / 1000) * shown.bounds.height };
-    if (!alive(bar) || !covers(bar.getBounds(), p)) return;
+    if (!alive(bar) || hidden || !covers(bar.getBounds(), p)) return;
     const keep = moved;
     top = p.y > shown.bounds.y + shown.bounds.height / 2;
     moved = undefined;
@@ -262,13 +272,51 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
   }
   let busy = false;
   function acted() {
-    if (settings.keepFocus === "off" || !alive(bar)) return;
+    if (settings.keepFocus === "off" || !alive(bar) || hidden) return;
     if (settings.keepFocus === "on" || typedLast) { bar.focus(); toBar({ t: "focus" }); }
+  }
+
+  /** The user works on another screen now, and IMPEX does nothing there: it looks where they are. */
+  function follow() {
+    if (busy || !live) return;
+    const now = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+    if (now.id !== shown.id) goTo(now);
+  }
+
+  // ---------- out of sight (ADR-0473) ----------
+  const nice = (keys) => keys.replaceAll("Control", "Ctrl").replaceAll("Super", "Windows").replaceAll("+", " + ");
+  const SIGNS = { live: "sees your screen", slow: "sees your screen (slowly)", hidden: "is not looking now", lost: "can't see the screen", off: "", none: "" };
+  function signNow() {
+    const does = [SIGNS[sign.eye], sign.mic ? "hears you" : ""].filter(Boolean).join(" and ") || "is hidden";
+    toGlass({ t: "sign", on: hidden, eye: sign.eye, text: says || `IMPEX ${does}${hideHeld ? ` · ${nice(hideKeys)}` : ""}` });
+  }
+  /** What it has to say while the bar is hidden stands in the sign for a moment. */
+  function whisper(text, more) {
+    says = `${more ? says : ""}${text}`.slice(-300);
+    clearTimeout(saysTimer);
+    saysTimer = setTimeout(() => { says = ""; signNow(); }, 9000);
+    signNow();
+  }
+  /** Hidden, everything goes on: the pictures, the microphone, the work, Esc twice. */
+  function tuck(on) {
+    if (!alive(bar) || hidden === on || (on && !ready)) return;
+    if (on && !hideHeld && !held) { toBar({ t: "note", text: `Another program uses ${nice(hideKeys)}. Choose other keys to bring me back first, in the settings.` }); return; }
+    hidden = on;
+    says = "";
+    if (on) bar.hide(); else { bar.showInactive(); place(); }
+    signNow();
+  }
+  function takeHide(wanted) {
+    if (hideHeld) globalShortcut.unregister(hideKeys);
+    hideKeys = wanted;
+    try { hideHeld = alive(bar) && wanted !== shortcut && globalShortcut.register(wanted, () => { const back = hidden; tuck(!hidden); if (back) { bar.focus(); toBar({ t: "focus" }); } }); } catch { hideHeld = false; }
+    if (!hideHeld) tuck(false);
+    signNow();
   }
 
   // ---------- open, close, shortcut ----------
   function open() {
-    if (alive(bar)) { if (!bar.isVisible()) bar.show(); bar.focus(); toBar({ t: "focus" }); return; }
+    if (alive(bar)) { tuck(false); if (!bar.isVisible()) bar.show(); bar.focus(); toBar({ t: "focus" }); return; }
     shown = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
     top = false;
     ready = busy = typedLast = false;
@@ -283,6 +331,9 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
   }
   function close() {
     works(null);
+    if (hideHeld) globalShortcut.unregister(hideKeys);
+    hideHeld = hidden = false;
+    clearTimeout(saysTimer);
     clearTimeout(retry);
     clearTimeout(wayTimer);
     clearInterval(listTimer);
@@ -297,7 +348,7 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
     if (calling) closed(); // the call ends with it
   }
   const isOpen = () => alive(bar);
-  const toggle = () => (isOpen() ? close() : open());
+  const toggle = () => (isOpen() && !hidden ? close() : open());
 
   function register(wanted) {
     if (held) globalShortcut.unregister(shortcut);
@@ -350,6 +401,10 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
       case "mic-settings": if (MIC_SETTINGS[process.platform]) void shell.openExternal(MIC_SETTINGS[process.platform]); break;
       case "phone": setUpPhone?.(); break;
       case "close": close(); break;
+      case "hide": tuck(true); break;
+      case "sign": sign = { eye: m.eye, mic: Boolean(m.mic) }; signNow(); break;
+      case "scrolled": link?.send({ t: "scrolled", dir: m.dir }); break;
+      case "watch-again": void watchScreen(); break;
     }
   });
   async function ask(route, body) {
@@ -377,6 +432,7 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
       goTo(still);
     };
     for (const e of ["display-added", "display-removed", "display-metrics-changed"]) screen.on(e, again);
+    for (const e of ["resume", "unlock-screen"]) powerMonitor.on(e, again); // the film can stand still after that without a word
     app.on("will-quit", () => { globalShortcut.unregisterAll(); });
     app.on("before-quit", close);
   }

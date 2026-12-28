@@ -35,6 +35,13 @@ interrupt it; it goes on where it stopped. Black pencil only for now, and no rea
 Dive does not answer "I can't" before it really tried: IMPEX sends it back to work twice, with other ways. It does the whole job, checks it and improves what is weak, but sends, buys and deletes nothing you did not ask for. If something did not work in
 the end, it says so and why.
 
+## It watches live
+The eye in the bar shows it: a red dot while IMPEX sees your screen, orange while it does not look (passwords can be seen, or the computer gives no picture), crossed out in red when you switched it off. Press the eye to switch it off or on.
+IMPEX looks at the screen about ten times a second on your PC and sends Google a picture as soon as something changes, but at most one a second: Google takes no more. After you scrolled or something moved, it also sends the last seconds as small pictures in their order. On Windows it notices clicks, scrolling, how many keys you pressed (never which) and windows that open, close, move or change, by the program's name. It does not comment on it unless you ask.
+
+## Hide it
+**Ctrl + Alt + H** (or the line in the bar) hides Dive, and the same keys bring it back. It goes on seeing, hearing and working. A small sign in the corner says so and shows its answers. A question that needs you brings the bar back. Esc twice stops the work, hidden or not. You can choose other keys in the settings.
+
 ## Several monitors
 Dive sees all of them: with every wish, and after it opened an app, it gets one picture of all monitors side by side with their numbers. It works on one at a time, because it needs a sharp picture of that one to click well, and goes to
 another by itself when the work is there. A window that opened on another monitor is named with its number. Private does the same by the names of the controls.

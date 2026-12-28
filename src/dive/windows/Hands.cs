@@ -257,6 +257,7 @@ public static class ImpexHands
     static IntPtr OnMouse(int code, IntPtr w, IntPtr l)
     {
         seenAt = Environment.TickCount;
+        if (code >= 0) Noted(w.ToInt32(), l);
         if (code >= 0 && armed && w.ToInt32() != 0x200)
         {
             var c = (MSLL)Marshal.PtrToStructure(l, typeof(MSLL));
@@ -284,6 +285,7 @@ public static class ImpexHands
     static IntPtr OnKey(int code, IntPtr w, IntPtr l)
     {
         seenAt = Environment.TickCount;
+        if (code >= 0 && (w.ToInt32() == 0x100 || w.ToInt32() == 0x104) && ((KBLL)Marshal.PtrToStructure(l, typeof(KBLL))).extra != MINE) Interlocked.Increment(ref keysSeen);
         if (code >= 0 && armed)
         {
             var h = (KBLL)Marshal.PtrToStructure(l, typeof(KBLL));
@@ -317,6 +319,79 @@ public static class ImpexHands
         return CallNextHookEx(IntPtr.Zero, code, w, l);
     }
 
+    // ---------- what happens on the screen (ADR-0472) ----------
+    // Told four times a second at most, and only that something happened: a program's name, a place, how many keys. Never a title, never which key.
+    static int keysSeen, wheelSeen;
+    static bool noticing; static long mineAt = -100000; // when the mouse last moved from here
+    static readonly ConcurrentQueue<Dictionary<string, object>> clicks = new ConcurrentQueue<Dictionary<string, object>>();
+    /** In the hook, so it does next to nothing. */
+    static void Noted(int what, IntPtr l)
+    {
+        if (what != 0x20A && what != 0x201 && what != 0x204) return;
+        var h = (MSLL)Marshal.PtrToStructure(l, typeof(MSLL));
+        if (h.extra == MINE) return;
+        if (what == 0x20A) { Interlocked.Add(ref wheelSeen, (short)((uint)h.data >> 16)); return; }
+        if (clicks.Count > 10 || IsOwn(OwnerAt(h.pt))) return;
+        clicks.Enqueue(what == 0x204 ? Map("k", "click", "x", h.pt.X, "y", h.pt.Y, "right", true) : Map("k", "click", "x", h.pt.X, "y", h.pt.Y));
+    }
+    class Win { public string App, Title; public RECT At; public bool Small, Moving; public long PageAt; }
+    static bool Same(RECT a, RECT b) { return a.L == b.L && a.T == b.T && a.R == b.R && a.B == b.B; }
+    static void Notice()
+    {
+        PerMonitor(false);
+        Dictionary<IntPtr, Win> before = null;
+        IntPtr front = IntPtr.Zero;
+        POINT rest = new POINT(), was = new POINT();
+        GetCursorPos(out rest); was = rest;
+        while (true)
+        {
+            Thread.Sleep(250);
+            try
+            {
+                var what = new List<object>();
+                var now = new Dictionary<IntPtr, Win>();
+                foreach (IntPtr h in Windows())
+                {
+                    if (!IsWindowVisible(h) || Cloaked(h)) continue;
+                    uint pid = PidOf(h);
+                    if (IsOwn(pid)) continue;
+                    RECT r;
+                    string title = TitleOf(h);
+                    if (title.Length == 0 || !GetWindowRect(h, out r)) continue;
+                    bool small = IsIconic(h);
+                    if (!small && (r.R - r.L < 100 || r.B - r.T < 60)) continue;
+                    var w = new Win { App = NameOf(pid), Title = title, At = r, Small = small };
+                    now[h] = w;
+                    Win old;
+                    if (before == null) continue;
+                    if (!before.TryGetValue(h, out old)) { what.Add(Map("k", "opened", "app", w.App)); continue; }
+                    w.PageAt = old.PageAt;
+                    if (small != old.Small) { what.Add(Map("k", small ? "minimized" : "back", "app", w.App)); continue; }
+                    if (small) continue;
+                    // Said once it stands still again.
+                    if (!Same(r, old.At)) { w.Moving = true; continue; }
+                    if (old.Moving) what.Add(Map("k", "moved", "app", w.App));
+                    if (title != old.Title && Now() - old.PageAt > 2000) { w.PageAt = Now(); if (h == front) what.Add(Map("k", "page", "app", w.App)); }
+                }
+                if (before != null) foreach (var gone in before) if (!now.ContainsKey(gone.Key)) what.Add(Map("k", "closed", "app", gone.Value.App));
+                IntPtr f = GetForegroundWindow();
+                Win top;
+                if (f != front && now.TryGetValue(f, out top)) { if (before != null && before.ContainsKey(f)) what.Add(Map("k", "front", "app", top.App)); front = f; }
+                before = now;
+                Dictionary<string, object> click;
+                while (clicks.TryDequeue(out click)) what.Add(click);
+                int wheel = Interlocked.Exchange(ref wheelSeen, 0), keys = Interlocked.Exchange(ref keysSeen, 0);
+                if (wheel != 0) what.Add(Map("k", "wheel", "n", wheel));
+                if (keys != 0 && !IsOwn(PidOf(f))) what.Add(Map("k", "keys", "n", keys));
+                POINT p;
+                // Where the mouse came to rest, when it was the user's way there.
+                if (GetCursorPos(out p)) { if (p.X == was.X && p.Y == was.Y && Math.Abs(p.X - rest.X) + Math.Abs(p.Y - rest.Y) > 60) { rest = p; if (Now() - mineAt > 1500) what.Add(Map("k", "mouse", "x", p.X, "y", p.Y)); } was = p; }
+                if (what.Count > 0) Say(Map("ev", "saw", "what", what.Take(20).ToArray()));
+            }
+            catch (Exception) { } // the windows did not stand still: the next look
+        }
+    }
+
     // ---------- passwords on the screen ----------
     // A picture shows the whole screen, not only the window in front. So this looks many times a second whether a window that holds
     // passwords can be seen anywhere, and remembers when it last could: a picture was taken a moment before anybody asks about it.
@@ -330,6 +405,7 @@ public static class ImpexHands
         var how = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
         secretTitles = new Regex(forTitles, how);
         secretApps = new Regex(forApps, how);
+        if (!noticing) { noticing = true; new Thread(Notice) { IsBackground = true, Priority = ThreadPriority.BelowNormal }.Start(); }
         new Thread(delegate() { PerMonitor(false); for (int i = 1; ; i++) { try { Scan(); } catch (Exception) { } if (i % 50 == 0) { names.Clear(); foreach (IntPtr h in pages.Keys) { Page old; if (!IsWindowVisible(h)) pages.TryRemove(h, out old); } } Thread.Sleep(100); } }) { IsBackground = true }.Start(); // a process number is given out again
     }
     static void Scan()
@@ -606,6 +682,7 @@ public static class ImpexHands
     }
     static void Go(int x, int y)
     {
+        mineAt = Now();
         double vx = GetSystemMetrics(76), vy = GetSystemMetrics(77), vw = GetSystemMetrics(78), vh = GetSystemMetrics(79);
         Send(Mouse(MOVE | ABSOLUTE | VIRTUALDESK, (int)Math.Ceiling((x - vx) * 65536.0 / vw), (int)Math.Ceiling((y - vy) * 65536.0 / vh), 0));
     }

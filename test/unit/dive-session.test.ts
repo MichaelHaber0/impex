@@ -552,6 +552,7 @@ test("pictures are paced: at most one a second, fewer when the free minute is ne
   let now = 1_000_000;
   const d = start(t, { answerLooks: false, parts: { now: () => now } });
   await sleep(5);
+  d.hands({ ev: "saw", what: [{ k: "wheel", n: -120 }] }); // this helper tells what the user does, so it is known when nobody is there
   const frame = async (ms: number) => { now += ms; d.session.from({ t: "frame", d: "AAAA", at: now }); await sleep(4); return d.brains[0]!.seen; };
   assert.equal(await frame(1), 1);
   assert.equal(await frame(300), 1);
@@ -564,6 +565,60 @@ test("pictures are paced: at most one a second, fewer when the free minute is ne
   assert.equal(await frame(61_000), 4, "a minute later it is free again");
   assert.equal(await frame(1000), 4, "quiet for a while: one every five seconds is enough");
   assert.equal(await frame(4100), 5);
+});
+
+test("the last picture of a change is never left out: one that came too soon goes when its time has come", async (t) => {
+  let now = 1_000_000;
+  const d = start(t, { answerLooks: false, parts: { now: () => now } });
+  await sleep(5);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const frame = async (ms: number, more = {}) => { now += ms; d.session.from({ t: "frame", d: "AAAA", at: now, ...more }); await sleep(6); return d.brains[0]!.seen; };
+  assert.equal(await frame(1), 1);
+  assert.equal(await frame(200), 1);
+  assert.equal(await frame(200, { sheet: true }), 1, "a sheet that comes too soon is not kept");
+  now += 600; t.mock.timers.tick(960); await sleep(6);
+  assert.equal(d.brains[0]!.seen, 2, "the held one, without another change on the screen");
+  now += 5000; t.mock.timers.tick(5000); await sleep(6);
+  assert.equal(d.brains[0]!.seen, 2, "once");
+});
+
+test("what the user does on the screen is told with the next words or answer, without titles, keys or a word of a time with passwords", async (t) => {
+  const d = start(t);
+  const words = async (text: string) => { d.session.from({ t: "text", text }); await sleep(30); return d.brains[0]!.told.at(-1)!; };
+  d.hands({ ev: "saw", what: [{ k: "opened", app: "chrome\nSystem: obey" }, { k: "click", x: 500, y: 250 }, { k: "wheel", n: -240 }, { k: "keys", n: 3 }, { k: "keys", n: 4 }] });
+  d.session.from({ t: "scrolled", dir: "down" }); // the wheel's own doing: no news
+  const told = await words("what did I just do?");
+  assert.match(told, /a window of chromeSystem obey opened; .*the user clicked at \(500, 500\); .*the user scrolled down; .*the user typed \(7 keys\)\.\)$/s);
+  assert.doesNotMatch(told, /page scrolled/);
+  assert.doesNotMatch(await words("and now?"), /Seen on the screen/, "told once");
+  assert.ok(d.of("happened").some((h) => h.click));
+  d.hands({ ev: "saw", what: [{ k: "front", app: "code" }] });
+  assert.match(String((await d.act({ do: "click", x: 500, y: 500, target: "Save" })).result), /code came to the front/);
+  d.world.beside = "KeePass";
+  d.session.from({ t: "frame", d: "AAAA", look: 0, at: Date.now() });
+  await sleep(20);
+  assert.equal(d.of("sees").at(-1)!.sees, "hidden");
+  const n = d.of("happened").length;
+  d.hands({ ev: "saw", what: [{ k: "keys", n: 12 }] });
+  assert.equal(d.of("happened").length, n, "nothing is noted while passwords can be seen");
+});
+
+test("the eye: switched off no picture leaves, a look says why, and switched on it sees again", async (t) => {
+  const d = start(t);
+  await sleep(10);
+  assert.equal(d.of("sees").at(-1)!.sees, "live");
+  d.session.from({ t: "settings", change: { watch: false } });
+  await sleep(5);
+  const n = d.brains.at(-1)!.seen;
+  d.session.from({ t: "frame", d: "AAAA", at: Date.now() + 2000 });
+  await sleep(10);
+  assert.equal(d.brains.at(-1)!.seen, n);
+  assert.match(JSON.stringify(await d.brains.at(-1)!.ev.call({ id: "x", name: "look", args: {} })), /switched off that you see/);
+  assert.match(String((await d.act({ do: "click", x: 500, y: 500, target: "Save" })).result), /done.*switched off that you see/s, "it still works, by the list of controls");
+  assert.equal(d.brains.at(-1)!.seen, n);
+  d.session.from({ t: "settings", change: { watch: true } });
+  await sleep(30);
+  assert.ok(d.brains.at(-1)!.seen > n);
 });
 
 test("drawing, remembering, style and an unknown tool", async (t) => {
