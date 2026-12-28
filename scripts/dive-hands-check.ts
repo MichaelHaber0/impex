@@ -63,8 +63,8 @@ while ($null -ne ($l = [Console]::In.ReadLine())) {
   if ($a[0] -eq 'move') { 1..6 | % { [U.I]::mouse_event(1, [int]$a[1], [int]$a[2], 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 15 } }
   if ($a[0] -eq 'click') { [void][U.I]::SetCursorPos([int]$a[1], [int]$a[2]); Start-Sleep -Milliseconds 60; [U.I]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40; [U.I]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
   if ($a[0] -eq 'key') { [U.I]::keybd_event([byte]$a[1], 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 30; [U.I]::keybd_event([byte]$a[1], 0, 2, [UIntPtr]::Zero) }
-  # GitHub's Windows sometimes opens this by itself (about its paging file), and it stays in front of the test window.
-  if ($a[0] -eq 'tidy') { 1..5 | % { $h = [T.I]::FindWindowW([IntPtr]::Zero, 'System Properties'); if ($h -ne [IntPtr]::Zero) { [void][T.I]::PostMessageW($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero); Start-Sleep -Milliseconds 300 } } }
+  # GitHub's Windows sometimes opens these by itself (about its paging file, the first out of the second), and they stay in front of the test window.
+  if ($a[0] -eq 'tidy') { 1..5 | % { foreach ($t in 'Performance Options', 'System Properties') { $h = [T.I]::FindWindowW([IntPtr]::Zero, $t); if ($h -ne [IntPtr]::Zero) { [void][T.I]::PostMessageW($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero); Start-Sleep -Milliseconds 300 } } } }
   if ($a[0] -eq 'shot') { $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object Drawing.Bitmap $b.Width, $b.Height; $g = [Drawing.Graphics]::FromImage($i); $g.CopyFromScreen(0, 0, 0, 0, $i.Size); $i.Save($l.Substring(5)); $g.Dispose(); $i.Dispose() }
   [Console]::Out.WriteLine('did')
 }
