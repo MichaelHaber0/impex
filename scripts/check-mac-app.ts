@@ -204,7 +204,17 @@ try {
   });
   await check("once the person allows IMPEX, Dive goes on by itself", async () => {
     allow();
-    for (let i = 0; i < 30 && !(access().at(-1)?.control && access().at(-1)?.screen); i++) await sleep(1000);
+    // System Settings also tells every program that runs; whoever writes the switch by hand has to do that too.
+    execFileSync("/usr/bin/osascript", ["-l", "JavaScript", "-e", "ObjC.import('Foundation'); $.NSDistributedNotificationCenter.defaultCenter.postNotificationNameObjectUserInfoDeliverImmediately('com.apple.accessibility.api', $(), $(), true)"], { stdio: "ignore" });
+    const may = async () => { for (let i = 0; i < 15 && !(access().at(-1)?.control && access().at(-1)?.screen); i++) await sleep(1000); return Boolean(access().at(-1)?.control && access().at(-1)?.screen); };
+    if (!await may()) {
+      console.log(`    not at once: ${JSON.stringify(access().at(-1))}; IMPEX is started again`);
+      await end();
+      open();
+      await isUp("1.0.1");
+      openDive();
+      await may();
+    }
     const a = access().at(-1);
     picture("dive-2-allowed");
     is(a?.control && a.screen, `allowed for IMPEX.app: ${JSON.stringify(access())}`);

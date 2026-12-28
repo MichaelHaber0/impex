@@ -12,6 +12,8 @@ on:
       - "scripts/mac/**"
       - "scripts/build-mac-hands.ts"
       - "scripts/dive-hands-check-mac.ts"
+      - "scripts/dive-steps.ts"
+      - "scripts/window-check.ts"
 
 permissions:
   contents: read
@@ -37,6 +39,8 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: node scripts/build-mac-hands.ts
       - run: node scripts/dive-hands-check-mac.ts
+      - run: node scripts/window-check.ts "--only=Dive:" --shots=dive-pictures/window
+        if: ${{ !cancelled() }}
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
