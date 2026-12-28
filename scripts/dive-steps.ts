@@ -100,7 +100,7 @@ export function diveSteps(h: Harness): Step[] {
       await h.until("a picture arrives", 40, async () => {
         const now = String(await inside("bar", 'return !film.srcObject ? "no stream" : film.readyState < 2 ? "a stream without a frame" : "frames";'));
         if (!eyes.at(-1)?.startsWith(now)) eyes.push(`${now} from ${since()} s`);
-        return talk().pictures > 0;
+        return talk().pictures > 0 && talk().lastPicture!.length > 1500; // the very first can come before the windows are drawn
       }).catch((e: Error) => { throw new Error(`${e.message} (${eyes.join(", ")})`); });
       const seen = since();
       const jpeg = talk().lastPicture!;
@@ -192,6 +192,7 @@ export function diveSteps(h: Harness): Step[] {
       h.expect(talk().sounds - sounds >= 25, `${talk().sounds - sounds} pieces of sound in 4 s while hidden`);
       h.expect(talk().pictures > pictures, "no picture while hidden");
       await h.ask("red.destroy(); return 1;");
+      await sleep(1500); // the list of windows is slow for a moment on the test display when one goes
       await pane(true);
       talk().say({ serverContent: { outputTranscription: { text: "I am still here." }, turnComplete: true } });
       await h.until("its words in the sign", 5, async () => /still here/.test(await sign()));
