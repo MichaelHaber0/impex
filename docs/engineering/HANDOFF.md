@@ -20,8 +20,9 @@ Format:
 ## 2026-12-27: the PC on the owner's iPhone by FaceTime, steered by voice or text (Claude Code, branch claude/project-thread-wjcrjg; E-2480..E-2483, ADR-0457)
 - Changed: new `src/phone/` (server), `src/desktop/electron/dive/phone/` (PC); hooks in `dive.cjs`, `bar.*`, `main.cjs`, `src/dive/session.ts` (`from: "phone"`, `cover`), `src/public/{imessage-line,line-abilities,server}.ts`, `protected.ts`.
 - Verified: `phone-pc`, `phone-words`, `dive-session`, `public-line-abilities` tests; `scripts/check-phone.ts` (real Electron, stand-ins for Apple and the iPhone): 14 of 14 steps on Linux; seven findings of the independent review closed (E-2483); Apple's real page up to "Waiting to be let in…".
-- Not verified: a real iPhone, Safari, Apple's page after "let in", the owner's PC.
-- Open: needs two releases, the public line (`line`) and the PC; then one test call with him.
+- Live since 2026-12-28: the public line 02:27 UTC (16ded802; strangers refused, a made-up PC and page talk through it), the owner's PC 12:15 UTC (main d250893d, 0 errors in its first minute).
+- Not verified: a real iPhone, Safari, Apple's page after "let in".
+- Open: one test call with him.
 
 ## 2026-12-27: a build goes on until it is done (Claude Code, branch claude/project-thread-715u7p; E-2460..E-2470, ADR-0454)
 - Cause of the owner's game that stopped on the PC: IMPEX's reader of shell commands threw on a command inside a command, and one exception ended the job. The command was not logged: very likely, not proven.

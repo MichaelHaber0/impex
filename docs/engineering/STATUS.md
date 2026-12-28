@@ -38,15 +38,15 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
   "Verified capabilities vs not" below and in `docs/evals/`.
 - `docs/capabilities.json`: 75 capabilities in five classes, checked by `test/unit/acceptance.test.ts`.
 
-## What runs where (2026-12-28 00:33 UTC, from the deploy reports)
+## What runs where (2026-12-28 12:16 UTC, from the deploy reports)
 | Where | Runs | Since (UTC) | Way back |
 |-|-|-|-|
-| Owner's PC (folder `impex-core` on the Desktop; Node 24.24) | main b428392b | 2026-12-28 00:17 | quit the window, `git reset --hard 01571730` in that folder (no `npm ci` needed), start again. Copies of `.env` and `data/`: the `pc-predeploy-…` folders in the PC's backups folder |
+| Owner's PC (folder `impex-core` on the Desktop; Node 24.24) | main d250893d | 2026-12-28 12:15 | quit the window, `git reset --hard b428392b` in that folder (no `npm ci` needed), start again. Copies of `.env` and `data/`: the `pc-predeploy-…` folders in the PC's backups folder |
 | Server, owner's agent (`impex.service`) | 3ffa90ee | 2026-12-28 00:20 | the updater, back to 100f8bcd |
-| Server, public iMessage line and its broker | 3ffa90ee | 2026-12-28 00:25 | `"line"` on 100f8bcd in `deploy/live.json`, by the updater |
+| Server, public iMessage line and its broker | 16ded802 | 2026-12-28 02:27 | `"line"` on 3ffa90ee in `deploy/live.json`, by the updater |
 | Server, public website (`impex-public.service`) | 3ffa90ee | 2026-12-28 00:32 | the updater, back to 100f8bcd |
 
-PR 404 goes to two of them after this page was written, the public iMessage line and the owner's PC: `deploy/live.json` on `main` names the commit.
+A second copy of IMPEX, installed from the download, also runs on the owner's PC; it follows `deploy/live-pc.json` and takes a new version when it starts.
 
 - **"Not deployed" in an older row, entry or pull request is out of date when its change is on `main` before these commits.** Check:
   `git merge-base --is-ancestor <commit> <what runs there>`. Deployed is not live-verified: see "Verified capabilities vs not".
