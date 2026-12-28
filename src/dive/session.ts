@@ -69,6 +69,7 @@ export type ToWindow =
   | { t: "acted"; taken?: true }
   /** `allow`: the switch in macOS' settings that is missing. */
   | { t: "note"; text: string; allow?: "control" | "screen" }
+  | { t: "allowed" }
   /** While the screen is on the phone: passwords can be seen on it, or nobody can say whether some can. */
   | { t: "cover"; on: boolean; until?: number }
   | { t: "settings"; settings: DiveSettings }
@@ -273,7 +274,17 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   function openEyes(): void {
     if (eyes || !(eyes = parts.eyes?.(onHands))) return;
     starting();
-    void eyes.secret(now()).then(isUp, (e: unknown) => (allowed.screen ? lost(e instanceof Error ? e.message : String(e), "did not start") : isUp())); // it only waits for the user's switch
+    void lookFirst(eyes, 3);
+  }
+  /** The first question can be older than the helper's first look, and then nobody knows the answer: it is asked again. */
+  async function lookFirst(of: Eyes, tries: number): Promise<void> {
+    for (; ; tries--) {
+      try { await of.secret(now()); return isUp(); } catch (e) {
+        if (!allowed.screen) return isUp(); // it only waits for the user's switch
+        if (tries <= 1) return lost(e instanceof Error ? e.message : String(e), "did not start");
+        await sleep(400);
+      }
+    }
   }
   /** What the phone shows is a film, so it is asked again and again; other people may be in that call. */
   let onPhone = false, clearAt: number | undefined, asks: NodeJS.Timeout | undefined;
@@ -302,6 +313,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (missing === "control") say({ t: "note", allow: "control", text: "macOS asks you to let me use the mouse and keyboard: switch on IMPEX under Privacy & Security, Accessibility. I go on by myself then." });
     else if (missing === "screen") say({ t: "note", allow: "screen", text: "macOS asks you to let me see the screen: switch on IMPEX under Privacy & Security, Screen Recording, and let it quit and reopen IMPEX. Then open me again." });
     else if (was) { say({ t: "note", text: "" }); anew = true; }
+    if (was === "screen" && allowed.screen) say({ t: "allowed" }); // the window can ask for the film now
   }
 
   // ---------- the user ----------

@@ -10,7 +10,7 @@ import { arrived, disturbed, gridFor, inked, sketch, thickness, type Grey, type 
 import type { PictureMaker } from "./picture.ts";
 import { macKeys } from "./mac/keys.ts";
 import { HandsError, was, type Hands, type Was } from "./hands.ts";
-import { BUTTON, changesLine, copiesHere, copiesSecret, enterSends, isLauncher, isPasswordWindow, isTerminal, judge, LOOKUP_FIELD, mayBeNamed, moves, mustSay, notWritten, presses, takesLines, writes, type Control, type Decision, type Front, type Kind, type Lacking, type RuleOf } from "./policy.ts";
+import { BUTTON, changesLine, copiesHere, copiesSecret, enterSends, isLauncher, isPasswordWindow, isTerminal, judge, LOOKUP_FIELD, mayBeNamed, meant, moves, mustSay, notWritten, presses, takesLines, writes, type Control, type Decision, type Front, type Kind, type Lacking, type RuleOf } from "./policy.ts";
 
 export interface Review { kind: Kind; what: string; hold: boolean; seconds: number }
 /** "words": instead of an answer they said something else, which goes before the step. */
@@ -308,8 +308,9 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
   function wrote(seen: Seen, chord: string[]): void {
     const key = chord.at(-1)!;
     if (!lined(seen)) { if (writes(chord) && WRITTEN_IN.test(seen.control?.type ?? "")) written(seen); return; }
-    const mine = windowOf(seen.front), text = w.draft.line?.in === mine ? w.draft.line.text : "";
-    if (chord.includes("enter") || chord.includes("esc") || /^(?:mac)?ctrl\+c$/.test(keyed([chord]))) w.draft.line = { in: mine, text: "" };
+    const mine = windowOf(seen.front), text = w.draft.line?.in === mine ? w.draft.line.text : "", mac = w.hands.mac === true;
+    if (mac && keyed([chord]) === "ctrl+c") return; // Command: it only copies
+    if (meant(chord, seen.front, seen.control).includes("enter") || (chord.includes("esc") && !mac) || keyed([chord]) === (mac ? "macctrl+c" : "ctrl+c")) w.draft.line = { in: mine, text: "" };
     else if (changesLine(chord)) w.draft.line = { in: mine, text: undefined };
     else if (text !== undefined) w.draft.line = { in: mine, text: key === "backspace" ? text.slice(0, -1) : key === "shift" ? text : text + (key === "space" ? " " : key) };
   }

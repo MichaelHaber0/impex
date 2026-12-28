@@ -18,16 +18,18 @@ export function macKeys(text: string, terminal = false): string {
   }).join("");
 }
 
+const MAILS = /^(?:mail$|spark|airmail|mimestream|canary mail|outlook|thunderbird)/;
 /** What these keys do on a Mac, in the keys that do the same on Windows: for the rules only. */
-export function asOnWindows(chord: readonly string[], app: string): string[] {
+export function asOnWindows(chord: readonly string[], app: string, type = ""): string[] {
   const has = (...keys: string[]) => keys.every((k) => chord.includes(k));
   if (has("ctrl", "macctrl", "q") || has("ctrl", "shift", "q")) return ["win", "l"]; // locks it, logs out
   if (app === "explorer") {
     if (has("ctrl", "backspace") || has("ctrl", "delete")) return has("alt") || has("shift") ? ["shift", "delete"] : ["delete"]; // for good, the whole bin; into the bin
     if (has("ctrl", "o") || has("ctrl", "down")) return ["enter"];
-    if (has("enter")) return ["f2"]; // it only gives a new name
+    if (has("enter") && /^(?:ListItem|DataItem|TreeItem|Edit)$/i.test(type)) return ["f2"]; // it only gives a new name
   }
+  if (has("ctrl", "shift", "d") && MAILS.test(app)) return ["ctrl", "enter"]; // sends it
   return [...chord];
 }
-/** Keys that open or delete the chosen thing in a folder, so it is looked at again right before. */
-export const macPresses = (chord: readonly string[]): boolean => chord.includes("ctrl") && /^(?:backspace|delete|o|down)$/.test(chord.at(-1)!);
+/** Keys that open or delete the chosen thing in a folder, send a mail or run a script, so it is looked at again right before. */
+export const macPresses = (chord: readonly string[]): boolean => (chord.includes("ctrl") && /^(?:backspace|delete|o|down|r)$/.test(chord.at(-1)!)) || (chord.includes("ctrl") && chord.includes("shift") && chord.at(-1) === "d") || (chord.includes("macctrl") && chord.at(-1) === "r");

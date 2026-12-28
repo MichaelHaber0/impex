@@ -45,6 +45,8 @@ export interface Control {
   copied?: "files";
   /** The words and buttons around it: the question a "Yes" answers, the button that enter in a field would press. Asked for when it matters. */
   box?: Box;
+  /** On a Mac: the button of this window that enter presses, whatever has the keyboard. */
+  press?: string;
   /** In a folder: the files that go by this name. Windows hides the endings it knows, so "invoice" can be invoice.bat. */
   files?: FileThere[];
 }
@@ -160,7 +162,9 @@ const CHAT_PAGES = /\b(?:whatsapp|messenger|telegram|discord|slack|microsoft tea
 const isMail = (f: Front | undefined) => Boolean(f && (MAIL_APPS.test(f.app) || (!CHAT_APPS.test(f.app) && MAIL_PAGES.test(f.title))));
 export const isChat = (f: Front | undefined): boolean => Boolean(f && (CHAT_APPS.test(f.app) || (!isMail(f) && CHAT_PAGES.test(f.title))));
 /** Programs in which enter is a new line or the next cell, never a send. */
-const EDITORS = /^(?:winword|excel|powerpnt|onenote|onenoteim|notepad|notepad\+\+|wordpad|soffice|scalc|swriter|code|cursor|vscodium|devenv|sublime_text|obsidian|notion|evernote|mspub|acrobat|photoshop|illustrator|figma|gimp.*|textedit|pages|numbers|keynote|notes|stickies|freeform|scripteditor2?|automator|bbedit|nova|coteditor)$/;
+const EDITORS = /^(?:winword|excel|powerpnt|onenote|onenoteim|notepad|notepad\+\+|wordpad|soffice|scalc|swriter|code|cursor|vscodium|devenv|sublime_text|obsidian|notion|evernote|mspub|acrobat|photoshop|illustrator|figma|gimp.*|textedit|pages|numbers|keynote|notes|stickies|freeform|bbedit|nova|coteditor)$/;
+/** On a Mac: programs in which a script or a program is written and cmd+r runs it. */
+const RUNNERS = /^(?:scripteditor2?|script editor|automator|shortcuts|devenv|idea|pycharm|webstorm|rider|goland|phpstorm|clion|studio64)$/;
 /** A page says what it is at the end of its title, before the browser's own words. Anywhere else such a name is only a word: "Checkout - Excel Fitness". */
 const PAGE_EDITORS = /(?:(?:^|\s[-–—|]\s)(?:google (?:docs|sheets|slides|keep)|(?:online latex editor )?overleaf|codepen|codesandbox|github\.dev|colab(?:oratory)?|microsoft (?:word|excel|powerpoint|onenote)(?: online| for the web)?)|\.(?:docx?|xlsx?|pptx?|one)\s[-–—|]\s(?:word|excel|powerpoint|onenote)(?: online| for the web)?|\s\|\snotion)$/i;
 const MAIL_PAGE = /(?:^|\s[-–—|]\s)(?:gmail|outlook|yahoo mail|proton mail|icloud mail|fastmail|zoho mail(?: \(.*\))?)$/i;
@@ -231,21 +235,30 @@ export function mustSay(step: Step, f: Front | undefined, c: Control | undefined
   const type = c?.type ?? "";
   if (step.do === "keys") {
     let chords: string[][];
-    try { chords = parseKeys(step.keys ?? ""); } catch { return false; }
+    try { chords = parseKeys(step.keys ?? "").map((k) => meant(k, f, c)); } catch { return false; }
     if (chords.some(unknownKey) && !isTerminal(f, c) && !FIELD.test(type) && !isWriting(f)) return true;
     if (!chords.some((k) => k.includes("enter") || k.includes("space")) || isTerminal(f, c) || isLauncher(f, c)) return false;
+    if (c?.press && c.lines !== true && type !== "Document") return true;
     if (PRESSED.test(type)) return BUTTON.test(type) || !MESSAGE_FIELD.test(c!.name);
     return chords.some((k) => k.includes("enter")) && !isWriting(f) && !takesLines(f, c) && !LOOKUP_FIELD.test(c?.name ?? "") && !ADDRESS_FIELD.test(c?.name ?? "");
   }
   return /^(?:click|double_click|drag)$/.test(step.do) && !FIELD.test(type) && !(isWriting(f) && !BUTTON.test(type));
 }
 
+/** What these keys do here, in the keys that the rules know: on a Mac, and in a terminal, where Control with M, J or O is enter too. */
+export function meant(chord: readonly string[], f: Front | undefined, c: Control | undefined): string[] {
+  const control = f?.mac ? "macctrl" : "ctrl";
+  if (chord.includes(control) && !(f?.mac && chord.includes("ctrl")) && /^[mjo]$/.test(chord.at(-1)!) && isTerminal(f, c)) return ["enter"];
+  return f?.mac ? asOnWindows(chord, f.app, c?.type) : [...chord];
+}
+/** Enter in a terminal, by its other names. */
+const controlEnter = (chord: readonly string[]) => (chord.includes("ctrl") || chord.includes("macctrl")) && /^[mjo]$/.test(chord.at(-1)!);
 /** A key that deletes, or whose meaning only the program knows. */
 const unknownKey = (chord: readonly string[]) => ["ctrl", "macctrl", "delete"].some((k) => chord.includes(k)) && !/^(?:enter|space|[acfltvxyz]|tab|home|end|left|right|up|down)$/.test(chord.at(-1)!);
 const isLetter = (chord: readonly string[]) => [...chord.at(-1)!].length === 1 && !["ctrl", "macctrl", "win"].some((k) => chord.includes(k));
 const pastes = (chord: readonly string[]) => (chord.includes("v") && chord.includes("ctrl")) || (chord.includes("insert") && chord.includes("shift"));
 /** Keys that can press, send, delete or write something: what has the keyboard is looked at again right before each of them. */
-export const presses = (chord: readonly string[], mac = false): boolean => (mac && macPresses(chord)) || ["enter", "space", "delete"].some((k) => chord.includes(k)) || isLetter(chord) || pastes(chord);
+export const presses = (chord: readonly string[], mac = false): boolean => (mac && macPresses(chord)) || controlEnter(chord) || ["enter", "space", "delete"].some((k) => chord.includes(k)) || isLetter(chord) || pastes(chord);
 /** Keys that put something into a field. */
 export const writes = (chord: readonly string[]): boolean => (isLetter(chord) && !chord.includes("alt")) || pastes(chord) || (chord.length === 1 && chord[0] === "space");
 /** Keys that choose another entry of a list, and do nothing else. After any other key that is not looked at the keyboard can be somewhere else. */
@@ -286,7 +299,14 @@ function rules(s: Situation): Decision {
     case "keys": {
       let chords: string[][];
       try { chords = parseKeys(step.keys ?? ""); } catch { return allow; } // the step itself says what is wrong
-      if (front?.mac) chords = chords.map((c) => asOnWindows(c, front.app));
+      if (front?.mac && RUNNERS.test(front.app) && chords.some((c) => (c.includes("ctrl") || c.includes("macctrl")) && c.at(-1) === "r")) return review("run", `Run what is written${control?.value ? `: “${short(control.value, 160)}”` : ""}${inApp(front)}`, false);
+      // The button that enter presses there does not have the keyboard, as it would on Windows.
+      if (control?.press && !choosesFile() && chords.some((c) => meant(c, front, control).includes("enter") || c.includes("enter")) && control.lines !== true && control.type !== "Document") {
+        const { name: _name, value: _value, press: name, ...there } = control;
+        const d = rules({ ...s, listed: undefined, step: { ...step, keys: "enter" }, control: { ...there, name, type: "Button" } });
+        if (d.do !== "allow") return d;
+      }
+      chords = chords.map((c) => meant(c, front, control));
       for (const chord of chords) { const d = key(chord); if (d.do !== "allow") return d; }
       // steps.ts asks about them one by one; nobody who asks about several at once knows where the keyboard is after the first.
       return chords.length > 1 && !(takesLines(front, control) && chords.every((c) => c.length === 1)) && (chords.slice(1).some((c) => presses(c)) || (chords.slice(1).some(moves) && !chords.slice(0, -1).every(moves))) ? refuse("Press these one after the other: after the first the keyboard can be somewhere else.") : allow;

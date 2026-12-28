@@ -2377,7 +2377,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     has: {
       gmail: Boolean(app.gmail), telegram: Boolean(config.secrets.telegramToken), sms: Boolean(config.secrets.twilio),
       groq: Boolean(config.secrets.groqApiKey), openai: Boolean(config.secrets.openaiApiKey), elevenlabs: Boolean(config.secrets.elevenLabsApiKey),
-      calendarFeed: Boolean(config.calendarIcs), pcControl: pcOn, browser: true, selfEdit: selfOn,
+      calendarFeed: Boolean(config.calendarIcs), pcControl: pcOn || macOn, dive: pcOn || macOn, browser: true, selfEdit: selfOn,
       publicServer: Boolean(process.env.IMPEX_PUBLIC_URL?.trim()), publishing: Boolean(app.tools.get("site_publish")),
       whatsapp: false,
     },

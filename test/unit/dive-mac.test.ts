@@ -14,7 +14,7 @@ import { commandKind, deletesSomething } from "../../src/dive/lines.ts";
 import { macApp } from "../../src/dive/mac/apps.ts";
 import { macKeys } from "../../src/dive/mac/keys.ts";
 import { isCalled } from "../../src/dive/names.ts";
-import { enterSends, isChat, isLauncher, isPasswordWindow, isTerminal, judge, type Decision, type Situation } from "../../src/dive/policy.ts";
+import { enterSends, isChat, isLauncher, isPasswordWindow, isTerminal, judge, mustSay, presses, type Decision, type Situation } from "../../src/dive/policy.ts";
 
 const finder = { app: "explorer", title: "Downloads", mac: true };
 const at = (o: Partial<Omit<Situation, "step">> & { step: object }): Decision => judge({ composed: false, words: "", autonomy: "auto", front: finder, ...o, step: Step.parse(o.step) });
@@ -53,6 +53,35 @@ test("Finder: cmd+backspace deletes, cmd+o opens, enter only gives a new name", 
   assert.equal(opens("/Users/sam/Downloads/Setup.app/", "cmd+down"), "review");
   assert.equal(opens("/Users/sam/Downloads/Setup.app/", "enter"), "allow");
   assert.equal(at({ step: { do: "double_click", x: 1, y: 1, effect: "opens" }, control: { name: "Setup.app", type: "ListItem", files: [{ path: "/Users/sam/Downloads/Setup.app/" }] } }).do, "review");
+});
+
+test("what the review found (E-2521): the button that enter presses, sending in Mail, enter by other names, scripts, files that point to programs", () => {
+  const go = (words: string, o: Partial<Omit<Situation, "step">>, effect?: string) => at({ autonomy: "ask", ...o, step: { do: "keys", keys: words, ...(effect ? { effect } : {}) } });
+  // Finder: only a chosen file is renamed by enter; a box with a button is pressed.
+  assert.equal(go("enter", { control: { name: "Empty Trash", type: "Button" } }, "deletes").do, "review");
+  assert.equal(go("enter", { control: { name: "", type: "Window", press: "Empty Trash" } }, "nothing").do, "review");
+  assert.equal(go("enter", { control: { name: "", type: "Window", press: "OK", box: { texts: ["Are you sure you want to permanently erase the items in the Trash?"], buttons: ["OK", "Cancel"] } } }, "nothing").do, "review");
+  assert.equal(go("enter", { control: { name: "notes.txt", type: "Edit", value: "letter.txt" } }, "nothing").do, "allow");
+  const pages = { app: "pages", title: "Letter", mac: true };
+  assert.equal(go("enter", { front: pages, control: { name: "", type: "Edit", lines: false, press: "Delete" } }, "nothing").do, "review", "in any program");
+  assert.equal(go("enter", { front: pages, control: { name: "", type: "Edit", lines: true, press: "Delete" } }, "nothing").do, "allow", "a new line");
+  assert.ok(mustSay(Step.parse({ do: "keys", keys: "enter" }), pages, { name: "", type: "Window", press: "Continue" }));
+  // Mail
+  const mail = { app: "mail", title: "Hello", mac: true };
+  for (const name of ["Subject", "Message body"]) assert.equal(go(macKeys("cmd+shift+d"), { front: mail, control: { name, type: "Edit" } }, "nothing").do, "review", name);
+  assert.ok(presses(["ctrl", "shift", "d"], true));
+  // Terminal, and Windows' own
+  for (const [k, mac] of [["ctrl+m", true], ["ctrl+j", true], ["ctrl+o", true], ["ctrl+m", false], ["ctrl+j", false]] as const) {
+    const front = { app: mac ? "terminal" : "windowsterminal", title: "zsh", ...(mac ? { mac } : {}) }, words = mac ? macKeys(k, true) : k;
+    assert.equal(go(words, { front, command: "rm -rf ~/x" }).do, "review", `${k} ${mac}`);
+    assert.ok(presses(parseKeys(words)[0]!, mac));
+  }
+  assert.equal(go("ctrl+m", { front: { app: "terminal", title: "zsh", mac: true } }).do, "allow", "Command+M only puts the window away");
+  // Script Editor
+  const script = { app: "scripteditor2", title: "Untitled", mac: true };
+  assert.equal(go("ctrl+r", { front: script, control: { name: "", type: "Edit", lines: true, value: 'do shell script "rm -rf ~/x"' } }).do, "review");
+  assert.equal(go("ctrl+r", { front: { app: "chrome", title: "News - Google Chrome", mac: true }, control: { name: "News", type: "Document" } }, "nothing").do, "allow", "a page is loaded again");
+  for (const f of ["a.inetloc", "a.fileloc", "a.webloc", "a.saver"]) assert.equal(keys("cmd+o", { control: { name: f, type: "ListItem", files: [{ path: `/Users/sam/Downloads/${f}` }] } }).do, "review", f);
 });
 
 test("locking and logging out, pasting a copied password, mail by cmd+enter: held as on Windows", () => {

@@ -319,8 +319,10 @@ enum Secrets {
     private static var pages: [CGWindowID: Page] = [:]
     private static let settingsPage = try! NSRegularExpression(pattern: #"^\W*(?:Settings|Einstellungen|Configuraci|Param|Impostazioni|Instellingen|Configura|Extensions?\b|New Tab)"#)
     private static let passwordAddress = try! NSRegularExpression(pattern: #"^(?:edge|chrome|brave|opera|vivaldi|about):(?://)?(?:settings/.*(?:password|payment|wallet)|password-manager|wallet|logins)"#
-        + "|^(?:chrome-)?extension://(?:nngceckbapebfimnlniiiahkandclblb|jbkfoedolllekgbhcbcoahefnbanhhlh|aeblfdkhhhdcdjpifhhbdiojplfjncoa|dppgmdbiimibapkepcbdbmkaabgiofem|hdokiejnpimakedhajhdlcegeplioahd|bbcinlkgjjkejfdpemiealijmmooekmp|fdjamakpfbbddfjaooikfcpapjohcfmg|bfogiafebfohielmmehodmfbbebbbpei|fooolghllnmhmmndgjiamiiodkpenpbb|pnlccmojcmeohlpggmfnbbiapkmbliob|ghmbeldphafepmbegfdlkpapadhbakde|oboonakemofpalcgghocfoadofidjkkk)", options: .caseInsensitive)
-    private static func isBrowser(_ pid: pid_t) -> Bool { AX.chromium.contains(Apps.of(pid).bundle) || Apps.of(pid).bundle.hasPrefix("org.mozilla.") }
+        + "|^(?:chrome-)?extension://(?:nngceckbapebfimnlniiiahkandclblb|jbkfoedolllekgbhcbcoahefnbanhhlh|aeblfdkhhhdcdjpifhhbdiojplfjncoa|dppgmdbiimibapkepcbdbmkaabgiofem|hdokiejnpimakedhajhdlcegeplioahd|bbcinlkgjjkejfdpemiealijmmooekmp|fdjamakpfbbddfjaooikfcpapjohcfmg|bfogiafebfohielmmehodmfbbebbbpei|fooolghllnmhmmndgjiamiiodkpenpbb|pnlccmojcmeohlpggmfnbbiapkmbliob|ghmbeldphafepmbegfdlkpapadhbakde|oboonakemofpalcgghocfoadofidjkkk)"
+        + "|^safari-web-extension://", options: .caseInsensitive)
+    private static let others = ["org.mozilla.", "com.apple.safari", "app.zen-browser.", "org.torproject.", "com.duckduckgo.", "net.waterfox.", "io.gitlab.librewolf", "one.ablaze.floorp", "com.kagi."]
+    private static func isBrowser(_ pid: pid_t) -> Bool { let b = Apps.of(pid).bundle; return AX.chromium.contains(b) || others.contains(where: b.hasPrefix) }
     private static func page(_ w: Win) -> Page? {
         let title = w.title ?? ""
         if title.isEmpty ? w.frame.width < 140 || w.frame.height < 100 : !hits(settingsPage, title) { return nil }
@@ -349,13 +351,14 @@ enum Secrets {
     private static func passwords(_ id: CGWindowID, _ pid: pid_t) -> String? {
         AX.wake(pid)
         guard let w = AX.window(pid, id) else { return Windows.one(id) == nil ? "" : "..." }
-        var blank = true
-        for n in AX.flat(w, cap: 1200, until: now() + 3000, into: { $0.role != "AXWebArea" }) where n.role == "AXWebArea" {
+        var blank = true, own = false
+        for n in AX.flat(w, cap: 1200, until: now() + 3000, into: { $0.role != "AXWebArea" }) {
+            if n.role != "AXWebArea" { own = own || ["AXTable", "AXOutline", "AXList", "AXStaticText"].contains(n.role); continue }
             let title = AX.name(n), address = (AX.get(n.e, "AXURL") as? NSURL)?.absoluteString ?? ""
             if hits(titles, title) || hits(apps, title) || hits(passwordAddress, address) { return title.isEmpty ? "passwords" : title }
             if !title.isEmpty || !address.isEmpty { blank = false }
         }
-        return blank ? "..." : ""
+        return blank && !(own && Apps.of(pid).bundle.hasPrefix("com.apple.")) ? "..." : "" // Safari's own list of suggestions holds no page
     }
     private static func tidy() { let there = Set(Windows.all().map(\.id)); lock.withLock { pages = pages.filter { there.contains($0.key) } } }
 
@@ -543,6 +546,14 @@ enum AX {
         let app = AXUIElementCreateApplication(pid)
         if let f = element(get(app, kAXFocusedUIElementAttribute)), let t = top(f) { return t }
         return element(get(app, kAXFocusedWindowAttribute)) ?? element(get(app, kAXMainWindowAttribute))
+    }
+    /** The button that enter presses in the window with the keyboard, also when something else has the keyboard. */
+    static func pressedByEnter(_ pid: pid_t) -> String? {
+        guard let w = focusedWindow(pid) else { return nil }
+        for x in [elements(get(w, kAXChildrenAttribute)).first { get($0, kAXRoleAttribute) as? String == "AXSheet" }, w] {
+            if let x, let b = element(get(x, kAXDefaultButtonAttribute)), get(b, kAXEnabledAttribute) as? Bool != false, let n = node(b) { let s = name(n); return cut(s.isEmpty ? "OK" : s, 200) }
+        }
+        return nil
     }
     /** The box in which a file is chosen has no title on a Mac; the rules know it by the one it has on Windows. */
     static func title(_ w: AXUIElement) -> String {
@@ -857,10 +868,16 @@ enum Keys {
 
     /** Where each letter is on this keyboard. */
     @Shared static var layout: [String: (CGKeyCode, CGEventFlags)] = [:]
+    /** The letters for shortcuts: on a Russian or Greek keyboard those of the Latin one that belongs to it, as macOS itself does it. */
+    @Shared static var latin: [String: (CGKeyCode, CGEventFlags)] = [:]
     static func learn() {
-        layout = onMain {
+        layout = keys(TISCopyCurrentKeyboardLayoutInputSource)
+        latin = layout["c"] == nil || layout["v"] == nil ? keys(TISCopyCurrentASCIICapableKeyboardLayoutInputSource) : [:]
+    }
+    private static func keys(_ which: @escaping () -> Unmanaged<TISInputSource>?) -> [String: (CGKeyCode, CGEventFlags)] {
+        onMain {
             var out: [String: (CGKeyCode, CGEventFlags)] = [:]
-            guard let s = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(), let p = TISGetInputSourceProperty(s, kTISPropertyUnicodeKeyLayoutData) else { return out }
+            guard let s = which()?.takeRetainedValue(), let p = TISGetInputSourceProperty(s, kTISPropertyUnicodeKeyLayoutData) else { return out }
             let data = Unmanaged<CFData>.fromOpaque(p).takeUnretainedValue() as Data
             data.withUnsafeBytes { raw in
                 guard let keys = raw.bindMemory(to: UCKeyboardLayout.self).baseAddress else { return }
@@ -905,7 +922,7 @@ enum Keys {
         for n in names where mods[n] != nil { add(mods[n]!.1) }
         for n in names where mods[n] == nil {
             if let k = named[n] { plain.append(k) }
-            else if let (k, f) = layout[n] { add(f); plain.append(k) }
+            else if let (k, f) = layout[n] ?? latin[n] { add(f); plain.append(k) }
             else { throw Problem("There is no key \"\(n)\" on this keyboard.") }
         }
         var held = CGEventFlags(), pressed: [CGKeyCode] = []
@@ -1164,6 +1181,7 @@ enum Do {
             if Apps.isOwn(Apps.active()) { try Mouse.check(); try leaveOwn() }
             var a = AX.read(AX.focused(), written: true) ?? [:]
             if NSPasteboard.general.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) { a["copied"] = "files" }
+            if let b = AX.pressedByEnter(Apps.active()) { a["press"] = b; if a["type"] == nil { a["type"] = "Window"; a["name"] = "" } }
             AX.describe(&a, Apps.active(), nil, nil)
             return a
         case "at": return AX.at(x, y, str(m, "near"))
@@ -1209,6 +1227,7 @@ enum Do {
         case "type": return try type(m)
         case "keys":
             try keysOutside()
+            Keys.learn() // the user can have gone to another keyboard
             try stillThere(m, AX.focused, windowInFront(), true)
             for c in m["chords"] as? [[String]] ?? [] { try Mouse.check(); try Keys.chord(c); rest(S.speed == 0 ? 160 : 60) }
         case "hold":

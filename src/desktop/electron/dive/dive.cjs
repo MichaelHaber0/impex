@@ -211,6 +211,9 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
       case "open": talkingSince = Date.now(); use(m.settings); if (phone) link.send({ t: "phone", on: true }); break;
       case "settings": use(m.settings); break;
       case "mode": live = m.mode === "live"; void watchScreen(); break;
+      case "allowed": // macOS tells a program that runs already only sometimes
+        if (mayLook()) void watchScreen(); else toBar({ t: "note", text: "IMPEX may see your screen now. macOS lets it begin after a restart: quit IMPEX in the menu bar, open it and open me again." });
+        break;
       case "look": {
         const other = m.screen ? displays()[m.screen - 1] : undefined;
         if (other && other.id !== shown.id) return goTo(other, m.look); // the picture comes from the new screen

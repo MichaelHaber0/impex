@@ -1559,3 +1559,30 @@ test("on a Mac: it says which switch of macOS is missing and goes on by itself, 
   quiet.hands({ ev: "access", control: true, screen: false });
   assert.deepEqual(quiet.of("note"), [], "Private takes no pictures, so it wants no switch for them");
 });
+
+test("what the review of the Mac found: a copy leaves the line in a terminal as it is, and the film begins once macOS allows it (E-2521)", async (t) => {
+  const d = start(t, { mac: true, autonomy: "ask", world: { front: { app: "terminal", title: "zsh", mac: true }, focus: { name: "shell", type: "Edit" } } });
+  await d.act({ do: "type", text: "rm -rf ~/x ; " });
+  await d.act({ do: "keys", keys: "cmd+c" });
+  await d.act({ do: "type", text: "ls" });
+  void d.act({ do: "keys", keys: "enter" });
+  await sleep(50);
+  assert.match(d.of("review")[0]!.what, /rm -rf ~\/x ; ls/);
+  const live = start(t, { mac: true });
+  live.hands({ ev: "access", control: true, screen: false });
+  assert.equal(live.of("allowed").length, 0);
+  live.hands({ ev: "access", control: true, screen: true });
+  assert.equal(live.of("allowed").length, 1);
+});
+
+test("eyes only: the first question can be older than their first look, and is asked again (E-2521)", async (t) => {
+  let asked = 0;
+  const secret = async () => { if (!asked++) throw new Error("It has not looked for that long."); return ""; };
+  const d = start(t, { noHands: "computer control is off", parts: { eyes: () => ({ guard() {}, secret, close() {} }) } });
+  await sleep(50);
+  assert.ok(asked >= 2);
+  assert.deepEqual(d.of("note").filter((n) => /did not start/.test(n.text)), []);
+  const never = start(t, { noHands: "computer control is off", parts: { eyes: () => ({ guard() {}, secret: async () => { throw new Error("broken"); }, close() {} }) } });
+  await sleep(50);
+  assert.match(never.of("note").at(-1)!.text, /did not start/);
+});
