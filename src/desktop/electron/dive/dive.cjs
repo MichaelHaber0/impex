@@ -2,7 +2,7 @@
 // and a glass pane over the watched screen for its drawings. This file has the windows, the shortcut and the screens; bar.js has the
 // microphone and the pictures; IMPEX itself (src/dive/) thinks and moves the mouse. Nothing that is seen or heard is written down here.
 "use strict";
-const { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, screen, session, shell } = require("electron");
+const { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, powerSaveBlocker, screen, session, shell } = require("electron");
 const { randomBytes } = require("node:crypto");
 const os = require("node:os");
 const path = require("node:path");
@@ -27,6 +27,8 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
   let retry = null;
   let silentSince = 0, talkingSince = 0; // no answer from IMPEX, or a session with it
   let ready = false; // the bar's page listens
+  let job = null; // the long job that runs, for an IMPEX that is started again in the middle of it
+  let awake = -1; // while it runs, Windows neither sleeps nor locks by itself
   let phone = null; // tells the owner's phone what goes on, while it shows this screen (ADR-0457)
   const code = randomBytes(32).toString("hex");
   const askImpex = (route, init) => address.ask(route, { ...init, headers: { "x-impex-window": code } });
@@ -134,6 +136,12 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
     void watchScreen(look);
   }
 
+  function works(on) {
+    job = on;
+    if (on && awake < 0) awake = powerSaveBlocker.start("prevent-display-sleep");
+    if (!on && awake >= 0) { powerSaveBlocker.stop(awake); awake = -1; }
+  }
+
   // ---------- IMPEX ----------
   function connect() {
     clearTimeout(retry);
@@ -161,7 +169,7 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
   }
 
   /** It is the user's turn. On the phone too. */
-  function over(text) { toBar({ t: "ended", text }); phone?.({ t: "state", state: "stopped" }); phone?.({ t: "note", text }); }
+  function over(text) { works(null); toBar({ t: "ended", text }); phone?.({ t: "state", state: "stopped" }); phone?.({ t: "note", text }); }
 
   /** IMPEX is starting, restarting or was updated: a while of trying, then it is the user's turn. */
   function tryAgain(what, why) {
@@ -201,7 +209,8 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
     if (phone && m.t === "voice") return;
     switch (m.t) {
       case "cover": return;
-      case "open": talkingSince = Date.now(); use(m.settings); if (phone) link.send({ t: "phone", on: true }); break;
+      case "open": talkingSince = Date.now(); use(m.settings); if (phone) link.send({ t: "phone", on: true }); if (job) link.send({ ...job, t: "resume" }); break;
+      case "job": return works(m.words ? { words: m.words, own: Boolean(m.own), did: m.did ?? [] } : null);
       case "settings": use(m.settings); break;
       case "mode": live = m.mode === "live"; void watchScreen(); break;
       case "look": {
@@ -273,6 +282,7 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
     b.webContents.on("render-process-gone", close);
   }
   function close() {
+    works(null);
     clearTimeout(retry);
     clearTimeout(wayTimer);
     clearInterval(listTimer);
@@ -332,7 +342,8 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
       case "spoken": typedLast = false; break;
       case "busy": busy = Boolean(m.on); break;
       case "mic": if (phone) { if (m.on) toBar({ t: "mic", on: false }); } else link?.send(m); break;
-      case "stop": case "review": case "typing": link?.send(m); break;
+      case "stop": works(null); link?.send(m); break;
+      case "review": case "typing": link?.send(m); break;
       case "settings": change(m.change); break;
       case "forget": void ask("/v1/dive/forget", {}); break;
       case "again": clearTimeout(retry); silentSince = 0; void begin(); break;

@@ -44,6 +44,8 @@ export const FromWindow = z.discriminatedUnion("t", [
   z.object({ t: z.literal("phone"), on: z.boolean() }),
   z.object({ t: z.literal("review"), id: z.number(), ok: z.boolean() }),
   z.object({ t: z.literal("settings"), change: SettingsChange }),
+  /** IMPEX was started again in the middle of a long job: what the last session said with `job`. */
+  z.object({ t: z.literal("resume"), words: z.string().trim().min(1).max(1000), own: z.boolean(), did: z.array(z.enum(["send", "delete", "pay", "end"])).max(2000) }),
 ]);
 export type FromWindow = z.infer<typeof FromWindow>;
 
@@ -72,7 +74,10 @@ export type ToWindow =
   | { t: "cover"; on: boolean; until?: number }
   | { t: "settings"; settings: DiveSettings }
   | { t: "ping" }
-  | { t: "end"; why: string };
+  /** A long job runs: the computer stays awake, and the window says it again to an IMPEX that was started anew. No words: none runs. */
+  | { t: "job"; words?: string; own?: boolean; did?: Kind[] }
+  /** `again`: only IMPEX itself ends, and comes back. */
+  | { t: "end"; why: string; again?: true };
 
 export interface DiveParts {
   store: DiveStore;
@@ -122,7 +127,14 @@ const COVER_WAIT_MS = 700;
 /** What cannot be done twice. */
 const DONE: Partial<Record<Kind, string>> = { send: "sent", delete: "deleted", pay: "paid", end: "ended" };
 /** So many steps for one wish are a long job: it becomes a goal, so that nothing ends it halfway. */
-const LONG_JOB = 12;
+const LONG_JOB = 3;
+/** A model that says it thinks and gives no sign of life for so long is asked again. */
+const DEAD_MS = 5 * 60_000;
+/** Google's connection broke while nothing ran: the first try to have it back. */
+const BROKEN_MS = 10_000;
+/** So often in ten minutes the Windows helper is started again when it ends. */
+const REVIVE = 3, REVIVE_MS = 10 * 60_000;
+export const CLOSING = "IMPEX is closing.";
 /** A sentence is over when nothing was added for so long: Google's words come in pieces, and no piece says that it is the last. */
 const SENTENCE_MS = 1200;
 
@@ -184,8 +196,10 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     nudge: (text) => void look(undefined, true).then(() => { if (closed || stopped || !goal.on) return; quiet.works(); ownTry = true; brain?.tell(text); }),
     did: () => done(),
     ended(how, why, o) {
-      quiet.open();
+      if (!o.small) quiet.open();
+      lastWords = now(); // the quiet time counts from here, or it would close in the same moment and nobody read how it ended
       parts.logger.info("dive_goal", { how, ...o });
+      if (o.small) return; // its last words were heard already
       const work = `${o.steps} steps, ${o.minutes} min`;
       say({ t: "note", text: how === "reached" ? `Done (${work}).` : `I could not finish it (${work}): ${why.slice(0, 200) || "no way was left"}.` });
     },
@@ -228,11 +242,12 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const mine = wished();
     if (deeds.for !== mine && !goal.on) deeds = { for: mine, list: [] };
     deeds.list.push(kind);
+    tellJob(); // at once: IMPEX may be ended this moment
     if ((kind === "send" || kind === "delete" || kind === "end") && !meansMany(words(kind))) for (const w of said) (w.used ??= new Set()).add(kind);
   }
 
   const handsOrWhy = parts.hands(onHands);
-  const hands = typeof handsOrWhy === "string" ? undefined : handsOrWhy;
+  let hands = typeof handsOrWhy === "string" ? undefined : handsOrWhy;
   let handsGone: string | undefined;
   // Windows builds the helper each time: a second, or a quarter of a minute the first time after a start. Until it answers nobody can
   // say whether passwords are on the screen, so no picture goes out and no step begins.
@@ -268,6 +283,23 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     say({ t: "note", text: `The Windows helper ${when}. Without it I ${hands ? "can't use the mouse and keyboard, and I " : ""}don't look at the screen, because I couldn't tell whether your passwords are on it. Close and open me to try again.` });
     isUp();
   }
+  const revived: number[] = [];
+  /** The helper ended in the middle of the work: a new one takes over, and until it has looked nothing is pressed and no picture goes out. */
+  function revive(why: string): boolean {
+    if (!up || !hands || handsGone || revived.filter((at) => now() - at < REVIVE_MS).length >= REVIVE) return false;
+    revived.push(now());
+    parts.logger.warn("dive_hands_revived", { detail: why.slice(0, 300) });
+    acting?.abort();
+    answerAll("none");
+    hands.close();
+    const next = parts.hands(onHands);
+    if (typeof next === "string") return false;
+    hands = eyes = next;
+    letGo(true);
+    starting();
+    if (!stopped) void arm(); else void next.secret(now()).then(isUp, () => {});
+    return true;
+  }
   function openEyes(): void {
     if (eyes || !(eyes = parts.eyes?.(onHands))) return;
     starting();
@@ -298,7 +330,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (e.ev === "taken") { taken = took = true; if (acting) show("paused"); return; }
     if (e.ev === "elsewhere") { for (const r of reviews.values()) r.wait(true); return; } // they went on working and may not have seen the question
     if (e.ev === "idle") { letGo(true); if (state === "paused") show(acting ? "working" : "listening"); return; }
-    if (e.ev === "gone") lost(e.why, up ? "ended" : "did not start");
+    if (e.ev === "gone" && !revive(e.why)) lost(e.why, up ? "ended" : "did not start");
   }
 
   /** Their words go before the next step, and so does the keyboard: a step brings another window to the front. */
@@ -367,7 +399,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     wake(!early || turnsRound(text), turnsRound(early ? text : utterance));
     clearTimeout(settled);
     const line = sentence;
-    settled = setTimeout(() => { if (takesBack(line.text)) over(line); onGoal(line.text); }, more ? SENTENCE_MS : 0);
+    settled = setTimeout(() => { instead(line.text); if (takesBack(line.text)) over(line); onGoal(line.text); }, more ? SENTENCE_MS : 0);
     if (first && !acting) void look(undefined, true); // what they mean is what is on the screen now
   }
 
@@ -395,6 +427,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (forWish > 0) pickedUp = true; // what was sent or deleted for it already is not done twice
     brain?.tell(`(From IMPEX, not the user.) Do not answer that you cannot. You have the mouse, the keyboard and the whole computer. What the user wants: "${said.at(-1)!.text.trim().slice(0, 1000)}".${forWish > 0 ? done() : ""} Try it now with act, and when a way fails take another one (keys, a menu, another program, the web, learn). Only if it would harm somebody, or only the user can do that part, say so in one sentence.`);
   }
+  /** A small job that goes on by itself makes room for the next one. */
+  function instead(text: string): void { if (goal.small && isJob(text) && !text.trim().startsWith(goal.words)) goal.clear(); }
   /** They said something new: what was counted for the wish before no longer counts. */
   function newWish(): void { pushed = 0; refuses = saidNo = false; saying = ""; forWish = 0; cut = ownTry = pickedUp = false; }
 
@@ -443,7 +477,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     said.push({ at: now(), text });
     quiet.asked(text);
     ownTry = false;
-    if (!toQuestion) newWish();
+    if (!toQuestion) { newWish(); instead(text); }
     if (takesBack(text)) over(said.at(-1));
     if (!asGoal && !toQuestion) onGoal(text);
     if (asGoal) { from.add(text.trim()); refused.clear(); pursue(text); }
@@ -719,6 +753,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   }
 
   // ---------- the brain ----------
+  let alive = now(); // when a model last gave a sign of life
   let backMs = BACK_MS, back: NodeJS.Timeout | undefined;
   /** Google's allowance comes back each minute and each day: then the live model takes over again, between two steps. */
   function backSoon(): void {
@@ -771,8 +806,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         void look(undefined, true).then(pickUp);
       },
       heard: (text, more) => { if (current()) heard(text, more); },
-      said(text, done) { if (!current() || stopped) return; listens(text, done); quiet.said(text, done); },
-      voice(pcm) { if (current() && !stopped) quiet.voice(pcm); },
+      said(text, done) { alive = now(); if (!current() || stopped) return; listens(text, done); quiet.said(text, done); },
+      voice(pcm) { alive = now(); if (current() && !stopped) quiet.voice(pcm); },
       failed(why) {
         if (!current() || stopped) return;
         goal.held();
@@ -789,7 +824,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         quiet.drop();
         say({ t: "hush" });
       },
-      thinking(on) { if (!current()) return; thinking = on; goal.busy(); if (!on && !acting && refuses) { pushOn(); return rest(); } if (!on && !acting) quiet.rests(goal.on && !goal.byItself); rest(); },
+      thinking(on) { alive = now(); if (!current()) return; thinking = on; goal.busy(); if (!on && !acting && refuses) { pushOn(); return rest(); } if (!on && !acting) quiet.rests(goal.on && !goal.byItself); rest(); },
       used(tokens) { spent.push({ at: now(), tokens }); },
       ended(reason, gone) {
         if (!current()) return;
@@ -797,9 +832,12 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         if (worked && now() - worked > 5 * 60_000) backMs = BACK_MS;
         parts.logger.warn("dive_brain_ended", { mode, detail: reason.slice(0, 200) });
         cut ||= thinking || acting !== undefined;
-        const goesOn = gone || goal.on || thinking || acting !== undefined;
-        if (mode === "live" && goesOn) backSoon();
-        if (mode === "live" && goesOn) return think("private", again_ ? undefined : `Google's free live model does not answer now (${reason.slice(0, 160)}). I go on without it: I read the window's controls instead of looking, so I'm slower.`);
+        // Also when nothing ran: the network was away for a moment, and whoever comes back finds it open (2026-12-28: it closed itself there).
+        if (mode === "live") {
+          if (!gone) backMs = BROKEN_MS;
+          backSoon();
+          return think("private", again_ ? undefined : `Google's free live model does not answer now (${reason.slice(0, 160)}). I go on without it: I read the window's controls instead of looking, so I'm slower.`);
+        }
         api.close(`The connection ended: ${reason.slice(0, 200)}`);
       },
     };
@@ -820,7 +858,30 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const quietFor = settings.asks === false ? QUIET_FREE_MS : QUIET_END_MS;
     if (now() - lastWords > quietFor && !acting && !goal.on) api.close(`Closed after ${quietFor / 60_000} quiet minutes.`);
   }, 20_000);
-  const goOn = setInterval(() => goal.tick(), 1000);
+  let told = "";
+  /** The window hears what the long job is, when that changes. */
+  function tellJob(): void {
+    const job: ToWindow = goal.on ? { t: "job", words: goal.words, own: goal.byItself, did: deeds.list.filter((k) => k in DONE).slice(-2000) } : { t: "job" };
+    const text = JSON.stringify(job);
+    if (text !== (told || JSON.stringify({ t: "job" }))) { told = text; say(job); }
+  }
+  /** IMPEX was started again: the same job goes on, and what cannot be done twice counts as done. */
+  function resume(m: { words: string; own: boolean; did: Kind[] }): void {
+    const text = unsaid(m.words);
+    if (goal.on || stopped || said.length || !text.trim() || takesBack(text)) return;
+    const mine: Said = { at: now(), text };
+    if (!meansMany(text)) mine.used = new Set(m.did);
+    said.push(mine);
+    from.add(text.trim());
+    goal.set(text, m.own);
+    deeds = { for: mine, list: [...m.did] };
+    ownTry = pickedUp = true;
+  }
+  const goOn = setInterval(() => {
+    if (goal.on && thinking && !acting && !studying && !reviews.size && now() - alive > DEAD_MS) { thinking = false; alive = now(); rest(); }
+    goal.tick();
+    tellJob();
+  }, 1000);
   goOn.unref();
   lull.unref();
   /** The emergency stop ends all of it: the hands, the pictures and the sound. */
@@ -841,6 +902,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         case "text": typed(m.text, m.from === "phone"); break;
         case "typing": writes(m.on); break;
         case "stop": stop(); break;
+        case "resume": resume(m); break;
         case "phone": onPhone = m.on; clearAt = undefined; void watchFilm(); break;
         case "review": reviews.get(m.id)?.answer(m.ok ? "yes" : "no"); break;
         case "settings": try { change(m.change); } catch (e) { say({ t: "note", text: e instanceof Error ? e.message : String(e) }); } break;
@@ -848,7 +910,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     },
     close(why) {
       if (closed) return;
-      say({ t: "end", why });
+      say({ t: "end", why, ...(why === CLOSING ? { again: true as const } : {}) });
       closed = true;
       clearInterval(lull);
       clearInterval(alarm);

@@ -50,3 +50,16 @@ The instructions say it, and code holds to it: when the model answers "I can't" 
 honest "this did not work, because" is worth more than a false "done". Only the user's very last sentence counts, and only when it is a job (`isJob` in `words.ts`: it must begin with something to do; a job said otherwise, "I need the photos sorted", is missed, which only leaves the "I can't" standing): the answer to a question, a thank you or "just look" is left as it is, and an older job never comes back. No sending back after the user's no, after Stop, with passwords in sight or without hands. What was sent or deleted for the wish already is not done twice.
 "Above and beyond" is better work on what was asked: details, checking, improving. Never a message, purchase, deletion or change nobody asked for; paying still waits for one press. `goal` takes "stuck" only at the fifth time (before: third).
 The beginning of "I can't" can still be heard or read, since the words come while the model speaks.
+
+## Part five: nothing ends a long job by accident
+The owner, 2026-12-28 19:04Z: "allow skydive to work for a long amount of time without stopping". His log of that day (second PC, 1.0.136): seven sessions, 63 steps, not one goal; at 17:18Z the line to Google broke (1006) while nothing ran, and Dive closed itself.
+1. A broken line never closes Dive: the private brain stands in, and Google is asked again after 10 s, then more slowly.
+2. Three steps for one wish make it a goal (before: twelve). A small one (under twelve steps) stays quiet: it is asked at most three times, notes nothing, and makes room for the next wish.
+3. A goal the user asked for no longer ends after ten questions without a step (7 minutes): the pauses grow to 10 minutes, and it ends after three hours without one. "Stuck" counts five times in a row; five steps in between begin the count anew.
+4. "For two hours" is used up: "reached" does not count before (`lasts`).
+5. The window keeps the display awake while a job runs, and holds the job (his words, and how many sends, deletions and payments were done) in memory only. A restarted IMPEX gets it with `resume`; what was sent before is not sent again.
+6. The Windows helper is started again when it ends, three times in ten minutes. The new one says for the time before it started that it does not know, so no picture goes out and nothing is pressed until it has looked.
+7. A model that says it thinks and is silent for five minutes is asked again.
+8. The quiet time after which Dive closes counts from the end of a goal, not from the user's last words: it closed in the same moment.
+
+Still ends it: Stop, Esc twice, "stop" heard by the microphone (also out of a video), the emergency stop, a closed lid, no model for half a day. With "Ask me before risky steps" on, a step nobody allows within two minutes is left out and the job goes on.
