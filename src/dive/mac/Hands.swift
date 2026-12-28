@@ -1099,7 +1099,13 @@ enum Do {
             Mouse.post(.leftMouseDown, last, clicks: 1)
             defer { Mouse.post(.leftMouseUp, last, clicks: 1) }
             rest(1)
-            for i in stride(from: 2, to: one.count - 1, by: 2) { try Mouse.check(); last = p(i); Mouse.go(last, drag: true); rest(S.speed == 0 ? 8 : 1.5) }
+            for i in stride(from: 2, to: one.count - 1, by: 2) {
+                try Mouse.check()
+                last = p(i)
+                Mouse.go(last, drag: true)
+                // Of the moves within one picture of the screen a program on a Mac sees only the last: each corner waits for the next one.
+                rest(i + 3 < one.count ? 18 : S.speed == 0 ? 8 : 1.5)
+            }
             n += 1
         }
         return ["drawn": n]

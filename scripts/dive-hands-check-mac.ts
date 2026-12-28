@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { arrived, inked, thickness, type Stroke } from "../src/dive/sketch.ts";
+import { arrived, inked, simpler, thickness, type Stroke } from "../src/dive/sketch.ts";
 import { HandsError, startHands, was, type HandsEvent } from "../src/dive/hands.ts";
 import { macKeys } from "../src/dive/mac/keys.ts";
 import { parseKeys } from "../src/dive/actions.ts";
@@ -372,7 +372,8 @@ const steps: Array<[string, () => Promise<string | void>]> = [
     const focus = await hands.focus();
     expect(focus.control?.name === "letter.txt" && focus.control.type === "ListItem", `chosen: ${JSON.stringify(focus)}`);
     await press("cmd+o");
-    const opened = await inFront("textedit");
+    let opened = await inFront("textedit");
+    for (const t = Date.now(); !/letter/.test(opened.title) && Date.now() - t < 10_000; await sleep(300)) opened = await hands.front(); // its windows of the last time come first
     expect(/letter/.test(opened.title), JSON.stringify(opened));
     await quit("TextEdit");
     return names.filter((n) => /letter|invoice|README/.test(n)).join(", ");
@@ -447,7 +448,7 @@ const steps: Array<[string, () => Promise<string | void>]> = [
   }],
   ["a drawing arrives where it should, and the user can stop it", async () => {
     await openPage("<!doctype html><title>Dive page canvas</title><body style='margin:0'><input aria-label='Your name here' style='position:absolute;left:20px;top:20px;width:200px;height:24px;box-sizing:border-box'><canvas id=c width=700 height=440 style='position:absolute;top:60px;left:20px'></canvas><script>const g=c.getContext('2d');g.lineWidth=2;let on=0;c.onmousedown=e=>{on=1;g.beginPath();g.moveTo(e.offsetX,e.offsetY)};c.onmousemove=e=>{if(on){g.lineTo(e.offsetX,e.offsetY);g.stroke()}};onmouseup=()=>on=0</script>");
-    const strokes: Stroke[] = Array.from({ length: 30 }, (_, i) => Array.from({ length: 60 }, (_v, k) => (k % 2 ? 20 + i * 12 + Math.round(8 * Math.sin(k / 6)) : 20 + k * 9)));
+    const strokes: Stroke[] = Array.from({ length: 30 }, (_, i) => simpler(Array.from({ length: 60 }, (_v, k) => (k % 2 ? 20 + i * 12 + Math.round(8 * Math.sin(k / 6)) : 20 + k * 9)), 0.7)); // as sketch() does
     const at = on(20, 60), part = { x: at.x, y: at.y, w: 600, h: 420 }, look = () => hands.grey(part, part.w, part.h);
     await hands.move(on(300, 30));
     await sleep(300);

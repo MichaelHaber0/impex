@@ -189,7 +189,7 @@ export function startHands(o: HandsOptions): Hands {
     click: async (at, button, count, w) => void (await ask("click", { ...at, button, count, was: w })),
     move: async (at) => void (await ask("move", at)),
     drag: async (from, to, w) => void (await ask("drag", { ...from, to_x: to.x, to_y: to.y, was: w })),
-    strokes: async (at, win, lines) => void (await ask("strokes", { ...at, win: win ?? 0, strokes: lines }, 60_000)),
+    strokes: async (at, win, lines) => void (await ask("strokes", { ...at, win: win ?? 0, strokes: lines }, 60_000 + lines.reduce((n, l) => n + l.length, 0) * 20)), // on a Mac each corner takes a picture of the screen (Hands.swift)
     grey: async (part, cols, rows) => grey(await ask("grey", { ...part, cols, rows }), cols, rows),
     picture: async (file, cols, rows) => grey(await ask("picture", { data: file.toString("base64"), cols, rows }), cols, rows),
     scroll: async (at, notches) => void (await ask("scroll", { ...(at ?? { here: true }), notches })),
