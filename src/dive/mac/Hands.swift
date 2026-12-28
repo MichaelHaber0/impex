@@ -1060,9 +1060,19 @@ enum Do {
         func focus() -> AXUIElement? { AX.element(AX.get(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute)) }
         var on = focus()
         let speed = S.speed, code = text.count <= 24 && text.filter(\.isNumber).count * 2 >= text.count, long = text.count >= 400
+        func written() -> String? { on.flatMap { AX.get($0, kAXValueAttribute) as? String }.flatMap { $0.utf16.count < 5000 ? $0 : nil } }
+        var before: String?, silent = 0
         for (i, c) in text.enumerated() {
             try Mouse.check()
-            if code && done > 0 { try Mouse.pause(60) } // a page can go on to the next field by itself, and that one can be for a password
+            if code && done > 0 { // a page can go on to the next field by itself, and that one can be for a password
+                try Mouse.pause(60)
+                // A browser tells of the letter and of the next field at once, on a busy Mac a good while later: until the letter shows, nobody knows.
+                if before != nil && silent < 3 { // a field that shows nothing, three times in a row, is not waited for any longer
+                    let since = now()
+                    while now() - since < 1000 && written() == before && same(focus(), on) { try Mouse.pause(20) }
+                    silent = now() - since < 1000 ? 0 : silent + 1
+                }
+            }
             // A box that pops up in the middle would take the rest of the words for its buttons. Asking the program also waits until it follows.
             let p = Apps.active(), f = p == pid ? focus() : nil
             if p != pid || !same(f, on) {
@@ -1075,6 +1085,7 @@ enum Do {
                 }
                 pid = p; win = now; on = f
             }
+            if code { before = written() }
             try Mouse.check() // asking the program can take a while, and the user may have begun to write
             if c == "\n" { Keys.press(0x24, soft ? .maskShift : []) } else if c == "\t" { Keys.press(0x30) } else { Keys.write(c) }
             done += String(c).utf16.count
