@@ -117,9 +117,10 @@ const steps: Array<[string, () => Promise<string | void>]> = [
     await until("down", 3000, () => seen.filter((s) => s.e === "wheel").reduce((n, s) => n + Number(s.v), 0) < 0);
     const [x, y, w] = up().frame as number[], title = { x: Math.round(x! + w! / 2 + 120), y: Math.round(y! + 12) };
     const moved = (dx: number, dy: number) => () => { const a = seen.findLast((s) => s.e === "at"); return Boolean(a) && Math.abs(a!.x - x! - dx) <= 3 && Math.abs(a!.y - y! - dy) <= 3; };
-    await hands.drag(title, { x: title.x + 90, y: title.y + 60 });
-    await until("the window moved", 3000, moved(90, 60)).catch(() => { throw new Error(`it is at ${JSON.stringify(seen.findLast((s) => s.e === "at"))}`); });
-    await hands.drag({ x: title.x + 90, y: title.y + 60 }, title);
+    // To the left: at the edge of the screen macOS holds a window back or lets it jump 16 points, now and then.
+    await hands.drag(title, { x: title.x - 90, y: title.y + 60 });
+    await until("the window moved", 3000, moved(-90, 60)).catch(() => { throw new Error(`it is at ${JSON.stringify(seen.findLast((s) => s.e === "at"))}`); });
+    await hands.drag({ x: title.x - 90, y: title.y + 60 }, title);
     await until("the window is back", 3000, moved(0, 0));
   }],
   ["for games: a key stays down as long as it should and is let go with Stop, and the mouse turns from where it is", async () => {

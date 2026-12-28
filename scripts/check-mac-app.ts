@@ -206,9 +206,10 @@ try {
   await check("once the person allows IMPEX, Dive goes on by itself", async () => {
     allow();
     // System Settings also tells every program that runs; whoever writes the switch by hand has to do that too.
-    execFileSync("/usr/bin/osascript", ["-l", "JavaScript", "-e", "ObjC.import('Foundation'); $.NSDistributedNotificationCenter.defaultCenter.postNotificationNameObjectUserInfoDeliverImmediately('com.apple.accessibility.api', $(), $(), true)"], { stdio: "ignore" });
+    const tell = () => execFileSync("/usr/bin/osascript", ["-l", "JavaScript", "-e", "ObjC.import('Foundation'); $.NSDistributedNotificationCenter.defaultCenter.postNotificationNameObjectUserInfoDeliverImmediately('com.apple.accessibility.api', $(), $(), true)"], { stdio: "ignore" });
+    tell();
     const may = async () => { for (let i = 0; i < 15 && !(access().at(-1)?.control && access().at(-1)?.screen); i++) await sleep(1000); return Boolean(access().at(-1)?.control && access().at(-1)?.screen); };
-    if (!await may()) {
+    for (let n = 0; n < 3 && !await may(); n++) {
       // macOS notes "asked, not allowed" when its own question comes up, which on a slow Mac is later than the row written above.
       console.log(`    not at once: ${JSON.stringify(access().at(-1))}, the switches are ${switches()}; IMPEX is started again`);
       await end();
@@ -218,8 +219,9 @@ try {
       open();
       await isUp("1.0.1");
       openDive();
-      await may();
+      tell(); // the first answer of a tccd that has only just started can be no
     }
+    await may();
     const a = access().at(-1);
     picture("dive-2-allowed");
     is(a?.control && a.screen, `allowed for IMPEX.app: ${JSON.stringify(access())}, the switches are ${switches()}`);
