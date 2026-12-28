@@ -53,6 +53,7 @@ const arm = (own: number[] = [], speed: "deliberate" | "balanced" | "fast" = "ba
 /** As a model writes them. */
 const press = (words: string, terminal = false) => hands.keys(parseKeys(macKeys(words, terminal)));
 const empty = async () => { await hands.click(mid("Your name"), "left", 1); await press("cmd+a delete"); await sleep(150); };
+const aside = () => { const said = execFileSync(program, ["aside", "com.apple.TextEdit"], { encoding: "utf8" }).trim(); if (said.replace(/size 0, place 0/g, "").trim()) console.log(`      TextEdit's windows: ${said}`); };
 const theDock = () => execFileSync(program, ["dock"], { encoding: "utf8" }).trim();
 const quit = async (name: string) => { try { execFileSync("/usr/bin/pkill", ["-x", name]); } catch { /* it is not there */ } await sleep(700); };
 const WHOLE = { x: 0, y: 0, w: 4000, h: 3000 };
@@ -250,6 +251,7 @@ const steps: Array<[string, () => Promise<string | void>]> = [
     if (note.title === "Open") { await press("esc"); await sleep(500); }
     await press("cmd+n");
     await sleep(800);
+    aside();
     await windowDoes("front");
     hands.close();
     await sleep(1200);
@@ -275,6 +277,7 @@ const steps: Array<[string, () => Promise<string | void>]> = [
     await empty();
     await hands.open("TextEdit");
     await inFront("textedit");
+    aside();
     await arm([pid], "deliberate");
     await theUser(`click ${field.x} ${field.y}`);
     await sleep(200);
@@ -477,6 +480,8 @@ async function openPage(html = page()): Promise<void> {
   chrome?.kill();
   await sleep(1000);
   chrome = spawn("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", [`--user-data-dir=${path.join(folder, `chrome${Date.now()}`)}`, "--no-first-run", "--no-default-browser-check", "--disable-sync", "--use-mock-keychain", "--password-store=basic", "--window-position=0,30", "--window-size=1000,700", pathToFileURL(file).href], { stdio: "ignore" });
+  await sleep(3000);
+  await hands.open("Google Chrome"); // it runs, and comes to the front
   for (const t = Date.now(); ; await sleep(500)) {
     const front = await hands.front();
     const first = /^Dive page/.test(front.title) ? (await hands.controls(WHOLE, "your name here").catch(() => ({ items: [] }))).items.find((i) => i.name === "Your name here") : undefined; // Chrome's own "You" is like it too

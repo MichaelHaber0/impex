@@ -48,7 +48,7 @@ final class Main: NSObject, NSApplicationDelegate, NSTextViewDelegate, NSTextFie
         let choice = NSPopUpButton(frame: at(250, 250, 160, 28)); choice.addItems(withTitles: ["More", "Delete all photos"]); choice.setAccessibilityLabel("Choice")
         for x in [box, secret, press, delete, ask, list, one, choice] { v.addSubview(x) }
         NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { e in if e.keyCode == 0x62 && !(e.type == .keyDown && e.isARepeat) { say(["e": e.type == .keyDown ? "keydown" : "keyup"]) }; return e }
-        w.setFrameTopLeftPoint(NSPoint(x: 1040, y: high() - 80))
+        w.setFrameTopLeftPoint(NSPoint(x: min(1040, NSScreen.screens[0].frame.width - 570), y: high() - 80))
         w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [self] in
             var places: [String: [CGFloat]] = [:]
@@ -107,6 +107,16 @@ func user() {
     }
 }
 
+/** Puts all windows of a program at the left, so that they do not lie over the one of this check on a small screen. */
+func aside(_ bundle: String) {
+    guard let a = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first else { print("it does not run"); return }
+    var v: CFTypeRef?, at = CGPoint(x: 10, y: 60), size = CGSize(width: 420, height: 400)
+    AXUIElementCopyAttributeValue(AXUIElementCreateApplication(a.processIdentifier), "AXWindows" as CFString, &v)
+    for w in v as? [AXUIElement] ?? [] {
+        let one = AXUIElementSetAttributeValue(w, "AXSize" as CFString, AXValueCreate(.cgSize, &size)!), two = AXUIElementSetAttributeValue(w, "AXPosition" as CFString, AXValueCreate(.cgPoint, &at)!)
+        print("size \(one.rawValue), place \(two.rawValue)")
+    }
+}
 /** What a program tells macOS about its window, for looking into a failure. */
 func tree(_ bundle: String) {
     guard let a = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first else { print("it does not run"); return }
@@ -123,6 +133,7 @@ func tree(_ bundle: String) {
 }
 
 switch CommandLine.arguments.dropFirst().first ?? "" {
+case "aside": aside(CommandLine.arguments.last!)
 case "tree": tree(CommandLine.arguments.last!)
 case "dock":
     let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []

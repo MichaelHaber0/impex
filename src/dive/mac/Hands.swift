@@ -1180,9 +1180,9 @@ enum Do {
         try Mouse.check()
         let what = clean(what), before = (Apps.active(), windowInFront())
         let done = DispatchSemaphore(value: 0)
-        var opened = what, why: String?
+        var opened = what, why: String?, app: NSRunningApplication?
         let how = NSWorkspace.OpenConfiguration()
-        let ended: (NSRunningApplication?, Error?) -> Void = { _, e in why = e?.localizedDescription; done.signal() }
+        let ended: (NSRunningApplication?, Error?) -> Void = { a, e in app = a; why = e?.localizedDescription; done.signal() }
         if what.range(of: "^https?://", options: [.regularExpression, .caseInsensitive]) != nil {
             guard let u = URL(string: what) ?? what.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed).flatMap(URL.init(string:)) else { throw Problem("That is no address.") }
             NSWorkspace.shared.open(u, configuration: how, completionHandler: ended)
@@ -1195,10 +1195,14 @@ enum Do {
         }
         if done.wait(timeout: .now() + 20) == .success, let why { throw Problem("It could not be opened: \(why)") }
         // Until its window is there, at most a few seconds; an app that was open already comes to the front.
-        for _ in 0..<50 {
+        // macOS 26 leaves the window in front that was there, so it is brought.
+        let pid = app?.processIdentifier ?? 0
+        for i in 0..<50 {
             try Mouse.pause(100)
-            let p = Apps.active()
-            if p != 0 && !Apps.isOwn(p) && (p, windowInFront()) != before, let w = AX.focusedWindow(p), !AX.title(w).isEmpty { break }
+            var p = Apps.active()
+            if pid != 0 && p != pid && i % 5 == 4 && Windows.all().contains(where: { $0.pid == pid && $0.layer == 0 && $0.frame.height > 40 }) && Apps.bring(pid) { p = pid }
+            if pid != 0 && p != pid && i < 30 { continue }
+            if p != 0 && !Apps.isOwn(p) && ((p, windowInFront()) != before || i > 10), let w = AX.focusedWindow(p), !AX.title(w).isEmpty { break }
         }
         try Mouse.pause(300)
         return ["opened": opened]
