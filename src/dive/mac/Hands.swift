@@ -322,7 +322,7 @@ enum Secrets {
         + "|^(?:chrome-)?extension://(?:nngceckbapebfimnlniiiahkandclblb|jbkfoedolllekgbhcbcoahefnbanhhlh|aeblfdkhhhdcdjpifhhbdiojplfjncoa|dppgmdbiimibapkepcbdbmkaabgiofem|hdokiejnpimakedhajhdlcegeplioahd|bbcinlkgjjkejfdpemiealijmmooekmp|fdjamakpfbbddfjaooikfcpapjohcfmg|bfogiafebfohielmmehodmfbbebbbpei|fooolghllnmhmmndgjiamiiodkpenpbb|pnlccmojcmeohlpggmfnbbiapkmbliob|ghmbeldphafepmbegfdlkpapadhbakde|oboonakemofpalcgghocfoadofidjkkk)"
         + "|^safari-web-extension://", options: .caseInsensitive)
     private static let others = ["org.mozilla.", "com.apple.safari", "app.zen-browser.", "org.torproject.", "com.duckduckgo.", "net.waterfox.", "io.gitlab.librewolf", "one.ablaze.floorp", "com.kagi."]
-    private static func isBrowser(_ pid: pid_t) -> Bool { let b = Apps.of(pid).bundle; return AX.chromium.contains(b) || others.contains(where: b.hasPrefix) }
+    static func isBrowser(_ pid: pid_t) -> Bool { let b = Apps.of(pid).bundle; return AX.chromium.contains(b) || others.contains(where: b.hasPrefix) }
     private static func page(_ w: Win) -> Page? {
         let title = w.title ?? ""
         if title.isEmpty ? w.frame.width < 140 || w.frame.height < 100 : !hits(settingsPage, title) { return nil }
@@ -377,6 +377,7 @@ enum Secrets {
         if hits(apps, a.app) || hits(titles, w.title ?? "") { return a.app.isEmpty ? w.title ?? "passwords" : a.app }
         return nil
     }
+    private static let dockLayer = Int(CGWindowLevelForKey(.dockWindow))
     /** The first window with passwords of which a part can be seen: from the front to the back, less what stands before it. */
     private static func inSight() -> String? {
         var before: [CGRect] = []
@@ -384,8 +385,8 @@ enum Secrets {
         var overview = false
         for w in list where w.alpha > 0 && sees(w.frame) {
             let p = page(w), app = Apps.of(w.pid)
-            // Mission Control shows every window, also those behind others.
-            if app.bundle == "com.apple.dock" && w.layer > 0 && w.layer < 24 && screens.contains(where: { abs($0.width - w.frame.width) < 2 && abs($0.height - w.frame.height) < 2 }) { overview = true }
+            // Mission Control shows every window, also those behind others. The Dock itself is a window over the whole screen too, always, at its own height.
+            if app.bundle == "com.apple.dock" && w.layer > 0 && w.layer < 24 && w.layer != dockLayer && screens.contains(where: { abs($0.width - w.frame.width) < 2 && abs($0.height - w.frame.height) < 2 }) { overview = true }
             if let s = secret(w) ?? (p?.says.flatMap { $0.isEmpty ? nil : $0 }) {
                 var left = [w.frame]
                 for b in before { left = left.flatMap { less($0, b) } }
@@ -446,8 +447,9 @@ enum AX {
         let b = Apps.of(pid).bundle
         if known || b.hasPrefix("com.apple.") || Apps.isOwn(pid) { return }
         let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        let listens = AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success
         if chromium.contains(b) { AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue) }
+        if !listens && !Secrets.isBrowser(pid) { waking.lock(); awake[pid] = -100_000; waking.unlock() } // it has no page to wait for
     }
     static func justWoke(_ pid: pid_t) -> Bool { waking.lock(); defer { waking.unlock() }; return now() - (awake[pid] ?? 0) < 4000 }
 
@@ -517,7 +519,10 @@ enum AX {
     }
     /** The words that stand in it. */
     static func words(_ n: Node, most: Int = 8) -> String {
-        clean(flat(n.e, cap: 60, until: now() + 400).dropFirst().filter { ["Text", "Image"].contains(kind($0)) || $0.role == "AXTextField" && !secure($0) }.map { $0.role == "AXTextField" ? clean($0.value as? String) : name($0) }.filter { !$0.isEmpty }.prefix(most).joined(separator: " "))
+        let all = flat(n.e, cap: 60, until: now() + 400).dropFirst()
+        let said = all.filter { kind($0) == "Text" || $0.role == "AXTextField" && !secure($0) }.map { $0.role == "AXTextField" ? clean($0.value as? String) : name($0) }.filter { !$0.isEmpty }
+        // The name of a picture ("Arrow Down Circle") counts only where there are no words.
+        return clean((said.isEmpty ? all.filter { kind($0) == "Image" }.map(name).filter { !$0.isEmpty } : said).prefix(most).joined(separator: " "))
     }
 
     /** A thing and everything in it, in the order in which it stands there. Of long lists only what can be seen; of closed menus nothing. */
@@ -658,7 +663,7 @@ enum AX {
         var e = hit(app, p)
         // Chromium first gives what it found the last time, and asks the page meanwhile.
         if words && !apple { rest(40); e = hit(app, p) }
-        for _ in 0..<12 where !apple && justWoke(w.pid) { // it has just been asked to describe its page for the first time
+        for _ in 0..<12 where words && !apple && justWoke(w.pid) { // it has just been asked to describe its page for the first time
             guard let x = e, let n = node(x), ["Document", "Group", "Pane", "Window", "Custom"].contains(kind(n)), n.children.isEmpty || n.role != "AXWebArea" && !inPage(x) else { break }
             rest(150); e = hit(app, p)
         }
@@ -801,19 +806,24 @@ enum AX {
         if let bar = element(get(AXUIElementCreateApplication(pid), kAXMenuBarAttribute)) { roots.append(contentsOf: elements(get(bar, kAXChildrenAttribute))) }
         if let m = menu(pid) { roots.insert(m, at: 0) }
         let until = now() + 8000, whole = node(w)?.frame ?? part
-        var items: [Map] = [], seen: [CFHashCode: [AXUIElement]] = [:]
+        var items: [Map] = [], seen: [CFHashCode: [AXUIElement]] = [:], paths = Set<String>()
+        let finder = Apps.of(pid).bundle == "com.apple.finder"
         for (i, r) in roots.enumerated() {
             let inWindow = CFEqual(r, w), all = i > 0 && !inWindow ? node(r).map { [$0] } ?? [] : flat(r, cap: 4000, until: until)
             // What is scrolled away lies outside of the part that shows it.
             let views = all.filter { ["AXScrollArea", "AXWebArea"].contains($0.role) && $0.frame.width > 0 }.map(\.frame)
             for n in all where items.count < 150 {
-                let k = kind(n), f = n.frame, mid = CGPoint(x: f.midX, y: f.midY)
+                var k = kind(n)
+                let f = n.frame, mid = CGPoint(x: f.midX, y: f.midY)
+                // A file in a folder is a picture and a name, and nothing says that it can be pressed.
+                let path = finder && inWindow && ["Image", "Group", "Edit", "Text", "Custom", "DataItem", "TreeItem"].contains(k) && part.contains(mid) ? file(n.e, pid) : nil
+                if let path { if !paths.insert(path).inserted { continue }; k = "ListItem" }
                 if !(pressable.contains(k) || k == "Document") || f.width < 3 || f.height < 3 || !part.contains(mid) || (inWindow && !whole.contains(mid)) || n.role == "AXCell" { continue }
                 if inWindow && hidden(n, views, mid) { continue }
                 let h = CFHash(n.e)
                 if seen[h]?.contains(where: { CFEqual($0, n.e) }) == true { continue }
                 seen[h, default: []].append(n.e)
-                let name = clean(name(n))
+                let name = path.map { ($0 as NSString).lastPathComponent } ?? clean(name(n))
                 if name.isEmpty && k != "Edit" && k != "ComboBox" { continue }
                 if !find.isEmpty && !alike(name, find) { continue }
                 items.append(["name": cut(name, 90), "type": k, "x": Int(mid.x), "y": Int(mid.y), "on": n.on])
@@ -864,7 +874,8 @@ enum Keys {
     /** "ctrl" is the key for shortcuts, which on a Mac is Command; its own Control is "macctrl" (src/dive/mac/keys.ts). */
     private static let mods: [String: (CGKeyCode, CGEventFlags)] = ["ctrl": (0x37, .maskCommand), "win": (0x37, .maskCommand), "macctrl": (0x3B, .maskControl), "alt": (0x3A, .maskAlternate), "shift": (0x38, .maskShift)]
     private static let media: [String: Int] = ["volumeup": 0, "volumedown": 1, "volumemute": 7, "playpause": 16, "nexttrack": 17, "prevtrack": 18]
-    private static let every: CGEventFlags = [.maskCommand, .maskControl, .maskAlternate, .maskShift]
+
+    private static let specials = Set(named.filter { !["enter", "tab", "space", "backspace", "esc"].contains($0.key) }.values)
 
     /** Where each letter is on this keyboard. */
     @Shared static var layout: [String: (CGKeyCode, CGEventFlags)] = [:]
@@ -895,7 +906,10 @@ enum Keys {
     }
     private static func post(_ code: CGKeyCode, _ down: Bool, _ flags: CGEventFlags, _ text: String? = nil) {
         guard let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { return }
-        e.flags = e.flags.subtracting(every).union(flags)
+        // All of them are said each time: macOS leaves the sign of the fn key on whatever is made after a "delete" or an arrow, and fn with a letter
+        // is a shortcut of its own (fn+q opens a note).
+        let arrow = (0x7B...0x7E).contains(code), special = specials.contains(code)
+        e.flags = flags.union(.maskNonCoalesced).union(special ? .maskSecondaryFn : []).union(arrow ? .maskNumericPad : [])
         if let text { let u = Array(text.utf16); e.keyboardSetUnicodeString(stringLength: u.count, unicodeString: u) }
         e.post(tap: .cghidEventTap)
     }

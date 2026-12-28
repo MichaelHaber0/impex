@@ -53,6 +53,7 @@ const arm = (own: number[] = [], speed: "deliberate" | "balanced" | "fast" = "ba
 /** As a model writes them. */
 const press = (words: string, terminal = false) => hands.keys(parseKeys(macKeys(words, terminal)));
 const empty = async () => { await hands.click(mid("Your name"), "left", 1); await press("cmd+a delete"); await sleep(150); };
+const theDock = () => execFileSync(program, ["dock"], { encoding: "utf8" }).trim();
 const quit = async (name: string) => { try { execFileSync("/usr/bin/pkill", ["-x", name]); } catch { /* it is not there */ } await sleep(700); };
 const WHOLE = { x: 0, y: 0, w: 4000, h: 3000 };
 const inFront = async (app: string, ms = 15_000) => { for (const t = Date.now(); ; await sleep(200)) { const f = await hands.front(); if (f.app === app) return f; if (Date.now() - t > ms) throw new Error(`${app} did not come to the front: ${JSON.stringify(f)}`); } };
@@ -263,7 +264,7 @@ const steps: Array<[string, () => Promise<string | void>]> = [
     expect(wrote === "done", `it could not write in the window behind: ${wrote}`);
     expect(text() === n, "it wrote into its own window");
     const there = await hands.focus();
-    expect(there.front.app === "textedit" && there.control?.value === "to textedit", JSON.stringify(there));
+    expect(there.front.app === "textedit" && there.control?.value?.toLowerCase() === "to textedit", JSON.stringify(there));
     shot("textedit");
     await press("cmd+a delete");
   }],
@@ -320,7 +321,16 @@ const steps: Array<[string, () => Promise<string | void>]> = [
     await sleep(300);
     expect(await hands.secret(t) !== "", "it was there a moment ago");
     const covered = await hands.secret(Date.now());
-    expect(covered === "", `covered: ${covered}`);
+    expect(covered === "", `covered: ${covered}; ${theDock()}`);
+    execFileSync("/usr/bin/open", ["-a", "Mission Control"]); // it shows all windows side by side, also the covered one
+    await sleep(1500);
+    const overview = await hands.secret(Date.now()), dock = theDock();
+    shot("mission-control");
+    execFileSync("/usr/bin/open", ["-a", "Mission Control"]);
+    await sleep(1500);
+    console.log(`      the Dock's windows in Mission Control: ${dock}, after it: ${theDock()}`);
+    expect(overview !== "", `in Mission Control: nothing; ${dock}`);
+    expect(await hands.secret(Date.now()) === "", "after Mission Control it is still seen");
     await vaultDoes("half");
     await sleep(200);
     expect(await hands.secret(Date.now()) !== "", "half covered");
@@ -350,6 +360,7 @@ const steps: Array<[string, () => Promise<string | void>]> = [
     shot("finder");
     const { items } = await hands.controls(WHOLE), names = items.map((i) => i.name);
     const item = items.find((i) => /^invoice/.test(i.name) && i.type !== "Edit");
+    if (!item) console.log(execFileSync(program, ["tree", "com.apple.finder"], { encoding: "utf8" }));
     expect(Boolean(item), `the folder: ${JSON.stringify(items.slice(0, 60))}`);
     const at = await hands.at({ x: item!.x, y: item!.y });
     expect(at.name === "invoice.command" && at.type === "ListItem" && at.front.title === "things", JSON.stringify(at));
@@ -397,6 +408,7 @@ const steps: Array<[string, () => Promise<string | void>]> = [
   ["a real page in Chrome: a sign with a tip, a list, a drop place, a number that jumps to the password, a question of the browser", async () => {
     await openPage();
     const bin = await hands.at(on(42, 142));
+    if (bin.type !== "Button") console.log(execFileSync(program, ["tree", "com.google.Chrome"], { encoding: "utf8" }));
     expect(bin.type === "Button" && /Delete all photos/.test(`${bin.name} ${bin.tip}`), `the sign: ${JSON.stringify(bin)}`);
     const list = await hands.at(on(180, 135));
     expect(list.type === "ComboBox", `the list: ${JSON.stringify(list)}`);
@@ -466,7 +478,7 @@ async function openPage(html = page()): Promise<void> {
   chrome = spawn("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", [`--user-data-dir=${path.join(folder, `chrome${Date.now()}`)}`, "--no-first-run", "--no-default-browser-check", "--disable-sync", "--use-mock-keychain", "--password-store=basic", "--window-position=0,30", "--window-size=1000,700", pathToFileURL(file).href], { stdio: "ignore" });
   for (const t = Date.now(); ; await sleep(500)) {
     const front = await hands.front();
-    const first = /^Dive page/.test(front.title) ? (await hands.controls(WHOLE, "your name here").catch(() => ({ items: [] }))).items[0] : undefined;
+    const first = /^Dive page/.test(front.title) ? (await hands.controls(WHOLE, "your name here").catch(() => ({ items: [] }))).items.find((i) => i.name === "Your name here") : undefined; // Chrome's own "You" is like it too
     if (first) { origin = { x: first.x - 120, y: first.y - 32 }; break; }
     if (Date.now() - t > 60_000) { shot("page"); throw new Error(`the page did not open: ${JSON.stringify(front)}`); }
   }

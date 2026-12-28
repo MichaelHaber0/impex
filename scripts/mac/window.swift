@@ -48,7 +48,7 @@ final class Main: NSObject, NSApplicationDelegate, NSTextViewDelegate, NSTextFie
         let choice = NSPopUpButton(frame: at(250, 250, 160, 28)); choice.addItems(withTitles: ["More", "Delete all photos"]); choice.setAccessibilityLabel("Choice")
         for x in [box, secret, press, delete, ask, list, one, choice] { v.addSubview(x) }
         NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { e in if e.keyCode == 0x62 && !(e.type == .keyDown && e.isARepeat) { say(["e": e.type == .keyDown ? "keydown" : "keyup"]) }; return e }
-        w.setFrameTopLeftPoint(NSPoint(x: 120, y: high() - 80))
+        w.setFrameTopLeftPoint(NSPoint(x: 1040, y: high() - 80))
         w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [self] in
             var places: [String: [CGFloat]] = [:]
@@ -107,7 +107,26 @@ func user() {
     }
 }
 
+/** What a program tells macOS about its window, for looking into a failure. */
+func tree(_ bundle: String) {
+    guard let a = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first else { print("it does not run"); return }
+    func get(_ e: AXUIElement, _ n: String) -> AnyObject? { var v: CFTypeRef?; return AXUIElementCopyAttributeValue(e, n as CFString, &v) == .success ? v : nil }
+    var n = 0
+    func show(_ e: AXUIElement, _ deep: Int) {
+        if n > 250 || deep > 30 { return }
+        n += 1
+        let words = ["AXTitle", "AXDescription", "AXValue", "AXURL"].compactMap { k in get(e, k).map { "\(k.dropFirst(2))=\(String(describing: $0).prefix(60))" } }.joined(separator: " ")
+        print(String(repeating: " ", count: deep) + "\(get(e, "AXRole") ?? "?" as NSString) \(get(e, "AXSubrole") ?? "" as NSString) " + words)
+        for c in get(e, "AXChildren") as? [AXUIElement] ?? [] { show(c, deep + 1) }
+    }
+    if let w = get(AXUIElementCreateApplication(a.processIdentifier), "AXFocusedWindow") { show(w as! AXUIElement, 0) } else { print("it says nothing") }
+}
+
 switch CommandLine.arguments.dropFirst().first ?? "" {
+case "tree": tree(CommandLine.arguments.last!)
+case "dock":
+    let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+    say(["dock": all.filter { $0["kCGWindowOwnerName"] as? String == "Dock" }.map { d -> [String: Any] in ["layer": d["kCGWindowLayer"] ?? 0, "name": d["kCGWindowName"] ?? "", "bounds": d["kCGWindowBounds"] ?? ""] }])
 case "user": user()
 case "vault": let a = NSApplication.shared, d = Vault(); a.delegate = d; a.setActivationPolicy(.regular); a.run()
 default: let a = NSApplication.shared, d = Main(); a.delegate = d; a.setActivationPolicy(.regular); a.run()
