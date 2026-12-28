@@ -23,6 +23,12 @@ Format:
 - Verified: `guardrails-adr0478.test.ts` and the safeword, account and settings tests (mocked); the button in a real headless Chrome.
 - Not verified: the change carried between the real PC and server.
 
+## 2026-12-28: the free Oracle server's line works on an account that lists A2 (Claude Code, branch claude/project-thread-fcrz06; E-2186, ADR-0416)
+- Cause: the owner's real run stopped, because Oracle lists its paid A2 servers for his free account. No other paid kind is listed.
+- Changed: `deploy/model-host/create.sh --unattended` locks A2 with the account's own quota and goes on only when Oracle confirms that none is left.
+- Verified: `own-model-server-adr0416.test.ts` (Oracle is a stand-in); Oracle's real program sends the four new calls as Oracle's documentation has them (to a local stand-in).
+- Not verified: whether Oracle lets a free account set a quota. If it refuses, the line stops as before, gives no right and shows Oracle's words.
+
 ## 2026-12-28: IMPEX has a computer of its own (Claude Code, branch claude/project-thread-r80sze, PR #410; E-2560, ADR-0469)
 - Changed: new `deploy/model-host/computer/` (Debian with screen, browser, office), `src/computer/`, `scripts/probe-own-computer.ts`; `gateway.mjs` hands on `/computer/`, `install.sh` sets it up last; `src/workspace/browser.ts` works in that browser where there is no Chrome.
 - Verified: `own-computer-adr0469.test.ts` (offline); `model-host.yml` on Ubuntu 24.04 on Arm: the real setup, IMPEX's own tools straight and through a proxy, the wall (Oracle's 169.254.169.254, the machine itself, private addresses, mail ports), restart, fresh start.

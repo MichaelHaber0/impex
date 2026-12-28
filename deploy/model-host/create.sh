@@ -7,7 +7,8 @@
 # can be closed. It also lets Oracle keep copies of your running server's whole disk, at most 4 of the 5 that are free.
 #
 # It never goes above the free allowance: 2 Arm cores and 12 GB of memory in all, and 200 GB of disk in all, counting what
-# you have already. If that is used up, it stops and says so. It changes nothing on the servers you have.
+# you have already. If that is used up, it stops and says so. It changes nothing on the servers you have. If Oracle lists its paid
+# A2 servers for the account, --unattended locks that kind first (a rule named impex-free-only, which costs nothing).
 set -euo pipefail
 NAME=impex-models
 FREE_CORES=2; FREE_MEMORY=12; FREE_DISK=200; LEAST_DISK=50; MOST_DISK=150
@@ -63,7 +64,38 @@ paid_kinds() {
   some="$(jq -r '[.data[] | select((.name | test("(core|gpu|bm|dvh|vm).*count")) and (.name | test("-a1-|micro|reserv|regional") | not) and (.value // 0) > 0) | .name] | unique | join(" ")' <<<"$limits")" || return 1
   # A free account has 2 cores of the free kind, older ones 4. More than that is an account that pays for the rest.
   more="$(jq -r '[.data[] | select((.name | test("^standard-a1-core.*count")) and (.value // 0) > 4) | " \(.name)=\(.value)"] | unique | join("")' <<<"$limits")" || return 1
+  # Oracle lists this one newer Arm kind for the owner's free account too (2026-12-28). Alone it is no sign of a paying account, which has many
+  # kinds: it is locked, and counts as gone only when Oracle itself says that none can be made any more.
+  if [ "$some$more" = "$LOCKABLE" ]; then
+    if locked "$limits" || { lock && WAIT=yes locked "$limits"; }; then return 0; fi
+  fi
   printf '%s' "$some$more"
+}
+LOCKABLE=standard-a2-core-count
+# True when Oracle says, for every place the kind is listed for, that the account's own rule leaves none of it.
+locked() {
+  local zones z left n zone
+  zones="$(jq -r --arg k "$LOCKABLE" '.data[] | select(.name == $k and (.value // 0) > 0) | ."availability-domain" // "-"' <<<"$1")" || return 1
+  [ -n "$zones" ] || return 1
+  for ((n = 0; n < 20; n++)); do
+    left=""
+    for z in $zones; do
+      zone=(); [ "$z" = - ] || zone=(--availability-domain "$z")
+      o limits resource-availability get --compartment-id "$TENANCY" --service-name compute --limit-name "$LOCKABLE" "${zone[@]}" 2>/dev/null | jq -e '.data."effective-quota-value" == 0' >/dev/null || left=yes
+    done
+    [ -n "$left" ] || return 0
+    [ -n "${WAIT:-}" ] || return 1
+    sleep "$((PAUSE < 15 ? PAUSE : 15))"
+  done
+  echo "Oracle took the lock but does not confirm it yet. Paste the same line again in ten minutes." >&2; return 1
+}
+# The account's own rule (Oracle calls it a quota, and it is free): no server of that kind, anywhere in the account. It touches nothing that runs.
+lock() {
+  local id rule="[\"set compute-core quota $LOCKABLE to 0 in tenancy\"]"
+  echo "Locking the one paid kind of server Oracle lists for this account, so that nobody can make one by mistake. This can take five minutes ..." >&2
+  id="$(list limits quota list --compartment-id "$TENANCY" --name impex-free-only | jq -r '.data[0].id // empty')" || return 1
+  if [ -z "$id" ]; then o limits quota create --compartment-id "$TENANCY" --name impex-free-only --description "Keeps this account free: no paid servers. Made by IMPEX." --statements "$rule" >/dev/null
+  else o limits quota update --quota-id "$id" --statements "$rule" --force >/dev/null; fi
 }
 # Oracle copies the running server's whole disk by itself: one a day kept a day, one a week kept eight days, so never more than 4 at once.
 # It is extra: when a step fails it says so, and everything else goes on. (Every step returns by itself: bash ignores "set -e" in here.)
