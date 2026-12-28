@@ -40,7 +40,7 @@ export const scripts = new Map<string, (talk: LiveTalk) => void>();
 export function answerLive(m: Record<string, any>, talk: LiveTalk): void {
   if (m.setup) return talk.say({ setupComplete: {} });
   const text = m.realtimeInput?.text as string | undefined;
-  if (text) scripts.get(text)?.(talk);
+  if (text) scripts.get(text.replace(/\n\(Seen on the screen meanwhile.*$/s, ""))?.(talk); // what was seen goes along with their words
 }
 
 export function diveSteps(h: Harness): Step[] {
