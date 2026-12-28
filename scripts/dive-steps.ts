@@ -26,7 +26,7 @@ export const scripts = new Map<string, (talk: LiveTalk) => void>();
 export function answerLive(m: Record<string, any>, talk: LiveTalk): void {
   if (m.setup) return talk.say({ setupComplete: {} });
   const text = m.realtimeInput?.text as string | undefined;
-  if (text) scripts.get(text)?.(talk);
+  if (text) scripts.get(text.replace(/\n\(No picture goes with this\.[^]*$/, ""))?.(talk); // on a slow computer it may not know for a moment whether passwords can be seen
 }
 
 export function diveSteps(h: Harness): Step[] {
@@ -52,7 +52,7 @@ export function diveSteps(h: Harness): Step[] {
     scripts.set(wish, (t) => t.say({ toolCall: { functionCalls: [{ id: `c${before}`, name, args }] } }));
     await type(wish);
     if (meanwhile) await meanwhile();
-    await h.until(`an answer to "${wish}"`, 60, () => answers().length > before);
+    await h.until(`an answer to "${wish}"`, 60, () => answers().length > before).catch((e: Error) => { throw new Error(`${e.message}\nThe last words it got: ${JSON.stringify(h.live.talks.flatMap((t) => t.got).map((m) => m.realtimeInput?.text).filter(Boolean).slice(-4))}`); });
     return answers().at(-1)!;
   };
 
