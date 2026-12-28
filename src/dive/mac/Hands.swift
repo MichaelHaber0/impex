@@ -609,11 +609,11 @@ enum AX {
         return (best.map { above[$0] } ?? hit, above, best != nil)
     }
     static func read(_ e: AXUIElement?, written: Bool = false) -> Map? {
-        guard let e, let (c, above, press) = pick(e) else { return nil }
+        guard let e, let (c, above, can) = pick(e) else { return nil }
         var kind = kind(c), name = cut(name(c), 200), m: Map = [:]
         let around = above.filter { !CFEqual($0.e, c.e) }.map { self.name($0) }.filter { !$0.isEmpty && $0.count <= 200 }
         let secret = secure(c) || secure(above[0]), pid = pid(e)
-        var press = press
+        var press = can
         if !(written && kind == "Edit"), let path = file(e, pid) { // not while its name is being changed
             kind = "ListItem"; press = true
             name = (path as NSString).lastPathComponent
