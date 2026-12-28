@@ -66,7 +66,11 @@ export function diveSteps(h: Harness): Step[] {
     scripts.set(wish, (t) => t.say({ toolCall: { functionCalls: [{ id: `c${before}`, name, args }] } }));
     await type(wish);
     if (meanwhile) await meanwhile();
-    await h.until(`an answer to "${wish}"`, 60, () => answers().length > before);
+    await h.until(`an answer to "${wish}"`, 60, () => answers().length > before).catch(async (e: Error) => {
+      const now = await inside("bar", 'return JSON.stringify({ state: document.body.dataset.state, bar: document.body.innerText.slice(0, 400), eye: document.getElementById("eye").dataset.eye, film: Boolean(film.srcObject), filmedAt, now: Date.now(), wanted, unsent, writes, happened });').catch(String);
+      await shot("9-no-answer").catch(() => {});
+      throw new Error(`${e.message} The bar: ${now}`);
+    });
     return answers().at(-1)!;
   };
 

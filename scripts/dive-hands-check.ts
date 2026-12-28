@@ -140,8 +140,10 @@ const steps: Array<[string, () => Promise<string | void>]> = [
     await vaultDoes("gone");
     await until("it closes", 3000, has("closed"));
     expect(!/In the way|Hands check|KeePass/.test(JSON.stringify(all())), "a title is in what it tells");
-    await hands.keys([["ctrl", "a"]]); await hands.keys([["delete"]]);
-    await sleep(300);
+    await until("the user is done", 4000, () => count("idle") === count("taken"));
+    await hands.keys([["backspace"]]);
+    await until("the letter is gone", 3000, () => text() === "");
+    events.length = 0;
     return took.join(", ");
   }],
   ["click, right click, double click", async () => {
