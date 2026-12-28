@@ -36,7 +36,7 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
   live-verified; live "partial": website (1), notification (2), memory (10). `docs/acceptance/RESULTS.md`.
 - Live verification of a deploy (ADR-0288): `npm run live:verify` (`docs/live-verification.md`) runs on the PC after a deploy; results in
   "Verified capabilities vs not" below and in `docs/evals/`.
-- `docs/capabilities.json`: 75 capabilities in five classes, checked by `test/unit/acceptance.test.ts`.
+- `docs/capabilities.json`: 100 capabilities in five classes, checked by `test/unit/acceptance.test.ts`.
 
 ## What runs where (2026-12-28 12:16 UTC, from the deploy reports)
 | Where | Runs | Since (UTC) | Way back |
@@ -47,6 +47,9 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
 | Server, public website (`impex-public.service`) | 3ffa90ee | 2026-12-28 00:32 | the updater, back to 100f8bcd |
 
 A second copy of IMPEX, installed from the download, also runs on the owner's PC; it follows `deploy/live-pc.json` and takes a new version when it starts.
+
+The second Oracle server (open models, ADR-0416, and IMPEX's own computer, ADR-0469) does not exist yet: it waits for the owner's one line (`docs/last-steps.md`) and for a free Arm
+server at Oracle. Both are tested on GitHub's Arm machines only (workflow `model-host`).
 
 - **"Not deployed" in an older row, entry or pull request is out of date when its change is on `main` before these commits.** Check:
   `git merge-base --is-ancestor <commit> <what runs there>`. Deployed is not live-verified: see "Verified capabilities vs not".
