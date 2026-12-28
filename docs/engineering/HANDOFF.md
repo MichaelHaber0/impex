@@ -17,6 +17,13 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-28: IMPEX Dive in IMPEX for Mac (Claude Code, branch claude/project-thread-m5cpmp, PR #409; E-2520..E-2523, ADR-0463)
+- Changed: new `src/dive/mac/` (`Hands.swift` = mouse, keyboard, controls, screen; `keys.ts`, `apps.ts`), `scripts/{build-mac-hands,dive-hands-check-mac}.ts`, `scripts/mac/window.swift`, `mac.yml`; a Mac's keys, names and files in `policy.ts`, `steps.ts`, `lines.ts`, `hands.ts`, `session.ts`; `dive.cjs`, `check-mac-app.ts`, `window-check.ts`, `dive-steps.ts`; `shared/running.ts` (E-2523).
+- Review (`/code-review`, twice): 12 and 8 points, all right, all repaired (E-2521).
+- Verified on GitHub's real Macs (`mac.yml`, `pc-app.yml`): 26 steps with the real mouse and keyboard (Finder, TextEdit, Terminal, Chrome, a pretend password manager, Mission Control, a drawing); the real bar with a pretend Google; the installed app asks for macOS's two switches, goes on by itself after them and still has them after an update.
+- Not verified: a person's Mac, Google's real model on a Mac, two monitors, the iPhone call from a Mac, other languages of macOS.
+- Known: macOS keeps the two switches for IMPEX.app only as long as its signature stays; the app is not signed by Apple, so a newly downloaded one has to be allowed again.
+
 ## 2026-12-28: Dive works for hours without stopping (Claude Code, branch claude/project-thread-ldmy06; ADR-0444 part five)
 - Cause, from the owner's log on his second PC: the line to Google broke (1006) while nothing ran and Dive closed itself; none of his jobs counted as a goal (that began at twelve steps).
 - Changed: `src/dive/{goal,session,dive,prompt}.ts`, `dive.cjs`, `link.cjs`: goals from three steps on, no end after 7 idle minutes, "for two hours", a broken line, a dead helper and a restarted IMPEX go on with the job, the computer stays awake.
@@ -373,12 +380,3 @@ Next release: name a green commit of main in `deploy/live-pc.json`; do it after 
 - Not verified: a real voice note, picture, PDF, call or weather question on these versions.
 - Open: the owner's voice note from a phone. The restart needs the owner's own answer, in the thread that does it, to a question that names it. From now on the updater
   moves the line (ADR-0409, PR 292): it keeps changing the same two drop-ins, `99-release-r202612250746-df7c4370.conf`; add no newer one beside them.
-
-## 2026-12-25: deploys 21 and 22, the way to his PC is open, four pull requests joined (Claude Code, deploy thread, PR 308; E-2045..E-2047)
-- Live: 21 = df7c4370 (long goals 2) on the server 07:37Z, b17560e6 on the PC 07:39Z; 22 = b3704c66 (safeword, PRs 242 and 290) on the server 18:18Z by its own updater, 00857dfe on the PC 18:20Z. The bridge units went in by hand 18:39Z: a job from the server was answered by his PC.
-- Joined here: PRs 299, 291, 293, 207; after them 309, 310, 280 (small). Added: the fence lets Node read the package.json beside `data/` (E-2047); the bridge test waits until the way is open, because `systemctl` waits for IMPEX alone.
-- Verified: the fence test with a real kernel fence as an ordinary user, red without the cure.
-- Learned: a program that runs "in the fence" in a test with a stand-in fence proves nothing about the fence; after each deploy run one workspace program on the server.
-- Live as deploy 23: 7c54dacd on the server 20:12Z, 2ad3ae60 on the PC 20:13Z; a workspace program, a test run in the fence and a job for the PC worked there.
-- Live as deploy 24: 273d91a4 (PRs 210, 309, 310, 280, 281; PR 311) on the server 21:40Z. The PC was offline: its update, the look inside the server and a live website are owed. Joined next in PR 314: PRs 201 and 313, E-2048 (a lost request is no dead link) and E-2049 (the Linux check's time limit). A goal test with a fixed date went red by the calendar on 12-26 (its round now gets the test clock).
-- Not changed, looked at: `shut` in `src/app.ts` leaves out a Linux desktop with the Business OS on and no fence. There the Business OS already refuses to run, and his own shell must not stop.
