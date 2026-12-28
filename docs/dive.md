@@ -42,9 +42,10 @@ another by itself when the work is there. A window that opened on another monito
 ## A goal
 Say what you want and that it should go on to the end ("play this game until you win", "fill in the whole form"), or type `/goal` and the goal. Dive then goes on by
 itself: it looks, acts, checks, and tries another way when one fails. It ends when it has seen twice that the goal is reached, when it finds no way after several tries, or when you press
-Stop. There is no limit on time or steps, but Google's free allowance has one: when it is used up Dive goes on slowly without pictures and tries Google again every few minutes.
+Stop. There is no limit on time or steps, and a time you give ("play chess for two hours") is used up. While it works Windows does not go to sleep or lock by itself (closing a laptop's lid still ends it). Google's free allowance has a limit: when it is used up Dive goes on slowly without pictures and tries Google again every few minutes.
 If no free model answers at all it says so once, waits longer and longer (up to a quarter of an hour) and goes on by itself; only after half a day without any answer it gives up.
-A job that takes more than twelve steps becomes a goal by itself. Google ends each connection after about an hour: Dive finishes the step it is at, connects again and goes on with the job.
+Any job of three steps or more goes on by itself in the same way until it is done. When the connection to Google breaks, Windows' helper ends, or IMPEX is started again, Dive goes on with the job.
+It gives up only when nothing at all was done for three hours. Google ends each connection after about an hour: Dive finishes the step it is at, connects again and goes on with the job.
 
 **Games.** It can hold keys down, turn the view with the mouse and click where the mouse is. It gets about one picture a second and needs a second or more to think, so card, board, puzzle,
 turn-based and slow point-and-click games are what it is made for. Shooters, racing and anything that needs quick reactions are too fast for it. Games with a guard against

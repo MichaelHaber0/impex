@@ -6,7 +6,7 @@ const all = $("all"), pill = $("pill"), box = $("text");
 const COLORS = { yellow: "#ffff00", red: "#ff4d4d", green: "#37e05b", blue: "#4da3ff", orange: "#ff9d2e", pink: "#ff7ad9", white: "#ffffff", black: "#111111" };
 const send = (m) => window.dive.send(m);
 
-let state = "connecting", settings = {}, status = {}, open = false, hears = true;
+let state = "connecting", settings = {}, status = {}, open = false, hears = true, held = false; // held: a long job waits for IMPEX to come back
 
 // ---------- what is going on ----------
 const SAYS = {
@@ -17,7 +17,7 @@ function show(next) {
   state = next;
   document.body.dataset.state = next;
   box.placeholder = next === "listening" ? (micIsOn() ? "Listening. Talk or type" : "Type what you need") : SAYS[next] ?? "";
-  $("stop").hidden = !["thinking", "working", "paused", "review"].includes(next);
+  $("stop").hidden = !["thinking", "working", "paused", "review"].includes(next) && !(held && next === "connecting");
   send({ t: "busy", on: ["thinking", "working", "paused", "review"].includes(next) });
 }
 
@@ -296,19 +296,28 @@ pill.onsubmit = (e) => {
   e.preventDefault();
   const text = box.value.trim();
   if (state === "off") { show("connecting"); send({ t: "again" }); return; }
+  if (!open && held && /^\W*(?:please\W+)?(?:stop|cancel|never ?mind|forget it)\b/i.test(text)) { box.value = ""; return halt(); }
   if (!text || !open) return;
   box.value = "";
   answered = true;
   send({ t: "text", text }); // before the keyboard is free again: what they wrote may change the next step
   writing(false);
 };
-$("stop").onclick = () => send({ t: "stop" });
+/** While IMPEX is away nothing would come of it there: the job is dropped here, so that it does not come back. */
+function halt() {
+  send({ t: "stop" });
+  if (open || !held) return;
+  held = false;
+  show("connecting");
+  note("Stopped. I won't go on with that job.");
+}
+$("stop").onclick = halt;
 $("close").onclick = () => send({ t: "close" });
 addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   if (asked) reviewed(false);
   else if (!$("settings").hidden) gear(false);
-  else if (!$("stop").hidden) send({ t: "stop" });
+  else if (!$("stop").hidden) halt();
 });
 
 window.dive.on((m) => {
@@ -325,7 +334,7 @@ window.dive.on((m) => {
       else if (status.keys && !status.keys.ok) note(KEYS_TAKEN(status.keys));
       break;
     case "mode": hears = m.mode === "live" || status.hears !== false; if (settings.mic && hears && !ears) void micOn(); if (!hears && ears) micOff(); break;
-    case "state": show(m.state); break;
+    case "state": if (m.state !== "connecting") held = false; show(m.state); break;
     case "heard": if (!m.typed) send({ t: "spoken" }); words("said", ""); answered = true; words("heard", m.text); break;
     case "said": said(m); break;
     case "voice": speak(m.d); break;
@@ -340,7 +349,7 @@ window.dive.on((m) => {
     case "settings": use(m.settings); break;
     case "mic": if (m.on) void micOn(); else micOff(); break; // the owner's phone has the word, or gives it back
     case "focus": box.focus(); break;
-    case "offline": open = false; hush(); reviewed(); show("connecting"); words("note", m.text); break;
+    case "offline": open = false; held = Boolean(m.job); hush(); reviewed(); show("connecting"); words("note", m.text); break;
     case "ended": open = false; hush(); reviewed(); micOff(); show("off"); note(m.text); break;
   }
 });

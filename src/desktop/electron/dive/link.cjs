@@ -44,7 +44,7 @@ function createLink({ ask, on, ended }) {
           if (!line) continue;
           const m = JSON.parse(line);
           if (m.t === "ping") continue;
-          if (m.t === "end") return end(m.why, true);
+          if (m.t === "end") return end(m.why, !m.again);
           if (m.t === "open") { id = m.id; void pump(); }
           on(m);
         }
