@@ -1803,7 +1803,7 @@
   {
    "id": "dive",
    "area": "channels",
-   "name": "IMPEX Dive: live voice and typed control of the Windows PC with drawings on the screen, like ChatGPT's Skydive (ADR-0393)",
+   "name": "IMPEX Dive: live voice and typed control of the Windows PC or Mac with drawings on the screen, like ChatGPT's Skydive (ADR-0393)",
    "status": "partially-verified",
    "paths": [
     "src/dive/dive.ts",
@@ -1820,6 +1820,10 @@
     "src/dive/live.ts",
     "src/dive/private.ts",
     "src/dive/windows/Hands.cs",
+    "src/dive/mac/Hands.swift",
+    "src/dive/mac/apps.ts",
+    "src/dive/mac/keys.ts",
+    "scripts/dive-hands-check-mac.ts",
     "src/desktop/electron/dive/dive.cjs",
     "scripts/dive-steps.ts",
     "scripts/dive-hands-check.ts",
@@ -1837,6 +1841,7 @@
      "test/unit/dive-live.test.ts",
      "test/unit/dive-private.test.ts",
      "test/unit/dive-hands.test.ts",
+     "test/unit/dive-mac.test.ts",
      "test/unit/dive-session.test.ts",
      "test/unit/dive-http.test.ts",
      "test/unit/dive-window.test.ts"
@@ -1846,9 +1851,10 @@
     "E-1800",
     "E-1801",
     "E-1810",
-    "E-1811"
+    "E-1811",
+    "E-2520"
    ],
-   "gaps": "On an iPhone (ADR-0457) never with a real phone or past Apple's waiting room. Seen with the real window, the real mouse and keyboard and a pretend Google Live API on GitHub's Windows and in a Linux container. Never with Google's real live model, a real microphone, several screens, other scaling than 100 %, or on the owner's PC. Hands on Windows only; no iPhone, nothing on the texting lines."
+   "gaps": "On an iPhone (ADR-0457) never with a real phone or past Apple's waiting room. Seen with the real window, the real mouse and keyboard and a pretend Google Live API on GitHub's Windows and in a Linux container. Never with Google's real live model, a real microphone, several screens, other scaling than 100 %, or on the owner's PC. On a Mac (ADR-0463) only on GitHub's machines, never on a person's Mac. No hands on Linux; nothing on the texting lines."
   },
   {
    "id": "windows-download",
@@ -1917,7 +1923,7 @@
    "issues": [
     "E-2400"
    ],
-   "gaps": "Seen on GitHub's Macs (scripts/check-mac-app.ts), not on a person's Mac. Not checked: a model's answer in an installed copy, notifications. Not signed by Apple, so macOS warns on the first start. No Dive."
+   "gaps": "Seen on GitHub's Macs (scripts/check-mac-app.ts), not on a person's Mac. Not checked: a model's answer in an installed copy, notifications. Not signed by Apple, so macOS warns on the first start."
   },
   {
    "id": "desktop-account",

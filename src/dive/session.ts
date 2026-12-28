@@ -311,7 +311,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (e.ev === "taken") { taken = took = true; if (acting) show("paused"); return; }
     if (e.ev === "elsewhere") { for (const r of reviews.values()) r.wait(true); return; } // they went on working and may not have seen the question
     if (e.ev === "idle") { letGo(true); if (state === "paused") show(acting ? "working" : "listening"); return; }
-    if (e.ev === "access") { allowed = e; askForAccess(brain?.kind === "live"); return; }
+    if (e.ev === "access") { allowed = e; parts.logger.info("dive_access", { control: e.control, screen: e.screen }); askForAccess(brain?.kind === "live"); return; }
     if (e.ev === "gone") lost(e.why, up ? "ended" : "did not start");
   }
 

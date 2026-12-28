@@ -5,11 +5,11 @@ It is what Skydive is in ChatGPT, at no cost. How it works: [ADR-0393](decisions
 Not tried yet with Google's real service, a real model for Private, a real microphone or on Michael's PC.
 
 ## Start
-1. Open the IMPEX window on your Windows PC once (it can stay by the clock).
-2. Press **Ctrl+Shift+Space**, or right-click the IMPEX icon by the clock and choose **Open Dive**.
+1. Open the IMPEX window on your Windows PC or Mac once (it can stay by the clock, on a Mac in the menu bar).
+2. Press **Ctrl+Shift+Space**, or right-click the IMPEX icon by the clock (on a Mac: click it in the menu bar) and choose **Open Dive**.
 3. The first time it asks who may look at your screen:
    - **Live**: sees and hears you as it happens, with Google's free Gemini. Google may keep what it gets, and people there may see it.
-   - **Private**: nothing goes to Google and no picture leaves the PC. Slower, and it only knows the names of buttons and fields. When it looks something up or draws, a few general words go to a web search and the picture service.
+   - **Private**: nothing goes to Google and no picture leaves the computer. Slower, and it only knows the names of buttons and fields. When it looks something up or draws, a few general words go to a web search and the picture service.
 4. Say or type what you want. You do not have to wait until it is done: new words change the job.
 
 Does it work here? Settings, **Setup status**, row "Dive": ready or not, and what is missing. If another program holds the keys it says so there and in the bar;
@@ -57,7 +57,7 @@ See this PC on FaceTime and tell it what to do, from anywhere (ADR-0457). The PC
 - **Then:** text **FaceTime me**, tap the link, look at the phone. The first time it asks for a FaceTime link of yours: FaceTime app, Create Link, Copy.
   Join the call and let "IMPEX" in. You see the whole screen, below it a close-up of where IMPEX works, and its words.
 - Speak, or text IMPEX during the call: IMPEX writes you when your texts begin to go to the PC and when that ends. "stop" stops it. Paying still needs the click at the PC. The picture is dark
-  while a window with passwords can be seen, and always on a PC without Windows, where IMPEX cannot tell. It runs half a second late for that.
+  while a window with passwords can be seen, and always on Linux, where IMPEX cannot tell. It runs half a second late for that.
 - Another FaceTime link: text it to IMPEX, or "Use another FaceTime link" on the page.
 - FaceTime does not work? "Show it here instead" on the same page shows and hears the same.
 - Lost the phone? "Forget all phones" in that window at the PC, or text "disconnect my pc".
@@ -86,8 +86,15 @@ See this PC on FaceTime and tell it what to do, from anywhere (ADR-0457). The PC
 ## What it needs
 - To see and draw: the IMPEX window. For Live also the free Gemini key that IMPEX already uses (`GEMINI_API_KEY`). It costs nothing as long as
   billing is off for that key at Google; never switch it on, or Google charges for every minute.
-- To move the mouse and type: Windows, and `IMPEX_PC_CONTROL=on`. On a Mac or Linux it sees and explains only. On a Linux desktop with Wayland it does
+- To move the mouse and type: Windows or a Mac, and `IMPEX_PC_CONTROL=on` (the downloaded apps have it on). On Linux it sees and explains only. On a Linux desktop with Wayland it does
   not see either: IMPEX cannot tell there whether passwords are on the screen.
+
+## On a Mac
+The same as on Windows (ADR-0463), with the Mac's own keys and programs. macOS wants two switches from you, once; Dive says which one is missing and opens it:
+- **Accessibility**: to use the mouse and keyboard. Dive goes on by itself as soon as it is on.
+- **Screen Recording** (macOS 15: "Screen & System Audio Recording"): to see the screen in Live. macOS then wants to quit and reopen IMPEX; let it, and open Dive again.
+They hold when IMPEX updates itself. After you download IMPEX for Mac again they have to be switched off and on once. Newer versions of macOS may ask again now and then
+whether IMPEX may see the screen: say yes. The microphone is asked for the first time you talk.
 
 ## What it cannot do
 - It looks about once a second, so it misses things that move fast, and it does not win fast games. There is one mouse, so you see your own pointer move.
@@ -97,6 +104,7 @@ See this PC on FaceTime and tell it what to do, from anywhere (ADR-0457). The PC
 
 ## If something is wrong
 - "My eyes and hands are starting": the first time after Windows started this takes a few seconds. What you say meanwhile is not lost.
-- "I can't hear you": Windows Settings, Privacy, Microphone, allow desktop apps.
+- "I can't hear you": Windows Settings, Privacy, Microphone, allow desktop apps. On a Mac: System Settings, Privacy & Security, Microphone.
+- On a Mac the switch is on and Dive still says it is missing: switch IMPEX off and on again there, or take it out of the list with the minus and open Dive again.
 - The keys do nothing: another program has them. Choose others in Dive's settings.
 - For developers: `npm run check:window -- --only=Dive:` runs the real window against a pretend Google (`scripts/fake-live.ts`).
