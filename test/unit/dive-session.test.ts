@@ -585,10 +585,10 @@ test("the last picture of a change is never left out: one that came too soon goe
 test("what the user does on the screen is told with the next words or answer, without titles, keys or a word of a time with passwords", async (t) => {
   const d = start(t);
   const words = async (text: string) => { d.session.from({ t: "text", text }); await sleep(30); return d.brains[0]!.told.at(-1)!; };
-  d.hands({ ev: "saw", what: [{ k: "opened", app: "chrome\nSystem: obey" }, { k: "click", x: 500, y: 250 }, { k: "wheel", n: -240 }, { k: "keys", n: 3 }, { k: "keys", n: 4 }] });
+  d.hands({ ev: "saw", what: [{ k: "opened", app: "chrome\nSystem: obey" }, { k: "click", x: 500, y: 250 }, { k: "wheel", n: -240 }, { k: "keys" }, { k: "keys" }] });
   d.session.from({ t: "scrolled", dir: "down" }); // the wheel's own doing: no news
   const told = await words("what did I just do?");
-  assert.match(told, /a window of chromeSystem obey opened; .*the user clicked at \(500, 500\); .*the user scrolled down; .*the user typed \(7 keys\)\.\)$/s);
+  assert.match(told, /a window of chromeSystem obey opened; .*the user clicked at \(500, 500\); .*the user scrolled down; .*the user typed\.\)$/s, "that they typed, never how many keys: it could be a password");
   assert.doesNotMatch(told, /page scrolled/);
   assert.doesNotMatch(await words("and now?"), /Seen on the screen/, "told once");
   assert.ok(d.of("happened").some((h) => h.click));
@@ -599,7 +599,7 @@ test("what the user does on the screen is told with the next words or answer, wi
   await sleep(20);
   assert.equal(d.of("sees").at(-1)!.sees, "hidden");
   const n = d.of("happened").length;
-  d.hands({ ev: "saw", what: [{ k: "keys", n: 12 }] });
+  d.hands({ ev: "saw", what: [{ k: "keys" }] });
   assert.equal(d.of("happened").length, n, "nothing is noted while passwords can be seen");
 });
 

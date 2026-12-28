@@ -37,7 +37,7 @@ the end, it says so and why.
 
 ## It watches live
 The eye in the bar shows it: a red dot while IMPEX sees your screen, orange while it does not look (passwords can be seen, or the computer gives no picture), crossed out in red when you switched it off. Press the eye to switch it off or on.
-IMPEX looks at the screen about ten times a second on your PC and sends Google a picture as soon as something changes, but at most one a second: Google takes no more. After you scrolled or something moved, it also sends the last seconds as small pictures in their order. On Windows it notices clicks, scrolling, how many keys you pressed (never which) and windows that open, close, move or change, by the program's name. It does not comment on it unless you ask.
+IMPEX looks at the screen about ten times a second on your PC and sends Google a picture as soon as something changes, but at most one a second: Google takes no more. After you scrolled or something moved, it also sends the last seconds as small pictures in their order. On Windows it notices clicks, scrolling, that you type (never what or how much) and windows that open, close, move or change, by the program's name. It does not comment on it unless you ask.
 
 ## Hide it
 **Ctrl + Alt + H** (or the line in the bar) hides Dive, and the same keys bring it back. It goes on seeing, hearing and working. A small sign in the corner says so and shows its answers. A question that needs you brings the bar back. Esc twice stops the work, hidden or not. You can choose other keys in the settings.

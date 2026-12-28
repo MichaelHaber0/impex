@@ -14,9 +14,9 @@ Google's live model takes at most one picture a second, and the free tier 65,000
   `session.ts` (`late`). Before, such a picture was dropped and the model could stay with an old one.
 - **What lay between goes along**: after a movement one picture shows up to six small ones of the last seconds in their order, with their
   times and what happened in words. It is marked "never to take places from" and is not sent while IMPEX works.
-- **What the user did, in words** (`Hands.cs` `Notice`, `noticed.ts`): click and place, wheel, number of keys, windows opened, closed, moved,
-  resized, minimized, in front, another page. The program's name only: titles are private and can carry orders to the model; which key was
-  pressed is never read. The model gets it with the user's next words or a tool's answer, so it never talks by itself about it.
+- **What the user did, in words** (`Hands.cs` `Notice`, `noticed.ts`): click and place, wheel, that keys were pressed, windows opened, closed, moved,
+  resized, minimized, in front, another page. The program's name only: titles are private and can carry orders to the model; which keys or
+  how many is never told (it could be a password). The model gets it with the user's next words or a tool's answer, so it never talks by itself about it.
 - **The eye** in the bar shows live, slow, not looking (passwords), lost or off, and switches it (`watch` in `data/dive.json`). Off: no film, no
   picture, no notes; Dive works by the names of controls. A lost picture is said at once and tried again (2 to 30 s apart).
 - **Hiding** (`tuck` in `dive.cjs`): Ctrl+Alt+H, taken only while Dive is open, changeable. Everything goes on. A small sign on the pane says
@@ -26,4 +26,5 @@ Google's live model takes at most one picture a second, and the free tier 65,000
 ## Consequences
 - Pictures still go to Google only in Live, and none while passwords can be seen; notes of such a time are thrown away.
 - On the Mac there is no helper that tells clicks and windows: pictures, scrolling, the last seconds, the eye and hiding work without it.
+- On the Mac a password window that is open for less than 0.7 s can slip into a small picture.
 - Google's real model has not been tried with it.

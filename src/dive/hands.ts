@@ -31,8 +31,8 @@ export const was = (seen: { control?: Control | undefined; front: Front }, loose
 export interface Listed { name: string; type: string; x: number; y: number; on: boolean }
 
 /** "elsewhere": while a question stood there the user clicked or typed in another window. */
-/** What the helper noticed on the screen (ADR-0472): programs by their name, never a title, a word or which key. */
-export type Noticed = { k: "click"; x: number; y: number; right?: true } | { k: "wheel"; n: number } | { k: "keys"; n: number } | { k: "mouse"; x: number; y: number }
+/** What the helper noticed on the screen (ADR-0472): programs by their name, never a title, a word, which key or how many. */
+export type Noticed = { k: "click"; x: number; y: number; right?: true } | { k: "wheel"; n: number } | { k: "keys" } | { k: "mouse"; x: number; y: number }
   | { k: "scrolled"; dir: "up" | "down" } | { k: "opened" | "closed" | "moved" | "sized" | "minimized" | "back" | "front" | "page"; app: string };
 const APPS = ["opened", "closed", "moved", "sized", "minimized", "back", "front", "page"];
 export type HandsEvent = { ev: "saw"; what: Noticed[] } | { ev: "taken" | "idle" | "stop" | "elsewhere" } | { ev: "gone"; why: string };
@@ -106,7 +106,8 @@ function noticed(all: unknown): Noticed[] {
   return all.slice(0, 20).flatMap((o: Record<string, unknown>): Noticed[] => {
     const k = String(o?.k), n = Number(o?.n), x = Number(o?.x), y = Number(o?.y);
     if (APPS.includes(k)) return [{ k: k as "opened", app: String(o.app ?? "") }];
-    if (k === "wheel" || k === "keys") return n ? [{ k, n }] : [];
+    if (k === "keys") return [{ k }];
+    if (k === "wheel") return n ? [{ k, n }] : [];
     if (k === "mouse" || k === "click") return Number.isFinite(x) && Number.isFinite(y) ? [k === "click" ? { k, x, y, ...(o.right ? { right: true as const } : {}) } : { k, x, y }] : [];
     return [];
   });

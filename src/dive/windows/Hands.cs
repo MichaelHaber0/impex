@@ -320,7 +320,7 @@ public static class ImpexHands
     }
 
     // ---------- what happens on the screen (ADR-0472) ----------
-    // Told four times a second at most, and only that something happened: a program's name, a place, how many keys. Never a title, never which key.
+    // Told four times a second at most, and only that something happened: a program's name, a place, that keys were pressed. Never a title, never which keys or how many.
     static int keysSeen, wheelSeen;
     static bool noticing; static long mineAt = -100000; // when the mouse last moved from here
     static readonly ConcurrentQueue<Dictionary<string, object>> clicks = new ConcurrentQueue<Dictionary<string, object>>();
@@ -382,7 +382,7 @@ public static class ImpexHands
                 while (clicks.TryDequeue(out click)) what.Add(click);
                 int wheel = Interlocked.Exchange(ref wheelSeen, 0), keys = Interlocked.Exchange(ref keysSeen, 0);
                 if (wheel != 0) what.Add(Map("k", "wheel", "n", wheel));
-                if (keys != 0 && !IsOwn(PidOf(f))) what.Add(Map("k", "keys", "n", keys));
+                if (keys != 0 && !IsOwn(PidOf(f))) what.Add(Map("k", "keys")); // no number: it would be the length of a password
                 POINT p;
                 // Where the mouse came to rest, when it was the user's way there.
                 if (GetCursorPos(out p)) { if (p.X == was.X && p.Y == was.Y && Math.Abs(p.X - rest.X) + Math.Abs(p.Y - rest.Y) > 60) { rest = p; if (Now() - mineAt > 1500) what.Add(Map("k", "mouse", "x", p.X, "y", p.Y)); } was = p; }

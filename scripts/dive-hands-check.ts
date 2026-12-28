@@ -132,7 +132,7 @@ const steps: Array<[string, () => Promise<string | void>]> = [
     await theUser("wheel -120");
     took.push(`wheel ${await until("the wheel", 3000, has("wheel", (n) => n.n < 0))} ms`);
     await theUser("key 65");
-    took.push(`key ${await until("the key", 3000, has("keys", (n) => n.n === 1))} ms`);
+    took.push(`key ${await until("the key", 3000, has("keys", (n) => !("n" in n)))} ms`);
     await vaultDoes("cover");
     took.push(`window ${await until("the window opens", 3000, has("opened", (n) => n.app === "powershell"))} ms`);
     await vaultDoes("half");

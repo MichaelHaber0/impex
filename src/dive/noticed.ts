@@ -17,25 +17,25 @@ export interface Log {
 }
 
 export function createLog(now: () => number): Log {
-  let kept: Array<{ at: number; key: string; text: string; n: number }> = [], wheelAt = -Infinity;
+  let kept: Array<{ at: number; key: string; text: string }> = [], wheelAt = -Infinity;
   const place = (p: Point, share: (p: Point) => Point, screen: (p: Point) => number | undefined) => { const n = screen(p); if (n) return `on screen ${n}`; const s = share(p); return `at (${Math.round(s.x)}, ${Math.round(s.y)})`; };
   return {
     add(n, share, screen) {
-      let key: string = n.k, count = 0, text: (total: number) => string;
+      let key: string = n.k, line: string;
       switch (n.k) {
-        case "click": { const at = place(n, share, screen); text = () => `the user ${n.right ? "right-clicked" : "clicked"} ${at}`; break; }
-        case "mouse": { const at = place(n, share, screen); text = () => `the mouse moved and is ${at}`; break; }
-        case "wheel": wheelAt = now(); key = `wheel ${Math.sign(n.n)}`; text = () => `the user scrolled ${n.n > 0 ? "up" : "down"}`; break;
-        case "scrolled": key = `scrolled ${n.dir}`; text = () => `the page scrolled ${n.dir}`; break;
-        case "keys": count = n.n; text = (all) => `the user typed (${all} key${all === 1 ? "" : "s"})`; break;
-        default: { const app = n.app.replace(/[^\p{L}\p{N} ._+-]/gu, "").trim().slice(0, 40) || "a program"; key = `${n.k} ${app}`; text = () => DID[n.k].replace("%", app); }
+        case "click": { const at = place(n, share, screen); line = `the user ${n.right ? "right-clicked" : "clicked"} ${at}`; break; }
+        case "mouse": { const at = place(n, share, screen); line = `the mouse moved and is ${at}`; break; }
+        case "wheel": wheelAt = now(); key = `wheel ${Math.sign(n.n)}`; line = `the user scrolled ${n.n > 0 ? "up" : "down"}`; break;
+        case "scrolled": key = `scrolled ${n.dir}`; line = `the page scrolled ${n.dir}`; break;
+        case "keys": line = "the user typed"; break; // never how many: that is the length of a password
+        default: { const app = n.app.replace(/[^\p{L}\p{N} ._+-]/gu, "").trim().slice(0, 40) || "a program"; key = `${n.k} ${app}`; line = DID[n.k].replace("%", app); }
       }
       const last = kept.at(-1);
       // Scrolling on, typing on, moving on: one line that grows.
-      const same = last?.key === key && n.k !== "click" ? last : undefined, all = (same?.n ?? 0) + count, line = text(all);
+      const same = last?.key === key && n.k !== "click" ? last : undefined;
       if (same) kept.pop();
-      kept = [...kept, { at: now(), key, text: line, n: all }].slice(-MOST);
-      return same && n.k !== "keys" && n.k !== "mouse" && now() - same.at < 1000 ? "" : line;
+      kept = [...kept, { at: now(), key, text: line }].slice(-MOST);
+      return same && n.k !== "mouse" && now() - same.at < 1000 ? "" : line;
     },
     take() {
       const lines = kept.filter((k) => now() - k.at < KEEP_MS);

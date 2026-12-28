@@ -283,7 +283,7 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
     if (now.id !== shown.id) goTo(now);
   }
 
-  // ---------- out of sight (ADR-0473) ----------
+  // ---------- out of sight (ADR-0472) ----------
   const nice = (keys) => keys.replaceAll("Control", "Ctrl").replaceAll("Super", "Windows").replaceAll("+", " + ");
   const SIGNS = { live: "sees your screen", slow: "sees your screen (slowly)", hidden: "is not looking now", lost: "can't see the screen", off: "", none: "" };
   function signNow() {
