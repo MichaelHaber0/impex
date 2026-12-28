@@ -2,6 +2,7 @@
 // small program stands before it: it asks for the key, lets through the few calls IMPEX makes, fetches a model from the
 // checked list when it is asked for and not on the disk, makes room by removing the one used longest ago, and runs one
 // question at a time (two processor cores and 12 GB hold one model). Caddy puts HTTPS before it. Plain Node, no packages.
+// The same password opens IMPEX's own computer beside it (ADR-0469, computer/): what lies under /computer/ is handed on, past the line of questions.
 //
 // Nothing of a question or an answer is ever written to the log.
 import crypto from "node:crypto";
@@ -35,11 +36,12 @@ const read = (req) => new Promise((resolve, reject) => {
 
 /**
  * @param {{ key: string, models: Array<{ name: string, sizeGB: number, license: string, verdict: string, tools?: boolean, keep?: boolean }>,
- *   ollama?: string, stateFile?: string, freeBytes?: () => number, reserveGB?: number, beatMs?: number, settleMs?: number, queueMax?: number, context?: number, log?: (line: string) => void }} o
+ *   ollama?: string, computer?: string, stateFile?: string, freeBytes?: () => number, reserveGB?: number, beatMs?: number, settleMs?: number, queueMax?: number, context?: number, log?: (line: string) => void }} o
  */
 export function createGateway(o) {
   if (!o.key || o.key.length < 32) throw new Error("the key must have 32 signs or more");
   const ollama = (o.ollama ?? "http://127.0.0.1:11434").replace(/\/+$/, "");
+  const computer = (o.computer ?? "http://127.0.0.1:8090").replace(/\/+$/, "");
   const log = o.log ?? ((line) => console.log(line));
   const catalog = new Map(o.models.map((m) => [m.name, m]));
   const reserve = (o.reserveGB ?? 10) * GB;
@@ -157,11 +159,51 @@ export function createGateway(o) {
     }
   }
 
+  const settled = () => new Promise((r) => setTimeout(r, o.settleMs ?? 500));
+  /**
+   * IMPEX's own computer. Nothing is held in memory here: a file may be larger than this program's allowance. The password stays behind.
+   * What it is asked to do may take minutes in silence, so those answers begin with spaces, as in `chat`, and an error comes in a 200.
+   */
+  function toComputer(req, res) {
+    const long = req.method === "POST";
+    let beat;
+    const fail = (e) => {
+      clearInterval(beat);
+      if (res.destroyed) return;
+      const error = e.code === "ECONNREFUSED" ? "IMPEX's own computer is not running: it is still being set up, or it is starting again" : "the line to IMPEX's own computer broke";
+      if (!res.headersSent) json(res, 503, { error }); else if (long) res.end(JSON.stringify({ error })); else res.destroy();
+    };
+    const up = http.request(`${computer}${req.url}`, { method: req.method, headers: { ...(req.headers["content-length"] ? { "content-length": req.headers["content-length"] } : {}) } }, async (r) => {
+      const { "content-type": type = "application/json", "content-length": length } = r.headers;
+      if (!long) {
+        if (req.method === "PUT") await settled();
+        res.writeHead(r.statusCode, { "content-type": type, "cache-control": "no-store", ...(length ? { "content-length": length } : {}) });
+      } else await begun;
+      clearInterval(beat);
+      r.on("error", () => res.destroy()).pipe(res);
+    });
+    up.on("error", async (e) => { if (long) await begun; fail(e); });
+    res.on("close", () => { clearInterval(beat); if (!res.writableEnded) up.destroy(); });
+    const begun = !long ? undefined : new Promise((resolve) => {
+      req.on("end", async () => {
+        await settled();
+        if (!res.destroyed) {
+          res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", "x-accel-buffering": "no" });
+          res.write(" ");
+          beat = setInterval(() => res.write(" "), o.beatMs ?? 10_000);
+        }
+        resolve();
+      });
+    });
+    req.on("error", () => up.destroy()).pipe(up);
+  }
+
   const server = http.createServer(async (req, res) => {
     try {
       const route = `${req.method} ${(req.url ?? "").split("?")[0]}`;
       if (route === "GET /health") return json(res, 200, { ok: true });
       if (!allowed(req, o.key)) return json(res, 401, { error: "wrong or missing key" });
+      if (/^(?:GET|POST|PUT) \/computer\/[a-z]+$/.test(route)) return toComputer(req, res);
       if (route === "GET /v1/models") {
         const here = new Set(await onDisk().catch(() => []));
         return json(res, 200, { object: "list", data: o.models.map((m) => ({ id: m.name, object: "model", owned_by: "impex-model-host", ...m, installed: here.has(m.name) })) });
@@ -175,6 +217,26 @@ export function createGateway(o) {
   });
   server.requestTimeout = 0; // a question may wait and be worked on for minutes; the body's size is limited above
   server.headersTimeout = 20_000;
+  // The line of the computer's browser: opened with the password, then bytes both ways.
+  server.on("upgrade", (req, socket, head) => {
+    const refuse = (status) => socket.end(`HTTP/1.1 ${status}\r\nconnection: close\r\ncontent-length: 0\r\n\r\n`);
+    socket.on("error", () => socket.destroy());
+    if (!allowed(req, o.key)) return void refuse("401 Unauthorized");
+    if (!/^\/computer\/browser\/[a-z0-9-]{1,40}$/.test(req.url ?? "")) return void refuse("404 Not Found");
+    const up = http.request(`${computer}${req.url}`, { headers: { connection: "Upgrade", upgrade: "impex-line" } });
+    up.on("response", (r) => { r.resume(); refuse(`${r.statusCode} ${r.statusMessage}`); });
+    up.on("error", () => refuse("503 Service Unavailable"));
+    up.on("upgrade", (_r, line, first) => {
+      socket.write("HTTP/1.1 101 Switching Protocols\r\nconnection: Upgrade\r\nupgrade: impex-line\r\n\r\n");
+      if (first.length) socket.write(first);
+      if (head.length) line.write(head);
+      line.pipe(socket).pipe(line);
+      line.on("error", () => socket.destroy()).on("close", () => socket.destroy());
+      socket.on("close", () => line.destroy());
+    });
+    socket.on("close", () => up.destroy());
+    up.end();
+  });
 
   /** Fill the disk while there is room: the kept ones, then the useful ones, then the rest, small before large. Nothing is removed for it. */
   async function stock() {

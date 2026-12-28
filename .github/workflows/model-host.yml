@@ -23,7 +23,7 @@ jobs:
   setup:
     if: github.event_name == 'workflow_dispatch' || github.event.action != 'labeled'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       # Some of GitHub's machines have a program of their own on 127.0.0.2:443, which a web server on all addresses cannot get past: hence the bind.
@@ -35,7 +35,7 @@ jobs:
           python3 -m http.server 8099 --bind 127.0.0.1 --directory deploy/model-host >/dev/null 2>&1 &
           sleep 1
           openssl rand -hex 32 > "$RUNNER_TEMP/key"
-          sudo env MODEL_HOST_KEY="$(cat "$RUNNER_TEMP/key")" MODEL_HOST_NAME=localhost MODEL_HOST_BIND=127.0.0.1 MODEL_HOST_FROM=http://127.0.0.1:8099 bash deploy/model-host/install.sh
+          sudo env MODEL_HOST_KEY="$(cat "$RUNNER_TEMP/key")" MODEL_HOST_NAME=localhost MODEL_HOST_BIND=127.0.0.1 MODEL_HOST_FROM=http://127.0.0.1:8099 COMPUTER_GB=12 bash deploy/model-host/install.sh
       - uses: actions/setup-node@v5
         with:
           node-version: "24"
@@ -47,6 +47,42 @@ jobs:
           test "$(curl -sk -o /dev/null -w '%{http_code}' -H 'authorization: Bearer nope' https://localhost/v1/models)" = 401
           curl -skf -H "authorization: Bearer $(cat "$RUNNER_TEMP/key")" https://localhost/v1/models | jq '.data | length'
           sudo ss -ltnp | grep -E ':(11434|8080) ' | grep -vE '127\.0\.0\.1:|\[::1\]:' && exit 1 || true
+      # IMPEX's own computer (ADR-0469), through the same door. A small web server on the machine itself stands for what it must never reach:
+      # Oracle's 169.254.169.254, which hands out the password, and the machine's own addresses.
+      - name: IMPEX's own computer works, and is walled in
+        run: |
+          systemctl is-active impex-computer
+          printf 'header = "authorization: Bearer %s"\n' "$(cat "$RUNNER_TEMP/key")" > "$RUNNER_TEMP/curl"
+          pc() { curl -sk -m 300 -K "$RUNNER_TEMP/curl" "${@:2}" "https://localhost/computer/$1"; }
+          run() { jq -n --arg c "$1" '{command:$c,timeoutMs:200000}' | pc run -d @- ; }
+          for u in status run browser/x; do test "$(curl -sk -o /dev/null -w '%{http_code}' https://localhost/computer/$u)" = 401; done
+          sudo ss -ltnp | grep ':8090 ' | grep -v '127\.0\.0\.1:' && exit 1 || true
+          pc status | tee /dev/stderr | jq -e '.ok'
+          run 'uname -m; node -v; chromium --version; id -un; sudo id -un; curl -sS -m 20 -o /dev/null -w "%{http_code}\n" https://example.com' | tee /dev/stderr | jq -e '.code == 0 and (.stdout | test("aarch64") and test("Chromium 1") and test("root") and endswith("200\n"))'
+          run 'sudo apt-get update -q >/dev/null && sudo apt-get install -yq cowsay >/dev/null && /usr/games/cowsay hello' | jq -e '.code == 0 and (.stdout | test("hello"))'
+          mkdir -p "$RUNNER_TEMP/page"; sudo ip addr add 169.254.169.254/32 dev lo
+          python3 -m http.server 8097 --bind 0.0.0.0 --directory "$RUNNER_TEMP/page" >/dev/null 2>&1 &
+          sleep 2
+          curl -s -m 5 -o /dev/null http://169.254.169.254:8097/
+          for to in 169.254.169.254:8097 10.89.77.1:8097 "$(hostname -I | cut -d' ' -f1):8097" 10.89.77.1:22 169.254.169.253:80 10.0.0.1:80 192.168.1.1:80; do
+            run "curl -sS -m 6 http://$to/ ; exit \$?" | tee /dev/stderr | jq -e '.code == 28 or .code == 7' || { echo "$to can be reached"; exit 1; }
+          done
+          run 'timeout 6 bash -c "</dev/tcp/smtp.gmail.com/587"' | jq -e '.code != 0'
+          sudo ip addr del 169.254.169.254/32 dev lo
+          sudo iptables -t mangle -S | grep 10.89.77
+          sudo podman --root /var/lib/impex-computer/disk/store stats --no-stream; df -h /var/lib/impex-computer/disk
+      - name: IMPEX's own computer keeps its files, and starts afresh when asked
+        run: |
+          pc() { curl -sk -m 300 -K "$RUNNER_TEMP/curl" "${@:2}" "https://localhost/computer/$1"; }
+          up() { sleep 4; for i in $(seq 1 60); do pc status | jq -e '.ok' >/dev/null 2>&1 && return 0; sleep 2; done; sudo journalctl -u impex-computer --no-pager -n 40; return 1; }
+          head -c 30000000 /dev/urandom > big; pc 'file?path=big' -T big | tee /dev/stderr | jq -e '.bytes == 30000000'
+          sudo systemctl restart impex-computer; up
+          pc 'file?path=big' -o back; cmp big back
+          pc run -d '{"command":"ls /usr/games/cowsay"}' | jq -e '.code == 0'
+          sudo pkill -9 Xvfb; up
+          sudo bash /opt/impex-computer/setup.sh build; pc run -d '{"command":"ls ~"}' | jq -e '.stdout | test("big")'
+          pc fresh -d '{}'; up
+          pc run -d '{"command":"ls ~; ls /usr/games/cowsay"}' | tee /dev/stderr | jq -e '.code != 0 and (.stdout | test("big") | not)'
       # GitHub's machine is not Oracle's: an empty web server stands for the machine's own page, and its "404" must come through. What counts
       # is that the program runs locked up as it is, with Node 24 as on the owner's server, and that somebody else can read how it stands.
       - name: The program that asks Oracle runs as a service
@@ -84,7 +120,7 @@ jobs:
       - if: always()
         run: |
           sudo ss -ltnp
-          for u in impex-models caddy ollama; do echo "== $u"; sudo journalctl -u "$u" --no-pager -n 60 | grep -v "Bearer" || true; done
+          for u in impex-models impex-computer caddy ollama; do echo "== $u"; sudo journalctl -u "$u" --no-pager -n 60 | grep -v "Bearer" || true; done
 
   all:
     if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'model-sweep'

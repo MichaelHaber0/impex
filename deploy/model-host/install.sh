@@ -26,6 +26,11 @@ if ! swapon --show | grep -q /swapfile; then
   grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
 fi
 
+# IMPEX's own computer (ADR-0469) gets its part of the disk now, before the gateway fills the rest with models.
+install -d -m 755 /opt/impex-computer
+for f in Dockerfile computer.mjs setup.sh run.sh impex-computer.service; do curl -fsSL --retry 5 "$FROM/computer/$f" -o "/opt/impex-computer/$f"; done
+bash /opt/impex-computer/setup.sh disk || echo "no room was made for IMPEX's own computer"
+
 # Ollama, from its makers. Its installer leaves the service off on a machine that is still starting; it is switched on below. It listens on this computer only and keeps one model loaded.
 curl -fsSL https://ollama.com/install.sh | sh
 mkdir -p /etc/systemd/system/ollama.service.d
@@ -87,7 +92,8 @@ UNIT
 for p in 80 443; do
   iptables -C INPUT -p tcp --dport "$p" -m state --state NEW -j ACCEPT 2>/dev/null || iptables -I INPUT 1 -p tcp --dport "$p" -m state --state NEW -j ACCEPT
 done
-mkdir -p /etc/iptables && iptables-save > /etc/iptables/rules.v4
+# Without the computer's own rules: they are set again at each of its starts.
+mkdir -p /etc/iptables && iptables-save | grep -vi -e netavark -e '10\.89\.77\.' > /etc/iptables/rules.v4
 
 systemctl daemon-reload
 systemctl enable ollama impex-models caddy
@@ -96,3 +102,6 @@ systemctl restart caddy || echo "the web server did not start at once, it tries 
 for _ in $(seq 1 60); do systemctl is-active -q caddy && break; sleep 2; done
 systemctl is-active -q caddy || { echo "the web server does not start; on its ports now:"; ss -ltnp '( sport = :80 or sport = :443 )'; journalctl -u caddy --no-pager -n 20; exit 1; }
 echo "IMPEX model server is set up at https://$MODEL_HOST_NAME"
+
+# Last, because the models must work without it. It takes about ten minutes; the setup may be run again when it fails.
+bash /opt/impex-computer/setup.sh build && echo "IMPEX's own computer is set up beside it" || echo "IMPEX's own computer could not be set up; the model server works without it"
