@@ -91,7 +91,7 @@ locked() {
 }
 # The account's own rule (Oracle calls it a quota, and it is free): no server of that kind, anywhere in the account. It touches nothing that runs.
 lock() {
-  local id rule="[\"zero compute-core quota $LOCKABLE in tenancy\"]"
+  local id rule="[\"set compute-core quota $LOCKABLE to 0 in tenancy\"]"
   echo "Locking the one paid kind of server Oracle lists for this account, so that nobody can make one by mistake. This can take five minutes ..." >&2
   id="$(list limits quota list --compartment-id "$TENANCY" --name impex-free-only | jq -r '.data[0].id // empty')" || return 1
   if [ -z "$id" ]; then o limits quota create --compartment-id "$TENANCY" --name impex-free-only --description "Keeps this account free: no paid servers. Made by IMPEX." --statements "$rule" >/dev/null

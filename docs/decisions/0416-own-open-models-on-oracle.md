@@ -34,7 +34,7 @@ private, and an answer on the days when every free allowance is used up. Hundred
   kept). The right covers only making a server, ends by itself after 30 days, and is given only when the account's limits allow no kind of server
   that costs money: a right to make one cannot name its size. It names seven single permissions, so nothing can be changed or deleted with it. 
   One exception (E-2186, his real run on 2026-12-28): Oracle lists the paid kind A2 for his free account, and no other paid kind. When
-  A2 is the only one, the script sets the account's own free quota `impex-free-only` ("zero ... standard-a2-core-count in tenancy") and gives the
+  A2 is the only one, the script sets the account's own free quota `impex-free-only` ("set ... standard-a2-core-count to 0 in tenancy") and gives the
   right only after Oracle answers that nothing of A2 is left in any zone. Any second paid kind, or more A1 than is free, still stops it.
   The program looks for any Arm server before every try and reuses Oracle's retry
   mark after an unclear answer. Programs with a network of their own there (IMPEX, the public number) cannot reach the machine's pass.

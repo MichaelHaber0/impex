@@ -409,7 +409,7 @@ test("E-2186: create.sh --unattended locks the paid A2 kind Oracle lists for a f
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /copies your running server's whole disk[\s\S]*THAT IS ALL/);
   assert.equal(quota(r).length, 1, "locked once, also for the copies' question");
-  assert.match(quota(r)[0]!, /quota create .*--name impex-free-only .*\["zero compute-core quota standard-a2-core-count in tenancy"\]/);
+  assert.match(quota(r)[0]!, /quota create .*--name impex-free-only .*\["set compute-core quota standard-a2-core-count to 0 in tenancy"\]/);
   assert.ok(r.changes.findIndex((c) => c.includes("limits quota")) < r.changes.findIndex((c) => c.includes("dynamic-group")), "first the lock, then the right to ask");
   assert.match(quota(oracle({ unattended: true, a2: true, ruled: true }))[0]!, /quota update --quota-id ocid1\.quota/);
   for (const [o, why] of [[{ stuck: true }, /does not confirm it yet/], [{ broken: "resource-availability get" }, /standard-a2-core-count/], [{ broken: "limits quota create" }, /standard-a2-core-count/], [{ broken: "limits quota list" }, /standard-a2-core-count/], [{ paid: true }, /standard-a2-core-count standard-e4-core-count/], [{ a1: 16 }, /standard-a1-core-count=16/]] as const) {
