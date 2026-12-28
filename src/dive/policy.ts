@@ -15,6 +15,7 @@ import type { DirectiveAction, DirectiveGate } from "../directives/store.ts";
 import type { Autonomy } from "../governor.ts";
 import { containsCredential } from "../shared/logger.ts";
 import { parseKeys, type Effect, type Step } from "./actions.ts";
+import { asOnWindows, macPresses } from "./mac/keys.ts";
 import { asAddress, commandKind, deletesSomething, goesOn, namesCommand, PROGRAM_FILE, runsInBrowser, startsSomething, strangeAddress } from "./lines.ts";
 import { aboutCookies, answers, besideCookies, HARMLESS_SIGN, isCalled, losesByNo, mayCost, meaning, NO, plain, readable, sendsMoney, wordless, YES, type Meaning, type Place } from "./names.ts";
 import { forbids, keepsForThemselves, namesMoney, wished, wishedToSend } from "./words.ts";
@@ -54,7 +55,7 @@ export interface FileThere { path: string; target?: string; args?: string }
 /** The window in front (or under the pointer): its program without ".exe", in small letters, its title, and Windows' number for it. */
 /** `clip`: a number of Windows that changes with every copy. */
 /** `mid`: the middle of the window, in real pixels of the whole desktop. */
-export interface Front { app: string; title: string; mid?: { x: number; y: number }; win?: number; clip?: number; own?: boolean; elevated?: boolean }
+export interface Front { app: string; title: string; mid?: { x: number; y: number }; win?: number; clip?: number; own?: boolean; elevated?: boolean; mac?: boolean }
 
 /** What a reviewed step does, so that a standing rule of the user ("no messages until I say so") can hold it back. */
 export type Kind = "send" | "delete" | "grant" | "run" | "address" | "end" | "pay";
@@ -90,7 +91,7 @@ export interface Situation {
   lacks?(what: Lacking): void;
 }
 
-const PASSWORD_APPS = /^(1password|bitwarden|keepass|keeper|lastpass|dashlane|nordpass|enpass|proton ?pass|roboform|robotaskbaricon|passwordsafe|pwsafe|padloc|passbolt|buttercup|strongbox|safeincloud|sticky ?password|stpass|avastpasswords|icloudpasswords|zoho ?vault|authenticator|authy|winauth|credentialuibroker|consent|logonui)/i;
+const PASSWORD_APPS = /^(1password|bitwarden|keepass|keeper|lastpass|dashlane|nordpass|enpass|proton ?pass|roboform|robotaskbaricon|passwordsafe|pwsafe|padloc|passbolt|buttercup|strongbox|safeincloud|sticky ?password|stpass|avastpasswords|icloudpasswords|zoho ?vault|authenticator|authy|winauth|credentialuibroker|consent|logonui|passwords$|keychain|securityagent|loginwindow|coreauth|uiagent$)/i;
 const PASSWORD_PAGES = new RegExp([
   String.raw`\b(?:1password|bitwarden|vaultwarden|keepass(?:xc)?|lastpass|dashlane|nordpass|enpass|proton pass|roboform|padloc|sticky password|avast passwords|authenticator|credential manager|microsoft wallet)\b`,
   String.raw`\bpassword (?:managers?|vaults?|safe|wallet|depot|list)\b|\b(?:icloud|saved|my|your|our|all) (?:passwords|logins)\b|\b(?:passwords?|logins) (?:and|&) (?:autofill|passwords|passkeys|accounts)\b|\bautofill (?:and|&) passwords?\b|\babout:logins\b`,
@@ -100,7 +101,7 @@ const PASSWORD_PAGES = new RegExp([
   String.raw`\b(?:passwortmanager|passwortverwaltung|passwörter|gestionnaire de mots de passe|gestor de contraseñas|contraseñas)\b`,
   String.raw`\.(?:kdbx?|psafe3|1pux|opvault|agilekeychain|pem|ppk|key)\b|(?:^|[\s\\/"*●])\.env(?:\.\w+)?\b|\bid_(?:rsa|ed25519|ecdsa)\b|\b(?:passwords?|logins|credentials|secrets)\.(?:txt|csv|docx?|xlsx?|pdf|md|json|ya?ml|toml)\b`,
 ].join("|"), "i");
-/** For the Windows helper, which looks for such windows itself (both are read the same by .NET). */
+/** For the Windows helper, which looks for such windows itself (both are read the same by .NET), and for the one of the Mac. */
 export const SECRET_WINDOWS = { apps: PASSWORD_APPS.source, titles: PASSWORD_PAGES.source };
 /** A window whose picture is not sent anywhere and where nothing is pressed. */
 export const isPasswordWindow = (f: Front | undefined): boolean => Boolean(f && (PASSWORD_APPS.test(f.app) || PASSWORD_PAGES.test(f.title)));
@@ -136,7 +137,7 @@ const PASTES = /\b(?:paste|clipboard|einfügen|zwischenablage|pegar|portapapeles
 const UNCOVERS = /\b(?:reveal|unmask|unhide|uncover|visib\w+|large type|qr(?:[ -]?code)?|(?:password|view|show|item) history|anzeigen|einblenden|eye|peek|speak|read aloud|mostrar|afficher)\b|^(?:show|display|view)(?! (?:all|more|items?|entry|entries|logins?|folders?|groups?|menu|sidebar|vaults?|details)\b)/i;
 export const isOwnWindow = (f: Front | undefined): boolean => Boolean(f && (f.own || (/^(electron|impex)/.test(f.app) && /\bimpex\b/i.test(f.title))));
 
-const TERMINALS = /^(cmd|powershell|powershell_ise|pwsh|windowsterminal|wt|conhost|openconsole|mintty|bash|wsl|ubuntu|debian|alacritty|wezterm|putty|regedit)$/;
+const TERMINALS = /^(cmd|powershell|powershell_ise|pwsh|windowsterminal|wt|conhost|openconsole|mintty|bash|wsl|ubuntu|debian|alacritty|wezterm|putty|regedit|terminal|iterm2?|warp|ghostty|kitty|tabby)$/;
 /** A terminal or console inside another program: in a code editor, and the browser's own. */
 const INNER_TERMINAL = /\bterminal\b(?! settings)|\bconsole prompt\b|\b(?:debug|python|interactive|javascript) console\b|^(?:powershell|pwsh|bash|cmd|zsh)\b/i;
 const CODE_EDITORS = /^(?:code|code - insiders|vscodium|cursor|windsurf|devenv|idea64?|pycharm64?|webstorm64?|rider64?|goland64?|phpstorm64?|clion64?|studio64?|sublime_text|atom|zed|fleet|spyder|rstudio|eclipse|nvim|hyper)$/;
@@ -150,16 +151,16 @@ export const BUTTON = /^(?:Button|SplitButton|Hyperlink|MenuItem|Menu|MenuBar|Ch
 export const isTerminal = (f: Front | undefined, c?: Control): boolean => Boolean(f && !(c && PRESSED.test(c.type) && !INNER_TERMINAL.test(c.name))
   && (TERMINALS.test(f.app) || (f.app === "explorer" && f.title.trim().toLowerCase() === "run") || (CODE_EDITORS.test(f.app) && INNER_TERMINAL.test(c?.name ?? "")) || (isBrowser(f) && (/\bconsole\b/i.test(c?.name ?? "") || (/^devtools\b/i.test(f.title) && !/\b(?:filter|search|find)\b/i.test(c?.name ?? ""))))));
 /** Windows' own places that run what is written into them: the Start menu, its search box, the address bar of a folder. */
-const LAUNCHERS = /^(?:searchhost|searchapp|searchui|startmenuexperiencehost|shellexperiencehost|powertoys\.powerlauncher|flow\.launcher|listary|everything|wox|ueli)$/;
+const LAUNCHERS = /^(?:searchhost|searchapp|searchui|startmenuexperiencehost|shellexperiencehost|powertoys\.powerlauncher|flow\.launcher|listary|everything|wox|ueli|spotlight|alfred(?: \d)?|raycast)$/;
 const inFolderBar = (f: Front | undefined, c?: Control) => Boolean(f?.app === "explorer" && (!c || /\baddress\b/i.test(c.name)));
 export const isLauncher = (f: Front | undefined, c?: Control): boolean => Boolean(f && (LAUNCHERS.test(f.app) || inFolderBar(f, c)));
-const MAIL_APPS = /^(?:outlook|olk|hxoutlook|thunderbird|mailbird|emclient)/, MAIL_PAGES = /\b(?:gmail|outlook|yahoo mail|proton mail|icloud mail|fastmail|zoho mail)\b/i;
+const MAIL_APPS = /^(?:outlook|olk|hxoutlook|thunderbird|mailbird|emclient|mail$|spark|airmail|mimestream|canary mail)/, MAIL_PAGES = /\b(?:gmail|outlook|yahoo mail|proton mail|icloud mail|fastmail|zoho mail)\b/i;
 const CHAT_APPS = /^(?:whatsapp|telegram|discord|slack|teams|ms-teams|msteams|signal|messenger|skype|zoom|phoneexperiencehost|yourphone|instagram|viber|line|wechat|weixin|element|beeper|imessage|threema|mattermost|lark|qq)/;
 const CHAT_PAGES = /\b(?:whatsapp|messenger|telegram|discord|slack|microsoft teams|google chat|google messages|messages for web|instagram|linkedin|facebook|reddit|twitter|threads|bluesky|mastodon|live chat|support chat)\b|\/ x\b/i;
 const isMail = (f: Front | undefined) => Boolean(f && (MAIL_APPS.test(f.app) || (!CHAT_APPS.test(f.app) && MAIL_PAGES.test(f.title))));
 export const isChat = (f: Front | undefined): boolean => Boolean(f && (CHAT_APPS.test(f.app) || (!isMail(f) && CHAT_PAGES.test(f.title))));
 /** Programs in which enter is a new line or the next cell, never a send. */
-const EDITORS = /^(?:winword|excel|powerpnt|onenote|onenoteim|notepad|notepad\+\+|wordpad|soffice|scalc|swriter|code|cursor|vscodium|devenv|sublime_text|obsidian|notion|evernote|mspub|acrobat|photoshop|illustrator|figma|gimp.*)$/;
+const EDITORS = /^(?:winword|excel|powerpnt|onenote|onenoteim|notepad|notepad\+\+|wordpad|soffice|scalc|swriter|code|cursor|vscodium|devenv|sublime_text|obsidian|notion|evernote|mspub|acrobat|photoshop|illustrator|figma|gimp.*|textedit|pages|numbers|keynote|notes|stickies|freeform|scripteditor2?|automator|bbedit|nova|coteditor)$/;
 /** A page says what it is at the end of its title, before the browser's own words. Anywhere else such a name is only a word: "Checkout - Excel Fitness". */
 const PAGE_EDITORS = /(?:(?:^|\s[-–—|]\s)(?:google (?:docs|sheets|slides|keep)|(?:online latex editor )?overleaf|codepen|codesandbox|github\.dev|colab(?:oratory)?|microsoft (?:word|excel|powerpoint|onenote)(?: online| for the web)?)|\.(?:docx?|xlsx?|pptx?|one)\s[-–—|]\s(?:word|excel|powerpoint|onenote)(?: online| for the web)?|\s\|\snotion)$/i;
 const MAIL_PAGE = /(?:^|\s[-–—|]\s)(?:gmail|outlook|yahoo mail|proton mail|icloud mail|fastmail|zoho mail(?: \(.*\))?)$/i;
@@ -202,9 +203,10 @@ const FILE_BOX = /^(?:open|file upload|choose (?:an? )?files?(?: to upload)?|sel
 /** A page wants Windows to start a program. */
 const PAGE_STARTS = /\b(?:trying|wants|like) to open\b|\bopen this (?:application|app|link)\b|\ballow this site to open\b|\bopen the \S+ link with\b/i;
 const A_FILE_NAME = /\.(?:pdf|docx?|xlsx?|pptx?|odt|ods|txt|md|rtf|csv|jpe?g|png|gif|webp|bmp|heic|svg|mp[34]|mov|mkv|avi|wav|flac|zip|7z|rar|html?|json|xml|epub|ics)$/i;
-const PROGRAM_IN_IT = /\.(?:exe|msi|msix|appx|bat|cmd|ps1|vbs|scr|hta|jar|reg|iso|lnk)\b/i;
+const PROGRAM_IN_IT = /\.(?:exe|msi|msix|appx|bat|cmd|ps1|vbs|scr|hta|jar|reg|iso|lnk|app|pkg|dmg|command)\b/i;
 /** Where installed programs lie. */
 const INSTALLED = /^"?(?:[a-z]:\\(?:program files(?: \(x86\))?|windows)\\|[a-z]:\\users\\[^\\]+\\appdata\\local\\(?:programs|microsoft\\windowsapps)\\|%(?:programfiles|windir|systemroot)%)/i;
+const INSTALLED_MAC = /^\/(?:System\/)?Applications\/(?:Utilities\/)?[^/]+\.app\/$/;
 
 /** Enter would send what is written here, or nobody can say, so a new line in it is made with shift and enter. */
 export function enterSends(f: Front | undefined, c: Control | undefined): boolean {
@@ -239,11 +241,11 @@ export function mustSay(step: Step, f: Front | undefined, c: Control | undefined
 }
 
 /** A key that deletes, or whose meaning only the program knows. */
-const unknownKey = (chord: readonly string[]) => (chord.includes("ctrl") || chord.includes("delete")) && !/^(?:enter|space|[acfltvxyz]|tab|home|end|left|right|up|down)$/.test(chord.at(-1)!);
-const isLetter = (chord: readonly string[]) => [...chord.at(-1)!].length === 1 && !chord.includes("ctrl") && !chord.includes("win");
+const unknownKey = (chord: readonly string[]) => ["ctrl", "macctrl", "delete"].some((k) => chord.includes(k)) && !/^(?:enter|space|[acfltvxyz]|tab|home|end|left|right|up|down)$/.test(chord.at(-1)!);
+const isLetter = (chord: readonly string[]) => [...chord.at(-1)!].length === 1 && !["ctrl", "macctrl", "win"].some((k) => chord.includes(k));
 const pastes = (chord: readonly string[]) => (chord.includes("v") && chord.includes("ctrl")) || (chord.includes("insert") && chord.includes("shift"));
 /** Keys that can press, send, delete or write something: what has the keyboard is looked at again right before each of them. */
-export const presses = (chord: readonly string[]): boolean => ["enter", "space", "delete"].some((k) => chord.includes(k)) || isLetter(chord) || pastes(chord);
+export const presses = (chord: readonly string[], mac = false): boolean => (mac && macPresses(chord)) || ["enter", "space", "delete"].some((k) => chord.includes(k)) || isLetter(chord) || pastes(chord);
 /** Keys that put something into a field. */
 export const writes = (chord: readonly string[]): boolean => (isLetter(chord) && !chord.includes("alt")) || pastes(chord) || (chord.length === 1 && chord[0] === "space");
 /** Keys that choose another entry of a list, and do nothing else. After any other key that is not looked at the keyboard can be somewhere else. */
@@ -284,9 +286,10 @@ function rules(s: Situation): Decision {
     case "keys": {
       let chords: string[][];
       try { chords = parseKeys(step.keys ?? ""); } catch { return allow; } // the step itself says what is wrong
+      if (front?.mac) chords = chords.map((c) => asOnWindows(c, front.app));
       for (const chord of chords) { const d = key(chord); if (d.do !== "allow") return d; }
       // steps.ts asks about them one by one; nobody who asks about several at once knows where the keyboard is after the first.
-      return chords.length > 1 && !(takesLines(front, control) && chords.every((c) => c.length === 1)) && (chords.slice(1).some(presses) || (chords.slice(1).some(moves) && !chords.slice(0, -1).every(moves))) ? refuse("Press these one after the other: after the first the keyboard can be somewhere else.") : allow;
+      return chords.length > 1 && !(takesLines(front, control) && chords.every((c) => c.length === 1)) && (chords.slice(1).some((c) => presses(c)) || (chords.slice(1).some(moves) && !chords.slice(0, -1).every(moves))) ? refuse("Press these one after the other: after the first the keyboard can be somewhere else.") : allow;
     }
     case "click": case "double_click": return stricter(FIELD.test(control?.type ?? "") ? clicks() : stricter(clicks(), declared()), asListed());
     case "drag": return stricter(stricter(drags(), declared()), asListed());
@@ -373,8 +376,9 @@ function rules(s: Situation): Decision {
     if (moves(chord) && !has("backspace")) return chooses([]);
     if (has("space")) return pressed ? stricter(itself(), declared()) : allow;
     if (!has("enter")) return unknownKey(chord) ? declared() : allow;
+    const ctrl = has("ctrl") || has("macctrl");
     // Looking something up "sends" and "starts" things in a way: what is written there was judged already.
-    return (LOOKUP_FIELD.test(control?.name ?? "") || isLauncher(front, control)) && /^(?:sends|runs)$/.test(step.effect ?? "") ? enter(has("ctrl")) : stricter(enter(has("ctrl")), declared());
+    return (LOOKUP_FIELD.test(control?.name ?? "") || isLauncher(front, control)) && /^(?:sends|runs)$/.test(step.effect ?? "") ? enter(ctrl) : stricter(enter(ctrl), declared());
   }
   /** A key that goes to another entry of a list, or a letter where nothing is written: some lists act as soon as something is chosen, and a page
    *  that asks "Delete these 14 photos? Y / N" waits for just that letter. */
@@ -508,7 +512,7 @@ function rules(s: Situation): Decision {
   /** "Open" in the menu of a file does what a double click on the file does. */
   function opensByMenu(): Decision | undefined {
     if (front?.app !== "explorer" || !/^(?:MenuItem|Button)$/i.test(control?.type ?? "") || !/^(?:open|öffnen|abrir|ouvrir|apri)$/i.test(control!.name.trim())) return undefined;
-    if (!s.item) { s.lacks?.("item"); return review("run", `Open the chosen file${inApp(front)}. Windows does not say which one it is`, wished(said("run"), new Set([...START_VERBS, "open"]), about(""))); }
+    if (!s.item) { s.lacks?.("item"); return review("run", `Open the chosen file${inApp(front)}. Nobody can say which one it is`, wished(said("run"), new Set([...START_VERBS, "open"]), about(""))); }
     return rules({ ...s, item: undefined, listed: undefined, control: s.item, step: { ...step, do: "double_click", target: undefined } });
   }
   /** In a folder: what a double click or enter opens. */
@@ -517,6 +521,10 @@ function rules(s: Situation): Decision {
     if (!control.files) s.lacks?.("files");
     const files = control.files ?? [];
     const starts = (f: FileThere) => {
+      if (f.path.startsWith("/")) { // a Mac: a program is a folder too, and any file without an ending can be one
+        const name = f.path.replace(/\/$/, "").split("/").at(-1)!;
+        return f.path.endsWith("/") ? PROGRAM_FILE.test(name) && !INSTALLED_MAC.test(f.path) : PROGRAM_FILE.test(name) || !/[^.]\.[^.]+$/.test(name);
+      }
       if (!PROGRAM_FILE.test(f.path)) return false;
       if (!/\.lnk$/i.test(f.path) || f.target === undefined) return true;
       return PROGRAM_FILE.test(f.target) && !(INSTALLED.test(f.target) && !startsSomething(`${f.target.split(/[\\/]/).at(-1)} ${f.args ?? ""}`.trim().replace(/^(\S+)\.exe$/i, "$1")));
@@ -525,7 +533,7 @@ function rules(s: Situation): Decision {
     const file = bad?.path.split(/[\\/]/).at(-1) ?? control.name;
     if (bad || (!files.length && !A_FILE_NAME.test(control.name))) {
       const more = bad?.target ? ` (${short(`${bad.target} ${bad.args ?? ""}`, 100)})` : "";
-      return review("run", bad || PROGRAM_FILE.test(control.name) ? `Start the program ${short(file)}${more}${inApp(front)}` : `Open “${short(file)}”${inApp(front)}. Windows does not say what kind of file it is`, wished(said("run"), START_VERBS, { name: file, where: front.title }));
+      return review("run", bad || PROGRAM_FILE.test(control.name) ? `Start the program ${short(file)}${more}${inApp(front)}` : `Open “${short(file)}”${inApp(front)}. Nobody can say what kind of file it is`, wished(said("run"), START_VERBS, { name: file, where: front.title }));
     }
     return allow;
   }

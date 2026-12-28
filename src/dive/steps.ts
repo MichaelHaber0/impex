@@ -8,6 +8,7 @@ import { EFFECTS, parseKeys, toPixel, toShare, type Point, type Rect, type Step 
 import { COARSE, ends, isPress, overlap, paper, readLines, sheet } from "./draw.ts";
 import { arrived, disturbed, gridFor, inked, sketch, thickness, type Grey, type Stroke } from "./sketch.ts";
 import type { PictureMaker } from "./picture.ts";
+import { macKeys } from "./mac/keys.ts";
 import { HandsError, was, type Hands, type Was } from "./hands.ts";
 import { BUTTON, changesLine, copiesHere, copiesSecret, enterSends, isLauncher, isPasswordWindow, isTerminal, judge, LOOKUP_FIELD, mayBeNamed, moves, mustSay, notWritten, presses, takesLines, writes, type Control, type Decision, type Front, type Kind, type Lacking, type RuleOf } from "./policy.ts";
 
@@ -87,7 +88,7 @@ const SAY = `Say in effect what this press itself does (${EFFECTS.join(", ")}), 
 /** Here a line with the button down would press, choose or move something. */
 const NO_CANVAS = /^(?:Button|SplitButton|Hyperlink|MenuItem|Menu|MenuBar|ListItem|DataItem|TreeItem|TabItem|CheckBox|RadioButton|ComboBox|Edit|Slider|ScrollBar|Thumb|ToolBar|TitleBar|Header|HeaderItem|Spinner)$/i;
 /** What to do with strokes that went wrong. The canvas may hold the user's own picture beside them. */
-const CLEAN = "If the picture was empty before, empty it (in Paint keys ctrl+a, then delete). If anything else is on it, never empty it: take the strokes back with ctrl+z, or open a new, empty picture without saving over the old one.";
+const CLEAN = "If the picture was empty before, empty it (keys ctrl+a, then delete). If anything else is on it, never empty it: take the strokes back with ctrl+z, or open a new, empty picture without saving over the old one.";
 /** A picture drawn with thicker lines becomes one dark blot. Measured in the real Paint: 3.2 with the brush it begins with, 1.0 with the pencil; a line of two points gives 2.4. */
 const THICK = 2.7;
 /** Strokes between two looks at the user, and after how many it is looked whether the canvas takes them. */
@@ -264,21 +265,26 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
     });
     if (typeof did === "string") return { why: did };
     chosen(did.seen);
-    return `${named(step, did.seen.control)}: done.${did.seen.control?.name || !step.target ? "" : " Windows does not say what is there; check the picture."}`;
+    return `${named(step, did.seen.control)}: done.${did.seen.control?.name || !step.target ? "" : " Nobody can say what is there; check the picture."}`;
   }
 
   async function focus(): Promise<Seen> { return w.hands.focus(); }
 
+  /** The keys of a step, on a Mac in its own way. */
+  async function asked(step: Step): Promise<string[][]> {
+    const text = step.keys ?? step.text ?? "";
+    return parseKeys(w.hands.mac ? macKeys(text, /\+/.test(text) && isTerminal(await w.hands.front())) : text);
+  }
   /** Keys, one after the other. Those that only move are pressed together; before each of the others it is looked where the keyboard is. */
   async function keys(step: Step, chords: string[][]): Promise<string | undefined> {
     const did: string[][] = [];
     const not = (chord: string[], why: string) => (did.length ? `Pressed: ${keyed(did)}. Then ${chord.join("+")} was not: ${why}` : why);
     for (let i = 0; i < chords.length;) {
       let group = [chords[i]!];
-      if (!presses(group[0]!)) {
+      if (!presses(group[0]!, w.hands.mac)) {
         let end = i + 1;
         // An arrow after a tab can choose something in a list: there it is looked again.
-        while (end < chords.length && !presses(chords[end]!) && (!moves(chords[end]!) || group.every(moves))) group = chords.slice(i, ++end);
+        while (end < chords.length && !presses(chords[end]!, w.hands.mac) && (!moves(chords[end]!) || group.every(moves))) group = chords.slice(i, ++end);
       }
       if (did.length) await sleep(120); // a page moves the focus a moment after the key
       const ok = await safely({ ...step, keys: keyed(group) }, focus, (_seen, was) => w.hands.keys(group, was));
@@ -303,7 +309,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
     const key = chord.at(-1)!;
     if (!lined(seen)) { if (writes(chord) && WRITTEN_IN.test(seen.control?.type ?? "")) written(seen); return; }
     const mine = windowOf(seen.front), text = w.draft.line?.in === mine ? w.draft.line.text : "";
-    if (chord.includes("enter") || chord.includes("esc") || keyed([chord]) === "ctrl+c") w.draft.line = { in: mine, text: "" };
+    if (chord.includes("enter") || chord.includes("esc") || /^(?:mac)?ctrl\+c$/.test(keyed([chord]))) w.draft.line = { in: mine, text: "" };
     else if (changesLine(chord)) w.draft.line = { in: mine, text: undefined };
     else if (text !== undefined) w.draft.line = { in: mine, text: key === "backspace" ? text.slice(0, -1) : key === "shift" ? text : text + (key === "space" ? " " : key) };
   }
@@ -502,7 +508,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
         return ": done.";
       }
       case "hold": {
-        const chords = parseKeys(step.keys ?? step.text ?? "");
+        const chords = await asked(step);
         if (chords.length > 1) return { why: "hold takes the keys that are down together, for example w or shift+w; one hold after the other for the rest." };
         const seconds = Math.min(60, Math.max(0.05, Math.abs(step.amount ?? 1)));
         const ok = await safely({ ...step, do: "keys", keys: keyed(chords) }, focus, (_seen, was) => w.hands.hold(chords[0]!, Math.round(seconds * 1000), was));
@@ -527,7 +533,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
         return type({ ...step, x: undefined, y: undefined, control: undefined }, text);
       }
       case "keys": {
-        const chords = parseKeys(step.keys ?? step.text ?? "");
+        const chords = await asked(step);
         const why = await keys(step, chords);
         return why ? { why } : ` ${keyed(chords)}: done.`;
       }

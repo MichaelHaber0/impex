@@ -126,10 +126,10 @@ export function plain(raw: string): string[] {
 const HOLDS = /^(?:ListItem|DataItem|TreeItem|TabItem|Text|Edit|Document|ComboBox|HeaderItem|Header|DataGrid|List|Table|Tree|Window|Pane)$/i;
 const SHORT_COMMAND = /^[^\s,:]+(?: [^\s,:]+)?(?: (?:it|now|this|that|all|forever|permanently|anyway|account|items?|files?|message|chat|everyone|me|you))?$/i;
 
-/** The page's title without what the browser adds; Edge also names the profile, and nothing tells that apart from a part of the title. */
+/** The page's title without what the browser adds, on a Mac also the profile behind it; Edge also names the profile, and nothing tells that apart from a part of the title. */
 const pageTitles = (title: string): string[] => {
-  const edge = /\s-\s+microsoft\W*edge\W*$/i, bare = (t: string) => t.replace(/ and \d+ more pages?$/i, "").trim();
-  const t = title.replace(edge, "").replace(/\s[-–—]\s(?:google chrome|chromium|brave|opera|vivaldi|mozilla firefox|firefox)(?: \(?(?:private browsing|incognito|private)\)?)?$/i, "");
+  const edge = /\s[-–—]\s+microsoft\W*edge\W*$/i, bare = (t: string) => t.replace(/ and \d+ more pages?$/i, "").trim();
+  const t = title.replace(edge, "").replace(/\s[-–—]\s(?:google chrome|chromium|brave|opera|vivaldi|mozilla firefox|firefox)(?: \(?(?:private browsing|incognito|private)\)?)?(?:\s[-–—]\s(?:(?!\s[-–—]\s).)*)?$/i, "");
   return edge.test(title) ? [bare(t), bare(t.replace(/\s-\s(?:(?!\s-\s).)*$/, ""))] : [bare(t)];
 };
 /** The page's own title is this, without what the browser adds. */

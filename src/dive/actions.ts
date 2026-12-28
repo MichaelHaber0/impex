@@ -66,7 +66,7 @@ const KEY_NAMES: Readonly<Record<string, string>> = {
   return: "enter", escape: "esc", del: "delete", ins: "insert", pgup: "pageup", pgdn: "pagedown", "page_up": "pageup", "page_down": "pagedown",
   arrowup: "up", arrowdown: "down", arrowleft: "left", arrowright: "right", spacebar: "space", bksp: "backspace", plus: "+", minus: "-",
 };
-const NAMED = new Set(["ctrl", "alt", "shift", "win", "enter", "esc", "tab", "space", "backspace", "delete", "insert", "home", "end", "pageup", "pagedown", "up", "down", "left", "right", "printscreen", "volumeup", "volumedown", "volumemute", "playpause", "nexttrack", "prevtrack", ...Array.from({ length: 24 }, (_, i) => `f${i + 1}`)]);
+const NAMED = new Set(["ctrl", "macctrl", "alt", "shift", "win", "enter", "esc", "tab", "space", "backspace", "delete", "insert", "home", "end", "pageup", "pagedown", "up", "down", "left", "right", "printscreen", "volumeup", "volumedown", "volumemute", "playpause", "nexttrack", "prevtrack", ...Array.from({ length: 24 }, (_, i) => `f${i + 1}`)]);
 
 /** "ctrl+shift+s" or "down down enter" as the keys to press together, one group after the other. Throws on a key nobody has. */
 export function parseKeys(text: string): string[][] {

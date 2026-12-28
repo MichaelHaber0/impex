@@ -1,0 +1,46 @@
+# IMPEX Dive on a Mac (ADR-0463): its hands are the Mac's own mouse and keyboard, so they are tried on GitHub's real ones, on both kinds of chip.
+# Offline: no secrets, no model, no deploy.
+name: mac
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/mac.yml"
+      - "src/dive/**"
+      - "src/desktop/electron/dive/**"
+      - "scripts/mac/**"
+      - "scripts/build-mac-hands.ts"
+      - "scripts/dive-hands-check-mac.ts"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dive:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: node scripts/build-mac-hands.ts
+      - run: node scripts/dive-hands-check-mac.ts
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: dive-pictures-${{ matrix.os }}
+          path: dive-pictures
+          if-no-files-found: ignore
+          retention-days: 7

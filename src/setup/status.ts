@@ -142,17 +142,17 @@ function privateData(r: PrivateRoutesReport): Item {
 function dive(d: DiveStatus, i: StatusInput): Item | undefined {
   if (i.platform !== "win32" && !d.keys) return undefined; // a server has no screen to work on
   const row = { id: "dive", group: "This computer", optional: true } as const;
-  const words = (d.keys?.shortcut ?? d.settings.shortcut).replaceAll("Control", "Ctrl").replaceAll("Super", "Windows");
+  const words = (d.keys?.shortcut ?? d.settings.shortcut).replaceAll("Control", "Ctrl").replaceAll("Super", i.platform === "darwin" ? "Command" : "Windows");
   const gemini = i.providers.find((p) => p.id === "gemini");
-  const noLive = !d.live && d.settings.mode !== "private", noHands = !d.hands && i.platform === "win32";
+  const noLive = !d.live && d.settings.mode !== "private", mac = i.platform === "darwin", noHands = !d.hands && (mac || i.platform === "win32");
   const lacks = [
     noLive ? "Live, where it sees and hears you, needs a free Gemini key; Private works without one, but slower and without pictures." : "",
     noHands ? "It can look and explain, but not click or type: computer control is off (IMPEX_PC_CONTROL=on in the file called .env, then restart IMPEX)." : "",
   ].filter(Boolean);
   const fix: { fix?: Fix } = noLive && gemini ? { fix: { text: "Get a free Gemini key and paste it here. Leave billing off at Google, then it stays free.", url: href(gemini.keyUrl), provider: gemini.id } } : {};
   if (d.keys && !d.keys.ok) return { ...row, title: `Dive: another program uses ${words}`, state: "broken", ...fix,
-    detail: ["Those keys do not open it now. Right-click the IMPEX icon by the clock, choose Open Dive, and set other keys in its settings; or close the other program, and IMPEX takes the keys by itself.", ...lacks].join(" ") };
-  if (!d.keys) return { ...row, title: "Dive waits for the IMPEX window", state: "off", detail: ["No IMPEX desktop window has reported in the last minutes. Open it once; it can stay by the clock.", ...lacks].join(" "), ...fix };
+    detail: [`Those keys do not open it now. ${mac ? "Click the IMPEX icon in the menu bar" : "Right-click the IMPEX icon by the clock"}, choose Open Dive, and set other keys in its settings; or close the other program, and IMPEX takes the keys by itself.`, ...lacks].join(" ") };
+  if (!d.keys) return { ...row, title: "Dive waits for the IMPEX window", state: "off", detail: [`No IMPEX desktop window has reported in the last minutes. Open it once; it can stay ${mac ? "in the menu bar" : "by the clock"}.`, ...lacks].join(" "), ...fix };
   if (lacks.length) return { ...row, title: `Dive opens with ${words}, but something is missing`, state: "missing", detail: lacks.join(" "), ...fix };
   return { ...row, title: `Dive is ready: press ${words}`, state: "assumed", detail: `${d.settings.mode ? `It is set to ${d.settings.mode === "live" ? "Live" : "Private"}.` : "The first time it asks who may see your screen."} The first real talk proves it.` };
 }
@@ -184,7 +184,7 @@ export function buildStatus(i: StatusInput): StatusReport {
       detail: `${i.voice.transcribe ? "Speech-to-text is on. " : "Speech-to-text needs a free Groq key. "}${i.voice.speech ? `It speaks with: ${i.voice.speech}.` : ""}${i.voice.problem ? ` Problem: ${i.voice.problem}` : ""}`.trim() }
     : { id: "voice", group: "Voice", title: "Voice is off", state: "off", optional: true, detail: "Typing works everywhere. A free Groq key turns on speech-to-text." });
 
-  if (i.platform === "darwin" && i.pcControl) items.push({ id: "pc", group: "This computer", title: "IMPEX works on this Mac", state: "fact", optional: true, detail: "It runs commands, reads and writes files, opens apps and browses. Clicking and typing in other apps works on Windows only. It follows the autonomy level below." });
+  if (i.platform === "darwin" && i.pcControl) items.push({ id: "pc", group: "This computer", title: "IMPEX works on this Mac", state: "fact", optional: true, detail: "It runs commands, reads and writes files, opens apps and browses. IMPEX Dive clicks and types in other apps; for that macOS asks you once to switch on IMPEX under Accessibility and Screen Recording. It follows the autonomy level below." });
   else if (i.platform !== "win32") items.push({ id: "pc", group: "This computer", title: "Computer control is for Windows", state: "off", optional: true, detail: "IMPEX still reads files, runs commands and browses here; clicking and typing in other apps is Windows-only." });
   else items.push(i.pcControl
     ? { id: "pc", group: "This computer", title: "Computer control is on", state: "fact", optional: true, detail: "IMPEX can run commands, open apps, read and operate windows. It follows the autonomy level below." }
