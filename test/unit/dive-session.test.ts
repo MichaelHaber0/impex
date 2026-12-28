@@ -1573,6 +1573,23 @@ test("what the review of the Mac found: a copy leaves the line in a terminal as 
   assert.equal(live.of("allowed").length, 0);
   live.hands({ ev: "access", control: true, screen: true });
   assert.equal(live.of("allowed").length, 1);
+  const both = start(t, { mac: true });
+  both.hands({ ev: "access", control: false, screen: false });
+  both.hands({ ev: "access", control: false, screen: true });
+  both.hands({ ev: "access", control: true, screen: true });
+  assert.equal(both.of("allowed").length, 1, "also when the screen was switched on first");
+  // Control and O runs the line, and the shell writes the next one of its history there.
+  const next = start(t, { mac: true, autonomy: "ask", world: { front: { app: "terminal", title: "zsh", mac: true }, focus: { name: "shell", type: "Edit" } } });
+  await next.act({ do: "type", text: "ls" });
+  const ran = next.act({ do: "keys", keys: "ctrl+o" });
+  await sleep(50);
+  next.session.from({ t: "review", id: next.of("review")[0]!.id, ok: true });
+  await ran;
+  await next.act({ do: "type", text: "ls" });
+  void next.act({ do: "keys", keys: "enter" });
+  await sleep(50);
+  assert.equal(next.of("review").length, 2);
+  assert.match(next.of("review").at(-1)!.what, /what is on the line/);
 });
 
 test("eyes only: the first question can be older than their first look, and is asked again (E-2521)", async (t) => {

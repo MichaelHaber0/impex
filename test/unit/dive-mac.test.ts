@@ -69,6 +69,8 @@ test("what the review found (E-2521): the button that enter presses, sending in 
   // Mail
   const mail = { app: "mail", title: "Hello", mac: true };
   for (const name of ["Subject", "Message body"]) assert.equal(go(macKeys("cmd+shift+d"), { front: mail, control: { name, type: "Edit" } }, "nothing").do, "review", name);
+  assert.equal(go(macKeys("cmd+shift+d"), { front: mail, control: { name: "Attach", type: "Button" } }, "nothing").do, "review", "it sends whatever has the keyboard");
+  assert.equal(go(macKeys("cmd+shift+d"), { front: { app: "finder", title: "x", mac: true }, control: { name: "Attach", type: "Button" } }, "nothing").do, "allow", "only in a mail program");
   assert.ok(presses(["ctrl", "shift", "d"], true));
   // Terminal, and Windows' own
   for (const [k, mac] of [["ctrl+m", true], ["ctrl+j", true], ["ctrl+o", true], ["ctrl+m", false], ["ctrl+j", false]] as const) {
@@ -82,6 +84,9 @@ test("what the review found (E-2521): the button that enter presses, sending in 
   assert.equal(go("ctrl+r", { front: script, control: { name: "", type: "Edit", lines: true, value: 'do shell script "rm -rf ~/x"' } }).do, "review");
   assert.equal(go("ctrl+r", { front: { app: "chrome", title: "News - Google Chrome", mac: true }, control: { name: "News", type: "Document" } }, "nothing").do, "allow", "a page is loaded again");
   for (const f of ["a.inetloc", "a.fileloc", "a.webloc", "a.saver"]) assert.equal(keys("cmd+o", { control: { name: f, type: "ListItem", files: [{ path: `/Users/sam/Downloads/${f}` }] } }).do, "review", f);
+  const downloads = { app: "chrome", title: "Downloads - Google Chrome", mac: true };
+  for (const f of ["invoice.inetloc", "a.mobileconfig", "setup.pkg"]) assert.equal(at({ autonomy: "ask", front: downloads, control: { name: f, type: "Hyperlink" }, step: { do: "click", target: f, effect: "nothing" } }).do, "review", f);
+  assert.equal(at({ autonomy: "ask", front: downloads, control: { name: "invoice.pdf", type: "Hyperlink" }, step: { do: "click", target: "invoice.pdf", effect: "nothing" } }).do, "allow");
 });
 
 test("locking and logging out, pasting a copied password, mail by cmd+enter: held as on Windows", () => {

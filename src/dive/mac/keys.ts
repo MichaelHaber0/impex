@@ -19,6 +19,8 @@ export function macKeys(text: string, terminal = false): string {
 }
 
 const MAILS = /^(?:mail$|spark|airmail|mimestream|canary mail|outlook|thunderbird)/;
+/** Command, shift and D sends the mail, whatever has the keyboard. */
+export const sendsMail = (chord: readonly string[], app: string): boolean => ["ctrl", "shift", "d"].every((k) => chord.includes(k)) && MAILS.test(app);
 /** What these keys do on a Mac, in the keys that do the same on Windows: for the rules only. */
 export function asOnWindows(chord: readonly string[], app: string, type = ""): string[] {
   const has = (...keys: string[]) => keys.every((k) => chord.includes(k));
@@ -28,7 +30,7 @@ export function asOnWindows(chord: readonly string[], app: string, type = ""): s
     if (has("ctrl", "o") || has("ctrl", "down")) return ["enter"];
     if (has("enter") && /^(?:ListItem|DataItem|TreeItem|Edit)$/i.test(type)) return ["f2"]; // it only gives a new name
   }
-  if (has("ctrl", "shift", "d") && MAILS.test(app)) return ["ctrl", "enter"]; // sends it
+  if (sendsMail(chord, app)) return ["ctrl", "enter"];
   return [...chord];
 }
 /** Keys that open or delete the chosen thing in a folder, send a mail or run a script, so it is looked at again right before. */

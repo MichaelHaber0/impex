@@ -15,8 +15,8 @@ import type { DirectiveAction, DirectiveGate } from "../directives/store.ts";
 import type { Autonomy } from "../governor.ts";
 import { containsCredential } from "../shared/logger.ts";
 import { parseKeys, type Effect, type Step } from "./actions.ts";
-import { asOnWindows, macPresses } from "./mac/keys.ts";
-import { asAddress, commandKind, deletesSomething, goesOn, namesCommand, PROGRAM_FILE, runsInBrowser, startsSomething, strangeAddress } from "./lines.ts";
+import { asOnWindows, macPresses, sendsMail } from "./mac/keys.ts";
+import { asAddress, commandKind, deletesSomething, goesOn, MAC_PROGRAMS, namesCommand, PROGRAM_FILE, runsInBrowser, startsSomething, strangeAddress } from "./lines.ts";
 import { aboutCookies, answers, besideCookies, HARMLESS_SIGN, isCalled, losesByNo, mayCost, meaning, NO, plain, readable, sendsMoney, wordless, YES, type Meaning, type Place } from "./names.ts";
 import { forbids, keepsForThemselves, namesMoney, wished, wishedToSend } from "./words.ts";
 
@@ -207,7 +207,7 @@ const FILE_BOX = /^(?:open|file upload|choose (?:an? )?files?(?: to upload)?|sel
 /** A page wants Windows to start a program. */
 const PAGE_STARTS = /\b(?:trying|wants|like) to open\b|\bopen this (?:application|app|link)\b|\ballow this site to open\b|\bopen the \S+ link with\b/i;
 const A_FILE_NAME = /\.(?:pdf|docx?|xlsx?|pptx?|odt|ods|txt|md|rtf|csv|jpe?g|png|gif|webp|bmp|heic|svg|mp[34]|mov|mkv|avi|wav|flac|zip|7z|rar|html?|json|xml|epub|ics)$/i;
-const PROGRAM_IN_IT = /\.(?:exe|msi|msix|appx|bat|cmd|ps1|vbs|scr|hta|jar|reg|iso|lnk|app|pkg|dmg|command)\b/i;
+const PROGRAM_IN_IT = new RegExp(`\\.(?:exe|msi|msix|appx|bat|cmd|ps1|vbs|scr|hta|jar|reg|iso|lnk|${MAC_PROGRAMS})\\b`, "i");
 /** Where installed programs lie. */
 const INSTALLED = /^"?(?:[a-z]:\\(?:program files(?: \(x86\))?|windows)\\|[a-z]:\\users\\[^\\]+\\appdata\\local\\(?:programs|microsoft\\windowsapps)\\|%(?:programfiles|windir|systemroot)%)/i;
 const INSTALLED_MAC = /^\/(?:System\/)?Applications\/(?:Utilities\/)?[^/]+\.app\/$/;
@@ -300,6 +300,7 @@ function rules(s: Situation): Decision {
       let chords: string[][];
       try { chords = parseKeys(step.keys ?? ""); } catch { return allow; } // the step itself says what is wrong
       if (front?.mac && RUNNERS.test(front.app) && chords.some((c) => (c.includes("ctrl") || c.includes("macctrl")) && c.at(-1) === "r")) return review("run", `Run what is written${control?.value ? `: “${short(control.value, 160)}”` : ""}${inApp(front)}`, false);
+      if (front?.mac && chords.some((c) => sendsMail(c, front.app))) { const d = sends(FIELD.test(control?.type ?? "") ? control!.value : undefined); if (d.do !== "allow") return d; }
       // The button that enter presses there does not have the keyboard, as it would on Windows.
       if (control?.press && !choosesFile() && chords.some((c) => meant(c, front, control).includes("enter") || c.includes("enter")) && control.lines !== true && control.type !== "Document") {
         const { name: _name, value: _value, press: name, ...there } = control;

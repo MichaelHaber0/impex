@@ -313,7 +313,6 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (missing === "control") say({ t: "note", allow: "control", text: "macOS asks you to let me use the mouse and keyboard: switch on IMPEX under Privacy & Security, Accessibility. I go on by myself then." });
     else if (missing === "screen") say({ t: "note", allow: "screen", text: "macOS asks you to let me see the screen: switch on IMPEX under Privacy & Security, Screen Recording, and let it quit and reopen IMPEX. Then open me again." });
     else if (was) { say({ t: "note", text: "" }); anew = true; }
-    if (was === "screen" && allowed.screen) say({ t: "allowed" }); // the window can ask for the film now
   }
 
   // ---------- the user ----------
@@ -323,7 +322,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (e.ev === "taken") { taken = took = true; if (acting) show("paused"); return; }
     if (e.ev === "elsewhere") { for (const r of reviews.values()) r.wait(true); return; } // they went on working and may not have seen the question
     if (e.ev === "idle") { letGo(true); if (state === "paused") show(acting ? "working" : "listening"); return; }
-    if (e.ev === "access") { allowed = e; parts.logger.info("dive_access", { control: e.control, screen: e.screen }); askForAccess(brain?.kind === "live"); return; }
+    if (e.ev === "access") { const saw = allowed.screen; allowed = e; parts.logger.info("dive_access", { control: e.control, screen: e.screen }); askForAccess(brain?.kind === "live"); if (!saw && e.screen) say({ t: "allowed" }); return; } // the window can ask for the film now
     if (e.ev === "gone") lost(e.why, up ? "ended" : "did not start");
   }
 

@@ -109,6 +109,7 @@ function allow(): void {
   const row = (service: string) => `INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, indirect_object_identifier_type, indirect_object_identifier, flags) VALUES ('${service}', 'org.duckdns.theimpex.app', 0, 2, 4, 1, X'${fs.readFileSync(bin).toString("hex")}', 0, 'UNUSED', 0);`;
   execFileSync("/usr/bin/sudo", ["/usr/bin/sqlite3", "/Library/Application Support/com.apple.TCC/TCC.db", ["kTCCServiceAccessibility", "kTCCServiceScreenCapture"].map(row).join("\n")], { stdio: "inherit" });
 }
+const switches = () => execFileSync("/usr/bin/sudo", ["/usr/bin/sqlite3", "/Library/Application Support/com.apple.TCC/TCC.db", "SELECT service, client, auth_value, auth_reason FROM access WHERE client LIKE '%theimpex%'"], { encoding: "utf8" }).trim().replace(/\n/g, "; ");
 const logs = () => { for (const f of [path.join(home, "launcher.log"), path.join(home, "first-start.log"), path.join(os.homedir(), "Library", "Application Support", "IMPEX-App", "impex-output.log")]) if (fs.existsSync(f)) console.error(`--- ${f}\n${fs.readFileSync(f, "utf8").slice(-6000)}`); };
 
 if (process.argv.includes("--published")) {
@@ -208,8 +209,12 @@ try {
     execFileSync("/usr/bin/osascript", ["-l", "JavaScript", "-e", "ObjC.import('Foundation'); $.NSDistributedNotificationCenter.defaultCenter.postNotificationNameObjectUserInfoDeliverImmediately('com.apple.accessibility.api', $(), $(), true)"], { stdio: "ignore" });
     const may = async () => { for (let i = 0; i < 15 && !(access().at(-1)?.control && access().at(-1)?.screen); i++) await sleep(1000); return Boolean(access().at(-1)?.control && access().at(-1)?.screen); };
     if (!await may()) {
-      console.log(`    not at once: ${JSON.stringify(access().at(-1))}; IMPEX is started again`);
+      // macOS notes "asked, not allowed" when its own question comes up, which on a slow Mac is later than the row written above.
+      console.log(`    not at once: ${JSON.stringify(access().at(-1))}, the switches are ${switches()}; IMPEX is started again`);
       await end();
+      allow();
+      execFileSync("/usr/bin/sudo", ["/usr/bin/killall", "tccd"]); // the program behind the switches reads them anew
+      await sleep(2000);
       open();
       await isUp("1.0.1");
       openDive();
@@ -217,7 +222,7 @@ try {
     }
     const a = access().at(-1);
     picture("dive-2-allowed");
-    is(a?.control && a.screen, `allowed for IMPEX.app: ${JSON.stringify(access())}`);
+    is(a?.control && a.screen, `allowed for IMPEX.app: ${JSON.stringify(access())}, the switches are ${switches()}`);
   });
 
   fs.mkdirSync(path.dirname(work), { recursive: true });

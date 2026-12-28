@@ -351,14 +351,15 @@ enum Secrets {
     private static func passwords(_ id: CGWindowID, _ pid: pid_t) -> String? {
         AX.wake(pid)
         guard let w = AX.window(pid, id) else { return Windows.one(id) == nil ? "" : "..." }
-        var blank = true, own = false
+        var blank = true, own = false, page = false
         for n in AX.flat(w, cap: 1200, until: now() + 3000, into: { $0.role != "AXWebArea" }) {
             if n.role != "AXWebArea" { own = own || ["AXTable", "AXOutline", "AXList", "AXStaticText"].contains(n.role); continue }
+            page = true
             let title = AX.name(n), address = (AX.get(n.e, "AXURL") as? NSURL)?.absoluteString ?? ""
             if hits(titles, title) || hits(apps, title) || hits(passwordAddress, address) { return title.isEmpty ? "passwords" : title }
             if !title.isEmpty || !address.isEmpty { blank = false }
         }
-        return blank && !(own && Apps.of(pid).bundle.hasPrefix("com.apple.")) ? "..." : "" // Safari's own list of suggestions holds no page
+        return blank && !(own && !page && Apps.of(pid).bundle.hasPrefix("com.apple.")) ? "..." : "" // Safari's own list of suggestions holds no page
     }
     private static func tidy() { let there = Set(Windows.all().map(\.id)); lock.withLock { pages = pages.filter { there.contains($0.key) } } }
 
@@ -526,9 +527,16 @@ enum AX {
     /** The words that stand in it. */
     static func words(_ n: Node, most: Int = 8) -> String {
         let all = flat(n.e, cap: 60, until: now() + 400).dropFirst()
-        let said = all.filter { kind($0) == "Text" || $0.role == "AXTextField" && !secure($0) }.map { $0.role == "AXTextField" ? clean($0.value as? String) : name($0) }.filter { !$0.isEmpty }
-        // The name of a picture ("Arrow Down Circle") counts only where there are no words.
-        return clean((said.isEmpty ? all.filter { kind($0) == "Image" }.map(name).filter { !$0.isEmpty } : said).prefix(most).joined(separator: " "))
+        // In a row with words the name of its picture says nothing ("Arrow Down Circle"). On a button it can be all that says "Delete".
+        let row = ["TreeItem", "DataItem"].contains(kind(n)) && all.contains { kind($0) == "Text" }
+        var said: [String] = []
+        for k in all where said.count < most {
+            let field = k.role == "AXTextField", type = kind(k)
+            if field ? secure(k) : type != "Text" && (type != "Image" || row) { continue }
+            let s = field ? clean(k.value as? String) : name(k)
+            if !s.isEmpty { said.append(s) }
+        }
+        return clean(said.joined(separator: " "))
     }
 
     /** A thing and everything in it, in the order in which it stands there. Of long lists only what can be seen; of closed menus nothing. */
@@ -825,7 +833,7 @@ enum AX {
                 let f = n.frame, mid = CGPoint(x: f.midX, y: f.midY)
                 // A file in a folder is a picture and a name, and nothing says that it can be pressed.
                 let path = finder && inWindow && ["Image", "Group", "Edit", "Text", "Custom", "DataItem", "TreeItem"].contains(k) && part.contains(mid) ? file(n.e, pid) : nil
-                if let path { if !paths.insert(path).inserted { continue }; k = "ListItem" }
+                if let path { if paths.contains(path) { continue }; k = "ListItem" }
                 if !(pressable.contains(k) || k == "Document") || f.width < 3 || f.height < 3 || !part.contains(mid) || (inWindow && !whole.contains(mid)) || n.role == "AXCell" { continue }
                 if inWindow && hidden(n, views, mid) { continue }
                 let h = CFHash(n.e)
@@ -834,6 +842,7 @@ enum AX {
                 let name = path.map { ($0 as NSString).lastPathComponent } ?? clean(name(n))
                 if name.isEmpty && k != "Edit" && k != "ComboBox" { continue }
                 if !find.isEmpty && !alike(name, find) { continue }
+                if let path { paths.insert(path) }
                 items.append(["name": cut(name, 90), "type": k, "x": Int(mid.x), "y": Int(mid.y), "on": n.on])
             }
         }
@@ -940,11 +949,13 @@ enum Keys {
         var names = names
         if names.contains("printscreen") { names = ["ctrl", "shift", "3"] }
         if let m = names.last.flatMap({ media[$0] }) { press(media: m); return }
+        // "y" on a Russian keyboard: there is no such key, but the letter can be written.
+        if names.count == 1, names[0].count == 1, named[names[0]] == nil, layout[names[0]] == nil { write(Character(names[0])); try during(); return }
         func add(_ f: CGEventFlags) { for (_, m) in mods.sorted(by: { $0.key < $1.key }) where f.contains(m.1) && !flags.contains(m.1) { flags.insert(m.1); down.append(m) } }
         for n in names where mods[n] != nil { add(mods[n]!.1) }
         for n in names where mods[n] == nil {
             if let k = named[n] { plain.append(k) }
-            else if let (k, f) = layout[n] ?? latin[n] { add(f); plain.append(k) }
+            else if let (k, f) = layout[n] ?? (flags.isDisjoint(with: [.maskCommand, .maskControl]) ? nil : latin[n]) { add(f); plain.append(k) }
             else { throw Problem("There is no key \"\(n)\" on this keyboard.") }
         }
         var held = CGEventFlags(), pressed: [CGKeyCode] = []

@@ -310,7 +310,9 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
     if (!lined(seen)) { if (writes(chord) && WRITTEN_IN.test(seen.control?.type ?? "")) written(seen); return; }
     const mine = windowOf(seen.front), text = w.draft.line?.in === mine ? w.draft.line.text : "", mac = w.hands.mac === true;
     if (mac && keyed([chord]) === "ctrl+c") return; // Command: it only copies
-    if (meant(chord, seen.front, seen.control).includes("enter") || (chord.includes("esc") && !mac) || keyed([chord]) === (mac ? "macctrl+c" : "ctrl+c")) w.draft.line = { in: mine, text: "" };
+    // Control and O runs the line too, and then a shell writes the next one of its history there; on Windows it does not even run it.
+    if (key === "o" && meant(chord, seen.front, seen.control).includes("enter")) w.draft.line = { in: mine, text: undefined };
+    else if (meant(chord, seen.front, seen.control).includes("enter") || (chord.includes("esc") && !mac) || keyed([chord]) === (mac ? "macctrl+c" : "ctrl+c")) w.draft.line = { in: mine, text: "" };
     else if (changesLine(chord)) w.draft.line = { in: mine, text: undefined };
     else if (text !== undefined) w.draft.line = { in: mine, text: key === "backspace" ? text.slice(0, -1) : key === "shift" ? text : text + (key === "space" ? " " : key) };
   }
