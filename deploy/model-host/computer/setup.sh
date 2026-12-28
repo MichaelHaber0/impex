@@ -31,7 +31,7 @@ case "${1:-}" in
     systemctl daemon-reload
     systemctl enable impex-computer
     systemctl restart impex-computer
-    for _ in $(seq 1 90); do curl -fs --max-time 5 http://127.0.0.1:8090/computer/status >/dev/null && exit 0; sleep 2; done
+    for _ in $(seq 1 90); do curl -fs --max-time 5 -H 'x-impex-door: 1' http://127.0.0.1:8090/computer/status >/dev/null && exit 0; sleep 2; done
     echo "it does not answer"; journalctl -u impex-computer --no-pager -n 20; exit 1
     ;;
   *) echo "setup.sh disk|build"; exit 1 ;;

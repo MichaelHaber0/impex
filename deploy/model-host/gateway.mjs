@@ -173,7 +173,7 @@ export function createGateway(o) {
       const error = e.code === "ECONNREFUSED" ? "IMPEX's own computer is not running: it is still being set up, or it is starting again" : "the line to IMPEX's own computer broke";
       if (!res.headersSent) json(res, 503, { error }); else if (long) res.end(JSON.stringify({ error })); else res.destroy();
     };
-    const up = http.request(`${computer}${req.url}`, { method: req.method, headers: { ...(req.headers["content-length"] ? { "content-length": req.headers["content-length"] } : {}) } }, async (r) => {
+    const up = http.request(`${computer}${req.url}`, { method: req.method, headers: { "x-impex-door": "1", ...(req.headers["content-length"] ? { "content-length": req.headers["content-length"] } : {}) } }, async (r) => {
       const { "content-type": type = "application/json", "content-length": length } = r.headers;
       if (!long) {
         if (req.method === "PUT") await settled();
@@ -219,11 +219,11 @@ export function createGateway(o) {
   server.headersTimeout = 20_000;
   // The line of the computer's browser: opened with the password, then bytes both ways.
   server.on("upgrade", (req, socket, head) => {
-    const refuse = (status) => socket.end(`HTTP/1.1 ${status}\r\nconnection: close\r\ncontent-length: 0\r\n\r\n`);
+    const refuse = (status) => socket.end(`HTTP/1.1 ${status}\r\nconnection: close\r\ncontent-length: 0\r\n\r\n`, () => socket.destroy()); // else it stays half open for ever
     socket.on("error", () => socket.destroy());
     if (!allowed(req, o.key)) return void refuse("401 Unauthorized");
     if (!/^\/computer\/browser\/[a-z0-9-]{1,40}$/.test(req.url ?? "")) return void refuse("404 Not Found");
-    const up = http.request(`${computer}${req.url}`, { headers: { connection: "Upgrade", upgrade: "impex-line" } });
+    const up = http.request(`${computer}${req.url}`, { headers: { connection: "Upgrade", upgrade: "impex-line", "x-impex-door": "1" } });
     up.on("response", (r) => { r.resume(); refuse(`${r.statusCode} ${r.statusMessage}`); });
     up.on("error", () => refuse("503 Service Unavailable"));
     up.on("upgrade", (_r, line, first) => {

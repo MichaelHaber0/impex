@@ -18,6 +18,8 @@ export const machineSchema = z.object({
   diskFreeMb: z.number().int().min(0).optional(),
   /** A Chrome or Chromium binary was found (needed for any browser work there). */
   chrome: z.boolean(),
+  /** IMPEX's own computer is connected (ADR-0469): on the server, web pages open there. */
+  ownComputer: z.boolean().optional(),
   /** IMPEX may control a real desktop there (Windows with IMPEX_PC_CONTROL=on). */
   desktop: z.boolean(),
   /** Measured at (ms since epoch). */
@@ -56,7 +58,7 @@ export const realProbe = (): MachineProbe => ({
 });
 
 /** The machine this IMPEX runs on. The server is the one with a public address (IMPEX_PUBLIC_URL), as elsewhere. */
-export function detectMachine(o: { dataDir: string; pcControl: boolean; probe?: MachineProbe }): Machine {
+export function detectMachine(o: { dataDir: string; pcControl: boolean; ownComputer?: boolean; probe?: MachineProbe }): Machine {
   const p = o.probe ?? realProbe();
   const place: Place = p.env.IMPEX_PUBLIC_URL?.trim() ? "cloud" : "computer";
   const disk = p.diskFree(o.dataDir);
@@ -68,6 +70,7 @@ export function detectMachine(o: { dataDir: string; pcControl: boolean; probe?: 
     freeMemMb: Math.round(p.freeMem() / MB),
     ...(disk === undefined ? {} : { diskFreeMb: Math.round(disk / MB) }),
     chrome: p.chrome(),
+    ...(o.ownComputer ? { ownComputer: true } : {}),
     desktop: p.platform === "win32" && o.pcControl,
     at: p.now(),
   };

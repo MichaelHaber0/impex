@@ -17,6 +17,11 @@ const MAX_JSON = 1_000_000, MAX_FILE = 200_000_000, MAX_OUTPUT = 200_000;
 /** The exit that asks the machine around it for a fresh computer (run.sh). */
 export const FRESH = 86;
 
+/**
+ * A page in this computer's own browser can send requests to this port as well. A browser always says where such a request comes from, and
+ * sends a header of its own making only after asking, which nobody here allows.
+ */
+const fromDoor = (req) => req.headers["x-impex-door"] === "1" && !req.headers.origin && !Object.keys(req.headers).some((h) => h.startsWith("sec-"));
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const nap = (ms) => new Promise((r) => setTimeout(r, ms));
 const json = (res, status, body) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
@@ -129,13 +134,23 @@ async function look() {
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
-const PROGRAM_OF_WEB = /chrom|firefox/, TERMINAL = /xterm|terminal|konsole/;
+const PROGRAM_OF_WEB = /chrom|firefox/i, TERMINAL = /term$|terminal|konsole/i;
 /** The browser has its own tools, which know what a button is called, and commands have theirs: hands on those windows would go around both. */
 function offLimits(w) {
   if (w && PROGRAM_OF_WEB.test(w.program)) throw fail(409, "That is the browser. Use web_go, web_read and web_act for pages: they know what each control is called.");
   if (w && TERMINAL.test(w.program)) throw fail(409, "That is a terminal. Use computer_run for commands.");
 }
 const spot = (v, max, name) => { const n = Math.round(Number(v)); if (!Number.isFinite(n) || n < 0 || n >= max) throw fail(400, `${name} must lie between 0 and ${max - 1}`); return n; };
+
+/** What stands in the menu of programs, without the browser and terminals: those have tools of their own. */
+function programs() {
+  const dir = "/usr/share/applications", all = new Set();
+  for (const f of fs.readdirSync(dir)) {
+    const text = f.endsWith(".desktop") ? fs.readFileSync(path.join(dir, f), "utf8") : "", name = path.basename(/^Exec=(\S+)/m.exec(text)?.[1] ?? "");
+    if (name && !/^Terminal=true/m.test(text) && !PROGRAM_OF_WEB.test(name) && !TERMINAL.test(name) && !/^(?:sh|bash|dash|env|python[\d.]*|perl|node|sudo)$/.test(name)) all.add(name);
+  }
+  return [...all].sort();
+}
 
 async function act(i) {
   const point = () => [spot(i.x, WIDTH, "x"), spot(i.y, HEIGHT, "y")];
@@ -179,9 +194,13 @@ async function act(i) {
       break;
     }
     case "open": {
-      if (typeof i.text !== "string" || !i.text.trim()) throw fail(400, "text is missing: a program and what it opens, or a file");
-      const file = place(i.text.trim()), before = new Set((await windows()).map((w) => w.id));
-      const child = fs.existsSync(file) ? spawn("xdg-open", [file], { cwd: HOME, detached: true, stdio: "ignore" }) : spawn("bash", ["-lc", `exec ${i.text}`], { cwd: HOME, detached: true, stdio: "ignore" });
+      const program = i.text?.trim(), file = i.file && place(i.file);
+      if (!program && !file) throw fail(400, "a program or a file is missing");
+      if (file && !fs.existsSync(file)) throw fail(404, `no such file: ${file}`);
+      const known = programs();
+      if (program && !known.includes(program)) throw fail(404, `"${program.slice(0, 80)}" is no program with a window here. There are: ${known.join(", ")}. For commands use computer_run, for web pages web_go.`);
+      const before = new Set((await windows()).map((w) => w.id)), name = program ?? path.basename(file);
+      const child = spawn(program ?? "xdg-open", file ? [file] : [], { cwd: HOME, detached: true, stdio: "ignore" });
       let ended;
       child.on("error", (e) => { ended = e.message; }).on("exit", (code) => { ended ??= code; });
       child.unref();
@@ -189,9 +208,9 @@ async function act(i) {
       for (let t = 0; t < 80; t++) {
         await nap(500);
         if ((await windows()).some((w) => !before.has(w.id) && !w.hidden)) return { ok: true };
-        if (ended !== undefined && ended !== 0) throw fail(409, `"${i.text.slice(0, 80)}" did not start (${ended === 127 ? "there is no such program or file here" : `it ended with ${ended}`})`);
+        if (ended !== undefined && ended !== 0) throw fail(409, `"${name}" did not start (it ended with ${ended})`);
       }
-      throw fail(409, `"${i.text.slice(0, 80)}" opened no window within 40 seconds`);
+      throw fail(409, `"${name}" opened no window within 40 seconds`);
     }
     default: throw fail(400, "no such action");
   }
@@ -201,35 +220,39 @@ async function act(i) {
 
 // ---------------------------------------------------------------------------------------------------------------- the browser
 
-const browsers = new Map(); // by name: { port, proc, dir, used, open }
+const browsers = new Map(); // by name: { port, proc, files, used, open }
 const NAME = /^[a-z0-9-]{1,40}$/;
 
 /** A Chromium of its own for each of IMPEX's workspaces, seen on the screen. Its line is handed out only through `tunnel`. */
 async function startBrowser(name) {
   if (!NAME.test(name ?? "")) throw fail(400, "a browser needs a name");
   const had = browsers.get(name);
-  if (had) { had.used = Date.now(); return { downloads: had.downloads }; }
+  if (had?.port) { had.used = Date.now(); return { files: had.files }; }
   // Two at most: each takes several hundred megabytes. One that somebody works with stays.
   while (browsers.size >= 2) {
     const old = [...browsers.entries()].filter(([, b]) => !b.open).sort(([, a], [, b]) => a.used - b.used)[0];
     if (!old) throw fail(503, "two browsers are at work here already; try again in a moment");
     await stopBrowser(old[0]);
   }
-  const dir = path.join(HOME, ".browsers", name), downloads = path.join(HOME, "Downloads", name), portFile = path.join(dir, "DevToolsActivePort");
-  fs.mkdirSync(dir, { recursive: true }); fs.mkdirSync(downloads, { recursive: true });
+  const all = path.join(HOME, ".browsers"), dir = path.join(all, name), files = path.join(all, `${name}.files`), portFile = path.join(dir, "DevToolsActivePort");
+  // What was brought and sent has been used; a workspace not seen for a month is forgotten.
+  fs.rmSync(files, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true }); fs.mkdirSync(files, { recursive: true });
+  fs.utimesSync(dir, new Date(), new Date());
+  for (const n of fs.readdirSync(all)) if (Date.now() - fs.statSync(path.join(all, n)).mtimeMs > 30 * 86_400_000) fs.rmSync(path.join(all, n), { recursive: true, force: true });
   for (const f of ["DevToolsActivePort", "SingletonLock", "SingletonCookie", "SingletonSocket"]) fs.rmSync(path.join(dir, f), { force: true });
   // Chromium's own inner fence needs rights this computer is not given; the computer itself is the fence (ADR-0469).
   const proc = spawn("chromium", ["--no-sandbox", "--test-type", "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1", `--user-data-dir=${dir}`, "--no-first-run", "--no-default-browser-check",
     "--disable-extensions", "--disable-sync", "--disable-background-networking", "--disable-component-update", "--disable-default-apps", "--disable-gpu", "--disable-dev-shm-usage", "--mute-audio", "--password-store=basic",
-    "--renderer-process-limit=3", "--disable-features=Translate,MediaRouter,OptimizationHints,AutofillServerCommunication", `--window-size=${WIDTH},${HEIGHT}`, "--window-position=0,0", "about:blank"], { stdio: "ignore", detached: true });
+    "--renderer-process-limit=3", "--disable-features=Translate,MediaRouter,OptimizationHints,AutofillServerCommunication,IsolateOrigins,site-per-process", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-background-timer-throttling", `--window-size=${WIDTH},${HEIGHT}`, "--window-position=0,0", "about:blank"], { stdio: "ignore", detached: true });
   let ended = false;
-  const b = { port: 0, proc, downloads, used: Date.now(), open: 0 };
+  const b = { port: 0, proc, files, used: Date.now(), open: 0 };
   browsers.set(name, b);
   const over = () => { ended = true; if (browsers.get(name) === b) browsers.delete(name); };
   proc.on("exit", over).on("error", over);
   for (let t = 0; t < 300 && !ended; t++) {
     const port = Number(fs.readFileSync(portFile, { encoding: "utf8", flag: "a+" }).split("\n")[0]);
-    if (port > 0) { b.port = port; return { downloads }; }
+    if (port > 0) { b.port = port; return { files }; }
     await nap(100);
   }
   await stopBrowser(name);
@@ -239,12 +262,15 @@ async function stopBrowser(name) {
   const b = browsers.get(name);
   if (!b) return;
   browsers.delete(name);
-  for (const signal of ["SIGTERM", "SIGKILL"]) { try { process.kill(-b.proc.pid, signal); } catch { return; } await nap(signal === "SIGTERM" ? 2_000 : 0); }
+  const over = new Promise((r) => (b.proc.exitCode === null && b.proc.signalCode === null ? b.proc.once("exit", r) : r()));
+  try { process.kill(-b.proc.pid, "SIGTERM"); } catch { return; }
+  await Promise.race([over, nap(4_000)]);
+  try { process.kill(-b.proc.pid, "SIGKILL"); } catch { /* it ended */ }
 }
 /** The browser's own line (DevTools), for whoever came through the gateway. */
 function tunnel(req, socket, head) {
   const name = /^\/computer\/browser\/([a-z0-9-]{1,40})$/.exec(req.url ?? "")?.[1], b = name && browsers.get(name);
-  if (!b?.port) return void socket.end("HTTP/1.1 404 Not Found\r\nconnection: close\r\ncontent-length: 0\r\n\r\n");
+  if (!b?.port || !fromDoor(req)) return void socket.end("HTTP/1.1 404 Not Found\r\nconnection: close\r\ncontent-length: 0\r\n\r\n", () => socket.destroy());
   const line = net.connect(b.port, "127.0.0.1", () => {
     socket.write("HTTP/1.1 101 Switching Protocols\r\nconnection: Upgrade\r\nupgrade: impex-line\r\n\r\n");
     if (head.length) line.write(head);
@@ -306,12 +332,18 @@ export function createComputer({ fresh = () => process.exit(FRESH) } = {}) {
     const gone = new AbortController();
     res.on("close", () => { if (!res.writableEnded) gone.abort(); });
     try {
+      if (!fromDoor(req)) throw fail(403, "not from the door");
       const url = new URL(req.url ?? "/", "http://computer"), route = `${req.method} ${url.pathname}`;
       if (route === "GET /computer/status") return json(res, 200, await status());
       if (route === "POST /computer/run") return json(res, 200, await runCommand(await said(req), gone.signal));
       if (route === "POST /computer/look") return json(res, 200, await look());
       if (route === "POST /computer/act") return json(res, 200, await act(await said(req)));
-      if (route === "POST /computer/browser") return json(res, 200, await startBrowser((await said(req)).name));
+      if (route === "POST /computer/browser") {
+        const { name, close } = await said(req);
+        if (!close) return json(res, 200, await startBrowser(name));
+        await stopBrowser(name);
+        return json(res, 200, { ok: true });
+      }
       if (route === "GET /computer/file") return getFile(res, place(url.searchParams.get("path")));
       if (route === "PUT /computer/file") return json(res, 200, await putFile(req, place(url.searchParams.get("path"))));
       if (route === "POST /computer/fresh") { json(res, 200, { ok: true }); return void setTimeout(fresh, 300); }

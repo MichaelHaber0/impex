@@ -26,7 +26,10 @@ import { STUDY_WORDS } from "../shared/study-words.ts";
 import { WATCH_WORDS } from "../shared/watch-words.ts";
 
 const either = (...all: readonly { test(text: string): boolean }[]) => ({ test: (t: string) => all.some((r) => r.test(t)) });
+/** IMPEX's own computer in the cloud (ADR-0469); "my computer" is his. */
+const OWN_COMPUTER = /\b(?:(?:your|its|impex'?s?) (?:own )?(?:\w+ )?(?:computer|pc|machine|desktop)|(?:cloud|virtual|linux) (?:computer|pc|desktop|machine)|libre ?office)\b/i;
 const HINTS: Record<string, { test(text: string): boolean }> = {
+  computer: OWN_COMPUTER,
   // iPhone shortcuts people ask for (ADR-0384), not the ones IMPEX uses to work his phone (group iphone).
   shortcuts: { test: aboutShortcuts },
   research: /\b(research|fact[- ]?check|cross[- ]?check|verify (?:the |whether |that )?\w*|(?:primary|reliable|credible|original|good) sources?|cite|citations?|credib\w*|contradict\w*|evidence|due diligence|market (?:research|analysis)|competitor (?:research|analysis)|literature review|how reliable)\b/i,
@@ -100,6 +103,7 @@ export function registerNeeds(group: string, needs: string[]): void {
 const CODING_TASK = /\b(npm (?:run )?test|node --test|pytest|unit tests?|test suite|failing tests?|tests? (?:pass|fail)\w*|(?:write|add|run) (?:the |some |your )?tests?|source code|the code\b|refactor\w*|debug\w*|stack ?trace|bugs?\b|\w+\.(?:js|ts|tsx|jsx|py|rs|go|java|rb|php|cs|cpp|sh)\b)/i;
 /** For a coding request, the words a group needs to be wanted at all (the group's general words are too common in code). */
 const OWN_WORDS: Record<string, RegExp> = {
+  computer: OWN_COMPUTER,
   program: /\b(sudokus?|simulat\w+|dice|(?:random|strong) (?:\w+ )?(?:passwords?|numbers?|names?|winners?)|secret santa|raffles?)\b/i,
   moving: /\b(gifs?|mp3|mp4|ring ?tones?)\b/i,
   edits: /\b(pdfs?|(?:this|that|the|my) (?:photo|picture|video))\b/i,

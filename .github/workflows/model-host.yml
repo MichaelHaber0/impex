@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
-    paths: ["deploy/model-host/**", ".github/workflows/model-host.yml", "src/models/own-probe.ts", "src/models/providers/ollama.ts", "scripts/probe-own-models.ts"]
+    paths: ["deploy/model-host/**", ".github/workflows/model-host.yml", "src/models/own-probe.ts", "src/models/providers/ollama.ts", "scripts/probe-own-models.ts", "scripts/probe-own-computer.ts", "src/computer/**", "src/workspace/browser.ts"]
 
 permissions:
   contents: read
@@ -71,6 +71,17 @@ jobs:
           sudo ip addr del 169.254.169.254/32 dev lo
           sudo iptables -t mangle -S | grep 10.89.77
           sudo podman --root /var/lib/impex-computer/disk/store stats --no-stream; df -h /var/lib/impex-computer/disk
+      - name: IMPEX's own tools work on it, straight and through a proxy as on the owner's server
+        run: |
+          export MODEL_HOST_KEY="$(cat "$RUNNER_TEMP/key")" NODE_TLS_REJECT_UNAUTHORIZED=0
+          node scripts/probe-own-computer.ts --url https://localhost --out own-computer
+          node scripts/probe-own-computer.ts --url https://localhost --proxy
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: own-computer
+          path: own-computer
+          if-no-files-found: ignore
       - name: IMPEX's own computer keeps its files, and starts afresh when asked
         run: |
           pc() { curl -sk -m 300 -K "$RUNNER_TEMP/curl" "${@:2}" "https://localhost/computer/$1"; }

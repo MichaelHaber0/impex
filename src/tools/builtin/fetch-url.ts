@@ -93,6 +93,9 @@ class ThroughProxy extends HttpsAgent {
   }
 }
 
+/** An agent whose https connections go through that proxy. */
+export const throughProxy = (proxy: string): HttpsAgent => new ThroughProxy({ proxyEnv: { HTTPS_PROXY: proxy } } as never);
+
 // Validate the addresses used by the socket, with no second resolution between validation and connection.
 export function fetchPublic(target: URL, signal: AbortSignal, init?: { method: string; headers: Record<string, string>; body?: string | Uint8Array }, env: NodeJS.ProcessEnv = process.env, resolver: typeof lookup = lookup): Promise<Response> {
   if (!/^https?:$/.test(target.protocol) || target.username || target.password || isBlockedHost(target.hostname)) {
@@ -105,7 +108,7 @@ export function fetchPublic(target: URL, signal: AbortSignal, init?: { method: s
   const request = target.protocol === "https:" ? httpsRequest : httpRequest;
   return new Promise((resolve, reject) => {
     const req = request(target, {
-      ...(proxy ? { agent: new ThroughProxy({ proxyEnv: { HTTPS_PROXY: proxy } } as never) } : { agent: false, lookup: checkedLookupWith(resolver) }),
+      ...(proxy ? { agent: throughProxy(proxy) } : { agent: false, lookup: checkedLookupWith(resolver) }),
       signal, method: init?.method, headers: {
         "user-agent": "IMPEX/0.1 (personal assistant)", "cache-control": "no-cache", "accept-encoding": ACCEPT_ENCODING,
         ...init?.headers, ...(init?.body !== undefined ? { "content-length": Buffer.byteLength(init.body) } : {}),
