@@ -717,7 +717,7 @@ enum AX {
             let until = now() + 900
             search: for r in [14.0, 28, 44] { for d in 0..<8 {
                 if now() > until { break search }
-                let q = CGPoint(x: (p.x + r * cos(Double(d) * .pi / 4)).rounded(), y: (p.y + r * sin(Double(d) * .pi / 4)).rounded())
+                let turn: Double = Double(d) * Double.pi / 4, qx: Double = Double(p.x) + Double(r) * cos(turn), qy: Double = Double(p.y) + Double(r) * sin(turn), q = CGPoint(x: qx.rounded(), y: qy.rounded())
                 if Windows.ownAt(q) { continue }
                 let there = under(q, words: false)
                 guard var c = read(there), c["pressable"] as! Bool, alike(c["name"] as! String, near) else { continue }
@@ -954,10 +954,11 @@ enum Mouse {
     static func pause(_ ms: Double) throws { let until = now() + ms; while now() < until { try check(); rest(min(15, max(1, until - now()))) }; try check() }
     static func glide(_ to: CGPoint, drag: Bool = false, speed: Int = S.speed) throws {
         try check()
-        let from = at, far = hypot(to.x - from.x, to.y - from.y)
-        let ms = speed == 2 ? min(90, 20 + far * 0.05) : speed == 0 ? 420 + far * 0.45 : 180 + far * 0.16, began = now()
+        let from = at, far: Double = hypot(to.x - from.x, to.y - from.y)
+        let quick: Double = min(90, 20 + far * 0.05), slow: Double = 420 + far * 0.45, usual: Double = 180 + far * 0.16
+        let ms: Double = speed == 2 ? quick : speed == 0 ? slow : usual, began = now()
         while far > 1 {
-            let t = min(1, (now() - began) / min(ms, 1400)), k = t * t * (3 - 2 * t)
+            let t: Double = min(1, (now() - began) / min(ms, 1400)), k: Double = t * t * (3 - 2 * t)
             try check()
             go(CGPoint(x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k), drag: drag)
             if t >= 1 { break }
@@ -1080,7 +1081,11 @@ enum Do {
         to.interpolationQuality = .high
         to.draw(from, in: CGRect(x: 0, y: 0, width: cols, height: rows))
         var out = Data(count: cols * rows)
-        for i in 0..<(cols * rows) { out[i] = UInt8((Int(px[i * 4 + 2]) * 29 + Int(px[i * 4 + 1]) * 150 + Int(px[i * 4]) * 77) >> 8) }
+        for i in 0..<(cols * rows) {
+            let r = Int(px[i * 4]), g = Int(px[i * 4 + 1]), b = Int(px[i * 4 + 2]) // in steps, or the compiler gives up
+            let sum: Int = r * 77 + g * 150 + b * 29
+            out[i] = UInt8(sum >> 8)
+        }
         return out.base64EncodedString()
     }
     static func shot(_ r: CGRect) throws -> CGImage {
