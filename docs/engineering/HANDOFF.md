@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-28: IMPEX has a computer of its own (Claude Code, branch claude/project-thread-r80sze, PR #410; E-2560, ADR-0469)
+- Changed: new `deploy/model-host/computer/` (Debian with screen, browser, office), `src/computer/`, `scripts/probe-own-computer.ts`; `gateway.mjs` hands on `/computer/`, `install.sh` sets it up last; `src/workspace/browser.ts` works in that browser where there is no Chrome.
+- Verified: `own-computer-adr0469.test.ts` (offline); `model-host.yml` on Ubuntu 24.04 on Arm: the real setup, IMPEX's own tools straight and through a proxy, the wall (Oracle's 169.254.169.254, the machine itself, private addresses, mail ports), restart, fresh start.
+- Not verified: Oracle itself (no free server yet), speed on two cores, a model using it on a job.
+- Open: the owner's line (`docs/model-host.md`). A server set up before this was merged needs `install.sh` once more. The IMPEX on the first server needs the line too. Then run the probe.
+
 ## 2026-12-28: IMPEX as a package for the Microsoft Store (Claude Code, branch claude/project-thread-nluo0n, PR #408; E-2500, ADR-0460)
 - Changed: new `src/desktop/store/`, `scripts/{build,check,certify}-store-app.ts`, `store-app.yml`, `docs/store/`; `homeOf` in `installed.cjs` (settings, data and work apart from the code), used by `cli/app.ts` and `main.cjs`. `IMPEX-Setup.exe` keeps its bytes.
 - Review (`/code-review`; the OpenCode reviewer posted nothing, its free model failed): 6 findings, all right, all repaired: a folder shared with IMPEX for iMessage, `git add .` of a goal in the person's folder, port 7700, "Quit IMPEX" without the alias, the window's profile left behind, browser leftovers never tidied.

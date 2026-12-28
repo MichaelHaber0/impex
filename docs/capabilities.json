@@ -76,6 +76,25 @@
    "gaps": "create.sh ran only against a stand-in for Oracle's program: no Oracle account was used. Speed on Oracle's two cores is not measured."
   },
   {
+   "id": "own-computer",
+   "area": "tools",
+   "name": "A computer of IMPEX's own on the free Oracle server",
+   "status": "partially-verified",
+   "paths": [
+    "deploy/model-host/computer/computer.mjs",
+    "deploy/model-host/computer/run.sh",
+    "src/computer/own.ts",
+    "src/computer/tools.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/own-computer-adr0469.test.ts"
+    ]
+   },
+   "liveEvidence": "2026-12-28, GitHub's Ubuntu 24.04 on Arm (model-host.yml): the real install.sh, then commands, files, an office program, a web page, the wall, a restart and a fresh start through HTTPS and the password, with IMPEX's own tools.",
+   "gaps": "Not at Oracle yet: the free server does not exist. No model has used it on a job of its own accord. Speed on two cores is not measured."
+  },
+  {
    "id": "keyed-free-providers",
    "area": "models",
    "name": "Keyed free providers (Groq, Gemini, Cerebras, OpenRouter, Mistral, NVIDIA, Vaaya, OrcaRouter, Zro)",

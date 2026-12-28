@@ -320,7 +320,7 @@ function getFile(res, file) {
 async function status() {
   const s = fs.statfsSync(HOME), number = (f) => { try { return Number(fs.readFileSync(f, "utf8")) || undefined; } catch { return undefined; } };
   return {
-    ok: true, system: "Debian Linux", cores: os.availableParallelism?.() ?? os.cpus().length, upSeconds: Math.round(process.uptime()),
+    ok: true, system: "Debian Linux", cores: os.cpus().length, upSeconds: Math.round(process.uptime()),
     memoryMB: Math.round((number("/sys/fs/cgroup/memory.max") ?? os.totalmem()) / 1e6), memoryUsedMB: Math.round((number("/sys/fs/cgroup/memory.current") ?? os.totalmem() - os.freemem()) / 1e6),
     diskFreeGB: Math.round(s.bavail * s.bsize / 1e8) / 10, browsers: browsers.size, home: HOME, windows: (await windows()).map((w) => w.title || w.program),
   };

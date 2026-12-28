@@ -2152,7 +2152,7 @@ async function renderView(view) {
     const own = m.providers.find((p) => p.id === "modelhost" && p.on);
     if (own) {
       page.appendChild(el("h3", "", own.name));
-      page.appendChild(el("p", "lead", "Connected. IMPEX asks it when no other model can answer, or when you name one of its models. Disconnect it here before you delete that server at Oracle: its address then goes to somebody else."));
+      page.appendChild(el("p", "lead", "Connected. IMPEX asks it when no other model can answer, or when you name one of its models. The same server carries IMPEX's own computer; ask \"how is your own computer?\" to see how it stands. Disconnect it here before you delete that server at Oracle: its address then goes to somebody else."));
       const off = el("button", "btn sm", "Disconnect");
       off.type = "button";
       off.onclick = async () => {
