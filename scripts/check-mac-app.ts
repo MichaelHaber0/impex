@@ -110,6 +110,13 @@ function allow(): void {
   execFileSync("/usr/bin/sudo", ["/usr/bin/sqlite3", "/Library/Application Support/com.apple.TCC/TCC.db", ["kTCCServiceAccessibility", "kTCCServiceScreenCapture"].map(row).join("\n")], { stdio: "inherit" });
 }
 const switches = () => execFileSync("/usr/bin/sudo", ["/usr/bin/sqlite3", "/Library/Application Support/com.apple.TCC/TCC.db", "SELECT service, client, auth_value, auth_reason FROM access WHERE client LIKE '%theimpex%'"], { encoding: "utf8" }).trim().replace(/\n/g, "; ");
+/** Why macOS said no, in its own words: the lines of its privacy log about IMPEX. */
+const reasons = (): string => {
+  try {
+    const all_ = execFileSync("/usr/bin/sudo", ["/usr/bin/log", "show", "--last", "1m", "--style", "compact", "--predicate", 'subsystem == "com.apple.TCC"'], { encoding: "utf8", timeout: 60_000, maxBuffer: 64 * 1024 * 1024 });
+    return all_.split("\n").filter((l) => /theimpex|impex-hands/i.test(l)).slice(-40).map((l) => `      ${l.slice(0, 300)}`).join("\n") || "      no line about IMPEX";
+  } catch (e) { return `      not readable: ${String(e).slice(0, 200)}`; }
+};
 const logs = () => { for (const f of [path.join(home, "launcher.log"), path.join(home, "first-start.log"), path.join(os.homedir(), "Library", "Application Support", "IMPEX-App", "impex-output.log")]) if (fs.existsSync(f)) console.error(`--- ${f}\n${fs.readFileSync(f, "utf8").slice(-6000)}`); };
 
 if (process.argv.includes("--published")) {
@@ -211,7 +218,8 @@ try {
     const may = async () => { for (let i = 0; i < 15 && !(access().at(-1)?.control && access().at(-1)?.screen); i++) await sleep(1000); return Boolean(access().at(-1)?.control && access().at(-1)?.screen); };
     for (let n = 0; n < 3 && !await may(); n++) {
       // macOS notes "asked, not allowed" when its own question comes up, which on a slow Mac is later than the row written above.
-      console.log(`    not at once: ${JSON.stringify(access().at(-1))}, the switches are ${switches()}; IMPEX is started again`);
+      console.log(`    not at once: ${JSON.stringify(access().at(-1))}, the switches are ${switches()}; IMPEX is started again\n${reasons()}`);
+      picture(`dive-2-refused-${n + 1}`);
       await end();
       allow();
       execFileSync("/usr/bin/sudo", ["/usr/bin/killall", "tccd"]); // the program behind the switches reads them anew
@@ -223,6 +231,7 @@ try {
     }
     await may();
     const a = access().at(-1);
+    if (!(a?.control && a.screen)) console.log(`    still not allowed:\n${reasons()}`);
     picture("dive-2-allowed");
     is(a?.control && a.screen, `allowed for IMPEX.app: ${JSON.stringify(access())}, the switches are ${switches()}`);
   });
