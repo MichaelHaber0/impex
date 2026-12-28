@@ -91,7 +91,7 @@ test("E-1551: Windows' notation of a moment is read with its distance from UTC",
   assert.equal(wmiMoment(""), undefined, "the system's own first processes have no start time");
 });
 
-test("E-2520: on a Mac ps says when a process began (there a lock of a killed IMPEX kept the app from starting once its number was given out again)", () => {
+test("E-2523: on a Mac ps says when a process began (there a lock of a killed IMPEX kept the app from starting once its number was given out again)", () => {
   assert.deepEqual([...psStarts("  812 Mon Dec 28 20:12:20 2026\n 6518 Fri Jan  1 00:00:01 2027    \nnonsense\n")], [[812, Date.UTC(2026, 11, 28, 20, 12, 20)], [6518, Date.UTC(2027, 0, 1, 0, 0, 1)]]);
   assert.equal(psStarts("").size, 0);
 });
