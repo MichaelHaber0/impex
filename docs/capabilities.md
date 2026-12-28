@@ -34,6 +34,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - A custom OpenAI-compatible provider (`IMPEX_CUSTOM_*`, ADR-0020 to 0026).
 - The owner's own model server (ADR-0416, `deploy/model-host/`, `docs/model-host.md`): open models on a second free Oracle Arm machine, behind a password. Outside the rotation: asked by name
   (`ask_own_model`) or when every other model failed; may take private data, never the public line. Set up for real on GitHub's Arm machine; real models answered IMPEX through it in a container; no Oracle account was used yet.
+- IMPEX's own computer (ADR-0469, `deploy/model-host/computer/`, `src/computer/`), on that same server: a Linux desktop for the owner's IMPEX with the PC off. Tools `computer_run`, `computer_files`,
+  `computer_screen`, `computer_state`; web pages open in its browser where IMPEX has no Chrome. Set up and used for real on GitHub's Arm machine (`model-host.yml`, `scripts/probe-own-computer.ts`), without a model and not at Oracle yet.
 - The local Ollama through its own API with a context sized to each request (ADR-0111, `src/models/providers/ollama.ts`,
   `IMPEX_OLLAMA_CONTEXT`: auto by this computer's memory, 0 for Ollama's own setting); mocked only, not yet live-checked.
 - ADR-0027: requests are fitted to small models (`src/models/providers/fit.ts`, error kind `TOO_LARGE` moves to the next

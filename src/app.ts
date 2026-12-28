@@ -109,6 +109,8 @@ import { createWebSearch, searchUrls } from "./tools/builtin/web-search.ts";
 import { connectedSearch, heldBackFrom, SEARCH_HELD_BACK, SEARCH_OFFER } from "./connections/search.ts";
 import { calculate } from "./tools/builtin/calculate.ts";
 import { getWeather } from "./tools/builtin/weather.ts";
+import { OwnComputer } from "./computer/own.ts";
+import { COMPUTER_DESCRIPTION, COMPUTER_GROUP, COMPUTER_TOOLS, computerTools } from "./computer/tools.ts";
 import { PC_GRANTED, PC_GROUP, PC_GROUP_DESCRIPTION, MAC_GROUP_DESCRIPTION, SERVER_GROUP_DESCRIPTION, pcTools, type PcExec, runProcess } from "./tools/builtin/pc.ts";
 import { createHands, type Hands } from "./tools/builtin/hands.ts";
 import { WORLD_DESCRIPTION, WORLD_GROUP, worldTools } from "./tools/builtin/world.ts";
@@ -1082,7 +1084,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   let hereSeen: { m: Machine; at: number } | undefined;
   const machines = overrides.machines ?? new Machines({
     here: () => {
-      if (!hereSeen || now() - hereSeen.at > 30_000) hereSeen = { m: detectMachine({ dataDir: config.dataDir, pcControl: config.pcControl }), at: now() };
+      if (!hereSeen || now() - hereSeen.at > 30_000) hereSeen = { m: detectMachine({ dataDir: config.dataDir, pcControl: config.pcControl, ownComputer: registry.has("modelhost") }), at: now() };
       return hereSeen.m;
     },
     ...(cloudRunner ? { probeOther: probeCloud(cloudRunner) }
@@ -1464,7 +1466,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // The site builder's preview servers (127.0.0.1): their ports are the only local ones the workspace browser may open (E-490).
   const previewPorts: number[] = [];
   const siteClosers: Array<() => void> = [];
+  // IMPEX's own computer (ADR-0469): behind the door of his model server, so connected and disconnected with it.
+  const ownComputer = new OwnComputer({ where: () => { const p = registry.has("modelhost") ? freeOn.find((x) => x.id === "modelhost") : undefined; return p?.apiKey ? { url: p.baseUrl.replace(/\/v1\/?$/, ""), key: p.apiKey } : undefined; }, fetch: overrides.fetch });
   const workspaceBrowsers = overrides.workspaceBrowsers ?? new WorkspaceBrowsers({
+    far: ownComputer,
     policy: { localPorts: previewPorts },
     ...(upstreamProxy ? { upstreamProxy } : {}),
     ...(Number.isInteger(liveBrowsers) && liveBrowsers >= 1 && liveBrowsers <= 8 ? { maxLive: liveBrowsers } : {}),
@@ -2108,6 +2113,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.add([transcribeTool({ workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, transcribe: (a, m, s) => voice.transcribe(a, m, s), can: () => voice.canTranscribe() })]);
   tools.add([compareTool({ workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, windows: platform === "win32", ...(hostOn ? { exec: hostShell } : {}) })]);
   tools.add(documentTools({ workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, ...(ownBrowser.printPdf ? { printPdf: (html: string) => ownBrowser.printPdf!(html) } : {}) }));
+  /** Gives IMPEX the tools of its own computer once that is there. */
+  let computerCame = (): void => undefined;
   async function installProviderKey(providerId: string, rawKey: string, storage: "legacy" | "vault" | "memory"): Promise<{ ok: true; models: string[] } | { ok: false; error: string }> {
     const key = rawKey.trim();
     const host = providerId === "modelhost" ? modelHostOf(key) : undefined;
@@ -2154,6 +2161,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     if (!freeChosen.has(mine.id)) choose(mine.id, beforeList(mine));
     registry.add(freeAdapter(mine, overrides.fetch, config.ollamaContext));
     if (config.discover) await discoverFree(mine);
+    if (host) computerCame();
     logger.info("provider_added", { provider: mine.id });
     return { ok: true, models: freeChosen.get(mine.id) ?? [] };
   }
@@ -2316,6 +2324,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       if (at >= 0) freeOn.splice(at, 1);
       freeChosen.delete("modelhost");
       hostModels = [];
+      tools.remove(COMPUTER_TOOLS);
+      void workspaceBrowsers.closeFar().catch(() => undefined);
       const { MODELHOST_API_KEY: kept, ...rest } = storedKeys(config.dataDir);
       if (kept) storeKeys(config.dataDir, rest);
       logger.info("provider_removed", { provider: "modelhost" });
@@ -2406,6 +2416,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   })]);
   tools.add(dashboardTools(app));
   tools.add(backupTools({ dataDir: config.dataDir, dir: config.backups.dir, now, group: DASHBOARD_GROUP, restart: (note) => app.restart(note) }));
+  tools.describeGroup(COMPUTER_GROUP, COMPUTER_DESCRIPTION);
+  computerCame = () => { if (ownComputer.on() && !tools.get("computer_run")) tools.add(computerTools({ computer: ownComputer, workspace: path.resolve("workspace"), canSee: () => router.canSee() })); };
+  computerCame();
   tools.add(ownModelTools({
     on: () => registry.has("modelhost"),
     list: async () => { const p = freeOn.find((x) => x.id === "modelhost"); if (p) await discoverFree(p); return hostModels; },

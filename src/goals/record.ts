@@ -64,7 +64,7 @@ export function carriedRequirements(plan: Plan | undefined): Plan | undefined {
 export const workspacesOf = (deeds: readonly Deed[]): string[] => [...new Set(deeds.map((d) => d.input.workspace).filter((w): w is string => Boolean(w)).reverse())].reverse();
 
 // Steps that prepare or check: true, but nothing the next session needs to be told.
-const QUIET = /^(?:workspace_(?:open|run|progress|checkpoint|claim|capabilities)|run_command|run_checks|shell|remember|notify_michael|ask_michael)$/;
+const QUIET = /^(?:workspace_(?:open|run|progress|checkpoint|claim|capabilities)|run_command|computer_run|run_checks|shell|remember|notify_michael|ask_michael)$/;
 const FILE_TOOL = /^(?:write_file|write_code|edit_code|edit_file|write_document|data_table)$/;
 const MAX_FILES = 60;
 

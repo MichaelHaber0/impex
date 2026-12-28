@@ -1,0 +1,15 @@
+[Unit]
+Description=IMPEX's own computer (ADR-0469)
+After=network-online.target
+Wants=network-online.target
+RequiresMountsFor=/var/lib/impex-computer/disk
+StartLimitIntervalSec=0
+[Service]
+ExecStartPre=/opt/impex-computer/run.sh prepare
+ExecStart=/opt/impex-computer/run.sh start
+ExecStopPost=/opt/impex-computer/run.sh after
+Restart=always
+RestartSec=5
+TimeoutStartSec=300
+[Install]
+WantedBy=multi-user.target

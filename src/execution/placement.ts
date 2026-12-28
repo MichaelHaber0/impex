@@ -35,6 +35,7 @@ export function canDo(kind: WorkKind, m: Machine): { ok: boolean; why: string } 
     case "signed_in":
       return m.place === "computer" && m.chrome ? { ok: true, why: "Michael's own Chrome is here" } : { ok: false, why: m.place === "cloud" ? "Michael's sign-ins exist only in his computer's Chrome" : "no Chrome found on the computer" };
     case "browser":
+      if (m.place === "cloud" && m.ownComputer) return { ok: true, why: "IMPEX's own computer in the cloud has a browser" };
       if (!m.chrome) return { ok: false, why: "no Chrome is installed there" };
       if (m.totalMemMb < BROWSER_MIN_TOTAL_MB) return { ok: false, why: `${m.totalMemMb} MB of memory is too little for a browser beside IMPEX (needs ${BROWSER_MIN_TOTAL_MB} MB)` };
       return { ok: true, why: "Chrome is installed and there is memory for it" };
@@ -110,7 +111,7 @@ export interface ToolFacts { name: string; group?: string | undefined; runsOnHos
 
 /** Where a tool does its work: on this machine's desktop or host, or handed to the other machine. */
 export function toolPlace(t: ToolFacts): "host" | "to_cloud" | "to_computer" | undefined {
-  if (t.name === "cloud_do") return "to_cloud";
+  if (t.name === "cloud_do" || t.group === "computer") return "to_cloud"; // IMPEX's own computer stands in the cloud (ADR-0469)
   if (t.name === "pc_do") return "to_computer";
   // Computer use (desktop, apps, files, commands, Spotify), Michael's own Chrome, local MCP servers, and the machine's own runs and browser.
   if (t.runsOnHost || t.group === "pc" || t.group === "browser" || t.name.startsWith("browser__") || t.group === "web" || HOST_COMMANDS.has(t.name)) return "host";

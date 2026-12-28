@@ -52,6 +52,9 @@ const DESTROYS: ReadonlyArray<readonly [Pick<RegExp, "test">, (words: string, us
   [/\bpush\b[^;|&]*(--force|\s-f\b)|\breset\s+--hard/i, (words, t) => /\bforce (- )?push\b/.test(words) || askedFor(t, new Set(["force", "reset", "discard", "undo", "revert", "overwrite"]), ACTION_NOUN_NEXT)],
   [/\bdrop\s+(table|database)\b/i, (words, t) => askedFor(t, new Set(["drop", ...DELETE_VERBS]), ACTION_NOUN_NEXT)],
 ];
+/** His word for a fresh start of IMPEX's own computer (ADR-0469), which deletes all that is on it. Never of "my computer": that is his. */
+const ITS_OWN = String.raw`(?:(?:your|its|the|that|own|cloud|linux|whole|entire|impex(?:['’ ]?s)?)\s+)*`;
+const FRESH_COMPUTER = new RegExp(String.raw`\b(?:reset|wipe|erase|empty|clear|reinstall)\s+${ITS_OWN}computer\b|\bstart\s+${ITS_OWN}computer\s+(?:fresh|over|from scratch|anew)\b|\bstart\s+(?:fresh|over|from scratch)\s+(?:on|with)\s+${ITS_OWN}computer\b|\b(?:delete|remove|wipe|erase|clear)\s+(?:everything|all)\b(?![^.!?;]*\bmy\b[^.!?;]*\bcomputer\b)[^.!?;]*\bcomputer\b|\byourself\s+a\s+(?:new|fresh)\s+computer\b`);
 const SENDS_OUT = /\b(curl|wget)\b[^;|]*\s(-d|--data[\w-]*|-F|--form|-T|--upload-file|--post-(data|file))\b|-method\s+(post|put|patch|delete)\b|\b(scp|sftp|ncat|netcat|telnet)\b|\bnc\s|https?:\/\/[^\s"']*(\?[^\s"']*(\$|=@)|@)/i;
 /** curl and its like with a method or a body, wherever a pipe inside `$( )` stands between them. */
 const SENDS_MORE = /\b(?:curl|wget)\b[^;|]*\s(?:--json|-X\s*(?:post|put|patch|delete)|--request[\s=]+(?:post|put|patch|delete))\b/i;
@@ -395,6 +398,7 @@ export function refusalAfterOutsideText(
     return (input as { submit?: unknown }).submit ? `Enter there could ${unasked} something (type without submit, then click the button you mean)` : `the control would ${unasked} something`;
   }
   if (risk === "read_only") return undefined;
+  if (tool.name === "computer_state" && !FRESH_COMPUTER.test(words)) return "it would delete everything on IMPEX's own computer";
   const api = /^(.+)__(write|request)$/.exec(tool.name.toLowerCase());
   if (api) {
     if ((input as { method?: unknown } | null)?.method === "DELETE" && !/\b(delete|remove|cancel|clear)\b/.test(words)) return "it would delete something";
