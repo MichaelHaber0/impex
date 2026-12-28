@@ -590,7 +590,10 @@ test("a shortcut goes to the signer as the bytes it is", () => {
 });
 
 test("a wish for a shortcut is granted, not passed on as an idea for IMPEX; and who waits long hears that it is being built", async (t) => {
-  const s = await line(t, async (r) => { if (!afterTool(r)) return { tools: [["make_shortcut", BILL]] }; await new Promise((done) => setTimeout(done, 80)); return { text: "Here you go." }; }, { feedback: true, progressMs: 40 });
+  // It is said once, by the tool that is at work then. At 40 ms a cold or busy computer had not reached the tool yet, and nothing was said (2026-12-28).
+  let heard = (): boolean => false;
+  const s = await line(t, async (r) => { if (!afterTool(r)) return { tools: [["make_shortcut", BILL]] }; await until(heard, "the word that it is being built"); return { text: "Here you go." }; }, { feedback: true, progressMs: 1_500 });
+  heard = () => s.texts(alice).some((x) => /building/.test(x));
   await s.pair(alice);
   await s.say(alice, "I wish you could make me a shortcut that splits the bill");
   await until(() => s.made().length === 1, "the file");
