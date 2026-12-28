@@ -101,6 +101,7 @@ try {
     is(!fs.existsSync(path.join(home, ".env")), "it waits for a yes");
     ps("Get-Process IMPEX | Stop-Process -Force");
     await sleep(1000);
+    is((await run(["--hidden"])) === 1 && !fs.existsSync(home) && processes().length === 0, "at sign-in, before that yes, it does nothing");
   });
   await check("opens, with settings of its own", async () => {
     is((await run(["--quiet", "--name", "Anna <b>O'Neil</b>"])) === 0, "the launcher ended well");

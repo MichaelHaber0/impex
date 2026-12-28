@@ -12,9 +12,13 @@ on:
       - "src/desktop/electron/main.cjs"
       - "scripts/build-store-app.ts"
       - "scripts/check-store-app.ts"
+      - "scripts/certify-store-app.ts"
+      - "scripts/check-pc-login.ts"
       - "scripts/build-pc-app.ts"
       - "deploy/store.json"
       - "src/cli/app.ts"
+      - "src/setup/installed.ts"
+      - "src/setup/first-run.ts"
 
 permissions:
   contents: read

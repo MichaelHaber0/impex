@@ -13,13 +13,16 @@ spawnSync(kit, ["reset"], { stdio: "ignore" });
 const r = spawnSync(kit, ["test", "-appxpackagepath", file, "-reportoutputpath", report], { stdio: "inherit" });
 if (!fs.existsSync(report)) throw new Error(`appcert.exe ended with ${r.status} and wrote no report.`);
 const text = fs.readFileSync(report, "utf8");
-console.log(`Overall: ${/OVERALL_RESULT="(\w+)"/.exec(text)?.[1]}`);
-let bad = 0;
+const overall = /OVERALL_RESULT="(\w+)"/.exec(text)?.[1] ?? "?";
+console.log(`Overall: ${overall}`);
+let bad = 0, seen = 0;
 for (const [, attributes, body] of text.matchAll(/<TEST\b([^>]*)>([\s\S]*?)<\/TEST>/g)) {
   const result = /<RESULT>\s*(?:<!\[CDATA\[)?(\w+)/.exec(body!)?.[1] ?? "?", optional = /OPTIONAL="TRUE"/i.test(attributes!);
   console.log(`${result}${optional ? " (optional)" : ""}  ${/NAME="([^"]*)"/.exec(attributes!)?.[1]}`);
+  seen++;
   if (result === "PASS") continue;
-  if (result === "FAIL" && !optional) bad++;
+  if (result !== "WARNING" && !optional) bad++;
   for (const [, m] of [...body!.matchAll(/<MESSAGE\s+TEXT="([^"]*)"/g)].slice(0, 15)) console.log(`      ${m}`);
 }
-process.exitCode = bad ? 1 : 0;
+// The kit itself says WARNING when nothing that the Store requires failed. A report that cannot be read is no pass.
+process.exitCode = bad || !seen || !/^(?:PASS|WARNING)$/.test(overall) ? 1 : 0;
