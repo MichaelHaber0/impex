@@ -45,6 +45,8 @@ export const FromWindow = z.discriminatedUnion("t", [
   z.object({ t: z.literal("scrolled"), dir: z.enum(["up", "down"]) }),
   /** The screen is shown on the user's phone from now on, or no longer (ADR-0457): `cover` says when it must not be. */
   z.object({ t: z.literal("phone"), on: z.boolean() }),
+  /** Nothing of Dive is on the screen (ADR-0472): no question can be seen or answered there until it is back. */
+  z.object({ t: z.literal("hidden"), on: z.boolean() }),
   z.object({ t: z.literal("review"), id: z.number(), ok: z.boolean() }),
   z.object({ t: z.literal("settings"), change: SettingsChange }),
   /** IMPEX was started again in the middle of a long job: what the last session said with `job`. */
@@ -183,7 +185,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   let lastWords = now();
   let seq = 0;
   const looks = new Map<number, (ok: boolean) => void>();
-  const reviews = new Map<number, { kind: Kind; clickOnly(): boolean; answer(a: Answer): void; wait(forGood?: true): void; goOn(): void }>();
+  const reviews = new Map<number, { kind: Kind; clickOnly(): boolean; answer(a: Answer): void; wait(forGood?: true): void; goOn(): void; shown(): void }>();
   let settling: NodeJS.Timeout | undefined, settled: NodeJS.Timeout | undefined;
   let idle: Array<(ok: boolean) => void> = [];
   let taken = false; // the user has the mouse or the keyboard right now
@@ -205,7 +207,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   let forWish = 0; // steps done since they last asked for something
   const goal = createGoal({
     now, free: () => !closed && !stopped && !acting && !studying && !thinking && !reviews.size && !writing && !taken && brain !== undefined && up && perMinute() < TIGHT,
-    nudge: (text) => void look(undefined, true).then(() => { if (closed || stopped || !goal.on) return; quiet.works(); ownTry = true; brain?.tell(text); }),
+    nudge: (text) => void look().then(() => { if (closed || stopped || !goal.on) return; quiet.works(); ownTry = true; brain?.tell(text); }),
     did: () => done(),
     sent: () => deeds.list.filter((k) => k === "send").length,
     ended(how, why, o) {
@@ -238,9 +240,10 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (!lines.length) return "";
     return ` So far: ${lines.join("; ")}. ${meansMany(goal.words || wish()) ? "Go on with the rest, none twice." : goal.on && manyAnswers(goal.words) ? "That can be one answer or round of many: go on with the rest, none twice." : "Do not do that again."}`;
   }
-  let told = "";
+  let told = "", was_ = false;
   /** The window hears what the long job is, when that changes: at once, because IMPEX can end at any moment. */
   function tellJob(): void {
+    if (goal.on !== was_) { was_ = goal.on; if (goal.on) parts.logger.info("dive_goal", { how: goal.byItself ? "own" : "asked", kind: endOf(goal.words).kind }); }
     const at = said.findIndex(isGoals);
     const job: ToWindow = !goal.on ? { t: "job" } : {
       t: "job", words: goal.words, own: goal.byItself, did: deeds.list.filter((k) => k in DONE).slice(-2000), so: goal.so, refused: [...refused].slice(-100),
@@ -568,7 +571,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (!watches()) return NOT_WATCHED;
     const n = ++seq;
     return new Promise((resolve) => {
-      const timer = setTimeout(() => { looks.delete(n); resolve(passwords ? blind() : "There is no picture right now."); }, all && count() > 1 ? 4500 : 2500);
+      const timer = setTimeout(() => { looks.delete(n); resolve(passwords ? blind() : "There is no picture right now."); }, all && count() > 1 ? 6000 : 4000); // the window waits up to 1.2 s until the screen stands still
       looks.set(n, (ok) => { clearTimeout(timer); looks.delete(n); resolve(ok ? undefined : passwords ? blind() : "There is no picture right now."); });
       say({ t: "look", look: n, ...(other ? { screen: other } : {}), ...(anew ? { anew: true } : {}), ...(all && count() > 1 ? { all: true } : {}) });
       anew = false;
@@ -646,6 +649,15 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   }
 
   // ---------- questions before a step that cannot be taken back ----------
+  let hidden = false;
+  /** Nobody can see a question now: the bar is hidden, and the screen is not on their phone. It waits without an end, and only their press goes on. */
+  const unseen = () => hidden && !onPhone;
+  let sawNone = false;
+  const whoSees = () => {
+    if (sawNone === unseen()) return;
+    sawNone = unseen();
+    for (const r of reviews.values()) { if (sawNone) r.wait(true); r.shown(); }
+  };
   function review(r: Review): Promise<Answer> {
     if (closed || stopped) return Promise.resolve("none");
     // A no holds for as long as the goal does, or the same button would be asked about in every round.
@@ -656,10 +668,11 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     hands?.watch(false); // the way to the button is not taking over
     taken = false;
     show("review");
-    say({ t: "review", id: n, what: r.what, hold: r.hold, seconds: r.seconds });
+    const holds = r.hold || unseen();
+    say({ t: "review", id: n, what: r.what, hold: holds, seconds: r.seconds });
     return new Promise<Answer>((resolve) => {
       let timer: NodeJS.Timeout;
-      const count = (hold: boolean) => { clearTimeout(timer); timer = setTimeout(() => answer(hold ? "none" : "yes"), hold ? 120_000 : r.seconds * 1000); };
+      const count = (hold: boolean) => { clearTimeout(timer); if (!unseen()) timer = setTimeout(() => answer(hold ? "none" : "yes"), hold ? 120_000 : r.seconds * 1000); };
       const answer = (a: Answer) => {
         clearTimeout(timer);
         if (!reviews.delete(n)) return;
@@ -669,10 +682,10 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         show(stopped ? "stopped" : "working");
         void sleep(a === "yes" ? 400 : 0).then(() => { hands?.watch(true); resolve(a); });
       };
-      let waits = r.hold, forGood = r.hold;
+      let waits = holds, forGood = holds;
       const turn = (to: boolean) => { if (waits === to || forGood) return; waits = to; count(to); say({ t: "review", id: n, what: r.what, hold: to, seconds: r.seconds }); };
-      reviews.set(n, { kind: r.kind, clickOnly: () => forGood || r.kind === "pay", answer, wait(always) { turn(true); if (always) forGood = true; }, goOn: () => turn(writing) });
-      count(r.hold);
+      reviews.set(n, { kind: r.kind, clickOnly: () => forGood || r.kind === "pay", answer, wait(always) { turn(true); if (always) forGood = true; }, goOn: () => turn(writing), shown: () => count(waits) });
+      count(holds);
       if (writing) turn(true);
     });
   }
@@ -687,6 +700,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         case "controls": return await controls(Controls.parse(c.args ?? {}).find);
         case "show": {
           const s = Show.parse(c.args ?? {});
+          if (hidden) return { error: "The user has hidden you, so nothing can be drawn on the screen until they bring you back. Go on without it." };
           const marks = s.clear && !s.marks.length ? [] : s.marks.map((m) => {
             const at = m.control === undefined ? undefined : listed.get(m.control);
             if (m.control !== undefined && !at) throw new Error(`There is no control ${m.control} in the last list.`);
@@ -804,6 +818,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       goal.did(out.done);
       tellJob();
       if (stopped || closed) return { error: "The user pressed Stop. Do nothing and say nothing until they ask for something new." };
+      // What it did, without a word of what stood there: a fault on the owner's PC left no trace at all (2026-12-29).
+      parts.logger.info("dive_act", { steps: wanted.map((s) => s.do).join(" ").slice(0, 200), done: out.done, all: out.all, goal: goal.on ? (goal.byItself ? "own" : "asked") : "none", tokens: perMinute() });
       await sleep(350); // what a click opens needs a moment to be there
       const lines = [...out.lines];
       if (out.front?.title && !isPasswordWindow(out.front)) lines.push(`In front: ${out.front.title.slice(0, 120)}.${where(out.front)}`);
@@ -815,6 +831,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         const list = await controls().catch(() => undefined);
         if (typeof list?.result === "string") lines.push(list.result);
       }
+      // The live model's memory is short: without this it forgets in the middle what it is at, and stops.
+      if (goal.on && !goal.byItself) lines.push(`Not finished yet: the user wants "${goal.words.slice(0, 300)}"${goal.later.length ? `, and said since (this counts more): ${goal.later.map((x) => `"${x.slice(0, 200)}"`).join(", ")}` : ""}. Go on at once with the next act, without a word, until all of it is done; then call goal with reached.`);
       return out.all ? { result: lines.join("\n") } : { error: lines.join("\n") };
     } finally {
       if (acting === mine) acting = undefined;
@@ -1003,7 +1021,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         case "stop": stop(); break;
         case "scrolled": if (!log.wheeled()) { const at = activeAt; saw([{ k: "scrolled", dir: m.dir }]); activeAt = at; } break;
         case "resume": resume(m); break;
-        case "phone": onPhone = m.on; clearAt = undefined; void watchFilm(); break;
+        case "phone": onPhone = m.on; clearAt = undefined; void watchFilm(); whoSees(); break;
+        case "hidden": hidden = m.on; whoSees(); break;
         case "review": reviews.get(m.id)?.answer(m.ok ? "yes" : "no"); break;
         case "settings": try { change(m.change); } catch (e) { say({ t: "note", text: e instanceof Error ? e.message : String(e) }); } break;
       }

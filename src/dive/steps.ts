@@ -40,7 +40,7 @@ export interface StepWorld {
   hands: Hands;
   screen(): Rect;
   /** The controls listed last, by their number, in real pixels. */
-  listed: ReadonlyMap<number, Point & { name: string; type: string }>;
+  listed: Map<number, Point & { name: string; type: string }>;
   /** What the user said lately and what of it still counts for a step of this kind. */
   words(kind: Kind): string;
   /** A wish of theirs is done by a step of this kind: said right before the press, because IMPEX can end in the middle of it. The answer takes it back. */
@@ -83,6 +83,15 @@ export const REVIEW_SECONDS = 5;
 const CHANGED = "The screen changed meanwhile, so it was not done. Look again.";
 const STOPPED = "The user stopped you. Do nothing more until they ask for something.";
 const NEW_WORDS = "The user just said something new. Read it first, then go on or change course.";
+const MOVED = "The step before moved the page, so this place is from an old picture and something else is there now. Take the place from the new picture (or ask for controls again) and do it now.";
+const PLACED: ReadonlySet<Step["do"]> = new Set(["click", "double_click", "right_click", "drag", "type", "draw"]);
+/** Keys that only change what stands in the field, or what is selected. Every other one can scroll, open or answer something. */
+const STAYS = /^(?:(?:ctrl|control|cmd|command)\+(?:shift\+)?[acvxzybiu]|shift\+(?:left|right|home|end)|shift|ctrl|control|alt|esc(?:ape)?|delete)$/i;
+/** Buttons and links behind which another page or question stands. */
+const GOES_ON = /\b(?:next|continue|submit|start|begin|back|previous|prev|check|finish|skip|link|page|question|open|go|sign in|log ?in|search)\b/i;
+/** Whether something else can lie at the places of the picture after this step. */
+const movesPage = (s: Step): boolean => s.do === "scroll" || s.do === "open" || (s.do === "keys" && !(s.keys ?? "").trim().split(/[\s,]+/).every((k) => STAYS.test(k)))
+  || ((s.do === "click" || s.do === "double_click") && (s.do === "double_click" || GOES_ON.test(s.target ?? "")));
 const ANSWERS: Record<Exclude<Answer, "yes">, string> = {
   no: "The user said no to this. Leave it, and do not try another way.",
   words: "The user said something while they were asked, so it was not done. Go by what they said; only if they still want exactly this, do this step again.",
@@ -124,6 +133,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
   const sleep = w.sleep ?? ((ms: number) => pause(ms));
   let front: Front | undefined;
   let done = 0;
+  let moved = false; // what the picture and the list showed lies elsewhere now
   for (const [i, step] of steps.entries()) {
     const label = `${i + 1}. ${step.do.replace("_", " ")}`;
     const stopHere = (why: string): Outcome => {
@@ -134,7 +144,10 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
     try {
       await w.untilWritten?.();
       still();
+      // The places all come from the picture before the first step (owner, 2026-12-29: "its mouse placement is off").
+      if (moved && PLACED.has(step.do) && (step.control !== undefined || step.x !== undefined)) return stopHere(MOVED);
       const said = await one(step);
+      if (movesPage(step)) { moved = true; w.listed.clear(); }
       if (typeof said === "string") { lines.push(`${label}${clean(said)}`); done++; } else return stopHere(said.why);
     } catch (e) {
       if (e instanceof HandsError && e.code === "taken") {

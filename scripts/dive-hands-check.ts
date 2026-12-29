@@ -114,6 +114,9 @@ const steps: Array<[string, () => Promise<string | void>]> = [
     expect(at.name === "Press me" && at.type === "Button" && at.front.title === "Hands check" && at.front.app === "powershell", JSON.stringify(at));
     const p = mid("Press me"), beside = await hands.at({ x: p.x, y: p.y + 28 }, "Press me button");
     expect(beside.name === "Press me" && Math.abs(beside.y - p.y) < 12, `beside it: ${JSON.stringify(beside)}`);
+    // Letters inside of a word are no name: answer "1" is not "12", or a click on a test goes to the neighbour (2026-12-29).
+    const letters = await hands.at({ x: p.x, y: p.y + 28 }, "ess");
+    expect(letters.name !== "Press me", `letters only: ${JSON.stringify(letters)}`);
     const secret = await hands.at(mid("Password"));
     expect(secret.password === true, `the password field: ${JSON.stringify(secret)}`);
   }],

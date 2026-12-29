@@ -1039,11 +1039,39 @@ public static class ImpexHands
 
     static bool Alike(string name, string aim)
     {
-        name = name.ToLowerInvariant(); aim = aim.ToLowerInvariant();
-        if (name.Length == 0) return false;
-        if (aim.Contains(name) || name.Contains(aim)) return true;
-        var words = aim.Split(' ', '-', '"', '\'').Where(delegate(string w) { return w.Length > 2 && !filler.Contains(w); }).ToList();
-        return words.Count > 0 && words.Count(delegate(string w) { return name.Contains(w); }) * 2 > words.Count;
+        // Whole words, never letters inside of one: "1" is not "12" and "2x + 3" is not "2x - 3", or a click on one answer of a test goes to its neighbour.
+        name = name.Trim(); aim = aim.Trim();
+        List<string> n = WordsOf(name), a = WordsOf(aim);
+        if (name.Length == 0 || aim.Length == 0) return false;
+        if (n.Count == 0 || a.Count == 0) return name == aim || aim.Split(' ').Contains(name);
+        // Chinese and Japanese write no spaces between words.
+        if (name.Length > 1 && aim.Length > 1 && name.Any(delegate(char c) { return c >= 0x2E80; }) && (aim.Contains(name) || name.Contains(aim))) return true;
+        var numbers = a.Where(IsNumber).ToList();
+        // "answer 3 of question 2" says two numbers: which one is on the button nobody knows.
+        if (n.Count == 1 && IsNumber(n[0]) && numbers.Distinct().Count() > 1) return false;
+        if (Holds(a, n) || Holds(n, a)) return true;
+        if (numbers.Any(delegate(string w) { return !n.Contains(w); }) || !n.Where(IsSign).SequenceEqual(a.Where(IsSign))) return false;
+        var words = a.Where(delegate(string w) { return w.Length > 2 && !IsNumber(w) && !filler.Contains(w); }).ToList();
+        return words.Count > 0 && words.Count(delegate(string w) { return n.Any(delegate(string x) { return x == w || (w.Length > 3 && x.StartsWith(w, StringComparison.Ordinal)); }); }) * 2 > words.Count;
+    }
+    /** Words, numbers ("2x" is one) and the signs of a formula; "A" is an answer, "a" only a word. */
+    static readonly Regex wordly = new Regex(@"[×÷≤≥≠√±²³¹⁰⁴-⁹]|(?<!(?:[Cc]trl|[Aa]lt|[Ss]hift|[Cc]md)\s?)[+^=<>*](?=\s{0,2}(?:[\p{N}(√=+-]|\p{L}(?!\p{L})))|(?<=(?:[\p{N})²³]|\p{N}\p{L}{1,3}|(?<!\p{L})\p{L})\s{0,2})[-/](?=\s{0,2}(?:[\p{N}(√=+-]|\p{L}(?!\p{L})))|(?<![\p{L}\p{N}])-(?=[\p{N}(√]|\p{L}(?!\p{L}))|(?<=\d\s?)%|(?<=[\p{N})]|(?<!\p{L})\p{L})\(|\d+(?:[.,/:]\d+)*\p{L}{0,3}(?!\p{L})|\d+(?:[.,/:]\d+)*|\p{L}+");
+    static List<string> WordsOf(string s)
+    {
+        return wordly.Matches(s.Replace('\u2212', '-').Replace('\u2013', '-')).Cast<Match>().Select(delegate(Match m) { return m.Value == "A" ? m.Value : m.Value.ToLowerInvariant(); }).ToList();
+    }
+    static bool IsNumber(string w) { return char.IsDigit(w[0]); }
+    static bool IsSign(string w) { return !char.IsDigit(w[0]) && !char.IsLetter(w[0]); }
+    /** All of `part` in one piece. A formula is no part of a longer one; only what stands behind its "=" is. */
+    static bool Holds(List<string> all, List<string> part)
+    {
+        int more = all.Count(IsSign) - part.Count(IsSign);
+        for (int i = 0; i + part.Count <= all.Count; i++)
+        {
+            int k = 0; while (k < part.Count && all[i + k] == part[k]) k++;
+            if (k == part.Count && (more == 0 || (more == 1 && i > 0 && all[i - 1] == "=" && i + k == all.Count))) return true;
+        }
+        return false;
     }
     static readonly HashSet<string> filler = new HashSet<string> { "the", "button", "link", "icon", "field", "box", "tab", "menu", "item", "entry", "text", "bar", "row", "and", "for", "with" };
 
