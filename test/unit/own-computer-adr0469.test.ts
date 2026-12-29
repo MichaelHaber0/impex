@@ -8,6 +8,8 @@ import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { createComputer } from "../../deploy/model-host/computer/computer.mjs";
 import { createGateway } from "../../deploy/model-host/gateway.mjs";
 import { groupsFor } from "../../src/brain/intent.ts";
@@ -105,7 +107,10 @@ test("ADR-0469: a large file goes to the disk piece by piece, and nothing comes 
   const url = await listen(stub), pc = new OwnComputer({ where: () => ({ url, key: KEY }) }), dir = temp(), to = path.join(dir, "f");
   t.after(() => { stub.close(); stub.closeAllConnections(); });
   let top = 0;
-  const before = process.memoryUsage().arrayBuffers, watch = setInterval(() => { top = Math.max(top, process.memoryUsage().arrayBuffers); }, 5);
+  setFlagsFromString("--expose-gc");
+  const gc = runInNewContext("gc") as () => void; // what is held, not what the collector has not yet thrown away (E-2641)
+  gc();
+  const before = process.memoryUsage().arrayBuffers, watch = setInterval(() => { if (process.memoryUsage().arrayBuffers - before > 60e6) gc(); top = Math.max(top, process.memoryUsage().arrayBuffers); }, 5);
   assert.equal(await pc.fetchTo("whole", to, 200e6), 150e6);
   clearInterval(watch);
   assert.equal(fs.statSync(to).size, 150e6);
