@@ -21,7 +21,9 @@ export interface Channel {
   /** `key`: an id for this one message, the same on every retry, so a channel with its own ledger never sends it twice (ADR-0240). */
   send(text: string, opts: { title?: string; files?: string[]; key?: string }): Promise<void | ChannelReceipt>;
   /** Ask Michael yes or no here. Only a clear yes approves. */
-  ask?(req: ApprovalRequest, context: string): Promise<boolean>;
+  ask?: ((req: ApprovalRequest, context: string) => Promise<boolean>) | undefined;
+  /** Takes urgent messages only now (his mailbox, ADR-0481). The others are not failed or tried again there: the IMPEX window has them. */
+  urgentOnly?(): boolean;
 }
 
 export interface NotifyOptions {
@@ -115,7 +117,7 @@ export function createNotifier(opts: NotifierOptions): Notifier {
     let pushed = [...have].some((n) => list.find((c) => c.name === n)?.kind === "push");
     let pushExpected = false;
     for (const c of ordered()) {
-      if (o.skipChannels?.includes(c.name) || have.has(c.name)) continue;
+      if (o.skipChannels?.includes(c.name) || have.has(c.name) || (!o.urgent && c.urgentOnly?.())) continue;
       if (c.kind === "push") pushExpected = true;
       if (c.kind === "push" && pushed && !o.urgent) continue;
       try {

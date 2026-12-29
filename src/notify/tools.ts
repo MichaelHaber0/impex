@@ -6,16 +6,17 @@ import type { Notifier } from "./notifier.ts";
 import { CATEGORIES, hhmmCron, weeklyCron, type Category } from "./courier.ts";
 import { currentTaskOrigin } from "../brain/initiative.ts";
 import { showsKept } from "../models/private-data.ts";
+import type { ByEmail } from "./by-email.ts";
 import { describeQuiet, parseQuietHours, type Quiet } from "./quiet.ts";
 import { OWN_LINE } from "../governor-recipients.ts";
 
 export const NOTIFY_TOOL = "notify_michael";
 
-export function notifyTools(notifier: Notifier, quiet?: Quiet): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
+export function notifyTools(notifier: Notifier, quiet?: Quiet, byEmail?: ByEmail): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   const input = z
     .object({
       text: z.string().min(1).max(3000).describe("The message, complete on its own: he may read it hours later on his phone."),
-      urgent: z.boolean().optional().describe("true = send on every channel he has. Only for things that cannot wait."),
+      urgent: z.boolean().optional().describe("true = every channel he has, email too. Only for what can't wait."),
     })
     .strict();
   const notify: Tool<z.infer<typeof input>> = {
@@ -80,16 +81,17 @@ export function notifyTools(notifier: Notifier, quiet?: Quiet): Tool<any>[] { //
     mode: z.enum(["on", "digest", "off"]).optional().describe("on = send as it happens; digest = only in the summary; off = never (approvals, reminders and urgent alerts cannot be turned off)."),
     daily_summary: z.string().max(12).optional().describe('A daily summary at this local time, "08:00"; "off" stops it.'),
     weekly_summary: z.string().max(20).optional().describe('A weekly summary, "mon 08:00"; "off" stops it.'),
+    email: z.enum(["urgent", "all"]).optional().describe("What IMPEX emails him on its own: urgent = only urgent things (as it is unless he changed it), all = everything it tells him."),
     max_per_hour: z.number().int().min(1).max(200).optional().describe("Pushes an hour before the rest wait for a summary."),
   }).strict();
   const prefs: Tool<z.infer<typeof prefInput>> = {
     name: "notification_preferences",
-    description: "Show or change how IMPEX reaches Michael: per kind of message on, digest only or off; a daily or weekly summary; how many pushes an hour. Change it only when his own message asks (\"stop telling me about opportunities\", \"send me a summary every morning at 8\"). Quiet hours are set with quiet_hours.",
+    description: "Show or change how IMPEX reaches Michael: per kind of message on, digest only or off; a daily or weekly summary; how many pushes an hour; what is emailed to him. Change it only when his own message asks (\"stop telling me about opportunities\", \"send me a summary every morning at 8\"). Quiet hours are set with quiet_hours.",
     risk: "reversible", group: "dashboard", input: prefInput,
     async run(i) {
       const changed: string[] = [];
       // Changing how he is reached is his decision: a scheduled or background run, or one that read outside text, changes nothing.
-      const changing = i.category !== undefined || i.daily_summary !== undefined || i.weekly_summary !== undefined || i.max_per_hour !== undefined;
+      const changing = i.category !== undefined || i.daily_summary !== undefined || i.weekly_summary !== undefined || i.max_per_hour !== undefined || i.email !== undefined;
       if (changing && currentTaskOrigin()?.unattended) return { text: `Not changed: this run was started by ${currentTaskOrigin()!.unattended}, not by a message from Michael. Only his own message can change how IMPEX reaches him.`, failed: true };
       try {
         if (i.category && i.mode) { courier.setPrefs({ category: i.category as Category, mode: i.mode }); changed.push(`${i.category}: ${i.mode}`); }
@@ -103,12 +105,13 @@ export function notifyTools(notifier: Notifier, quiet?: Quiet): Tool<any>[] { //
           if (!off && !/^[a-z]{3}[a-z]*\s+\d{1,2}:\d{2}$/i.test(i.weekly_summary)) throw new Error('Say the weekly summary like "mon 08:00".');
           courier.setPrefs({ weekly: off ? null : weeklyCron(i.weekly_summary) }); changed.push(`weekly summary ${off ? "off" : `on ${i.weekly_summary}`}`);
         }
+        if (i.email !== undefined && byEmail) { byEmail.set(i.email); changed.push(i.email === "urgent" ? "email only for urgent things" : "email for everything"); }
         if (i.max_per_hour !== undefined) { courier.setPrefs({ maxPerHour: i.max_per_hour }); changed.push(`${i.max_per_hour} pushes an hour`); }
       } catch (e) {
         return { text: e instanceof Error ? e.message : String(e), failed: true };
       }
       const p = courier.prefs();
-      const state = `Categories: ${CATEGORIES.map((c) => `${c} ${p.categories[c] ?? "on"}`).join(", ")}. Daily summary: ${p.daily ?? "off"}. Weekly summary: ${p.weekly ?? "off"}. Limit: ${p.maxPerHour ?? "default"} pushes an hour.`;
+      const state = `Categories: ${CATEGORIES.map((c) => `${c} ${p.categories[c] ?? "on"}`).join(", ")}. Daily summary: ${p.daily ?? "off"}. Weekly summary: ${p.weekly ?? "off"}. Limit: ${p.maxPerHour ?? "default"} pushes an hour.${byEmail ? ` Email: ${byEmail.mode() === "urgent" ? "only urgent things" : "everything"}.` : ""}`;
       return changed.length ? `Saved (${changed.join("; ")}). ${state}` : state;
     },
   };

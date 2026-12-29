@@ -59,6 +59,7 @@ const isAccounts = (s: GmailClient | MailAccounts): s is MailAccounts => typeof 
 /** Keeps a mail until its time: the schedule. `same`: whether this very mail waits already, and until when. */
 export interface LaterSends { add(at: number, m: LaterMail): { id: string }; same(m: LaterMail): { id: string; at: number } | undefined; /** What he is to know: that this computer must be on then. */ note?: string }
 export interface MailOptions { selfAddress?: string; ledger?: SentLedger; /** Reads pictures and scanned pages. */ scans?: Scans; /** Where an attachment is saved when he wants to keep it. */ saveIn?: string; later?: LaterSends;
+  /** His own addresses besides the connected accounts. */ own?: readonly string[]; /** The task that runs now may not email him (ADR-0481). */ keepOut?: () => boolean;
   /** Throws for a text with words he never writes (ADR-0440). */ style?: { check(account: string, body: string, said: string): void } }
 
 /** `selfAddress`: IMPEX's own address when set explicitly (IMPEX_EMAIL_ADDRESS); +impex addresses are always refused. */
@@ -85,6 +86,10 @@ export function emailTools(source: GmailClient | MailAccounts, opts: MailOptions
     const account = senderOf(input);
     return withHis(input, hisAddress() ?? await accounts.verify((await accounts.resolve({ ...(account ? { account } : {}), ...(input.replyTo ? { id: input.replyTo } : {}), purpose: "send" }, signal)).account, signal));
   }
+  const isHis = (a: string, from: string): boolean => {
+    const address = (/<([^<>\s]+)>/.exec(a)?.[1] ?? a).trim().toLowerCase();
+    return address === from.toLowerCase() || accounts.list().some((x) => x.address?.toLowerCase() === address) || Boolean(opts.own?.includes(address));
+  };
   /** Before anything looks at the call, once his address is known: with "me" in it he was asked "OK to send this email to me?", and "sent to <his address>" was taken for an untrue answer. */
   const spelledOut = (input: Readonly<Record<string, unknown>>): Record<string, unknown> | undefined => {
     if (typeof input.to !== "string" || !["string", "undefined"].includes(typeof input.cc)) return undefined;
@@ -213,6 +218,7 @@ export function emailTools(source: GmailClient | MailAccounts, opts: MailOptions
       const origin = currentTaskOrigin(), named = at === undefined && opts.later && origin && !origin.unattended ? namesATime(origin.said[0] ?? "") : undefined;
       if (named) throw new NotAttempted(`Not sent yet: his message names a time ("${named}"). If the email is to go out then, call again with at; if the time only belongs to what the email says, or he wants it now, call again with at: "now".`);
       const input = await toHim(given, ctx.signal), { account, from, mail } = await compose(input, ctx.signal);
+      if (opts.keepOut?.() && receivers(input).every((a) => isHis(a, from))) throw new NotAttempted("Not emailed: Michael wants email from IMPEX only when something is urgent. Your reply to this scheduled task reaches him in IMPEX: put the whole text there and do not say that you emailed it.");
       opts.style?.check(from, input.body, `${ctx.said ?? ""}\n${requestWords()}`);
       const ledger = opts.ledger;
       const key = keyOf(input, from, mail);

@@ -465,7 +465,7 @@ export async function runInterfaces(only?: InterfaceName, hooks: { freePort?: nu
     // The free server for his own models (ADR-0416): told once, when Oracle gave it or said no.
     if (process.platform === "linux") setInterval(() => {
       const news = askNews(ASK_STATE, path.join(a.config.dataDir, "own-server-told"), a.modelProviders().some((p) => p.id === "modelhost" && p.on));
-      if (news) void a.notifier.notify(news, { title: "IMPEX: your own model server", kind: "message" }).catch(() => {});
+      if (news) void a.notifier.notify(news, { title: "IMPEX: your own model server", kind: "message", urgent: true }).catch(() => {});
     }, 5 * 60_000).unref();
     // For somebody who uses Dive on Windows: its helper once in advance, when the start itself is over (ADR-0393).
     setTimeout(() => void a.dive.warm(), 45_000).unref();
