@@ -79,9 +79,9 @@ export const LAUNCHER = ["App.cs", "Attestation.cs", "Updates.cs"].map((f) => pa
 
 const copy = (from: string, to: string) => { fs.mkdirSync(path.dirname(to), { recursive: true }); fs.cpSync(from, to, { recursive: true }); };
 
-/** IMPEX's code. Not in it: tests, docs, deploy files, the sources of the Windows programs, what only the Microsoft Store needs, and the profile of the owner's own business. */
+/** IMPEX's code, with its licence. Not in it: tests, docs, deploy files, the sources of the Windows programs, what only the Microsoft Store needs, and the profile of the owner's own business. */
 export function appFiles(tracked: string[]): string[] {
-  return tracked.filter((f) => f === "package.json" || f === "impex.mcp.json" || (f.startsWith("src/") && !/^src\/desktop\/(?:.*\.cs$|store\/)/.test(f) && f !== "src/business-os/saunders.ts"));
+  return tracked.filter((f) => ["package.json", "impex.mcp.json", "LICENSE", "THIRD-PARTY-NOTICES.md"].includes(f) || (f.startsWith("src/") && !/^src\/desktop\/(?:.*\.cs$|store\/)/.test(f) && f !== "src/business-os/saunders.ts"));
 }
 
 /** The folders under node_modules that IMPEX needs to run, from the lock file. */

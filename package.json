@@ -63,7 +63,7 @@
     "acceptance:t15": "node --import ./test/temp-sandbox.ts evals/acceptance-t15.ts"
   },
   "author": "Michael Haber",
-  "license": "UNLICENSED",
+  "license": "AGPL-3.0-or-later",
   "dependencies": {
     "@anthropic-ai/sdk": "^1.6.0",
     "@photon-ai/api": "0.10.0",
