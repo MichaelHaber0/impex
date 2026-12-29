@@ -15,7 +15,7 @@ export const EXECUTION_GROUP = "machines";
 export const EXECUTION_DESCRIPTION = "his computer (computer use) or the cloud server: specs, which suits a job";
 
 /** Runs one command of src/cli/cloud.ts on the server over SSH, with stdin, and returns its stdout. */
-export type CloudRunner = (command: "machine" | "task" | "goal", stdin: string, o: { signal?: AbortSignal; timeoutMs: number }) => Promise<string>;
+export type CloudRunner = (command: "machine" | "task" | "goal" | "guardrails", stdin: string, o: { signal?: AbortSignal; timeoutMs: number }) => Promise<string>;
 
 export function sshCloudRunner(t: { host: string; keyFile: string; remoteDir: string }): CloudRunner {
   const root = t.remoteDir.replace(/\/+$/, "").replace(/\/data$/, "") || "/home/ubuntu/impex";

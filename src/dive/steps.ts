@@ -9,8 +9,9 @@ import { COARSE, ends, isPress, overlap, paper, readLines, sheet } from "./draw.
 import { arrived, disturbed, gridFor, inked, sketch, thickness, type Grey, type Stroke } from "./sketch.ts";
 import type { PictureMaker } from "./picture.ts";
 import { HandsError, was, type Hands, type Was } from "./hands.ts";
-import { BUTTON, changesLine, copiesHere, copiesSecret, enterSends, isLauncher, isPasswordWindow, isTerminal, judge, LOOKUP_FIELD, mayBeNamed, moves, mustSay, notWritten, presses, takesLines, writes, type Control, type Decision, type Front, type Kind, type Lacking, type RuleOf } from "./policy.ts";
+import { BUTTON, changesLine, copiesHere, copiesSecret, enterSends, isLauncher, isPasswordWindow, isTerminal, judge, LOOKUP_FIELD, mayBeNamed, moves, mustSay, notWritten, presses, takesLines, talks, writes, type Control, type Decision, type Front, type Kind, type Lacking, type RuleOf } from "./policy.ts";
 
+const ANSWER = /^Press “(?:submit|answer|guess|check)(?: (?:my |your |the )?(?:answer|guess|word))?”/i;
 export interface Review { kind: Kind; what: string; hold: boolean; seconds: number }
 /** "words": instead of an answer they said something else, which goes before the step. */
 export type Answer = "yes" | "no" | "words" | "none";
@@ -44,7 +45,10 @@ export interface StepWorld {
   /** A wish of theirs is done by a step of this kind: said right before the press, because IMPEX can end in the middle of it. The answer takes it back. */
   used?(kind: Kind): (() => void) | void;
   /** One of this kind was done for this wish already, and it was IMPEX, not the user, that asked to go on: a second one needs their yes. */
-  again?(kind: Kind): boolean;
+  /** `talks`: a mail or chat program is in front. */
+  again?(kind: Kind, talks?: boolean): boolean;
+  /** They asked for a game or a quiz: its answers are not counted down one by one. */
+  answers?(): boolean;
   autonomy(): Autonomy;
   /** The user wants no questions (their setting). */
   unasked?(): boolean;
@@ -213,7 +217,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
       let seen = await look();
       front = seen.front;
       const first = await judged(stepFor(seen), seen);
-      const twice = first.do === "review" && w.again?.(first.kind) === true;
+      const twice = first.do === "review" && w.again?.(first.kind, talks(seen.front)) === true;
       const d: Decision = first.do === "review" && twice ? { do: "review", kind: first.kind, what: first.what, hold: true } : first;
       if (d.do === "refuse") return d.why;
       if (d.do === "allow" && mustSay(stepFor(seen), seen.front, seen.control)) return SAY;
@@ -221,7 +225,9 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
         const rule = w.rule?.(d.kind, seen.front, d.kind === "run" ? line(seen.front) ?? d.what : d.what);
         if (rule) return rule;
       }
-      if (d.do === "review" && !d.go) {
+      // The next question of a quiz waits for nobody: without questions its Submit goes at once, except where a person would get it.
+      const answer_ = d.do === "review" && d.kind === "send" && !d.hold && ANSWER.test(d.what) && !talks(seen.front) && w.unasked?.() === true && w.answers?.() === true;
+      if (d.do === "review" && !d.go && !answer_) {
         const answer = await w.review({ kind: d.kind, what: d.what, hold: d.hold, seconds: REVIEW_SECONDS });
         if (answer !== "yes") return ANSWERS[answer];
         // The yes was for what stood there then, not for whatever stands there now.
