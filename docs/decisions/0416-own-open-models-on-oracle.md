@@ -32,7 +32,7 @@ private, and an answer on the days when every free allowance is used up. Hundred
 - Free Arm servers are often sold out (2026-12-27: his first real run got that far), and Cloud Shell closes after 20 quiet minutes. So `create.sh
   --unattended` lays the exact order into a private bucket and lets the server that runs already send it (`ask.mjs`, signed as that machine, no key
   kept). The right covers only making a server, ends by itself after 30 days, and is given only when the account's limits allow no kind of server
-  that costs money: a right to make one cannot name its size. It names seven single permissions, so nothing can be changed or deleted with it. 
+  that costs money: a right to make one cannot name its size. It names nine single permissions and plain reads of what a server is made of, and Oracle's own launch recipe tied to the one call `LaunchInstance` (E-2187), so nothing can be changed or deleted with it. 
   One exception (E-2186, his real run on 2026-12-28): Oracle lists the paid kind A2 for his free account, and no other paid kind. When
   A2 is the only one, the script sets the account's own free quota `impex-free-only` ("set ... standard-a2-core-count to 0 in tenancy") and gives the
   right only after Oracle answers that nothing of A2 is left in any zone. Any second paid kind, or more A1 than is free, still stops it.

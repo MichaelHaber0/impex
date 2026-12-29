@@ -170,6 +170,7 @@ import { createJournal, type Journal } from "./self/journal.ts";
 import { reloading } from "./memory/reload.ts";
 import { checkpoint } from "./self/checkpoint.ts";
 import { SELF_DESCRIPTION, SELF_GRANTED, SELF_GROUP, selfTools, type Restarter, type Runner } from "./self/tools.ts";
+import { createGuardrails, diveWithoutQuestions, type Guardrails } from "./override/guardrails.ts";
 import { createSafeword, type Safeword } from "./override/safeword.ts";
 import { guardChanged, LEVEL_FULL } from "./override/says.ts";
 import { sweepWord, withoutWord } from "./override/sweep.ts";
@@ -411,7 +412,7 @@ export interface App {
   askMichael(req: ApprovalRequest, context: string): Promise<boolean>;
   /** Settings Michael changes while IMPEX runs (data/settings.json). */
   settings: SettingsStore;
-  /** The autonomy level in force right now: the chat window's setting, else IMPEX_AUTONOMY. */
+  /** The autonomy level in force right now: "full" while the guardrails are off, else the chat window's setting, else IMPEX_AUTONOMY. */
   autonomy(): Autonomy;
   voice: Voice;
   /** Live voice calls opened from the owner's iMessage chat (ADR-0320). */
@@ -435,6 +436,8 @@ export interface App {
   windowOpen(): boolean;
   /** The owner's safeword and the full access it opens (ADR-0404). */
   safeword: Safeword;
+  /** His no-guardrails setting (ADR-0478): only his window and his phone turn it on. */
+  guardrails: Guardrails;
   /** IMPEX's own source code and the undo journal of its changes to it, when self-editing is on (ADR-0029) or he has a safeword (ADR-0404). */
   self?: { root: string; journal: Journal };
   /** Called once with `self`: now when it is there, else when he sets a safeword. */
@@ -872,7 +875,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const legacyGmail = overrides.gmail ?? (config.secrets.gmail ? createGmailClient(config.secrets.gmail) : undefined);
 
   // The ways IMPEX reaches Michael by itself (ADR-0020); the runtime settings are read before the router is made.
-  const autonomy = (): Autonomy => settings.get().autonomy ?? config.autonomy;
+  const chosenLevel = (): Autonomy => settings.get().autonomy ?? config.autonomy;
+  const autonomy = (): Autonomy => (settings.get().guardrails === "off" ? "full" : chosenLevel());
   const inbox = createInbox(path.join(config.dataDir, "inbox.json"), now);
   const quiet = createQuiet({ file: path.join(config.dataDir, "quiet-hours.json"), zone: localZone(), ...(config.quietHours ? { initial: config.quietHours } : {}), now });
   // The courier (ADR-0240) decides whether, when and how often a message goes out, and keeps the history; goals exist a little later.
@@ -1093,11 +1097,24 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const herePlace = machines.place();
   const handoff = herePlace === "computer" ? (cloudRunner ? "cloud_do" as const : undefined) : (process.env.IMPEX_PC_TOKEN?.trim() ? "pc_do" as const : undefined);
   const halt = createHalt(path.join(config.dataDir, "halt.json"), now, (detail) => logger.warn("halt_file_problem", { detail }));
+  // His no-guardrails setting (ADR-0478), for both of his computers: a change here is carried to the other one.
+  const guardrails = createGuardrails({
+    settings, now, changed: (off) => logger.warn("guardrails_changed", { off }),
+    tell: (text) => void notifier.notify(text, { title: "IMPEX: guardrails", kind: "alert", urgent: true }).catch(() => {}),
+    ...(cloudRunner ? { other: { name: "server", send: async (off: boolean) => {
+      const said = JSON.parse((await cloudRunner!("guardrails", JSON.stringify({ off }), { timeoutMs: 30_000 })).trim().split("\n").pop() ?? "{}") as { ok?: boolean; error?: string };
+      if (said.ok !== true) throw new Error(said.error ?? "no answer");
+    } } } : pcLinkToken ? { other: { name: "PC", send: async (off: boolean) => {
+      const r = await toPc(`http://127.0.0.1:${BRIDGE_PORT}/v1/settings`, { method: "POST", headers: { authorization: `Bearer ${pcLinkToken}`, "content-type": "application/json" }, body: JSON.stringify({ guardrails: off ? "off" : "on", relayed: true }), signal: AbortSignal.timeout(10_000) });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    } } } : {}),
+  });
   // The owner's safeword (ADR-0404): heard only by the code of his own chats, never by a model or a tool.
   const safeword = createSafeword({
     dataDir: config.dataDir, now, zone: localZone, home: !onServerHere,
     warn: (detail) => logger.warn("safeword", { detail }),
     other: onServerHere ? (pcLinkToken ? "pc" : undefined) : linkedServer ? "server" : undefined,
+    guardrails,
     level: () => (autonomy() === "full" ? LEVEL_FULL : undefined),
     beside: besideAnother(config.dataDir),
     // Not to the chat where he reads the answer anyway.
@@ -1984,7 +2001,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       }
     },
     grants, // IMPEX may edit its own memory without asking
-    autonomy,
+    autonomy, chosenAutonomy: () => (guardrails.off() ? chosenLevel() : undefined),
     firstCall: ({ sessionId, ...m }) => songCall(songs, sessionId, m, now()) ?? (asksToBring(m.text) ? { name: "memory_request", input: {}, otherwise: "" } : undefined),
     checkAnswer: ({ sessionId, ...m }) => songCheck(songs, sessionId, m, now()),
     preload: (objective) => {
@@ -2105,7 +2122,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     problem: () => !config.voice.calls ? "Live calls are switched off here (IMPEX_CALLS=off)."
       : !voice.canTranscribe() ? "I can't hear you on a call yet: speech-to-text isn't set up on this machine (a GROQ_API_KEY or a local Whisper server). Text works." : undefined,
   });
-  const closers: Array<() => void> = [() => talk.close(), () => dive.close(), () => clearInterval(wordWatch), () => pcNews?.stop(), () => calls.close(), () => clearInterval(quietTimer), () => courier.stop(), () => proactive.stop(), () => sessionLog?.stop(), () => connections.close(), () => account.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), ...siteClosers, () => maintenanceJob.stop(), () => { processes.stopAll(); releaseOwn(protect.dataDir!); forgetDoor(); }];
+  const closers: Array<() => void> = [() => talk.close(), () => dive.close(), () => clearInterval(wordWatch), () => pcNews?.stop(), () => guardrails.stop(), () => calls.close(), () => clearInterval(quietTimer), () => courier.stop(), () => proactive.stop(), () => sessionLog?.stop(), () => connections.close(), () => account.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), ...siteClosers, () => maintenanceJob.stop(), () => { processes.stopAll(); releaseOwn(protect.dataDir!); forgetDoor(); }];
   let closed = false;
   // Documents (ADR-0073): Word and web pages by code; PDFs printed by IMPEX's own Chrome.
   tools.add(ownFileTools({ dataDir: config.dataDir, workspace: path.resolve("workspace"), host: hostOn, ask: (req) => router.complete(req), hear: () => voice.canTranscribe() ? (a, m, s) => voice.transcribe(a, m, s) : undefined }));
@@ -2216,7 +2233,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const diveHere = platform === "win32" || platform === "darwin";
   const noHands = pcOn || macOn ? undefined : diveHere ? "computer control is off: IMPEX_PC_CONTROL=on in .env" : "the mouse and keyboard work only on Windows and on a Mac";
   const dive = createDive({
-    store: createDiveStore(config.dataDir, { now, asksByDefault: () => autonomy() !== "full", warn: (detail) => logger.warn("dive_file", { detail }) }),
+    store: diveWithoutQuestions(createDiveStore(config.dataDir, { now, asksByDefault: () => autonomy() !== "full", warn: (detail) => logger.warn("dive_file", { detail }) }), guardrails.off),
     logger, now, autonomy, halted: () => halt.refusal("tool"), unsaid: (text) => safeword.clean(text),
     rules: () => shortRules(directives.active()),
     rule: standingRule({ gate, directives }),
@@ -2369,7 +2386,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     localUrl: () => localUrl,
     windowSeen: () => void (windowSeenAt = now()),
     windowOpen: () => now() - windowSeenAt < 20_000,
-    safeword,
+    safeword, guardrails,
     get self() { return selfOn && journal ? { root: selfRoot, journal } : undefined; },
     onSelf(then) { if (selfOn && journal) then({ root: selfRoot, journal }); else selfWaits.push(then); },
     setRestarter: (fn) => void (restarter = fn),

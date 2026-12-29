@@ -213,10 +213,14 @@ unattended() {
   if [ -z "$group" ]; then o iam dynamic-group create --name "$NAME-ask" --description "The server that asks for IMPEX's free model server" --matching-rule "$rule" >/dev/null
   else o iam dynamic-group update --dynamic-group-id "$group" --matching-rule "$rule" --force >/dev/null; fi
   when="request.utc-timestamp before '$until'"
-  # Exactly what Oracle's own table names for making a server, for listing them, and for reading the order. Nothing can be changed or deleted.
+  # What Oracle's tables name for making a server, for listing them, and for reading the order. Nothing can be changed or deleted. The plain reads
+  # matter: with the seven single permissions alone Oracle answered his server's order with 404 (E-2187); its table of verbs asks for more than its table of calls.
+  # The two wide ones are Oracle's own recipe for launching, tied to that one call: stopping, changing and deleting are other calls and stay shut.
   jq -n --arg g "Allow dynamic-group $NAME-ask to" --arg w "$when" --arg n "$NAME" '[
-    "\($g) read objects in tenancy where all {target.bucket.name = \u0027\($n)\u0027, \($w)}", "\($g) read instances in tenancy where \($w)",
-    "\($g) {INSTANCE_CREATE, INSTANCE_IMAGE_READ, VNIC_CREATE, VNIC_ATTACH, SUBNET_ATTACH, NETWORK_SECURITY_GROUP_UPDATE_MEMBERS, VNIC_ASSOCIATE_NETWORK_SECURITY_GROUP} in tenancy where \($w)"]' > "$DIR/policy.json"
+    "\($g) read objects in tenancy where all {target.bucket.name = \u0027\($n)\u0027, \($w)}",
+    (("instances", "instance-images", "app-catalog-listing", "vcns", "subnets", "vnics", "network-security-groups") | "\($g) read \(.) in tenancy where \($w)"),
+    (("manage instance-family", "use virtual-network-family") | "\($g) \(.) in tenancy where all {request.operation = \u0027LaunchInstance\u0027, \($w)}"),
+    "\($g) {INSTANCE_CREATE, INSTANCE_IMAGE_READ, VNIC_CREATE, VNIC_ATTACH, SUBNET_ATTACH, NETWORK_SECURITY_GROUP_LIST_MEMBERS, NETWORK_SECURITY_GROUP_LIST_SECURITY_RULES, NETWORK_SECURITY_GROUP_UPDATE_MEMBERS, VNIC_ASSOCIATE_NETWORK_SECURITY_GROUP} in tenancy where \($w)"]' > "$DIR/policy.json"
   policy="$(list iam policy list --compartment-id "$TENANCY" --name "$NAME-ask" | jq -r '.data[0].id // empty')"
   if [ -z "$policy" ]; then o iam policy create --compartment-id "$TENANCY" --name "$NAME-ask" --description "May ask for IMPEX's free model server until $until" --statements "file://$DIR/policy.json" >/dev/null
   else o iam policy update --policy-id "$policy" --statements "file://$DIR/policy.json" --version-date "" --force >/dev/null; fi

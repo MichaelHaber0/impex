@@ -54,9 +54,13 @@ If no free model answers at all it says so once, waits longer and longer (up to 
 Any job of three steps or more goes on by itself in the same way until it is done. When the connection to Google breaks, Windows' helper ends, or IMPEX is started again, Dive goes on with the job.
 It gives up only when nothing at all was done for three hours. Google ends each connection after about an hour: Dive finishes the step it is at, connects again and goes on with the job.
 
+**To the real end** (ADR-0475). "Play X" goes on until the game itself shows its end (final score, result of the match, credits), through every round, menu and queue. "Do this assignment" means every
+question answered and read through, and then handed in when the page has a button for it, without another question (with "Ask me before risky steps" on, it still asks). "But don't turn it in" keeps the last
+press for you. When you asked for "turn it in", Dive only says it is done if its own record holds a step that sent something; otherwise it tells you that it has no record of handing it in.
+
 **Games.** It can hold keys down, turn the view with the mouse and click where the mouse is. It gets about one picture a second and needs a second or more to think, so card, board, puzzle,
 turn-based and slow point-and-click games are what it is made for. Shooters, racing and anything that needs quick reactions are too fast for it. Games with a guard against
-cheating programs may block it or your account: do not use it in online games. No game has been played through with it yet.
+cheating programs may block it or your account: do not use it in online games such as Fortnite; Dive does nothing to hide from such a guard. No game has been played through with it yet.
 
 ## On your iPhone
 See this PC on FaceTime and tell it what to do, from anywhere (ADR-0457). The PC has to be on, with IMPEX running.
