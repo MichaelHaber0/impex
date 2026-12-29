@@ -386,7 +386,8 @@ test("ADR-0416: create.sh --unattended makes no server; it lays down the exact f
   assert.ok(r.changes.some((c) => c.includes("bucket create") && c.includes("NoPublicAccess")));
   assert.ok(r.changes.some((c) => c.includes("dynamic-group create") && c.includes("Any {instance.id = 'ocid1.instance.micro'}")));
   assert.ok(r.policy!.every((p) => p.includes(`request.utc-timestamp before '${r.job.until}'`)), "every right ends by itself");
-  assert.deepEqual(r.policy!.map((p) => /-ask to (.*?) in tenancy/.exec(p)?.[1]), ["read objects", "read instances", "read instance-images", "read app-catalog-listing", "read vcns", "read subnets", "read vnics", "read network-security-groups", "{INSTANCE_CREATE, INSTANCE_IMAGE_READ, VNIC_CREATE, VNIC_ATTACH, SUBNET_ATTACH, NETWORK_SECURITY_GROUP_LIST_MEMBERS, NETWORK_SECURITY_GROUP_LIST_SECURITY_RULES, NETWORK_SECURITY_GROUP_UPDATE_MEMBERS, VNIC_ASSOCIATE_NETWORK_SECURITY_GROUP}"]);
+  assert.deepEqual(r.policy!.map((p) => /-ask to (.*?) in tenancy/.exec(p)?.[1]), ["read objects", "read instances", "read instance-images", "read app-catalog-listing", "read vcns", "read subnets", "read vnics", "read network-security-groups", "manage instance-family", "use virtual-network-family", "{INSTANCE_CREATE, INSTANCE_IMAGE_READ, VNIC_CREATE, VNIC_ATTACH, SUBNET_ATTACH, NETWORK_SECURITY_GROUP_LIST_MEMBERS, NETWORK_SECURITY_GROUP_LIST_SECURITY_RULES, NETWORK_SECURITY_GROUP_UPDATE_MEMBERS, VNIC_ASSOCIATE_NETWORK_SECURITY_GROUP}"]);
+  assert.ok(r.policy!.every((p) => !/ (use|manage) /.test(p) || p.includes("where all {request.operation = 'LaunchInstance', ")), "a wide right holds for the one call that makes a server, so nothing can be changed or deleted");
   assert.doesNotMatch(r.stdout + r.stderr, /[0-9a-f]{64}/, "the password is not shown");
 });
 
