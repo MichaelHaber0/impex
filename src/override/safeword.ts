@@ -10,6 +10,7 @@ import { jsonFile, objectOf } from "../shared/json-store.ts";
 import { createAccess } from "./access.ts";
 import type { FullAccessTask } from "./gate.ts";
 import { createKeeper, type News, type WordDoc } from "./keeper.ts";
+import { guardrailsCommand, OFF_NOW, ON_NOW, statusLine, WHERE, type Guardrails } from "./guardrails.ts";
 import * as say from "./says.ts";
 import { createFinder, isWord, keyOf, MARK, nearly, printOf, sameShape, spelled, unusable, weakness, type Found, type Print } from "./word.ts";
 import { everyday, safewordCommand, type Command } from "./words.ts";
@@ -82,6 +83,8 @@ export interface SafewordOptions {
   other?: "pc" | "server" | undefined;
   /** What the level in Settings means for "is it closed", when it matters. */
   level?: () => string | undefined;
+  /** His no-guardrails setting (ADR-0478): heard here too, and "close full access" ends it as well. */
+  guardrails?: Pick<Guardrails, "off" | "set">;
   /** Tells him on his channels, without the chat where he reads the answer anyway. */
   alert?: (text: string, not?: Place) => void;
   /** Takes the word out of what IMPEX saved (`since`: only what changed after that, 0 for everything). */
@@ -154,7 +157,7 @@ export function createSafeword(o: SafewordOptions): Safeword {
   };
 
   const finder = createFinder();
-  const access = createAccess({ now, letThrough: (tool, what) => audit("let_through", { tool, rule: what }) });
+  const access = createAccess({ now, ...(o.guardrails ? { standing: () => o.guardrails!.off() } : {}), letThrough: (tool, what) => audit("let_through", { tool, rule: what }) });
   const tries = new Map<Place, number[]>();
   const locked = new Map<Place, number>();
   const openers: Array<() => void> = [], closers: Array<() => void> = [], changed: Array<() => void> = [];
@@ -311,7 +314,9 @@ export function createSafeword(o: SafewordOptions): Safeword {
     if (was) audit("closed", { place });
     if (o.other === "server") { keeper.closed(); tell(changed); } // his phone's hour ends when the server sees it
     tell(closers); // his PC may have it open, whatever is open here
-    return and(say.closedLine(was, o.other), o.level?.());
+    const rails = o.guardrails?.off() === true;
+    if (rails) o.guardrails!.set(false);
+    return and(say.closedLine(was, o.other), rails ? ON_NOW : undefined, o.level?.());
   };
 
   const answer = (c: Command, place: Place): string => {
@@ -406,6 +411,15 @@ export function createSafeword(o: SafewordOptions): Safeword {
     if (place === "imessage") keeper.line();
     const print = keeper.print();
     const found: Found = print ? finder.takeOut(raw, print) : { text: raw, said: false };
+    // "Close full access" ends the setting too, also for somebody who has no safeword.
+    const rails = !o.guardrails || found.said ? undefined : guardrailsCommand(raw) ?? (!print && o.guardrails.off() && safewordCommand(raw)?.kind === "close" ? "on" : undefined);
+    if (rails) return { text: "", act: () => {
+      if (rails === "status") return statusLine(o.guardrails!.off());
+      if (rails === "off" && place !== "window" && place !== "imessage") return WHERE;
+      o.guardrails!.set(rails === "off");
+      audit(rails === "off" ? "guardrails_off" : "guardrails_on", { place });
+      return rails === "off" ? OFF_NOW : ON_NOW;
+    } };
     const command = safewordCommand(found.word === undefined ? raw : found.text, print !== undefined);
     if (place === "elsewhere") return elsewhere(raw, print, found, command);
     const q = !command && !/^\s*\//.test(raw) ? owed(place) : undefined;

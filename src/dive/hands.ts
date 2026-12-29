@@ -31,7 +31,11 @@ export const was = (seen: { control?: Control | undefined; front: Front }, loose
 export interface Listed { name: string; type: string; x: number; y: number; on: boolean }
 
 /** "elsewhere": while a question stood there the user clicked or typed in another window. */
-export type HandsEvent = { ev: "taken" | "idle" | "stop" | "elsewhere" } | { ev: "gone"; why: string };
+/** What the helper noticed on the screen (ADR-0472): programs by their name, never a title, a word, which key or how many. */
+export type Noticed = { k: "click"; x: number; y: number; right?: true } | { k: "wheel"; n: number } | { k: "keys" } | { k: "mouse"; x: number; y: number }
+  | { k: "scrolled"; dir: "up" | "down" } | { k: "opened" | "closed" | "moved" | "sized" | "minimized" | "back" | "front" | "page"; app: string };
+const APPS = ["opened", "closed", "moved", "sized", "minimized", "back", "front", "page"];
+export type HandsEvent = { ev: "saw"; what: Noticed[] } | { ev: "taken" | "idle" | "stop" | "elsewhere" } | { ev: "gone"; why: string };
 
 /** Whether passwords can be seen on the screen. The only part that also runs with computer control off. */
 export interface Eyes {
@@ -97,6 +101,18 @@ export function handsCommand(source = SOURCE, eyesOnly = false): [string, string
   return ["powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script]];
 }
 
+function noticed(all: unknown): Noticed[] {
+  if (!Array.isArray(all)) return [];
+  return all.slice(0, 20).flatMap((o: Record<string, unknown>): Noticed[] => {
+    const k = String(o?.k), n = Number(o?.n), x = Number(o?.x), y = Number(o?.y);
+    if (APPS.includes(k)) return [{ k: k as "opened", app: String(o.app ?? "") }];
+    if (k === "keys") return [{ k }];
+    if (k === "wheel") return n ? [{ k, n }] : [];
+    if (k === "mouse" || k === "click") return Number.isFinite(x) && Number.isFinite(y) ? [k === "click" ? { k, x, y, ...(o.right ? { right: true as const } : {}) } : { k, x, y }] : [];
+    return [];
+  });
+}
+
 export function startHands(o: HandsOptions): Hands {
   const [program, args] = handsCommand(SOURCE, o.eyesOnly);
   const child = (o.spawn ?? (() => spawn(program, args, { windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env: childEnv() })))();
@@ -126,6 +142,7 @@ export function startHands(o: HandsOptions): Hands {
       let m: Record<string, unknown>;
       try { m = JSON.parse(line) as Record<string, unknown>; } catch { continue; }
       if (m.ev === "taken" || m.ev === "idle" || m.ev === "stop" || m.ev === "elsewhere") { o.onEvent({ ev: m.ev }); continue; }
+      if (m.ev === "saw") { const what = noticed(m.what); if (what.length) o.onEvent({ ev: "saw", what }); continue; }
       // Then the user could not take over, and Esc would do nothing.
       if (m.ev === "nohook") { end("Windows does not let it notice when you take the mouse or press Esc."); child.kill(); continue; }
       const w = waiting.get(Number(m.id));

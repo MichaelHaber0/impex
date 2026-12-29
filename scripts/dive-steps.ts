@@ -2,6 +2,7 @@
 // and a pretend Google Live API on this computer (fake-live.ts) that answers from a script. On Windows the real helper moves the real
 // mouse in a real Notepad. Nothing here asks a model or leaves the computer.
 import { spawn } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import type { FakeLive, LiveTalk } from "./fake-live.ts";
@@ -19,6 +20,19 @@ export interface Harness {
 }
 type Step = [string, () => Promise<string>];
 const WINDOWS = process.platform === "win32";
+/** Ctrl + Alt + H as from a keyboard. False: this machine has no way to do that. */
+function pressHideKeys(): boolean {
+  const r = WINDOWS
+    ? spawnSync("powershell.exe", ["-NoProfile", "-Command", `Add-Type -Namespace K -Name I -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);'; 17,18,72 | % { [K.I]::keybd_event($_, 0, 0, [UIntPtr]::Zero) }; Start-Sleep -Milliseconds 60; 72,18,17 | % { [K.I]::keybd_event($_, 0, 2, [UIntPtr]::Zero) }`])
+    : spawnSync("python3", ["-c", `import ctypes as c, time
+x = c.CDLL("libX11.so.6"); t = c.CDLL("libXtst.so.6"); x.XOpenDisplay.restype = c.c_void_p; d = c.c_void_p(x.XOpenDisplay(None))
+codes = [x.XKeysymToKeycode(d, c.c_ulong(k)) for k in (0xffe3, 0xffe9, 0x68)]
+for k in codes: t.XTestFakeKeyEvent(d, k, 1, 0)
+x.XFlush(d); time.sleep(0.06)
+for k in codes[::-1]: t.XTestFakeKeyEvent(d, k, 0, 0)
+x.XSync(d, 0)`]);
+  return r.status === 0;
+}
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** What the pretend model does: it sets up, and answers a typed wish with the script for it. */
@@ -26,7 +40,7 @@ export const scripts = new Map<string, (talk: LiveTalk) => void>();
 export function answerLive(m: Record<string, any>, talk: LiveTalk): void {
   if (m.setup) return talk.say({ setupComplete: {} });
   const text = m.realtimeInput?.text as string | undefined;
-  if (text) scripts.get(text)?.(talk);
+  if (text) scripts.get(text.replace(/\n\(Seen on the screen meanwhile.*$/s, ""))?.(talk); // what was seen goes along with their words
 }
 
 export function diveSteps(h: Harness): Step[] {
@@ -52,9 +66,16 @@ export function diveSteps(h: Harness): Step[] {
     scripts.set(wish, (t) => t.say({ toolCall: { functionCalls: [{ id: `c${before}`, name, args }] } }));
     await type(wish);
     if (meanwhile) await meanwhile();
-    await h.until(`an answer to "${wish}"`, 60, () => answers().length > before);
+    await h.until(`an answer to "${wish}"`, 60, () => answers().length > before).catch(async (e: Error) => {
+      const now = await inside("bar", 'return JSON.stringify({ state: document.body.dataset.state, bar: document.body.innerText.slice(0, 400), eye: document.getElementById("eye").dataset.eye, film: Boolean(film.srcObject), filmedAt, now: Date.now(), wanted, unsent, writes, happened });').catch(String);
+      await shot("9-no-answer").catch(() => {});
+      throw new Error(`${e.message} The bar: ${now}`);
+    });
     return answers().at(-1)!;
   };
+
+  /** On a test display without a compositor the glass pane is black, not clear: away with it while the screen itself is looked at. */
+  const pane = async (on: boolean) => { if (process.platform === "linux") await h.ask(`${page("glass")}?.${on ? "showInactive" : "hide"}(); return 1;`); };
 
   return [
     ["Dive opens from the tray and asks who may look, before anything is sent", async () => {
@@ -79,7 +100,7 @@ export function diveSteps(h: Harness): Step[] {
       await h.until("a picture arrives", 40, async () => {
         const now = String(await inside("bar", 'return !film.srcObject ? "no stream" : film.readyState < 2 ? "a stream without a frame" : "frames";'));
         if (!eyes.at(-1)?.startsWith(now)) eyes.push(`${now} from ${since()} s`);
-        return talk().pictures > 0;
+        return talk().pictures > 0 && talk().lastPicture!.length > 1500; // the very first can come before the windows are drawn
       }).catch((e: Error) => { throw new Error(`${e.message} (${eyes.join(", ")})`); });
       const seen = since();
       const jpeg = talk().lastPicture!;
@@ -124,6 +145,65 @@ export function diveSteps(h: Harness): Step[] {
         await h.until("the bar says it no longer", 5, async () => !(await inside("bar", 'const n = document.getElementById("note"); return n.hidden ? "" : n.textContent;')));
         return `no picture in ${((Date.now() - began) / 1000 - Number(s)).toFixed(1)} s with it, a new one ${s} s after it was closed`;
       } finally { await h.ask("if (!vault.isDestroyed()) vault.destroy(); return 1;"); }
+    }],
+    ["it sees what happens: a page that scrolls, and the last seconds in one picture; switched off, nothing leaves", async () => {
+      await pane(false);
+      await h.ask('globalThis.long = new electron.BrowserWindow({ x: 20, y: 20, width: 900, height: 420, title: "Long page" }); long.showInactive(); void long.loadURL("data:text/html,<title>Long page</title><body style=\'font:22px sans-serif\'>" + Array.from({ length: 400 }, (_, i) => "<p>Line " + i + " " + "abcdefghij".slice(i % 7) + " " + i * 7919 + "</p>").join("")); return 1;');
+      try {
+        await sleep(2500);
+        await h.ask('globalThis.said = []; globalThis.ear = (_e, m) => { if (m?.t === "scrolled") said.push(m.dir); if (m?.sheet) { said.push("sheet"); globalThis.sheet = Buffer.from(m.d).toString("base64"); } }; electron.ipcMain.on("dive", ear); return 1;');
+        const load = async () => { await h.ask("electron.app.getAppMetrics(); return 1;"); await sleep(4000); return Number(await h.ask(`const p = ${page("bar")}.webContents.getOSProcessId(); return electron.app.getAppMetrics().find((m) => m.pid === p)?.cpu.percentCPUUsage ?? -1;`)); };
+        const still = await load(), before = talk().pictures;
+        await h.ask('long.webContents.executeJavaScript("let n = 0; const t = setInterval(() => { scrollBy(0, 60); if (++n > 40) clearInterval(t); }, 100); 1"); return 1;');
+        const moving = await load();
+        await sleep(3500);
+        const said = await h.ask("return said;") as string[], sent = talk().pictures - before;
+        h.expect(said.includes("down") && !said.includes("up"), `scrolling was not seen: ${said}`);
+        h.expect(said.includes("sheet"), "no picture of the last seconds");
+        h.expect(sent >= 4 && sent <= 10, `${sent} pictures in 7.5 s`);
+        if (h.shots) fs.writeFileSync(path.join(h.shots, "2-the-last-seconds.jpg"), Buffer.from(String(await h.ask("return sheet;")), "base64"));
+        const talks = h.live.talks.length;
+        await inside("bar", 'document.getElementById("eye").click(); return 1;');
+        await h.until("the eye is off", 5, async () => (await inside("bar", 'return document.getElementById("eye").dataset.eye;')) === "off");
+        await shot("2-eye-off");
+        const off = talk().pictures;
+        await h.ask('long.webContents.executeJavaScript("scrollTo(0, 0); 1"); return 1;');
+        await sleep(2500);
+        h.expect(talk().pictures === off && !(await inside("bar", "return Boolean(film.srcObject);")), "it still films with the eye off");
+        await inside("bar", 'document.getElementById("eye").click(); return 1;');
+        const s = await h.until("it sees again", 15, () => talk().pictures > off);
+        h.expect(h.live.talks.length === talks, "switching the eye began a new talk");
+        return `scrolling seen, ${sent} pictures in 7.5 s; load of the bar ${still.toFixed(1)}% still, ${moving.toFixed(1)}% while it scrolls; off and on again in ${s} s`;
+      } finally { await h.ask('if (globalThis.ear) electron.ipcMain.removeListener("dive", ear); long.destroy(); return 1;'); await pane(true); }
+    }],
+    ["hidden with its key it still hears, sees and answers, says so in a small sign, and the key brings it back", async () => {
+      const visible = () => h.ask(`return ${page("bar")}.isVisible();`);
+      const sign = () => inside("glass", 'const s = document.getElementById("sign"); return s.hidden ? "" : s.textContent;') as Promise<string>;
+      h.expect(Boolean(await h.ask('return electron.globalShortcut.isRegistered("Control+Alt+H");')), "the key is not taken");
+      await inside("bar", 'document.getElementById("hide").click(); return 1;');
+      await h.until("the bar is gone", 5, async () => !(await visible()));
+      await h.until("the sign", 5, async () => /sees your screen and hears you.*Ctrl \+ Alt \+ H/.test(await sign()));
+      await shot("3-hidden");
+      await pane(false);
+      await sleep(3000);
+      const sounds = talk().sounds, pictures = talk().pictures;
+      await h.ask('globalThis.red = new electron.BrowserWindow({ x: 60, y: 60, width: 500, height: 300 }); red.showInactive(); void red.loadURL("data:text/html,<body style=background:red>"); return 1;');
+      await sleep(4000);
+      h.expect(talk().sounds - sounds >= 25, `${talk().sounds - sounds} pieces of sound in 4 s while hidden`);
+      h.expect(talk().pictures > pictures, "no picture while hidden");
+      await h.ask("red.destroy(); return 1;");
+      await sleep(1500); // the list of windows is slow for a moment on the test display when one goes
+      await pane(true);
+      talk().say({ serverContent: { outputTranscription: { text: "I am still here." }, turnComplete: true } });
+      await h.until("its words in the sign", 5, async () => /still here/.test(await sign()));
+      const looked = await call("look while hidden", "look", {});
+      h.expect(!/no picture/i.test(looked), looked);
+      h.expect(!(await visible()), "it came back by itself");
+      const back = pressHideKeys();
+      if (!back) await h.tray("Open Dive");
+      await h.until("the bar is back", 5, async () => Boolean(await visible()));
+      h.expect((await sign()) === "", "the sign stays");
+      return `sound and pictures went on; brought back ${back ? "with the key" : "from the tray (no way to press keys here)"}`;
     }],
     ["it answers in words and draws on the screen", async () => {
       scripts.set("where is the menu?", (t) => {
@@ -200,8 +280,11 @@ export function diveSteps(h: Harness): Step[] {
       for (const on of [false, true]) {
         h.expect(await tick(on) === on, `the tick for questions is not ${on}`);
         await h.until(`questions ${on ? "on" : "off"}`, 10, () => (file() as Record<string, unknown>).asks === on);
+        // On a slow computer the answer to the click before can still come in between; what counts is what stays.
+        const shows = async () => await inside("bar", 'return document.querySelector("[data-key=asks]").checked;') === on;
+        await h.until(`the tick shows ${on}`, 5, shows);
         await sleep(300);
-        h.expect(await inside("bar", 'return document.querySelector("[data-key=asks]").checked;') === on, "the tick went back by itself");
+        h.expect(await shows(), "the tick went back by itself");
       }
       return "kept; Ctrl+Shift+Space is Dive's; questions off and on again";
     }],

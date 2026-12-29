@@ -1829,6 +1829,8 @@
     "src/dive/session.ts",
     "src/dive/goal.ts",
     "src/dive/quiet.ts",
+    "src/dive/noticed.ts",
+    "src/desktop/electron/dive/motion.js",
     "src/dive/learn.ts",
     "src/dive/draw.ts",
     "src/dive/sketch.ts",

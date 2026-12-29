@@ -82,5 +82,6 @@ window.dive.on((m) => {
   if (m.t === "draw") { if (m.marks.length) draw(m.marks, m.seconds); else clear(); }
   else if (m.t === "clear") clear();
   else if (m.t === "pointer") point(m);
+  else if (m.t === "sign") { const s = document.getElementById("sign"); s.hidden = !m.on; s.dataset.eye = m.eye; s.lastElementChild.textContent = m.text; }
   else if (m.t === "settings") { textColor = m.settings.textColor; speed = m.settings.mouseSpeed; }
 });
