@@ -335,7 +335,8 @@ function makeTray() {
   tray.setToolTip("IMPEX");
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: "Open IMPEX", click: () => showWindow(false) },
-    ...(MAC ? [] : [{ label: "Open Dive", click: () => dive.open() }, { label: "Use Dive from my iPhone", click: () => phone.open() }]), // Dive is not tried on a Mac yet
+    { label: "Open Dive", click: () => dive.open() },
+    { label: "Use Dive from my iPhone", click: () => phone.open() },
     { label: "Check for updates", click: () => checkForUpdates(true) },
     { label: "Restart IMPEX", click: () => void restartByHand().then((why) => { if (why) notify("IMPEX did not restart", why); }) },
     { type: "separator" },
@@ -377,8 +378,9 @@ app.whenReady().then(() => {
   makeTray();
   createWindow(process.argv.includes("--wake"));
   if (MAC) app.on("activate", () => showWindow(false)); // its icon in the Dock
-  else { dive.start(); phone.start(); }
-  if (!MAC && process.argv.includes("--dive")) dive.open();
+  dive.start();
+  phone.start();
+  if (process.argv.includes("--dive")) dive.open();
   // A right click on IMPEX in the taskbar.
   if (process.platform === "win32") app.setUserTasks([{ ...(STORE ? { program: INSTALLED.launcher, arguments: "--dive" } : { program: process.execPath, arguments: `"${SELF}" --node="${NODE}" --dive` }), iconPath: path.join(SELF, "shortcut.ico"), iconIndex: 0, title: "Open Dive", description: "Talk to IMPEX about your screen" }]);
   watch(WEB, () => { reloadWaiting = true; applyWaiting(); publishPhoneInBackground(); });

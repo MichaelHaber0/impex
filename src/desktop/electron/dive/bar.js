@@ -5,6 +5,7 @@ const $ = (id) => document.getElementById(id);
 const all = $("all"), pill = $("pill"), box = $("text");
 const COLORS = { yellow: "#ffff00", red: "#ff4d4d", green: "#37e05b", blue: "#4da3ff", orange: "#ff9d2e", pink: "#ff7ad9", white: "#ffffff", black: "#111111" };
 const send = (m) => window.dive.send(m);
+const MAC = /Macintosh/.test(navigator.userAgent);
 
 let state = "connecting", settings = {}, status = {}, open = false, hears = true, held = false; // held: a long job waits for IMPEX to come back
 
@@ -177,10 +178,10 @@ async function watchScreen(m) {
   } catch { if (mine === watching) lostSight(); }
 }
 /** The picture of the screen ended or did not come: said at once, and tried again until it is back. */
-function lostSight() {
+function lostSight(quiet = false) { // quiet: macOS has not allowed it yet, and what is missing is said elsewhere
   watching++;
   film.srcObject = null;
-  if (!failures++) note("I can't see the screen right now: this computer gives no picture of it. I keep trying.");
+  if (!failures++ && !quiet) note("I can't see the screen right now: this computer gives no picture of it. I keep trying.");
   eyeIs();
   clearTimeout(again_);
   again_ = setTimeout(() => send({ t: "watch-again" }), Math.min(30_000, 2000 * 2 ** (failures - 1)));
@@ -335,7 +336,7 @@ $("no").onclick = () => reviewed(false);
 const fields = [...document.querySelectorAll("[data-key]")];
 const KEYS = [{ id: "keys", key: "shortcut" }, { id: "hide-keys", key: "hideKeys" }];
 let choosing; // which of them waits for new keys
-const words_ = (keys) => keys.replaceAll("Control", "Ctrl").replaceAll("Super", "Windows").replaceAll("+", " + ");
+const words_ = (keys) => keys.replaceAll("Control", "Ctrl").replaceAll("Super", MAC ? "Command" : "Windows").replaceAll("+", " + ");
 for (const [name, color] of Object.entries(COLORS)) {
   const b = document.createElement("button");
   b.type = "button"; b.dataset.color = name; b.title = name; b.setAttribute("role", "radio"); b.setAttribute("aria-label", name); b.style.background = color;
@@ -458,11 +459,11 @@ window.dive.on((m) => {
     case "voice": speak(m.d); break;
     case "hush": hush(); break;
     case "keys": keysWork(m); break;
-    case "note": note(m.text); break;
+    case "note": if (m.allow) note(m.text, "Open the switch", () => send({ t: "allow", what: m.allow })); else note(m.text); break;
     case "look": if (m.anew && source) void watchScreen({ ...source, look: m.look }); else picture(m.look); break;
     case "overview": void overview(m).catch(() => {}); break;
     case "watch": void watchScreen(m); break;
-    case "watch-failed": lostSight(); break;
+    case "watch-failed": lostSight(m.quiet); break;
     case "review": review(m); break;
     case "reviewed": reviewed(); break;
     case "settings": use(m.settings); break;

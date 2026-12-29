@@ -16,7 +16,7 @@ import { lastSignOfLife, placeOf } from "../../src/self/last-words.ts";
 import { helperFiles, SERVICE_RESTART_CODE } from "../../src/self/restart.ts";
 import { explain } from "../../src/setup/friendly.ts";
 import { JsonFileUnreadable } from "../../src/shared/json-store.ts";
-import { processStartedAt, stillRunning, wmiMoment } from "../../src/shared/running.ts";
+import { processStartedAt, psStarts, stillRunning, wmiMoment } from "../../src/shared/running.ts";
 import { TURNED_AWAY_CODE } from "../../src/shared/stopping.ts";
 import { heldByRunningImpex } from "../../src/setup/data-folder.ts";
 
@@ -89,6 +89,11 @@ test("E-1551: Windows' notation of a moment is read with its distance from UTC",
   assert.equal(wmiMoment("20260701120000.000000+060"), Date.UTC(2026, 6, 1, 11));
   assert.equal(wmiMoment("20261101013000.000000-240")! + 3_600_000, wmiMoment("20261101013000.000000-300"), "the hour that comes twice in autumn");
   assert.equal(wmiMoment(""), undefined, "the system's own first processes have no start time");
+});
+
+test("E-2523: on a Mac ps says when a process began (there a lock of a killed IMPEX kept the app from starting once its number was given out again)", () => {
+  assert.deepEqual([...psStarts("  812 Mon Dec 28 20:12:20 2026\n 6518 Fri Jan  1 00:00:01 2027    \nnonsense\n")], [[812, Date.UTC(2026, 11, 28, 20, 12, 20)], [6518, Date.UTC(2027, 0, 1, 0, 0, 1)]]);
+  assert.equal(psStarts("").size, 0);
 });
 
 test("E-1551: a process number that another program got since then is not the process that wrote it down", async () => {

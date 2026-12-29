@@ -19,7 +19,7 @@ export interface Harness {
   shots?: string | undefined;
 }
 type Step = [string, () => Promise<string>];
-const WINDOWS = process.platform === "win32";
+const WINDOWS = process.platform === "win32", MAC = process.platform === "darwin";
 /** Ctrl + Alt + H as from a keyboard. False: this machine has no way to do that. */
 function pressHideKeys(): boolean {
   const r = WINDOWS
@@ -40,7 +40,7 @@ export const scripts = new Map<string, (talk: LiveTalk) => void>();
 export function answerLive(m: Record<string, any>, talk: LiveTalk): void {
   if (m.setup) return talk.say({ setupComplete: {} });
   const text = m.realtimeInput?.text as string | undefined;
-  if (text) scripts.get(text.replace(/\n\(Seen on the screen meanwhile.*$/s, ""))?.(talk); // what was seen goes along with their words
+  if (text) scripts.get(text.replace(/\n\((?:No picture goes with this\.|Seen on the screen meanwhile)[^]*$/, ""))?.(talk); // what was seen goes along with their words, and on a slow computer it may not know for a moment whether passwords can be seen
 }
 
 export function diveSteps(h: Harness): Step[] {
@@ -69,7 +69,7 @@ export function diveSteps(h: Harness): Step[] {
     await h.until(`an answer to "${wish}"`, 60, () => answers().length > before).catch(async (e: Error) => {
       const now = await inside("bar", 'return JSON.stringify({ state: document.body.dataset.state, bar: document.body.innerText.slice(0, 400), eye: document.getElementById("eye").dataset.eye, film: Boolean(film.srcObject), filmedAt, now: Date.now(), wanted, unsent, writes, happened });').catch(String);
       await shot("9-no-answer").catch(() => {});
-      throw new Error(`${e.message} The bar: ${now}`);
+      throw new Error(`${e.message} The bar: ${now}\nThe last words it got: ${JSON.stringify(h.live.talks.flatMap((t) => t.got).map((m) => m.realtimeInput?.text).filter(Boolean).slice(-4))}`);
     });
     return answers().at(-1)!;
   };
@@ -108,7 +108,7 @@ export function diveSteps(h: Harness): Step[] {
       if (h.shots) fs.writeFileSync(path.join(h.shots, "2-what-it-sees.jpg"), jpeg);
       await shot("2-listening");
       const hands = JSON.stringify(talk().got[0]).includes('"name":"act"');
-      h.expect(hands === WINDOWS, `hands: ${hands}`);
+      h.expect(hands === (WINDOWS || MAC), `hands: ${hands}`);
       return `listening after ${s} s, sound after ${heard} s, after ${seen} s a picture of ${Math.round(jpeg.length / 1024)} KB (${eyes.join(", ")})`;
     }],
     ["the microphone is on once, and off when it is switched off", async () => {
@@ -217,7 +217,7 @@ export function diveSteps(h: Harness): Step[] {
       await sleep(700);
       await shot("3-drawing");
       h.expect(answered(1), "the model was not told");
-      if (!WINDOWS) return "words in the bar, an arrow, a circle, a box and a note on the pane"; // Linux cannot keep a window out of the picture
+      if (!WINDOWS) return "words in the bar, an arrow, a circle, a box and a note on the pane"; // Linux cannot keep a window out of the picture, and macOS 15 neither
       const look = async (words: string, file: string) => {
         const pictures = talk().pictures;
         await type(words);
@@ -308,7 +308,7 @@ export function diveSteps(h: Harness): Step[] {
         return `held by ${other ? "another program" : "a pretend one"}; taken ${s} s after they were free`;
       } finally { other?.kill(); if (!other) await h.ask("if (globalThis.realRegister) electron.globalShortcut.register = realRegister; return 1;"); }
     }],
-    ...(WINDOWS ? windowsSteps() : []),
+    ...(WINDOWS ? windowsSteps() : MAC ? macSteps() : []),
     ["IMPEX is killed in the middle of a long job: Dive finds it again and goes on with the job, and the computer stays awake", async () => {
       const awake = async () => Boolean(await h.ask("return [...Array(50).keys()].some((n) => electron.powerSaveBlocker.isStarted(n));"));
       h.expect(!await awake(), "it keeps the computer awake without a job");
@@ -342,6 +342,29 @@ export function diveSteps(h: Harness): Step[] {
       return "no window, no sound, and no word of it in the log";
     }],
   ];
+
+  function macSteps(): Step[] {
+    return [
+      ["with the Mac's own mouse and keyboard: TextEdit is opened, written in and read back (ADR-0463)", async () => {
+        const opened = await call("open textedit", "act", { steps: [{ do: "open", text: "TextEdit" }, { do: "keys", keys: "cmd+n" }] });
+        h.expect(/cmd\+n: done|ctrl\+n: done/.test(opened) && /textedit/i.test(opened), opened);
+        await sleep(1000);
+        const typed = await call("write hello", "act", { steps: [{ do: "type", text: "Hello from IMPEX, größer als zuvor.\nSecond line" }] });
+        h.expect(/done \(\d+ characters\)/.test(typed), typed);
+        const copied = await call("copy it", "act", { steps: [{ do: "keys", keys: "cmd+a cmd+c" }] });
+        h.expect(/\+c: done/.test(copied), copied);
+        const clipboard = String(await h.ask("return electron.clipboard.readText();"));
+        h.expect(clipboard === "Hello from IMPEX, größer als zuvor.\nSecond line", `in TextEdit stands: ${JSON.stringify(clipboard)}`);
+        const listed = await call("what can I press", "controls", {});
+        h.expect(/1\. /.test(listed), listed.slice(0, 600));
+        await call("look", "look", {});
+        await sleep(1000);
+        if (h.shots) fs.writeFileSync(path.join(h.shots, "5-what-it-sees.jpg"), talk().lastPicture!);
+        await shot("5-working");
+        return "opened, typed with an umlaut and a line break, copied back unchanged";
+      }],
+    ];
+  }
 
   function windowsSteps(): Step[] {
     return [

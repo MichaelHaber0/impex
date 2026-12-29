@@ -5,7 +5,7 @@
 //
 //   IMPEX.app   Electron with src/desktop/mac in it: installs, updates and shows IMPEX. It is downloaded once and does not change itself
 //   engine      Node with npm, and the npm packages, for one kind of chip
-//   app         IMPEX's own code, the same files as in the Windows package
+//   app         IMPEX's own code, the same files as in the Windows package, and the program that is Dive's mouse and keyboard
 //
 // The signature is "ad hoc" (codesign -s -): it costs nothing, and a Mac with an Apple chip starts no program without one. It names nobody,
 // so macOS asks the person at the first start.
@@ -15,6 +15,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { isEntryPoint } from "../src/shared/entry.ts";
+import { buildHands } from "./build-mac-hands.ts";
 import { appFiles, REAL, runtimePackages, secretsIn, type Part, type Trust } from "./build-pc-app.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -151,6 +152,7 @@ export async function build(o: { version: string; out: string; assets: string; t
 
   const app = path.join(work, "app");
   for (const f of appFiles(git("ls-files").split("\n"))) copy(path.join(ROOT, f), path.join(app, f));
+  buildHands(path.join(app, "src", "dive", "mac", "impex-hands")); // Dive's mouse and keyboard, for both chips (ADR-0463)
   fs.writeFileSync(path.join(app, "pc-app.json"), `${JSON.stringify({ version: o.version, commit })}\n`);
   o.edit?.(app);
   const texts = fs.readdirSync(app, { recursive: true, encoding: "utf8" }).filter((f) => /\.(?:[cm]?[jt]s|json|html|css|md|txt|py|ps1|webmanifest)$/.test(f));

@@ -2,7 +2,7 @@
 // and a glass pane over the watched screen for its drawings. This file has the windows, the shortcut and the screens; bar.js has the
 // microphone and the pictures; IMPEX itself (src/dive/) thinks and moves the mouse. Nothing that is seen or heard is written down here.
 "use strict";
-const { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, powerMonitor, powerSaveBlocker, screen, session, shell } = require("electron");
+const { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, powerMonitor, powerSaveBlocker, screen, session, shell, systemPreferences } = require("electron");
 const { randomBytes } = require("node:crypto");
 const os = require("node:os");
 const path = require("node:path");
@@ -12,7 +12,10 @@ const { barAt, covers, isFileIn, movedTo, shortcutIn, writeCode } = require("./p
 const FONT = path.join(__dirname, "..", "..", "..", "http", "web", "font.woff2");
 /** Windows can leave a window out of a picture since build 19041; before that it would paint the whole pane black. */
 const LEAVES_OUT = process.platform !== "win32" || Number(os.release().split(".")[2]) >= 19041;
+const MAC = process.platform === "darwin", SYSTEM = MAC ? "macOS" : "Windows"; // on a Mac: ADR-0463
 const MIC_SETTINGS = { win32: "ms-settings:privacy-microphone", darwin: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone" };
+/** The switches a Mac wants before anything sees the screen or uses the mouse. */
+const ALLOW = { control: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility", screen: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture" };
 
 /** `address`: how to ask IMPEX; `dataDir()`: its data folder; `tell`: a notification. `closed()`: it closed while the phone showed it. */
 function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
@@ -57,7 +60,7 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
     const unseen = () => { if (LEAVES_OUT) w.setContentProtection(true); };
     unseen();
     w.on("show", unseen);
-    w.removeMenu();
+    if (MAC) w.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true }); else w.removeMenu();
     void w.loadFile(path.join(__dirname, page));
     return w;
   }
@@ -72,8 +75,9 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
   }
 
   const displays = () => { const first = screen.getPrimaryDisplay().id; return screen.getAllDisplays().sort((a, b) => (a.id === first ? -1 : b.id === first ? 1 : a.bounds.x - b.bounds.x || a.bounds.y - b.bounds.y)); };
-  /** Real pixels, which is what the hands count in. */
+  /** Real pixels, which is what the hands count in; on a Mac they count in points. */
   function pixels(d) {
+    if (MAC) return { x: d.bounds.x, y: d.bounds.y, w: d.bounds.width, h: d.bounds.height };
     if (process.platform === "win32") { const r = screen.dipToScreenRect(null, d.bounds); return { x: r.x, y: r.y, w: r.width, h: r.height }; }
     const k = d.scaleFactor;
     return { x: Math.round(d.bounds.x * k), y: Math.round(d.bounds.y * k), w: Math.round(d.bounds.width * k), h: Math.round(d.bounds.height * k) };
@@ -89,24 +93,27 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
     if (LISTS) { await listWindows(); clearInterval(listTimer); listTimer = setInterval(() => void listWindows(), 700); }
     try {
       toBar({ t: "watch", ...await sourceOf(shown), ...(look === undefined ? {} : { look }) });
-    } catch { toBar({ t: "watch-failed" }); }
+    } catch { toBar({ t: "watch-failed", ...(mayLook() ? {} : { quiet: true }) }); }
   }
+  /** Asking for the screens makes macOS ask the user, the first time; until they allowed it the helper says what is missing. */
+  const mayLook = () => !MAC || systemPreferences.getMediaAccessStatus("screen") === "granted";
   async function sourceOf(display) {
     const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 0, height: 0 } });
     const source = sources.find((s) => s.display_id === String(display.id)) ?? sources[Math.max(0, displays().findIndex((d) => d.id === display.id))] ?? sources[0];
     if (!source) throw new Error("no screen to watch");
-    const p = pixels(display);
-    return { source: source.id, w: p.w, h: p.h };
+    if (!mayLook()) throw new Error("not allowed yet");
+    const p = pixels(display), k = MAC ? display.scaleFactor : 1; // as sharp as the screen is
+    return { source: source.id, w: Math.round(p.w * k), h: Math.round(p.h * k) };
   }
   /** The phone gets the screen by its own film, also when no picture goes to Google. */
   async function showPhone() {
     const to = phone;
     try { const source = await sourceOf(shown); if (phone === to) to?.({ t: "source", source }); } catch { to?.({ t: "note", text: "This PC gives no picture of its screen." }); }
   }
-  // Before a picture goes to Google IMPEX makes sure that no window with passwords could be seen in it. On Windows its helper watches the
+  // Before a picture goes to Google IMPEX makes sure that no window with passwords could be seen in it. On Windows and on a Mac its helper watches the
   // screen; elsewhere it gets the titles of all windows, as they were before and after. A Wayland desktop asks the user each time a program
   // wants that list, so there is none, and IMPEX sends no picture.
-  const LISTS = process.platform !== "win32" && !(process.platform === "linux" && process.env.XDG_SESSION_TYPE === "wayland");
+  const LISTS = process.platform !== "win32" && !MAC && !(process.platform === "linux" && process.env.XDG_SESSION_TYPE === "wayland");
   let lists = [], listTimer = null;
   async function listWindows() {
     let names = [];
@@ -223,6 +230,9 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
       case "job": return works(m.words ? m : null);
       case "settings": use(m.settings); break;
       case "mode": live = m.mode === "live"; void watchScreen(); break;
+      case "allowed": // macOS tells a program that runs already only sometimes
+        if (mayLook()) void watchScreen(); else toBar({ t: "note", text: "IMPEX may see your screen now. macOS lets it begin after a restart: quit IMPEX in the menu bar, open it and open me again." });
+        break;
       case "look": {
         const other = m.screen ? displays()[m.screen - 1] : undefined;
         if (other && other.id !== shown.id) return goTo(other, m.look); // the picture comes from the new screen
@@ -273,8 +283,10 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
   let busy = false;
   function acted() {
     if (settings.keepFocus === "off" || !alive(bar) || hidden) return;
-    if (settings.keepFocus === "on" || typedLast) { bar.focus(); toBar({ t: "focus" }); }
+    if (settings.keepFocus === "on" || typedLast) { take_(bar); toBar({ t: "focus" }); }
   }
+  /** The keyboard to this window; on a Mac the program has to come forward too. */
+  function take_(w) { if (MAC) app.focus({ steal: true }); w.focus(); }
 
   /** The user works on another screen now, and IMPEX does nothing there: it looks where they are. */
   function follow() {
@@ -284,7 +296,7 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
   }
 
   // ---------- out of sight (ADR-0472) ----------
-  const nice = (keys) => keys.replaceAll("Control", "Ctrl").replaceAll("Super", "Windows").replaceAll("+", " + ");
+  const nice = (keys) => keys.replaceAll("Control", "Ctrl").replaceAll("Super", MAC ? "Command" : "Windows").replaceAll("+", " + ");
   const SIGNS = { live: "sees your screen", slow: "sees your screen (slowly)", hidden: "is not looking now", lost: "can't see the screen", off: "", none: "" };
   function signNow() {
     const does = [SIGNS[sign.eye], sign.mic ? "hears you" : ""].filter(Boolean).join(" and ") || "is hidden";
@@ -309,14 +321,14 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
   function takeHide(wanted) {
     if (hideHeld) globalShortcut.unregister(hideKeys);
     hideKeys = wanted;
-    try { hideHeld = alive(bar) && wanted !== shortcut && globalShortcut.register(wanted, () => { const back = hidden; tuck(!hidden); if (back) { bar.focus(); toBar({ t: "focus" }); } }); } catch { hideHeld = false; }
+    try { hideHeld = alive(bar) && wanted !== shortcut && globalShortcut.register(wanted, () => { const back = hidden; tuck(!hidden); if (back) { take_(bar); toBar({ t: "focus" }); } }); } catch { hideHeld = false; }
     if (!hideHeld) tuck(false);
     signNow();
   }
 
   // ---------- open, close, shortcut ----------
   function open() {
-    if (alive(bar)) { tuck(false); if (!bar.isVisible()) bar.show(); bar.focus(); toBar({ t: "focus" }); return; }
+    if (alive(bar)) { tuck(false); if (!bar.isVisible()) bar.show(); take_(bar); toBar({ t: "focus" }); return; }
     shown = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
     top = false;
     ready = busy = typedLast = false;
@@ -354,8 +366,8 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
     if (held) globalShortcut.unregister(shortcut);
     shortcut = wanted;
     held = take();
-    const words = wanted.replaceAll("Control", "Ctrl").replaceAll("Super", "Windows");
-    if (!held) tell("Dive's keys are taken", `Another program uses ${words}. Open Dive from the tray and choose other keys in its settings.`);
+    const words = wanted.replaceAll("Control", "Ctrl").replaceAll("Super", MAC ? "Command" : "Windows");
+    if (!held) tell("Dive's keys are taken", `Another program uses ${words}. Open Dive from the ${MAC ? "menu bar" : "tray"} and choose other keys in its settings.`);
     toBar({ t: "keys", ...keys() });
     void report();
   }
@@ -385,7 +397,7 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
   ipcMain.on("dive", (e, m) => {
     if (!m || typeof m !== "object" || !fromBar(e)) return;
     switch (m.t) {
-      case "ready": if (!ready) { ready = true; place(); bar.show(); bar.focus(); glass.showInactive(); silentSince = 0; void begin(); } break;
+      case "ready": if (!ready) { ready = true; place(); bar.show(); take_(bar); glass.showInactive(); silentSince = 0; void begin(); } break;
       case "size": size = { w: Math.ceil(m.w), h: Math.ceil(m.h) }; place(); break;
       case "sound": if (!phone) link?.send({ t: "audio", d: Buffer.from(m.d).toString("base64") }); break;
       case "picture": void picture(m).then(() => { if (m.all) { together?.(); together = null; } }); break;
@@ -399,12 +411,13 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
       case "forget": void ask("/v1/dive/forget", {}); break;
       case "again": clearTimeout(retry); silentSince = 0; void begin(); break;
       case "mic-settings": if (MIC_SETTINGS[process.platform]) void shell.openExternal(MIC_SETTINGS[process.platform]); break;
+      case "allow": if (MAC && Object.hasOwn(ALLOW, m.what)) void shell.openExternal(ALLOW[m.what]); break;
       case "phone": setUpPhone?.(); break;
       case "close": close(); break;
       case "hide": tuck(true); break;
       case "sign": sign = { eye: m.eye, mic: Boolean(m.mic) }; signNow(); break;
       case "scrolled": link?.send({ t: "scrolled", dir: m.dir }); break;
-      case "watch-again": void watchScreen(); break;
+      case "watch-again": if (mayLook()) void watchScreen(); else toBar({ t: "watch-failed", quiet: true }); break; // asking for the screens would open macOS' question again
     }
   });
   async function ask(route, body) {

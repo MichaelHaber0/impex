@@ -15,6 +15,8 @@ on:
       - "scripts/check-pc-app.ts"
       - "scripts/check-pc-login.ts"
       - "scripts/build-mac-app.ts"
+      - "scripts/build-mac-hands.ts"
+      - "src/dive/mac/**"
       - "scripts/check-mac-app.ts"
       - "scripts/pc-app-authority.ts"
       - "test/pc-app/**"

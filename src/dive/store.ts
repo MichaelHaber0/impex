@@ -15,7 +15,7 @@ export const DEFAULT_HIDE = "Control+Alt+H";
 export const SHORTCUT = /^(?:(?:Control|Alt|Shift|Super)\+){1,3}(?:[A-Z0-9]|F(?:[1-9]|1\d|2[0-4])|Space|Tab|Insert|Home|End|PageUp|PageDown|Up|Down|Left|Right)$/;
 
 const FIELDS = {
-  shortcut: z.string().regex(SHORTCUT, "Use Ctrl, Alt, Shift or Windows with one other key."),
+  shortcut: z.string().regex(SHORTCUT, "Use Ctrl, Alt, Shift or the Windows key (on a Mac Command) with one other key."),
   instructions: z.string().max(2000),
   mouseSpeed: z.enum(["deliberate", "balanced", "fast"]),
   modelSpeed: z.enum(["fast", "careful"]),

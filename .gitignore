@@ -39,3 +39,6 @@ dist/
 
 # A package downloaded to try something out is never part of IMPEX (E-1855).
 *.whl
+
+# Compiled on a Mac by scripts/build-mac-hands.ts
+src/dive/mac/impex-hands

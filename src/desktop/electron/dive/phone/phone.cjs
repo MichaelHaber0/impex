@@ -121,7 +121,7 @@ function createPhone({ dataDir, dive, tell, origin = ORIGIN, faceTime }) {
       width: 460, height: 640, resizable: false, minimizable: false, maximizable: false, title: "Use Dive from my iPhone", backgroundColor: "#060606", autoHideMenuBar: true,
       webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true, spellcheck: false, partition: "impex-phone" },
     });
-    w.removeMenu();
+    if (process.platform !== "darwin") w.removeMenu(); // a Mac has one menu for the app
     w.setContentProtection(true); // the code opens this computer: it is not for a picture of the screen
     w.webContents.on("ipc-message", (_e, channel, m) => {
       if (channel !== "dive-call" || !isFileIn(__dirname, w.webContents.getURL())) return;

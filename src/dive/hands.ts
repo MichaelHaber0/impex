@@ -1,10 +1,14 @@
-// The hands of IMPEX Dive on Windows (ADR-0393): one small helper that stays open while Dive is, because starting PowerShell for
+// The hands of IMPEX Dive (ADR-0393; on a Mac ADR-0463, mac/Hands.swift with the same lines). On Windows: one small helper that stays open while Dive is, because starting PowerShell for
 // every click (as the PC tools do) takes about a second. Hands.cs moves the mouse, types, reads the controls and notices at once when
 // the user takes over or presses Esc twice; this file starts it and speaks JSON lines with it. It holds no key and sees no words of the user.
 import { spawn, type ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { childEnv } from "../tools/builtin/pc.ts";
 import type { Rect } from "./actions.ts";
+import { macApp } from "./mac/apps.ts";
 import type { Grey, Stroke } from "./sketch.ts";
 import { SECRET_WINDOWS, type Box, type Control, type FileThere, type Front } from "./policy.ts";
 
@@ -30,12 +34,14 @@ export interface Was { win?: number; name?: string; type?: string; loose?: true 
 export const was = (seen: { control?: Control | undefined; front: Front }, loose = false): Was => ({ ...(seen.front.win !== undefined ? { win: seen.front.win } : {}), ...(seen.control ? { name: seen.control.name, type: seen.control.type, ...(loose && /\d/.test(seen.control.name) ? { loose: true as const } : {}) } : {}) });
 export interface Listed { name: string; type: string; x: number; y: number; on: boolean }
 
-/** "elsewhere": while a question stood there the user clicked or typed in another window. */
 /** What the helper noticed on the screen (ADR-0472): programs by their name, never a title, a word, which key or how many. */
 export type Noticed = { k: "click"; x: number; y: number; right?: true } | { k: "wheel"; n: number } | { k: "keys" } | { k: "mouse"; x: number; y: number }
   | { k: "scrolled"; dir: "up" | "down" } | { k: "opened" | "closed" | "moved" | "sized" | "minimized" | "back" | "front" | "page"; app: string };
 const APPS = ["opened", "closed", "moved", "sized", "minimized", "back", "front", "page"];
-export type HandsEvent = { ev: "saw"; what: Noticed[] } | { ev: "taken" | "idle" | "stop" | "elsewhere" } | { ev: "gone"; why: string };
+/** "elsewhere": while a question stood there the user clicked or typed in another window. */
+export type HandsEvent = { ev: "saw"; what: Noticed[] } | { ev: "taken" | "idle" | "stop" | "elsewhere" } | { ev: "gone"; why: string }
+  /** On a Mac: what the user has allowed IMPEX in macOS' settings by now. */
+  | { ev: "access"; control: boolean; screen: boolean };
 
 /** Whether passwords can be seen on the screen. The only part that also runs with computer control off. */
 export interface Eyes {
@@ -48,6 +54,8 @@ export interface Eyes {
 }
 
 export interface Hands extends Eyes {
+  /** A Mac: Command is the key for shortcuts (mac/keys.ts). */
+  mac?: boolean;
   /** From now on: whose windows are never touched, how fast, and which screen. Ends an earlier stop. */
   arm(o: { own: number[]; speed: "deliberate" | "balanced" | "fast" }): Promise<void>;
   /** Nothing moves any more until the next arm. Returns at once. */
@@ -92,6 +100,8 @@ export interface HandsOptions {
   eyesOnly?: boolean;
   onEvent(e: HandsEvent): void;
   spawn?: () => ChildProcess;
+  /** Which computer this is, for tests. */
+  platform?: NodeJS.Platform;
 }
 
 const quote = (s: string) => `'${s.replace(/'/g, "''")}'`;
@@ -113,8 +123,19 @@ function noticed(all: unknown): Noticed[] {
   });
 }
 
+/** The Mac's helper, compiled with the app (scripts/build-mac-hands.ts). In a checkout without it Apple's own compiler makes it once per version of the source. */
+export const MAC_SOURCE = path.join(import.meta.dirname, "mac", "Hands.swift"), MAC_HELPER = path.join(import.meta.dirname, "mac", "impex-hands");
+export function macHandsCommand(eyesOnly = false, helper = MAC_HELPER, source = MAC_SOURCE): [string, string[]] {
+  const more = eyesOnly ? ["--eyes"] : [];
+  if (fs.existsSync(helper)) return [helper, more];
+  const made = path.join(os.homedir(), "Library", "Caches", "impex-hands", createHash("sha256").update(fs.readFileSync(source)).digest("hex").slice(0, 16));
+  if (fs.existsSync(made)) return [made, more];
+  return ["/bin/sh", ["-c", 'mkdir -p "$(dirname "$1")" && /usr/bin/xcrun swiftc -O -swift-version 5 "$2" -o "$1.$$" >&2 && mv "$1.$$" "$1" && helper="$1" && shift 2 && exec "$helper" "$@"', "sh", made, source, ...more]];
+}
+
 export function startHands(o: HandsOptions): Hands {
-  const [program, args] = handsCommand(SOURCE, o.eyesOnly);
+  const mac = (o.platform ?? process.platform) === "darwin", system = mac ? "macOS" : "Windows", helper = mac ? "Mac" : "Windows";
+  const [program, args] = o.spawn ? ["", []] : mac ? macHandsCommand(o.eyesOnly) : handsCommand(SOURCE, o.eyesOnly);
   const child = (o.spawn ?? (() => spawn(program, args, { windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env: childEnv() })))();
   const waiting = new Map<number, { resolve(v: Record<string, unknown>): void; reject(e: Error): void; timer: NodeJS.Timeout }>();
   let id = 0;
@@ -129,8 +150,8 @@ export function startHands(o: HandsOptions): Hands {
     waiting.clear();
     o.onEvent({ ev: "gone", why });
   };
-  child.on("error", (e) => end(`The Windows helper did not start: ${e.message}`));
-  child.on("exit", (code) => end(`The Windows helper ended (${code ?? "stopped"}).${errors ? ` ${errors.trim().slice(-300)}` : ""}`));
+  child.on("error", (e) => end(`The ${helper} helper did not start: ${e.message}`));
+  child.on("exit", (code) => end(`The ${helper} helper ended (${code ?? "stopped"}).${errors ? ` ${errors.trim().slice(-300)}` : ""}`));
   child.stdin!.on("error", () => {}); // it ended: "exit" says so
   child.stderr!.setEncoding("utf8").on("data", (d: string) => { errors = (errors + d).slice(-2000); });
   child.stdout!.setEncoding("utf8").on("data", (d: string) => {
@@ -143,8 +164,9 @@ export function startHands(o: HandsOptions): Hands {
       try { m = JSON.parse(line) as Record<string, unknown>; } catch { continue; }
       if (m.ev === "taken" || m.ev === "idle" || m.ev === "stop" || m.ev === "elsewhere") { o.onEvent({ ev: m.ev }); continue; }
       if (m.ev === "saw") { const what = noticed(m.what); if (what.length) o.onEvent({ ev: "saw", what }); continue; }
+      if (m.ev === "access") { o.onEvent({ ev: "access", control: m.control === true, screen: m.screen === true }); continue; }
       // Then the user could not take over, and Esc would do nothing.
-      if (m.ev === "nohook") { end("Windows does not let it notice when you take the mouse or press Esc."); child.kill(); continue; }
+      if (m.ev === "nohook") { end(`${system} does not let it notice when you take the mouse or press Esc.`); child.kill(); continue; }
       const w = waiting.get(Number(m.id));
       if (!w) continue;
       waiting.delete(Number(m.id));
@@ -157,7 +179,7 @@ export function startHands(o: HandsOptions): Hands {
   const ask = (op: string, more: object = {}, ms = id === 0 ? 45_000 : 20_000): Promise<Record<string, unknown>> => new Promise((resolve, reject) => {
     if (gone !== undefined) return reject(new HandsError(gone, "gone"));
     const n = ++id;
-    const timer = setTimeout(() => { waiting.delete(n); reject(new HandsError("Windows did not answer in time.", "failed")); }, ms);
+    const timer = setTimeout(() => { waiting.delete(n); reject(new HandsError(`${system} did not answer in time.`, "failed")); }, ms);
     waiting.set(n, { resolve, reject, timer });
     child.stdin!.write(`${JSON.stringify({ id: n, op, ...more })}\n`);
   });
@@ -165,16 +187,17 @@ export function startHands(o: HandsOptions): Hands {
 
   const grey = (m: Record<string, unknown>, w: number, h: number): Grey => {
     const d = new Uint8Array(Buffer.from(String(m.grey ?? ""), "base64"));
-    if (d.length !== w * h) throw new HandsError("Windows did not show the picture.", "failed");
+    if (d.length !== w * h) throw new HandsError(`${system} did not show the picture.`, "failed");
     return { w, h, d };
   };
   const strings = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : []);
-  const front = (m: Record<string, unknown>): Front => ({ app: String(m.app ?? "").toLowerCase(), title: String(m.title ?? ""), ...(m.win ? { win: Number(m.win) } : {}), ...(typeof m.mid_x === "number" && typeof m.mid_y === "number" ? { mid: { x: m.mid_x, y: m.mid_y } } : {}), ...(m.clip ? { clip: Number(m.clip) } : {}), ...(m.own ? { own: true } : {}), ...(m.elevated ? { elevated: true } : {}) });
-  const control = (m: Record<string, unknown>): Control => ({ name: String(m.name ?? ""), type: String(m.type ?? ""), ...(m.password ? { password: true } : {}), around: strings(m.around), ...(typeof m.high === "number" ? { h: m.high } : {}), ...(typeof m.value === "string" ? { value: m.value } : {}),
+  const front = (m: Record<string, unknown>): Front => ({ app: mac ? macApp(String(m.app ?? ""), String(m.bundle ?? "")) : String(m.app ?? "").toLowerCase(), ...(mac ? { mac: true } : {}), title: String(m.title ?? ""), ...(m.win ? { win: Number(m.win) } : {}), ...(typeof m.mid_x === "number" && typeof m.mid_y === "number" ? { mid: { x: m.mid_x, y: m.mid_y } } : {}), ...(m.clip ? { clip: Number(m.clip) } : {}), ...(m.own ? { own: true } : {}), ...(m.elevated ? { elevated: true } : {}) });
+  const control = (m: Record<string, unknown>): Control => ({ name: String(m.name ?? ""), type: String(m.type ?? ""), ...(m.password ? { password: true } : {}), around: strings(m.around), ...(typeof m.high === "number" ? { h: m.high } : {}), ...(typeof m.value === "string" ? { value: m.value } : {}), ...(typeof m.press === "string" && m.press ? { press: m.press } : {}),
     ...(m.tip ? { tip: String(m.tip) } : {}), ...(typeof m.lines === "boolean" ? { lines: m.lines } : {}), ...(Array.isArray(m.options) ? { options: strings(m.options) } : {}), ...(m.choice ? { choice: true } : {}),
     ...(m.fixed ? { fixed: true } : {}), ...(m.copied === "files" ? { copied: "files" as const } : {}) });
 
   return {
+    ...(mac ? { mac } : {}),
     guard: (own) => later("guard", { own, ...SECRET_WINDOWS }),
     secret: async (since) => String((await ask("see", { since: Math.round(since) })).secret || ""),
     arm: async (a) => void (await ask("arm", a)),
@@ -183,7 +206,7 @@ export function startHands(o: HandsOptions): Hands {
     click: async (at, button, count, w) => void (await ask("click", { ...at, button, count, was: w })),
     move: async (at) => void (await ask("move", at)),
     drag: async (from, to, w) => void (await ask("drag", { ...from, to_x: to.x, to_y: to.y, was: w })),
-    strokes: async (at, win, lines) => void (await ask("strokes", { ...at, win: win ?? 0, strokes: lines }, 60_000)),
+    strokes: async (at, win, lines) => void (await ask("strokes", { ...at, win: win ?? 0, strokes: lines }, 60_000 + lines.reduce((n, l) => n + l.length, 0) * 20)), // on a Mac each corner takes a picture of the screen (Hands.swift)
     grey: async (part, cols, rows) => grey(await ask("grey", { ...part, cols, rows }), cols, rows),
     picture: async (file, cols, rows) => grey(await ask("picture", { data: file.toString("base64"), cols, rows }), cols, rows),
     scroll: async (at, notches) => void (await ask("scroll", { ...(at ?? { here: true }), notches })),
@@ -203,7 +226,7 @@ export function startHands(o: HandsOptions): Hands {
     front: async () => front(await ask("front")),
     async box(at, close) {
       const m = await ask("box", at ? { ...at, ...(close ? { close } : {}) } : { focus: true });
-      if (!Array.isArray(m.texts) || !Array.isArray(m.buttons)) throw new HandsError("Windows does not say what stands around it.", "failed");
+      if (!Array.isArray(m.texts) || !Array.isArray(m.buttons)) throw new HandsError(`${system} does not say what stands around it.`, "failed");
       return { texts: strings(m.texts), buttons: strings(m.buttons), ...(Array.isArray(m.fields) ? { fields: strings(m.fields) } : {}) };
     },
     async options() {

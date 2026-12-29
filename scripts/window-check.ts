@@ -19,12 +19,12 @@ import { answerLive, diveSteps } from "./dive-steps.ts";
 import { startFakeLive } from "./fake-live.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
-const WINDOWS = process.platform === "win32";
+const WINDOWS = process.platform === "win32", MAC = process.platform === "darwin";
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const argument = (name: string) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 
-if (WINDOWS && !process.env.CI) {
-  console.error("This starts and kills copies of IMPEX and shows notifications: on Windows it runs in CI only.");
+if ((WINDOWS || MAC) && !process.env.CI) {
+  console.error("This starts and kills copies of IMPEX, shows notifications and uses the mouse: on Windows and on a Mac it runs in CI only.");
   process.exit(2);
 }
 
@@ -32,8 +32,8 @@ const folder = fs.mkdtempSync(path.join(os.tmpdir(), "impex~window-check-"));
 const copy = path.join(folder, "app");
 const electron = argument("electron") ?? (createRequire(import.meta.url)("electron") as string);
 // Where the window's program keeps its things. Not chosen with a switch: the one that IMPEX starts to hand its key over has to find the open window there (ADR-0408).
-const profile = WINDOWS ? path.join(process.env.APPDATA!, "IMPEX") : path.join(folder, "home", "IMPEX");
-const itsPlace: Record<string, string> = { ELECTRON_OVERRIDE_DIST_PATH: path.dirname(electron), ...(WINDOWS ? {} : { XDG_CONFIG_HOME: path.join(folder, "home"), ELECTRON_DISABLE_SANDBOX: "1" }) };
+const profile = WINDOWS ? path.join(process.env.APPDATA!, "IMPEX") : MAC ? path.join(os.homedir(), "Library", "Application Support", "IMPEX") : path.join(folder, "home", "IMPEX");
+const itsPlace: Record<string, string> = { ELECTRON_OVERRIDE_DIST_PATH: path.dirname(electron), ...(WINDOWS || MAC ? {} : { XDG_CONFIG_HOME: path.join(folder, "home"), ELECTRON_DISABLE_SANDBOX: "1" }) };
 const data = path.join(copy, "data");
 const output = path.join(profile, "impex-output.log");
 const newCode = () => crypto.randomBytes(24).toString("hex");
@@ -47,6 +47,8 @@ function copyCheckout(): void {
     fs.mkdirSync(path.dirname(path.join(copy, f)), { recursive: true });
     fs.copyFileSync(path.join(ROOT, f), path.join(copy, f));
   }
+  const hands = path.join("src", "dive", "mac", "impex-hands"); // made by scripts/build-mac-hands.ts, and not in git
+  if (fs.existsSync(path.join(ROOT, hands))) fs.copyFileSync(path.join(ROOT, hands), path.join(copy, hands));
   fs.symlinkSync(path.join(ROOT, "node_modules"), path.join(copy, "node_modules"), "junction");
   fs.writeFileSync(path.join(copy, "impex.mcp.json"), '{"servers":{}}\n'); // the browser helper is fetched from npm at the first start: not what is looked at here
 }
@@ -70,7 +72,7 @@ function openWindow(first: boolean): ChildProcess {
   // What is set in the shell wins over .env: a real key there would take the pretend Google's place, and pictures would go to the real one.
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(?:IMPEX_|GEMINI_|GOOGLE_)|_API_KEY$|^ELECTRON_RUN_AS_NODE$/i.test(k)));
   if (first) fs.writeFileSync(hook, 'const { Menu } = require("electron"); const build = Menu.buildFromTemplate; globalThis.menus = []; Menu.buildFromTemplate = (t) => { const m = build(t); menus.push(m); return m; };\n');
-  const flags = [...(first ? [`--inspect=127.0.0.1:${inspect}`, "-r", hook] : []), "--use-fake-device-for-media-stream", ...(WINDOWS ? [] : ["--no-sandbox", "--disable-gpu"])];
+  const flags = [...(first ? [`--inspect=127.0.0.1:${inspect}`, "-r", hook] : []), "--use-fake-device-for-media-stream", ...(WINDOWS || MAC ? [] : ["--no-sandbox", "--disable-gpu"])];
   return spawn(electron, [...flags, path.join(copy, "src", "desktop", "electron"), `--node=${process.execPath}`], { env: { ...env, ...itsPlace }, stdio: "ignore" });
 }
 
