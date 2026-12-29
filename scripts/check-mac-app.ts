@@ -107,9 +107,21 @@ function allow(): void {
   const bin = path.join(temp, "rule");
   execFileSync("/usr/bin/csreq", [`-r=${rule}`, "-b", bin]);
   const row = (service: string) => `INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, indirect_object_identifier_type, indirect_object_identifier, flags) VALUES ('${service}', 'org.duckdns.theimpex.app', 0, 2, 4, 1, X'${fs.readFileSync(bin).toString("hex")}', 0, 'UNUSED', 0);`;
-  execFileSync("/usr/bin/sudo", ["/usr/bin/sqlite3", "/Library/Application Support/com.apple.TCC/TCC.db", ["kTCCServiceAccessibility", "kTCCServiceScreenCapture"].map(row).join("\n")], { stdio: "inherit" });
+  switchesDb(["kTCCServiceAccessibility", "kTCCServiceScreenCapture"].map(row).join("\n"));
 }
-const switches = () => execFileSync("/usr/bin/sudo", ["/usr/bin/sqlite3", "/Library/Application Support/com.apple.TCC/TCC.db", "SELECT service, client, auth_value, auth_reason FROM access WHERE client LIKE '%theimpex%'"], { encoding: "utf8" }).trim().replace(/\n/g, "; ");
+/** tccd, macOS's program behind the switches, never waits for its file: when it looks while another program writes there, it closes the file for good
+ *  and refuses everybody, IMPEX and screencapture alike, until the Mac starts again (E-2524). So it stands still for these milliseconds. The file is
+ *  opened before and needs no second one, because macOS asks tccd whether somebody may open it. */
+const WRITE = `p=$(pgrep -u 0 -x tccd | head -n 1); [ -n "$p" ] || exit 9; (sleep 8; kill -CONT "$p") </dev/null >/dev/null 2>&1 & late=$!
+{ echo "SELECT 1;"; sleep 0.3; kill -STOP "$p"; echo "PRAGMA journal_mode=MEMORY;"; cat; } | sqlite3 -bail "/Library/Application Support/com.apple.TCC/TCC.db"
+r=$?; kill -CONT "$p"; kill "$late"; exit $r`;
+function switchesDb(sql: string): string {
+  for (let n = 1; ; n++) {
+    try { return execFileSync("/usr/bin/sudo", ["/bin/sh", "-c", WRITE], { input: `${sql}\n`, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"], timeout: 20_000 }).split("\n").slice(2).join("\n").trim(); }
+    catch (e) { if (n === 20 || !String(e).includes("locked")) throw e; } // tccd stood still in the middle of a look
+  }
+}
+const switches = () => switchesDb("SELECT service, client, auth_value, auth_reason FROM access WHERE client LIKE '%theimpex%'").replace(/\n/g, "; ");
 const logs = () => { for (const f of [path.join(home, "launcher.log"), path.join(home, "first-start.log"), path.join(os.homedir(), "Library", "Application Support", "IMPEX-App", "impex-output.log")]) if (fs.existsSync(f)) console.error(`--- ${f}\n${fs.readFileSync(f, "utf8").slice(-6000)}`); };
 
 if (process.argv.includes("--published")) {
@@ -231,7 +243,7 @@ try {
       bad++;
       const said = root("/usr/bin/log", "show", "--last", "2m", "--style", "compact", "--info", "--debug", "--predicate", 'subsystem == "com.apple.TCC" OR process == "tccd"');
       fs.writeFileSync(path.join(pictures, `tcc-${n}.log`), said);
-      console.log(`      ${switches()}\n      ${root("/usr/bin/sqlite3", `${db}/TCC.db`, "PRAGMA integrity_check; PRAGMA journal_mode; SELECT count(*) FROM access; SELECT service, client, auth_value FROM access WHERE service IN ('kTCCServiceAccessibility','kTCCServiceScreenCapture');").trim().replace(/\n/g, " | ")}\n${root("/bin/ls", "-l", db)}`);
+      console.log(`      ${switches()}\n      ${switchesDb("PRAGMA integrity_check; PRAGMA journal_mode; SELECT count(*) FROM access; SELECT service, client, auth_value FROM access WHERE service IN ('kTCCServiceAccessibility','kTCCServiceScreenCapture');").trim().replace(/\n/g, " | ")}\n${root("/bin/ls", "-l", db)}`);
       told();
       console.log(`      told again: ${await ok(10)}`);
       allow(); told();
@@ -249,20 +261,7 @@ try {
     // System Settings also tells every program that runs; whoever writes the switch by hand has to do that too.
     const tell = () => execFileSync("/usr/bin/osascript", ["-l", "JavaScript", "-e", "ObjC.import('Foundation'); $.NSDistributedNotificationCenter.defaultCenter.postNotificationNameObjectUserInfoDeliverImmediately('com.apple.accessibility.api', $(), $(), true)"], { stdio: "ignore" });
     tell();
-    const may = async () => { for (let i = 0; i < 15 && !(access().at(-1)?.control && access().at(-1)?.screen); i++) await sleep(1000); return Boolean(access().at(-1)?.control && access().at(-1)?.screen); };
-    for (let n = 0; n < 3 && !await may(); n++) {
-      // macOS notes "asked, not allowed" when its own question comes up, which on a slow Mac is later than the row written above.
-      console.log(`    not at once: ${JSON.stringify(access().at(-1))}, the switches are ${switches()}; IMPEX is started again`);
-      await end();
-      allow();
-      execFileSync("/usr/bin/sudo", ["/usr/bin/killall", "tccd"]); // the program behind the switches reads them anew
-      await sleep(2000);
-      open();
-      await isUp("1.0.1");
-      openDive();
-      tell(); // the first answer of a tccd that has only just started can be no
-    }
-    await may();
+    for (let i = 0; i < 30 && !(access().at(-1)?.control && access().at(-1)?.screen); i++) await sleep(500);
     const a = access().at(-1);
     picture("dive-2-allowed");
     is(a?.control && a.screen, `allowed for IMPEX.app: ${JSON.stringify(access())}, the switches are ${switches()}`);
