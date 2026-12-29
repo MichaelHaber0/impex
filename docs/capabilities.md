@@ -291,6 +291,10 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   the PC. A yes to money, a stored secret or full access counts only from his window or phone. Money and the code of its limits, stored secrets, permission files, the emergency stop and the self-check stay. Not on
   the public number, not by voice, mail, Telegram or WhatsApp. Mocked tests, the window in a real headless Chrome
   (`test/unit/safeword*.test.ts`, E-1920).
+- The no-guardrails setting (ADR-0478, `src/override/guardrails.ts`): one switch in Settings, or "guardrails off" typed in the window or his own line; off by
+  default, on until he ends it, carried to his other computer. Everything runs at "full", his own requests without a question, one question instead of a refusal
+  where a rule of his or outside text is against a step, Dive without questions. No model, tool, page or program can turn it on. Money, stored secrets, the
+  emergency stop and IMPEX's safety code stay as they are without it. Mocked (`test/unit/guardrails-adr0478.test.ts`), the button in a real headless Chrome.
 - Owner directives (ADR-0090, `docs/decisions/0090-owner-directives-and-durable-done.md`): Michael's standing rules
   (`src/directives/`, `data/directives.json`, synced): set or lifted only by his own message (plain-code reader before the
   model, checked `rules` tools), enforced in the agent loop and the Business OS before any grant or autonomy, followed up

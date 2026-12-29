@@ -8,11 +8,13 @@ import { z } from "zod";
 import fs from "node:fs";
 import path from "node:path";
 import type { App } from "../../app.ts";
+import { NotAttempted } from "../outcome.ts";
 import type { Tool } from "../registry.ts";
 import { manage, manageAction, PRESETS } from "../../manage.ts";
 import { runChecks, setupStatus, fixFromApp } from "../../setup/from-app.ts";
 import { CHORE_IDS } from "../../setup/chores.ts";
 import { AUTONOMY_LEVELS } from "../../governor.ts";
+import { WHERE } from "../../override/guardrails.ts";
 import { exportMemory } from "../../memory/export.ts";
 import { costReport, formatCostReport, readUsage } from "../../models/cost-report.ts";
 import { showsKept } from "../../models/private-data.ts";
@@ -47,6 +49,7 @@ export function dashboardTools(app: App): Tool<any>[] {
     fullAccessIsYes: true,
     askWhenTainted: () => true,
     async run({ changes }) {
+      if ("guardrails" in changes || "guardrailsOwed" in changes) throw new NotAttempted(`${WHERE} He puts them back on there too. Nothing was changed.`); // no tool, whoever asks (ADR-0478)
       const settings = app.settings.set(changes);
       if ("autonomy" in changes) app.logger.warn("autonomy_changed", { level: app.autonomy(), via: "chat" });
       if ("privateRouting" in changes) app.logger.warn("private_routing_changed", { mode: settings.privateRouting ?? "strict", via: "chat" });
