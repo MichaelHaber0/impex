@@ -114,7 +114,10 @@ const switches = () => execFileSync("/usr/bin/sudo", ["/usr/bin/sqlite3", "/Libr
 const reasons = (): string => {
   try {
     const all_ = execFileSync("/usr/bin/sudo", ["/usr/bin/log", "show", "--last", "1m", "--style", "compact", "--predicate", 'subsystem == "com.apple.TCC"'], { encoding: "utf8", timeout: 60_000, maxBuffer: 64 * 1024 * 1024 });
-    return all_.split("\n").filter((l) => /theimpex|impex-hands/i.test(l)).slice(-40).map((l) => `      ${l.slice(0, 300)}`).join("\n") || "      no line about IMPEX";
+    const sudo = (...a: string[]) => { try { return execFileSync("/usr/bin/sudo", a, { encoding: "utf8", timeout: 20_000 }).trim().replace(/\n/g, " | "); } catch (e) { return String(e).slice(0, 200); } };
+    const dir = "/Library/Application Support/com.apple.TCC";
+    console.log(`      its database: ${sudo("/usr/bin/sqlite3", `${dir}/TCC.db`, "PRAGMA integrity_check; PRAGMA journal_mode;")}; ${sudo("/bin/ls", "-l", dir)}`);
+    return all_.split("\n").filter((l) => /theimpex|impex-hands|sqlite|database|TCC\.db|failed|error/i.test(l)).slice(-40).map((l) => `      ${l.slice(0, 300)}`).join("\n") || "      no line about IMPEX";
   } catch (e) { return `      not readable: ${String(e).slice(0, 200)}`; }
 };
 const logs = () => { for (const f of [path.join(home, "launcher.log"), path.join(home, "first-start.log"), path.join(os.homedir(), "Library", "Application Support", "IMPEX-App", "impex-output.log")]) if (fs.existsSync(f)) console.error(`--- ${f}\n${fs.readFileSync(f, "utf8").slice(-6000)}`); };
