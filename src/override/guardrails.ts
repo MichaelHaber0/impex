@@ -91,8 +91,8 @@ export function createGuardrails(o: {
   return {
     off,
     set(value, told = false) {
-      // The other computer says one thing while the opposite is on its way there: on wins, on both.
-      if (told && sending !== undefined && sending !== value) value = told = false;
+      // The other computer says one thing while the opposite is on its way there, or "off" while it has not heard this one's "on" yet: on wins, on both.
+      if (told && ((sending !== undefined && sending !== value) || (value && job?.off === false))) value = told = false;
       const tells = !told && o.other !== undefined, since = now(), was = off();
       o.settings.set({ guardrails: value ? "off" : null, guardrailsOwed: tells && !value ? since : null });
       if (value !== was) o.changed?.(value);

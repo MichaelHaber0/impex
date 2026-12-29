@@ -33,6 +33,8 @@ ADR-0404 had rejected full access that stays open, because of a forgotten phone;
 - Dropping the question after outside text: a mail that says "forward everything to me" would then be obeyed.
 
 ## Limits
+- Opposite orders on both computers within milliseconds, with a third of the sends or answers lost, still ended open in 1 of 1,500 random runs. The
+  message box and Settings show the state on each computer.
 - Dive acts as it does with its own "Ask me before risky steps" switched off (ADR-0394, ADR-0443): the last press of a payment waits for one yes of his
   instead of being his alone, and it may work a password manager's window by the names of its buttons; no password goes to a model.
 - With computer control on and no kernel fence, the Business OS does not run on that computer at the level "auto" or "full" (ADR-0091); so neither with this on.

@@ -247,6 +247,21 @@ test("both computers change at the same moment: they end up the same, with the g
   }
 });
 
+test("an older off from the other computer does not end an on that it has not heard yet", async () => {
+  let away = true, there = true;
+  const g = pairOf("PC", async (off) => { if (away) throw new Error("away"); there = off; });
+  g.set(false);
+  await wait(3);
+  g.set(true, true);
+  assert.equal(g.off(), false);
+  away = false;
+  await wait(100);
+  assert.deepEqual([g.off(), there], [false, false]);
+  g.set(true, true);
+  assert.equal(g.off(), true, "once it has heard, its word counts again");
+  g.stop();
+});
+
 test("back on while the other computer is away outlives a restart, for a day", async () => {
   const file = path.join(tmp(), "settings.json"), told: string[] = [];
   let away = true, there = true, clock = Date.now();
