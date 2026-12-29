@@ -99,6 +99,7 @@ test("schedule_task with a trigger; the runner calls the model only when it fire
     inbox: { add: () => {} },
     logger: { info: () => {}, warn: () => {}, error: () => {}, redact: (s: string) => s },
     webPush: { send: async () => {} },
+    byEmail: { holds: () => false },
   };
   const opts = { signal: new AbortController().signal, deliver: async (_j: unknown, text: string) => void delivered.push(text) };
   try {
