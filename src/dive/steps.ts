@@ -85,8 +85,13 @@ const STOPPED = "The user stopped you. Do nothing more until they ask for someth
 const NEW_WORDS = "The user just said something new. Read it first, then go on or change course.";
 const MOVED = "The step before moved the page, so this place is from an old picture and something else is there now. Take the place from the new picture (or ask for controls again) and do it now.";
 const PLACED: ReadonlySet<Step["do"]> = new Set(["click", "double_click", "right_click", "drag", "type", "draw"]);
-/** Whether everything in the window lies elsewhere after this step. */
-const movesPage = (s: Step): boolean => s.do === "scroll" || s.do === "open" || (s.do === "keys" && /(?:^|[\s,+])(?:page_?up|page_?down|pgup|pgdn|f5)(?=$|[\s,])|\b(?:ctrl|control|cmd|command)\+(?:home|end|r|t|w|tab|l|[-+=0]|up|down)(?=$|[\s,])|\balt\+(?:tab|left|right)\b/i.test(s.keys ?? ""));
+/** Keys that only change what stands in the field, or what is selected. Every other one can scroll, open or answer something. */
+const STAYS = /^(?:(?:ctrl|control|cmd|command)\+(?:shift\+)?[acvxzybiu]|shift\+(?:left|right|home|end)|shift|ctrl|control|alt|esc(?:ape)?|delete)$/i;
+/** Buttons and links behind which another page or question stands. */
+const GOES_ON = /\b(?:next|continue|submit|start|begin|back|previous|prev|check|finish|skip|link|page|question|open|go|sign in|log ?in|search)\b/i;
+/** Whether something else can lie at the places of the picture after this step. */
+const movesPage = (s: Step): boolean => s.do === "scroll" || s.do === "open" || (s.do === "keys" && !(s.keys ?? "").trim().split(/[\s,]+/).every((k) => STAYS.test(k)))
+  || ((s.do === "click" || s.do === "double_click") && (s.do === "double_click" || GOES_ON.test(s.target ?? "")));
 const ANSWERS: Record<Exclude<Answer, "yes">, string> = {
   no: "The user said no to this. Leave it, and do not try another way.",
   words: "The user said something while they were asked, so it was not done. Go by what they said; only if they still want exactly this, do this step again.",

@@ -13,14 +13,23 @@ const MESSAGE = /\b(?:e-?mails?|mail|text(?:s|ing)?(?! ?book)|messages?|sms|dms?
 /** Each names the thing that is done, directly behind the verb: "do my math homework", not "write a post about my homework". */
 const BETWEEN = String.raw`(?:(?!(?:not|never|about|on|for|to|from|with|that|of|against|at|in)\b|\S*['’]s\b)[\w'’-]+ ){0,5}?`;
 const AFTER = String.raw`(?=$|\s+(?:on|in|for|from|before|by|with(?:out)?|until|till|only|now|please|today|tonight|so|if|that(?:['’]?s)?|which|where|when|it|again|completely|fully|to|as|due|online|yourself|all|number|\d+|question)\b)`;
+const SUBJECT = String.raw`(?:math(?:s|ematics)?|algebra|geometry|calculus|science|biology|chemistry|physics|history|geography|english|spanish|french|german|latin|reading|grammar|vocab(?:ulary)?|spelling|quiz|exam|homework|practice)`;
+const EACH = String.raw`(?:(?:all|every|each|the rest|the other|the first|the last|these|those|this|the|my|of|\d+|two|three|four|five|six|ten|remaining|other|single) ){1,4}`;
 const SCHOOL = [
   new RegExp(String.raw`^(?:do|doing|finish|complete|solve|answer|write|start|work (?:on|through)|take care of|handle|fill (?:in|out)) (?:(?:all |the |these |every )*(?:questions?|problems?|exercises?|tasks?|parts?) (?:on|in|of|from|for) )?${BETWEEN}(?:assignments?|home ?work|hw|school ?work|class ?work|course ?work|missing work|worksheets?|quiz(?:zes)?|problem sets?|discussion (?:post|board)s?)${AFTER}`, "i"),
-  new RegExp(String.raw`^(?:do|doing|finish|complete|take|taking|start|solve|ace|pass|answer|go through|work (?:on|through)|help (?:me )?with) (?:(?:all |the |these |every )*(?:questions?|problems?) (?:on|in|of|from|for) )?${BETWEEN}(?:quiz(?:zes)?|tests?|exams?|labs?|modules?|lessons?|essays?|(?:lab|book) reports?)${AFTER}`, "i"),
-  /^(?:do|finish|complete|solve|answer) (?:(?:(?:all|the rest|the other|these|those|the)(?: of)? ){1,3}(?:(?:math|algebra|geometry|science|history|english|spanish|reading|quiz|test|practice|remaining|other|single|\d+) ){0,2}(?:questions|problems|exercises)|(?:every|each) (?:(?:math|algebra|geometry|science|history|english|spanish|reading|quiz|test|practice|remaining|other|single|\d+) ){0,2}(?:question|problem|exercise))(?=$|\s+(?:on|in|for|here|now|please|correctly|right|until|and|that|which)\b)/i,
+  new RegExp(String.raw`^(?:do|finish|complete|take) ${BETWEEN}(?:quiz(?:zes)?|tests?|exams?|labs?|modules?|lessons?|essays?|(?:lab|book) reports?)${AFTER}`, "i"),
+  // Verbs that are said of other tests too: only with "my", "this" or a subject.
+  new RegExp(String.raw`^(?!.*\b(?:repo\w*|code|vs ?code|server|staging|script|unit|deploy\w*)\b)(?:doing|taking|start|solve|ace|answer|(?:go )?through|work (?:on|through)|help (?:me )?with) (?:(?:all |the |these |every )*(?:questions?|problems?) (?:on|in|of|from|for) )?(?:(?:my|this|these) (?:${SUBJECT} )?|(?:the |an? )?${SUBJECT} )(?:quiz(?:zes)?|tests?|exams?|lessons?|essays?)${AFTER}`, "i"),
+  new RegExp(String.raw`^(?:do|finish|complete|solve|answer) ${EACH}${SUBJECT} (?:questions?|problems?|exercises?)${AFTER}`, "i"),
   new RegExp(String.raw`^write (?:my|this|the|an?) (?:[\w-]+ ){0,2}?(?:essay|lab report|book report)${AFTER}`, "i"),
 ];
 const clauses = (words: string): string[] => words.split(CLAUSE).map((c) => c.trim().replace(POLITE, "").trim()).filter(Boolean);
-const isSchool = (words: string): boolean => clauses(words).some((c) => !MESSAGE.test(c) && SCHOOL.some((r) => r.test(c)));
+/** Questions on a page: all of them are to be answered, but they can stand in a test or in an application form, so nothing here orders to send them. */
+const QUESTIONS = new RegExp(String.raw`^(?!.*\b(?:my|chat|threads?|comments?|forums?|reddit|quora|discord|customers?|clients?|listings?|call|inbox|channel|stream)\b)(?:do|finish|complete|solve|answer) ${EACH}(?:questions|(?<=(?:every|each|single) )question|(?:(?:problem|exercise)s|(?<=(?:every|each|single) )(?:problem|exercise))(?=$|\s+(?:here|on here|now|please|(?:on|in) (?:the|this) (?:page|screen|site|website))\b))${AFTER}`, "i");
+const isQuestions = (words: string): boolean => clauses(words).some((c) => !MESSAGE.test(c) && QUESTIONS.test(c));
+const FORM = /\b(?:applications?|forms?|surveys?|insurance|visa|job|tax(?:es)?|questionnaires?|polls?)\b/i;
+const isSchool = (words: string): boolean => clauses(words).some((c) => !MESSAGE.test(c) && SCHOOL.some((r) => r.test(c)))
+  || (isQuestions(words) && !FORM.test(words) && new RegExp(String.raw`\b(?:${SUBJECT}|tests?|quiz(?:zes)?|worksheet|assignment|class|school)\b`, "i").test(words));
 const GAME_THING = /\b(?:games?|levels?|match(?:es)?|boss(?:es)?|rounds?|stages?|campaign|story|quest|puzzles?|computer|bots?|chess|checkers|solitaire|minesweeper|sudoku|tetris|poker|it)\b/i;
 const NO_GAME = /\b(?:songs?|music|playlists?|albums?|videos?|movies?|films?|episodes?|podcasts?|radio|tracks?|auctions?|clients?|customers?|prices?|deals?|contracts?|reports?|reviews?|designs?|code|websites?|presentations?|articles?)\b/i;
 const isGame = (words: string): boolean => PURSUES.test(words) && !MESSAGE.test(words) && clauses(words).some((c) => !NO_GAME.test(c) && (/^play(?:ing)?\b(?! (?:back|it (?:back|loud|for me)))/i.test(c) || (/^(?:beat|win|finish|complete)(?:ning|ing)?\b/i.test(c) && GAME_THING.test(c) && !SCHOOL.some((r) => r.test(c)))));
@@ -30,7 +39,7 @@ const HAND_IN = /\b(?:turn(?:ed)?|hand(?:ed)?|send) (?:(?:it|them|this|that|ever
 const APPROVES = /^\W*(?:(?:ok(?:ay)?|yes|yep|yeah|sure|it['’]?s (?:fine|good|ok(?:ay)?|right)|(?:it |that )?looks (?:good|fine|great|right)|all good|perfect|great|go ahead|do it|go for it|now|please)\W*)+$/i;
 /** They want it to stop with the work itself. */
 const ENDS_THERE = /^\W*(?:(?:no|wait|stop|ok|please|actually)\W+)*(?:wait|don['’]?t|not yet|hold on|stop)(?: yet)?\W*$|\bnothing (?:else|more)\b|\bleave it (?:open|there|like that|for me)\b|\bstop (?:there|then|after(?:wards)?|when|once)\b|\bi(?:['’]?ll| will) (?:do|take care of|handle) the rest\b/i;
-export const pursues = (words: string): boolean => PURSUES.test(words) || isSchool(words);
+export const pursues = (words: string): boolean => PURSUES.test(words) || isSchool(words) || isQuestions(words);
 /** One answer goes out after the other: after a restart the next one is no second time (not in a mail or chat program, `front`). */
 export const manyAnswers = (words: string): boolean => !MESSAGE.test(words) && (isSchool(words) ? /\b(?:quiz(?:zes)?|tests?|exams?)\b/i.test(words) : isGame(words));
 
@@ -49,6 +58,7 @@ export function endOf(words: string, since: readonly string[] = []): { kind: "ga
   }
   if (isGame(words)) return { kind: "game", handIn: "no", say: "A game is finished when the game itself shows its end: the final score, the result of the match or the credits, after all its rounds, levels or questions. A menu, a queue, a loading screen, a lost life or one round is not the end: wait or go on. "
     + "When a clock runs, put all steps of one answer or move into one act. If its protection against automatic play blocks you, never get around it: say so." };
+  if (isQuestions(words)) return { kind: "other", handIn: "no", say: "It is finished when every question they mean has an answer: scroll to the very end and open each further page. If the page is a school test or homework, that goes on through its pages (Next) until it is handed in, unless they said otherwise. A form, an application or a survey is not sent by you on their words so far: say that it is filled in and ready." };
   return { kind: "other", handIn: "no", say: "" };
 }
 
@@ -100,6 +110,8 @@ export interface Goal {
   /** A job of a few steps that became a goal by itself: something new they ask for takes its place. */
   readonly small: boolean;
   /** What it needs to go on after a restart of IMPEX: when it began, when the time they gave is over (0: none), the steps so far. */
+  /** What they said since that belongs to it, the newest last. */
+  readonly later: readonly string[];
   readonly so: So;
   set(words: string, byItself?: boolean, so?: So): void;
   /** What the user said since; it goes along, because it can change or end the goal. */
@@ -136,6 +148,7 @@ export function createGoal(p: GoalParts): Goal {
     get words() { return words; },
     get byItself() { return words !== "" && byItself; },
     get small() { return small(); },
+    get later() { return since; },
     get so() { return { began, ends, steps }; },
     set(text, own = false, so) {
       if (text === words) { byItself &&= own; return; }

@@ -23,10 +23,11 @@ is; and nothing checked whether the work was handed in. While it waited for a ma
 The owner's first real try. His PC's log held no line about it, so the causes come from the code, each shown by a test, not from his run.
 - Places: a click used a place from before a scroll in the same act (now refused: "take the place from the new picture", and old control numbers are
   forgotten); a picture was taken in the middle of a smooth scroll (now it waits up to 1.2 s until the screen stands still); the helper looked for the named
-  control by letters, so answer "1" fitted "12" and "A" fitted "radio", and the click went up to 44 px to the neighbour (now whole words, both helpers).
-- Stopping: "yo do this math test" or "answer these questions" was no goal; a job that became a goal by itself ended at the first "reached" (now only up to 5
+  control by letters, so answer "1" fitted "12" and "A" fitted "radio", and the click went up to 44 px to the neighbour (now whole words and the signs of a formula, both helpers).
+  The same holds after keys that can move a page and after a click on Next, Submit, Start and the like: the next place needs a new picture.
+- Stopping: "yo do this math test" or "answer these questions" was no goal (questions that may stand in a form or survey are all answered, but never sent on those words); a job that became a goal by itself ended at the first "reached" (now only up to 5
   steps, or with a send on the record); a test nothing went out of gets one more round first (scroll to the end, unanswered questions, Submit); after steps it is
-  asked to go on after 1.5 s instead of 4 to 60 s; every result of a step repeats the goal; the live model's memory is half as large (14,000 tokens cut to 7,000),
+  asked to go on after 1.5 s instead of 4 to 60 s; every result of a step repeats the goal and what was said since; the live model's memory is half as large (14,000 tokens cut to 7,000),
   because three answers used up Google's free minute.
 - The log now has `dive_act` (kinds of steps, how many were done, tokens a minute) and `dive_goal`, without any word of the screen or of the user.
 

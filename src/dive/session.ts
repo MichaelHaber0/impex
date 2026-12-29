@@ -832,7 +832,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         if (typeof list?.result === "string") lines.push(list.result);
       }
       // The live model's memory is short: without this it forgets in the middle what it is at, and stops.
-      if (goal.on && !goal.byItself) lines.push(`Not finished yet: the user wants "${goal.words.slice(0, 300)}". Go on at once with the next act, without a word, until all of it is done; then call goal with reached.`);
+      if (goal.on && !goal.byItself) lines.push(`Not finished yet: the user wants "${goal.words.slice(0, 300)}"${goal.later.length ? `, and said since (this counts more): ${goal.later.map((x) => `"${x.slice(0, 200)}"`).join(", ")}` : ""}. Go on at once with the next act, without a word, until all of it is done; then call goal with reached.`);
       return out.all ? { result: lines.join("\n") } : { error: lines.join("\n") };
     } finally {
       if (acting === mine) acting = undefined;

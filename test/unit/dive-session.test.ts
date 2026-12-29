@@ -1972,3 +1972,19 @@ test("a place on the page from before a scroll is not clicked any more (owner, 2
   assert.match(out, /new picture/);
   assert.equal(d.world.did.some((x) => x.startsWith("left")), false);
 });
+
+test("a key or a button that brings another page ends the act, and what they said since counts more (review of PR 426)", async (t) => {
+  for (const first of [{ do: "keys", keys: "end" }, { do: "keys", keys: "down down" }, { do: "keys", keys: "enter" }, { do: "click", x: 900, y: 900, target: "Next button" }]) {
+    const d = start(t, { settings: { asks: false } });
+    d.brains[0]!.ev.ready();
+    d.session.from({ t: "text", text: "take this math test" });
+    assert.match(JSON.stringify(await d.act(first, { do: "click", x: 300, y: 600, target: "answer C" })), /new picture/, JSON.stringify(first));
+  }
+  const d = start(t, { settings: { asks: false } });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "take this math test and turn it in" });
+  const both = JSON.stringify(await d.act({ do: "click", x: 300, y: 300, target: "answer B" }, { do: "click", x: 300, y: 600, target: "answer C" }));
+  assert.doesNotMatch(both, /new picture/, "several answers on one page still go in one act");
+  d.session.from({ t: "text", text: "don't turn it in, I want to look first" });
+  assert.match(JSON.stringify(await d.act({ do: "click", x: 300, y: 300 })), /counts more.*look first/);
+});
