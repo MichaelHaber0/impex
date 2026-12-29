@@ -38,11 +38,11 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
   "Verified capabilities vs not" below and in `docs/evals/`.
 - `docs/capabilities.json`: 100 capabilities in five classes, checked by `test/unit/acceptance.test.ts`.
 
-## What runs where (2026-12-28 12:16 UTC, from the deploy reports)
+## What runs where (2026-12-28 22:06 UTC, from the deploy reports)
 | Where | Runs | Since (UTC) | Way back |
 |-|-|-|-|
-| Owner's PC (folder `impex-core` on the Desktop; Node 24.24) | main d250893d | 2026-12-28 12:15 | quit the window, `git reset --hard b428392b` in that folder (no `npm ci` needed), start again. Copies of `.env` and `data/`: the `pc-predeploy-…` folders in the PC's backups folder |
-| Server, owner's agent (`impex.service`) | 3ffa90ee | 2026-12-28 00:20 | the updater, back to 100f8bcd |
+| Owner's PC (folder `impex-core` on the Desktop; Node 24.24) | main f64db660 | 2026-12-28 20:24 | quit the window, `git reset --hard d250893d` in that folder (no `npm ci` needed), start again. Copies of `.env` and `data/`: the `pc-predeploy-…` folders in the PC's backups folder |
+| Server, owner's agent (`impex.service`) | d072f802 | 2026-12-28 22:04 | the updater: name 3ffa90ee again |
 | Server, public iMessage line and its broker | 16ded802 | 2026-12-28 02:27 | `"line"` on 3ffa90ee in `deploy/live.json`, by the updater |
 | Server, public website (`impex-public.service`) | 3ffa90ee | 2026-12-28 00:32 | the updater, back to 100f8bcd |
 

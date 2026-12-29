@@ -51,6 +51,8 @@ The new server has a new public address: set it at duckdns.org for IMPEX's names
 
 ## When something is wrong
 - "in use already": the account has an Arm server. "only N GB are left": old disks take up the 200 free GB. Nothing was made in either case.
+- "Locking the one paid kind of server": Oracle lists its paid A2 servers for free accounts too. The line switches them off for your account (a free rule,
+  `impex-free-only`, under Governance, Quota Policies) and goes on when Oracle confirms it. Leave the rule there.
 - The Models page cannot reach it after 20 minutes: in Cloud Shell, `ssh -i ~/.ssh/impex-models ubuntu@<address>` and `sudo tail -50 /var/log/impex-models-install.log`.
 - "IMPEX's own computer is not running" after half an hour: there, `sudo journalctl -u impex-computer -n 40`; `sudo bash /opt/impex-computer/setup.sh build` sets it up again and keeps its files.
 - To try all of it: `MODEL_HOST_KEY=... node scripts/probe-own-computer.ts --url https://<address>`.
