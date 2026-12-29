@@ -21,7 +21,7 @@ const PERSONAL_PROVIDERS = /^(gmail|googlemail|outlook|hotmail|live|msn|yahoo|ym
 /** Made-up local parts the tests and guides already use at those providers. */
 const FICTIONAL_LOCAL_PARTS = new Set([
   "+impex", "michael", "michael+impex", "me", "me+bot", "me.personal", "you", "you+impex",
-  "ann", "dana.r", "hello", "joe", "old", "q", "x", "someone.else", "mailer-daemon",
+  "m.ichael+news", "ann", "dana.r", "hello", "joe", "old", "q", "x", "someone.else", "mailer-daemon",
 ]);
 
 const SURNAME = /haber/i;

@@ -1225,7 +1225,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
           clearTimeout(timer);
         }
         void run.then(
-          (r) => app.notifier.notify(r.text, { title: finishTitle(r.status), session: sessionId, urgent: true }),
+          (r) => app.notifier.notify(r.text, { title: finishTitle(r.status), session: sessionId, urgent: true, ...(app.byEmail.mode() === "urgent" ? { skipChannels: ["email"] } : {}) }),
           (e) => app.notifier.notify(`What you asked by Siri ("${text.slice(0, 80)}") did not finish: ${e instanceof Error ? app.logger.redact(e.message) : String(e)}`, { title: "IMPEX: failed", kind: "alert", session: sessionId }),
         );
         return say(200, `${note} I'm working on it. I'll send you a notification when it's done.`.trim());

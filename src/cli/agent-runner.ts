@@ -4,6 +4,7 @@
 import type { App } from "../app.ts";
 import { ConfigError } from "../config/index.ts";
 import type { EmailChannel } from "../email/channel.ts";
+import type { ApprovalRequest } from "../orchestrator.ts";
 import { startHttpServer, type HttpServer } from "../http/server.ts";
 import type { Who } from "../http/who.ts";
 import { runGoals } from "../goals/worker.ts";
@@ -64,21 +65,29 @@ export async function startAgent(app: App, parts: AgentParts): Promise<{ running
     watch("HTTP API", untilAbort(() => server.close()));
     running.push(`HTTP API on http://127.0.0.1:${server.port}`);
   }
+  // His mailbox gets urgent things only (ADR-0481), unless mail is the one way IMPEX has to reach him.
+  app.byEmail.begin();
+  const urgentOnly = () => Boolean(parts.http || parts.telegram) && app.byEmail.mode() === "urgent";
   // Telegram registers its own notifier channel.
   if (parts.email) {
     const channel = parts.email.channel;
-    app.notifier.addChannel({ name: "email", priority: 40, kind: "push", send: (text, { title }) => channel.notify(title ?? "IMPEX has a message for you", text), ask: (req, context) => channel.ask("IMPEX: approve a step of " + context, req) });
+    app.notifier.addChannel({
+      name: "email", priority: 40, kind: "push", urgentOnly, send: (text, { title }) => channel.notify(title ?? "IMPEX has a message for you", text),
+      // A question that is not mailed waits in the window, and a phone notification says so (askMichael).
+      get ask() { return urgentOnly() ? undefined : (req: ApprovalRequest, context: string) => channel.ask("IMPEX: approve a step of " + context, req); },
+    });
   }
   if (parts.telegram) {
     // the Telegram bot runs the schedule
   } else if (parts.email) {
     const channel = parts.email.channel;
     watch("scheduler", runScheduler(app, app.schedule, {
-      signal: parts.signal, ...sched, covers: ["email"],
-      deliver: (job, text, sessionId) => channel.notify(`IMPEX: ${short(job.objective)}`, text, sessionId),
-      approve: (job, req, sessionId) => channel.ask(`IMPEX: approve a step of "${short(job.objective)}"`, req, sessionId),
+      signal: parts.signal, ...sched,
+      get covers() { return urgentOnly() ? [] : ["email"]; },
+      deliver: async (job, text, sessionId) => { if (!urgentOnly()) await channel.notify(`IMPEX: ${short(job.objective)}`, text, sessionId); }, // the runner sends to the other channels
+      approve: (job, req, sessionId) => urgentOnly() ? app.askMichael(req, "the scheduled task \"" + short(job.objective) + "\"") : channel.ask(`IMPEX: approve a step of "${short(job.objective)}"`, req, sessionId),
     }));
-    running.push("scheduled tasks (results by email)");
+    running.push(urgentOnly() ? "scheduled tasks (results in the IMPEX window and on the phone, not by email)" : "scheduled tasks (results by email)");
   } else if (http) {
     // The chat window alone: results wait in its inbox (and reach any channel the notifier has, such as SMS).
     watch("scheduler", runScheduler(app, app.schedule, {

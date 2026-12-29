@@ -21,7 +21,9 @@ export interface Channel {
   /** `key`: an id for this one message, the same on every retry, so a channel with its own ledger never sends it twice (ADR-0240). */
   send(text: string, opts: { title?: string; files?: string[]; key?: string }): Promise<void | ChannelReceipt>;
   /** Ask Michael yes or no here. Only a clear yes approves. */
-  ask?(req: ApprovalRequest, context: string): Promise<boolean>;
+  ask?: ((req: ApprovalRequest, context: string) => Promise<boolean>) | undefined;
+  /** Takes urgent messages only now (his mailbox, ADR-0481). The others are not failed or tried again there: the IMPEX window has them. */
+  urgentOnly?(): boolean;
 }
 
 export interface NotifyOptions {
@@ -115,7 +117,7 @@ export function createNotifier(opts: NotifierOptions): Notifier {
     let pushed = [...have].some((n) => list.find((c) => c.name === n)?.kind === "push");
     let pushExpected = false;
     for (const c of ordered()) {
-      if (o.skipChannels?.includes(c.name) || have.has(c.name)) continue;
+      if (o.skipChannels?.includes(c.name) || have.has(c.name) || (!o.urgent && c.urgentOnly?.())) continue;
       if (c.kind === "push") pushExpected = true;
       if (c.kind === "push" && pushed && !o.urgent) continue;
       try {
@@ -140,8 +142,11 @@ export function createNotifier(opts: NotifierOptions): Notifier {
       new Set(entry.channels.filter((c) => c.state !== "failed").map((c) => c.name)));
   });
   courier?.onSummary(async (kind, s) => {
-    const r = await deliver(s.text, { title: kind === "daily" ? "Daily summary" : kind === "weekly" ? "Weekly summary" : "While things were busy", category: "summary", priority: "normal", key: `summary:${kind}:${new Date(now()).toISOString().slice(0, kind === "weekly" ? 10 : 13)}`, private: s.private });
-    if (r.delivered.length) courier.summarized(s.ids);
+    const title = kind === "daily" ? "Daily summary" : kind === "weekly" ? "Weekly summary" : "While things were busy";
+    const r = await deliver(s.text, { title, category: "summary", priority: "normal", key: `summary:${kind}:${new Date(now()).toISOString().slice(0, kind === "weekly" ? 10 : 13)}`, private: s.private });
+    // No channel takes it now (mail is for urgent things, ADR-0481): then the IMPEX window has it.
+    if (!r.delivered.length && !r.failed.length && !r.skipped) try { opts.inbox.add({ kind: "message", title, text: s.text, ...(s.private ? { private: true as const } : {}) }); } catch (e) { opts.logger.error("inbox_failed", { detail: e instanceof Error ? e.message : String(e) }); return; }
+    if (!r.failed.length || r.delivered.length) courier.summarized(s.ids);
   });
 
   async function deliver(text: string, o: NotifyOptions = {}): Promise<NotifyResult> {

@@ -419,6 +419,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   business use (E-1222).
 - Inbox and notifier (`src/notify/`, `notify_michael`, Windows toasts, Twilio SMS); a scheduled message reaches the phone
   through the notifier (ADR-0098).
+- Email to the owner only when urgent (ADR-0481, `src/notify/by-email.ts`): the rest waits in the IMPEX window and goes to the phone's channels; a one-time
+  reminder no phone took is still mailed; "email me everything again" changes it. Mocked (`test/unit/by-email-adr0481.test.ts`).
 - One Telegram listener across copies (`telegramRole`, standby and takeover, `takeTelegramLock`, ADR-0086); the standby
   starts by watching unread counts, not polling, and confirms a batch before answering it (F-6, ADR-0100);
   `IMPEX_TELEGRAM_CHAT_IDS` defaults to empty (a bot with no ids only tells senders their id, ADR-0103).

@@ -215,6 +215,7 @@ import { emailAccountTools } from "./email/account-tools.ts";
 import { createInbox, type Inbox } from "./notify/inbox.ts";
 import { createCourier, hhmmCron, weeklyCron } from "./notify/courier.ts";
 import { createNotifier, type Notifier } from "./notify/notifier.ts";
+import { createByEmail, type ByEmail } from "./notify/by-email.ts";
 import { createQuiet, type Quiet } from "./notify/quiet.ts";
 import { localIso, localZone } from "./scheduler/time.ts";
 import { ownerShortcutTools } from "./shortcuts/owner.ts";
@@ -359,6 +360,8 @@ export interface App {
   notifier: Notifier;
   /** Quiet hours (ADR-0223). */
   quiet: Quiet;
+  /** What IMPEX may email him on its own (ADR-0481). */
+  byEmail: ByEmail;
   /** The switch, consent and audit log of controlling his PC from the phone (ADR-0181). On the server that has the bridge. */
   pcControl?: PcControl;
   /** What a job from Michael's phone may touch on this computer (ADR-0254): set per conversation by the HTTP route, enforced in the registry. */
@@ -878,6 +881,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const chosenLevel = (): Autonomy => settings.get().autonomy ?? config.autonomy;
   const autonomy = (): Autonomy => (settings.get().guardrails === "off" ? "full" : chosenLevel());
   const inbox = createInbox(path.join(config.dataDir, "inbox.json"), now);
+  const byEmail = createByEmail({ file: path.join(config.dataDir, "email-wish.json"), now, warn: (detail) => logger.warn("email_wish_file", { detail }) });
   const quiet = createQuiet({ file: path.join(config.dataDir, "quiet-hours.json"), zone: localZone(), ...(config.quietHours ? { initial: config.quietHours } : {}), now });
   // The courier (ADR-0240) decides whether, when and how often a message goes out, and keeps the history; goals exist a little later.
   let goalsRef: GoalStore | undefined;
@@ -1159,7 +1163,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     const note = ownChangeNote(changes, "A program I had started");
     if (!note || now() - toldOfChange < 10 * 60_000) return; // a program that goes on is told once
     toldOfChange = now();
-    void notifier.notify(note, { title: "A program changed IMPEX's own files", kind: "alert" }).catch(() => {});
+    void notifier.notify(note, { title: "A program changed IMPEX's own files", kind: "alert", urgent: true }).catch(() => {});
   });
   const baseShell = overrides.pcExec ?? hostExec(platform);
   // On the server and on a Mac IMPEX's own code changes only through edit_code and self_check, never a shell edit (as server_shell).
@@ -1376,7 +1380,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   function googleTools(client: GmailClient, access = { gmail: true, driveRead: true, driveFile: true, calendar: true }) {
     // Everyone IMPEX emails becomes a contact, with the last contact recorded (ADR-0077).
     // Sent emails are remembered (hashes only) so no later task, retry or restart sends the same one again (audit P8).
-    const mail = access.gmail ? emailTools(mailAccounts, { ledger: sentLedger, later: laterSends, scans, style: writingStyle, saveIn: path.resolve("workspace", "downloads"), ...(config.email.address ? { selfAddress: config.email.address } : {}) }).map((t) => t.name !== "email_send" ? t : {
+    const mail = access.gmail ? emailTools(mailAccounts, { ledger: sentLedger, later: laterSends, scans, style: writingStyle, saveIn: path.resolve("workspace", "downloads"), own: config.email.owner,
+      keepOut: () => { const id = currentTaskOrigin()?.job; return id !== undefined && byEmail.holds(schedule.list().find((j) => j.id === id)); }, ...(config.email.address ? { selfAddress: config.email.address } : {}) }).map((t) => t.name !== "email_send" ? t : {
       ...t,
       run: async (i: { to: string; cc?: string; subject: string; at?: string }, ctx: Parameters<typeof t.run>[1]) => {
         const out = await t.run(i, ctx);
@@ -1574,7 +1579,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       const name = artifactName(f.name), kept = storeArtifact(config.dataDir, { name, bytes: f.bytes, contentType: f.mime, tenant: "owner" });
       noteWritten(kept.path, f.outside);
       return { text: `[${name}](${kept.path})`, artifact: { name, path: kept.path } };
-    } }), ...skillTools(skills), ...notifyTools(notifier, quiet),
+    } }), ...skillTools(skills), ...notifyTools(notifier, quiet, byEmail),
     ...serviceScheduleTools(schedule, schedules).map((t) => withTodos(t, lists, schedule, cameHere)).map(restrain), freeSlotsTool(() => (tools.get("google_calendar_events") && activeGoogleClient ? googleSource(calendarApi((signal) => activeGoogleClient!.token(signal), overrides.fetch)) : config.calendarIcs ? icsSource(config.calendarIcs, overrides.fetch) : undefined)), ...meetingPrepTools(prep, briefJobs).map(restrain), ...ownerMeetingTools(meetingStore, { contacts, lists, listAdd: listTools(lists).find((t) => t.name === "list_add")!, ...(config.ownerName ? { owner: config.ownerName } : {}) }), ...goalTools(goals, { maxRounds: config.goals.maxRounds, maxHours: config.goals.maxHours }, herePlace === "computer" && cloudRunner ? cloudGoals(cloudRunner, executionMode) : undefined).map(restrain), ...worldTools(), ...lookupTools(path.resolve("workspace"), keepsHere, mapDesk), restrain(ownerLeaveTool(placesStore, { schedules, events: () => prepOptions.meetings(), map: mapDesk })), songTool(songs, { keepsHere: (words) => keepsHere() && keptPrivate(words).private === true }),
     ...ownerShortcutTools({ dataDir: config.dataDir, workspace: path.resolve("workspace"), signer: config.shortcutSigner, zone: localZone, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) }),
     ...imageTools(path.resolve("workspace"), {
@@ -2261,7 +2266,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
 
   const app: App = {
     dive, config, folderPlaces, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workspaces: workspaceStore.forTenant("owner"), workspaceOutputs, halt, workflows, vault, tools, modelPlan, grants,
-    get providers() { return registry.ids(); }, inbox, notifier, quiet, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, people, changes, sendLater, followUps, lookFor, bills, records, meetings: meetingStore, dueTodos: () => { for (const s of [lists, people]) sayDueTodos(s, schedule, now()); sayHabitNudges(records, schedule, now()); }, webPush, approvals, askMichael, settings, autonomy, voice, calls, browser, connections, connectionSetup, observer,
+    get providers() { return registry.ids(); }, inbox, notifier, quiet, byEmail, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, people, changes, sendLater, followUps, lookFor, bills, records, meetings: meetingStore, dueTodos: () => { for (const s of [lists, people]) sayDueTodos(s, schedule, now()); sayHabitNudges(records, schedule, now()); }, webPush, approvals, askMichael, settings, autonomy, voice, calls, browser, connections, connectionSetup, observer,
     mailAccounts, processes, hands, contactNamed: (name) => contacts.resolve(name), contactPhoneConfirmed: (id, number) => contacts.confirmPhone(id, number),
     ...(pcControl ? { pcControl } : {}),
     pcScopes: { set: (sessionId, scopes) => void (scopes ? sessionScopes.set(sessionId, scopes) : sessionScopes.delete(sessionId)) },
