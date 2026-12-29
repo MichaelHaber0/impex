@@ -103,3 +103,4 @@ in `AGENTS.md` or a safety default needs an ADR and the owner's word; say in the
 | [0374](../decisions/0374-the-vault-is-harder-to-guess.md) | Vault: a random key opened by a stretched passphrase, upgraded when it is typed, and a field for it in the window |
 | [0401](../decisions/0401-paid-claude-under-a-lifetime-limit.md) | Claude Opus 5.6 and Sonnet 5.6 on the owner's organization key: one door, counted before sending, never $100 in total |
 | [0402](../decisions/0402-when-a-paid-model-helps.md) | When a paid model helps: read from the task's record, never a model's opinion; how little it is sent |
+| [0461](../decisions/0461-impex-is-open-source.md) | IMPEX is open source (AGPL-3.0-or-later), so that its Windows download can be signed for free |

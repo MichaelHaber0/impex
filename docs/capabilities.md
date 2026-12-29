@@ -698,6 +698,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - IMPEX for Windows (ADR-0412, `src/desktop/app/`, `scripts/build-pc-app.ts`; first release 1.0.9, 2026-12-25): `IMPEX-Setup.exe` fetches the newest approved
   release, checks that this repository's workflow built it, updates at every start and goes back by itself when the new version does not answer.
   The user's name comes from `IMPEX_OWNER_NAME`. Tested on a Windows runner (`scripts/check-pc-app.ts`), without a model.
+  Open source under the AGPL (ADR-0461). Not signed yet, so Smart App Control may block it and Windows or an antivirus may warn (`docs/code-signing.md`).
 - IMPEX for the Microsoft Store (ADR-0460, `src/desktop/store/`, `scripts/build-store-app.ts`): the same app as an MSIX package that Microsoft signs, so Smart App
   Control takes it. Windows installs, updates and removes it; settings and files lie in `%LOCALAPPDATA%\IMPEX-Store`. Tested on a Windows runner
   (`scripts/check-store-app.ts`); not handed in yet (`docs/store/listing.md`).
