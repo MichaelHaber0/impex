@@ -1308,6 +1308,49 @@ test("each way to keep the last press for themselves holds as long as the job, n
   }
 });
 
+test("an assignment is over when it was handed in, by IMPEX's own record; \"don't turn it in\" holds the last press (ADR-0475)", async (t) => {
+  const d = start(t, { ...free, world: MAIL });
+  const { ev } = d.brains[0]!;
+  const reached = async () => String((await ev.call({ id: "g", name: "goal", args: { state: "reached", why: "it says turned in" } })).result);
+  ev.ready();
+  d.session.from({ t: "text", text: "do this assignment and turn it in" });
+  await d.act({ do: "scroll", amount: 2, effect: "nothing" });
+  assert.equal(d.of("job").at(-1)!.words, "do this assignment and turn it in", "a goal from the first step");
+  assert.match(await reached(), /no record of a step that handed it in/);
+  await d.act(SEND);
+  assert.equal(sent(d), 1);
+  assert.equal(d.of("review").length, 0, "no question");
+  assert.match(await reached(), /Look at the screen/);
+  assert.match(await reached(), /Tell the user/);
+
+  const k = start(t, { ...free, world: MAIL });
+  k.brains[0]!.ev.ready();
+  k.session.from({ t: "text", text: "do this assignment but don't turn it in" });
+  void k.act(SEND);
+  await sleep(100);
+  assert.deepEqual([sent(k), k.of("review").length], [0, 1]);
+});
+
+test("after a restart a quiz sends its next answer, a mail does not go out a second time, nor from a mail program (ADR-0475)", async (t) => {
+  const PAGE = { front: { app: "chrome", title: "Quiz - Canvas - Google Chrome" }, under: { name: "Submit", type: "Button" } };
+  for (const [words, world, times] of [["/goal do the quiz", PAGE, 1], ["/goal do the quiz", MAIL, 0], ["/goal write mom an email about my homework and send it", MAIL, 0]] as const) {
+    const a = start(t, { ...free, world });
+    a.brains[0]!.ev.ready();
+    a.session.from({ t: "text", text: words });
+    await a.act(SEND);
+    const job = held(a)!;
+    a.session.close(CLOSING);
+    const b = start(t, { ...free, world });
+    b.session.from(job);
+    b.brains[0]!.ev.ready();
+    await sleep(20);
+    void b.act(SEND);
+    await sleep(600);
+    assert.equal(b.of("review").length, 1 - times, "an answer is not counted down: a timed question waits for nobody");
+    assert.equal(sent(b), times, `${words} in ${world.front.app}`);
+  }
+});
+
 test("the window hears of a send before the press, and takes it back only when the press surely did not happen", async (t) => {
   for (const [code, did] of [["", ["send"]], ["changed", []], ["taken", []], ["elevated", ["send"]], ["gone", ["send"]], ["failed", ["send"]]] as const) {
     const d = start(t, { ...free, world: MAIL });

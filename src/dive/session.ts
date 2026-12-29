@@ -11,7 +11,7 @@ import type { Eyes, Hands, HandsEvent, Noticed } from "./hands.ts";
 import { createLog } from "./noticed.ts";
 import { isPasswordWindow, mayBeNamed, type Kind, type RuleOf } from "./policy.ts";
 import { divePrompt } from "./prompt.ts";
-import { createGoal, pursues, type So } from "./goal.ts";
+import { createGoal, endOf, manyAnswers, pursues, type So } from "./goal.ts";
 import { createQuiet, givesUp } from "./quiet.ts";
 import { general, type Teacher, NOTHING_FOUND } from "./learn.ts";
 import type { PictureMaker } from "./picture.ts";
@@ -205,6 +205,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     now, free: () => !closed && !stopped && !acting && !studying && !thinking && !reviews.size && !writing && !taken && brain !== undefined && up && perMinute() < TIGHT,
     nudge: (text) => void look(undefined, true).then(() => { if (closed || stopped || !goal.on) return; quiet.works(); ownTry = true; brain?.tell(text); }),
     did: () => done(),
+    sent: () => deeds.list.filter((k) => k === "send").length,
     ended(how, why, o) {
       tellJob();
       if (!o.small) quiet.open();
@@ -233,7 +234,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const l = deeds.for === wished() || goal.on ? deeds.list : [];
     const lines = Object.entries(DONE).flatMap(([kind, word]) => { const n = l.filter((k) => k === kind).length; return n ? [`${n === 1 ? "One was" : `${n} were`} ${word}`] : []; });
     if (!lines.length) return "";
-    return ` So far: ${lines.join("; ")}. ${meansMany(goal.words || wish()) ? "Go on with the rest, none twice." : "Do not do that again."}`;
+    return ` So far: ${lines.join("; ")}. ${meansMany(goal.words || wish()) ? "Go on with the rest, none twice." : goal.on && manyAnswers(goal.words) ? "That can be one answer or round of many: go on with the rest, none twice." : "Do not do that again."}`;
   }
   let told = "";
   /** The window hears what the long job is, when that changes: at once, because IMPEX can end at any moment. */
@@ -246,7 +247,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const text = goal.on ? JSON.stringify(job) : "";
     if (text !== told) { told = text; say(job); }
   }
-  const twice = (kind: Kind) => ownTry && (goal.byItself || pickedUp) && deeds.list.includes(kind) && !meansMany(goal.words || wish());
+  const twice = (kind: Kind, talks = false) => ownTry && (goal.byItself || pickedUp) && deeds.list.includes(kind) && !meansMany(goal.words || wish()) && !(kind === "send" && !talks && goal.on && manyAnswers(goal.words));
   function pursue(text: string, byItself = false): void { const mine = wished(); if (deeds.for !== mine) deeds = { for: mine, list: [] }; goal.set(text, byItself); tellJob(); }
   function drop(): void { goal.clear(); tellJob(); }
   let pickedUp = false; // a job went on over a new connection
@@ -614,6 +615,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (passwords && noted.startsWith("I'm not looking")) say({ t: "note", text: "" });
     passwords = "";
     tellSees();
+    if (m.look === undefined && !m.all) goal.changed();
     brain!.see(Buffer.from(m.d, "base64"));
     answer(true);
   }
@@ -682,7 +684,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
             from.add(words);
             if (words !== goal.words) refused.clear();
             pursue(words);
-            return { result: "Go on until all of it is reached." };
+            return { result: `Go on until all of it is reached.${((e) => (e ? ` ${e}` : ""))(endOf(words).say)}` };
           }
           if (g.state === "dropped") { drop(); return { result: "Good. Do what the user said last." }; }
           if (!goal.on) return { result: "Tell the user in one short sentence." };
@@ -760,7 +762,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       if (handsGone) return { error: "The mouse and keyboard cannot be used here. Point with show instead." };
       await untilIdle(); // they are using the mouse this moment: after them
       const out = await runSteps(wanted, {
-        hands, screen: () => screen, listed, words, used, untilWritten, autonomy: parts.autonomy, unasked, draft, review, again: twice, halted: parts.halted, signal: mine.signal, sleep,
+        hands, screen: () => screen, listed, words, used, untilWritten, autonomy: parts.autonomy, unasked, draft, review, again: twice, answers: () => goal.on && manyAnswers(goal.words), halted: parts.halted, signal: mine.signal, sleep,
         newWords: () => fresh,
         pointer: (at, step) => say({ t: "pointer", ...at, do: step.do }),
         makeWay: async (at) => { say({ t: "way", ...at }); await sleep(300); },

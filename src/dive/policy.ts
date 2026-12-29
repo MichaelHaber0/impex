@@ -158,6 +158,8 @@ const CHAT_APPS = /^(?:whatsapp|telegram|discord|slack|teams|ms-teams|msteams|si
 const CHAT_PAGES = /\b(?:whatsapp|messenger|telegram|discord|slack|microsoft teams|google chat|google messages|messages for web|instagram|linkedin|facebook|reddit|twitter|threads|bluesky|mastodon|live chat|support chat)\b|\/ x\b/i;
 const isMail = (f: Front | undefined) => Boolean(f && (MAIL_APPS.test(f.app) || (!CHAT_APPS.test(f.app) && MAIL_PAGES.test(f.title))));
 export const isChat = (f: Front | undefined): boolean => Boolean(f && (CHAT_APPS.test(f.app) || (!isMail(f) && CHAT_PAGES.test(f.title))));
+/** A mail or chat program, or such a page. */
+export const talks = (f: Front | undefined): boolean => isMail(f) || isChat(f);
 /** Programs in which enter is a new line or the next cell, never a send. */
 const EDITORS = /^(?:winword|excel|powerpnt|onenote|onenoteim|notepad|notepad\+\+|wordpad|soffice|scalc|swriter|code|cursor|vscodium|devenv|sublime_text|obsidian|notion|evernote|mspub|acrobat|photoshop|illustrator|figma|gimp.*)$/;
 /** A page says what it is at the end of its title, before the browser's own words. Anywhere else such a name is only a word: "Checkout - Excel Fitness". */
