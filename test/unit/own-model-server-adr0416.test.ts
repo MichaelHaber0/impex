@@ -270,7 +270,7 @@ test("ADR-0416: the test of a model judges by code: right answers, not nice word
 });
 
 /** `oci` as a small program: it answers from a table and writes down what it was asked to make. */
-function oracle(o: { arm?: boolean; disk?: number; full?: number; refuse?: string; broken?: string; lost?: boolean; there?: boolean; rules?: number; unattended?: boolean; paid?: boolean; a1?: number; copies?: number; assigned?: boolean; a2?: boolean; ruled?: boolean; stuck?: boolean }) {
+function oracle(o: { arm?: boolean; disk?: number; full?: number; refuse?: string; broken?: string; lost?: boolean; there?: boolean; rules?: number; unattended?: boolean; paid?: boolean; a1?: number; copies?: number; assigned?: boolean; a2?: boolean; ruled?: boolean; stuck?: boolean; again?: boolean }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-oci-"));
   const server = { id: "ocid1.instance.micro", "display-name": "main", "lifecycle-state": "RUNNING", shape: "VM.Standard.E2.1.Micro", "compartment-id": "ocid1.tenancy", "availability-domain": "AD-1" };
   const arm = { id: "ocid1.instance.arm", "display-name": "other", "lifecycle-state": "STOPPED", shape: "VM.Standard.A1.Flex", "shape-config": { ocpus: 1, "memory-in-gbs": 6 } };
@@ -286,7 +286,7 @@ function oracle(o: { arm?: boolean; disk?: number; full?: number; refuse?: strin
     ["compute image list", data([{ id: "ocid1.image" }])],
     ["limits value list", data([{ name: "standard-a1-core-count", value: o.a1 ?? 2 }, { name: "standard-e2-1-micro-count", value: 2 }, { name: "gpu-a10-count", value: 0 }, { name: "standard-e4-core-count", value: o.paid ? 6 : 0 }, ...["AD-1", "AD-2"].map((z) => ({ name: "standard-a2-core-count", "scope-type": "AD", "availability-domain": z, value: o.a2 ? 8 : 0 }))])],
     ["limits quota list", o.ruled ? data([{ id: "ocid1.quota" }]) : ""],
-    ["os bucket list", ""], ["os bucket create", "{}"], ["iam dynamic-group list", ""], ["iam dynamic-group create", "{}"], ["iam policy list", ""],
+    ["os bucket list", ""], ["os bucket create", "{}"], ["iam dynamic-group list", o.again ? data([{ id: "ocid1.group" }]) : ""], ["iam dynamic-group create", "{}"], ["iam dynamic-group update", "{}"], ["iam policy list", o.again ? data([{ id: "ocid1.rights" }]) : ""],
     ["compute boot-volume-attachment list", data([{ "lifecycle-state": "ATTACHED", "boot-volume-id": "ocid1.bootvolume.micro" }])],
     ["get-volume-backup-policy-asset-assignment", o.assigned ? data([{ id: "a" }]) : ""],
     ["bv boot-volume-backup list", data([...Array(o.copies ?? 0).fill({ "lifecycle-state": "AVAILABLE" }), { "lifecycle-state": "TERMINATED" }])], ["bv backup list", ""],
@@ -309,7 +309,7 @@ case "$* " in
     printf '%s' '${data({ id: "ocid1.instance.new" })}';;
   *"limits quota create"*|*"limits quota update"*) [ -n "${o.stuck ? "yes" : ""}" ] || touch "${dir}/locked"; echo '{}';;
   *"resource-availability get"*"--limit-name standard-a2-core-count --availability-domain AD-"*) if [ -f "${dir}/locked" ]; then printf '%s' '${data({ available: 0, used: 0, "effective-quota-value": 0 })}'; else printf '%s' '${data({ available: 8, used: 0, "effective-quota-value": null })}'; fi;;
-  *"os object put"*|*"iam policy create"*) for a in "$@"; do a="\${a#file://}"; case "$a" in */job.json) cp "$a" "${dir}/job";; */policy.json) cp "$a" "${dir}/policy";; esac; done; echo '{}';;
+  *"os object put"*|*"iam policy create"*|*"iam policy update"*) for a in "$@"; do a="\${a#file://}"; case "$a" in */job.json) cp "$a" "${dir}/job";; */policy.json) cp "$a" "${dir}/policy";; esac; done; echo '{}';;
 ${cases}
   *) echo "not expected: $*" >&2; exit 9;;
 esac
@@ -386,8 +386,17 @@ test("ADR-0416: create.sh --unattended makes no server; it lays down the exact f
   assert.ok(r.changes.some((c) => c.includes("bucket create") && c.includes("NoPublicAccess")));
   assert.ok(r.changes.some((c) => c.includes("dynamic-group create") && c.includes("Any {instance.id = 'ocid1.instance.micro'}")));
   assert.ok(r.policy!.every((p) => p.includes(`request.utc-timestamp before '${r.job.until}'`)), "every right ends by itself");
-  assert.deepEqual(r.policy!.map((p) => /-ask to (.*?) in tenancy/.exec(p)?.[1]), ["read objects", "read instances", "{INSTANCE_CREATE, INSTANCE_IMAGE_READ, VNIC_CREATE, VNIC_ATTACH, SUBNET_ATTACH, NETWORK_SECURITY_GROUP_UPDATE_MEMBERS, VNIC_ASSOCIATE_NETWORK_SECURITY_GROUP}"]);
+  assert.deepEqual(r.policy!.map((p) => /-ask to (.*?) in tenancy/.exec(p)?.[1]), ["read objects", "read instances", "read instance-images", "read app-catalog-listing", "read vcns", "read subnets", "read vnics", "read network-security-groups", "manage instance-family", "use virtual-network-family", "{INSTANCE_CREATE, INSTANCE_IMAGE_READ, VNIC_CREATE, VNIC_ATTACH, SUBNET_ATTACH, NETWORK_SECURITY_GROUP_LIST_MEMBERS, NETWORK_SECURITY_GROUP_LIST_SECURITY_RULES, NETWORK_SECURITY_GROUP_UPDATE_MEMBERS, VNIC_ASSOCIATE_NETWORK_SECURITY_GROUP}"]);
+  assert.ok(r.policy!.every((p) => !/ (use|manage) /.test(p) || p.includes("where all {request.operation = 'LaunchInstance', ")), "a wide right holds for the one call that makes a server, so nothing can be changed or deleted");
   assert.doesNotMatch(r.stdout + r.stderr, /[0-9a-f]{64}/, "the password is not shown");
+});
+
+test("E-2187: the same line pasted again puts the new rights in the place of the old ones", { skip: bash ? false : "needs bash, jq and openssl" }, () => {
+  const r = oracle({ unattended: true, again: true });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.changes.some((c) => c.includes("iam policy update --policy-id ocid1.rights") && c.includes("--force")));
+  assert.ok(!r.changes.some((c) => /iam (policy|dynamic-group) create/.test(c)));
+  assert.ok(r.policy!.some((p) => p.includes("read app-catalog-listing in tenancy")));
 });
 
 test("ADR-0416: create.sh --unattended gives no right in an account that may have servers that cost money, or when Oracle does not say", { skip: bash ? false : "needs bash, jq and openssl" }, () => {

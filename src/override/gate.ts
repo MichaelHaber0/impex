@@ -12,6 +12,8 @@ import type { Risk, Tool } from "../tools/registry.ts";
 export interface FullAccessTask {
   /** Said within the last hour or during this task; until the task ends or he closes it. */
   open(): boolean;
+  /** Opened by his safeword, not only by the no-guardrails setting (ADR-0478), which leaves IMPEX's own safety code shut. Not there: by the word. */
+  byWord?(): boolean;
   /** For the record: a step that ran although a rule or a doubt stood against it. */
   letThrough(tool: string, what: string): void;
 }
@@ -39,6 +41,9 @@ function movesMoney(tool: Tool<any>, input: unknown, risk: Risk, userText: strin
   return [...labels, ...named].some((l) => PAY_CONTROL.test(l));
 }
 
+/** Open by his word: only that reaches IMPEX's own safety code and what he has switched off. */
+export const openByWord = (access: FullAccessTask | undefined): boolean => access?.open() === true && access.byWord?.() !== false;
+
 /** A step full access changes nothing about: every question, rule and refusal stays as it is without it. */
 export const staysShut = (tool: Tool<any>, input: unknown, risk: Risk, userText: string): boolean =>
   movesMoney(tool, input, risk, userText) || touchesSecrets(tool, input, risk);
@@ -54,6 +59,9 @@ export interface StepBefore {
   held?: Hold;
   review?: string;
   verdict: Verdict;
+  /** It is the no-guardrails setting that is open, not his word: the tool itself refuses a change of the safety code, so he is not asked about one,
+   *  and what IMPEX may do by itself (`fullAccessIsYes`: his level, which still decides about money) is asked as ever. */
+  setting?: boolean;
   /** Rules he already said yes to in this task. */
   agreed: ReadonlySet<string>;
 }
@@ -88,14 +96,14 @@ export function withFullAccess(s: StepBefore): StepAfter {
   // His own words name everything in it, or he said yes to this rule before in this task: no question about the rule. A click
   // carries no words, so for a screen tool only his yes counts. After outside text every step is asked about anew.
   const settled = !rule || (own && !s.tool.interaction) || (!s.tainted && s.agreed.has(rule));
-  const change = own ? undefined : ownChange(s);
+  const change = own || s.setting ? undefined : ownChange(s);
   const against = [
     ...(settled ? [] : [`${s.held!.his!.replace(/[.\s]+$/, "")}.${s.tainted ? "" : ` ${ONE_YES}`}`]),
     ...(!change || (!s.tainted && s.agreed.has(change.rule)) ? [] : [`${change.why}.${s.tainted ? "" : ` ${ONE_YES}`}`]),
     ...(s.verdict.decision === "deny" ? [s.verdict.why!] : []),
   ].join(" Also: ");
   const review = s.review && s.tainted && !own ? s.review : undefined;
-  const asks = s.verdict.decision === "ask" && !(s.tool.fullAccessIsYes && !s.tainted) ? s.verdict.reason : undefined;
+  const asks = s.verdict.decision === "ask" && !(s.tool.fullAccessIsYes && !s.tainted && !s.setting) ? s.verdict.reason : undefined;
   const aside = [rule, change?.rule, s.verdict.decision === "deny" ? "a doubt he was asked about" : undefined].filter((x) => x !== undefined);
   const verdict: Verdict = against ? { decision: "ask", reason: against, why: against }
     : review ?? asks ? { decision: "ask", reason: (review ?? asks)!, why: (review ?? asks)! }

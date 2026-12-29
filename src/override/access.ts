@@ -14,7 +14,8 @@ interface Begun { at: number; n: number }
 /** What a proof signs: this job and the number the PC gave out for it. */
 const promise = (nonce: string, job: string) => `impex job ${nonce}\n${job}`;
 
-export function createAccess(o: { now: () => number; letThrough: FullAccessTask["letThrough"] }) {
+/** `standing`: his no-guardrails setting (ADR-0478) opens every task of his, but not what only the word opens (`byWord`). */
+export function createAccess(o: { now: () => number; letThrough: FullAccessTask["letThrough"]; standing?: () => boolean }) {
   let count = 0;
   /** Everything that began up to here is over. */
   let shut: Begun = { at: -Infinity, n: 0 };
@@ -55,7 +56,8 @@ export function createAccess(o: { now: () => number; letThrough: FullAccessTask[
       const born = begin();
       const then = openings().filter((x) => x.until > born.at);
       const since = () => (chat === undefined ? openings() : [said.get(chat)]).some((x) => x && x.n > born.n && !over(x));
-      return { open: () => then.some((x) => !over(x)) || since(), letThrough: o.letThrough };
+      const byWord = () => then.some((x) => !over(x)) || since();
+      return { open: () => byWord() || o.standing?.() === true, byWord, letThrough: o.letThrough };
     },
     /** A job from his other computer has it here right now. */
     lent: () => running().length > 0,

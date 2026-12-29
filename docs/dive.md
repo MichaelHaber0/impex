@@ -35,6 +35,13 @@ interrupt it; it goes on where it stopped. Black pencil only for now, and no rea
 Dive does not answer "I can't" before it really tried: IMPEX sends it back to work twice, with other ways. It does the whole job, checks it and improves what is weak, but sends, buys and deletes nothing you did not ask for. If something did not work in
 the end, it says so and why.
 
+## It watches live
+The eye in the bar shows it: a red dot while IMPEX sees your screen, orange while it does not look (passwords can be seen, or the computer gives no picture), crossed out in red when you switched it off. Press the eye to switch it off or on.
+IMPEX looks at the screen about ten times a second on your PC and sends Google a picture as soon as something changes, but at most one a second: Google takes no more. After you scrolled or something moved, it also sends the last seconds as small pictures in their order. On Windows it notices clicks, scrolling, that you type (never what or how much) and windows that open, close, move or change, by the program's name. It does not comment on it unless you ask.
+
+## Hide it
+**Ctrl + Alt + H** (or the line in the bar) hides Dive, and the same keys bring it back. It goes on seeing, hearing and working. A small sign in the corner says so and shows its answers. A question that needs you brings the bar back. Esc twice stops the work, hidden or not. You can choose other keys in the settings.
+
 ## Several monitors
 Dive sees all of them: with every wish, and after it opened an app, it gets one picture of all monitors side by side with their numbers. It works on one at a time, because it needs a sharp picture of that one to click well, and goes to
 another by itself when the work is there. A window that opened on another monitor is named with its number. Private does the same by the names of the controls.
@@ -47,9 +54,13 @@ If no free model answers at all it says so once, waits longer and longer (up to 
 Any job of three steps or more goes on by itself in the same way until it is done. When the connection to Google breaks, Windows' helper ends, or IMPEX is started again, Dive goes on with the job.
 It gives up only when nothing at all was done for three hours. Google ends each connection after about an hour: Dive finishes the step it is at, connects again and goes on with the job.
 
+**To the real end** (ADR-0475). "Play X" goes on until the game itself shows its end (final score, result of the match, credits), through every round, menu and queue. "Do this assignment" means every
+question answered and read through, and then handed in when the page has a button for it, without another question (with "Ask me before risky steps" on, it still asks). "But don't turn it in" keeps the last
+press for you. When you asked for "turn it in", Dive only says it is done if its own record holds a step that sent something; otherwise it tells you that it has no record of handing it in.
+
 **Games.** It can hold keys down, turn the view with the mouse and click where the mouse is. It gets about one picture a second and needs a second or more to think, so card, board, puzzle,
 turn-based and slow point-and-click games are what it is made for. Shooters, racing and anything that needs quick reactions are too fast for it. Games with a guard against
-cheating programs may block it or your account: do not use it in online games. No game has been played through with it yet.
+cheating programs may block it or your account: do not use it in online games such as Fortnite; Dive does nothing to hide from such a guard. No game has been played through with it yet.
 
 ## On your iPhone
 See this PC on FaceTime and tell it what to do, from anywhere (ADR-0457). The PC has to be on, with IMPEX running.

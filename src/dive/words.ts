@@ -68,16 +68,18 @@ const ONE_VERB: Array<[RegExp, string]> = [
   [/\bthrow (?:away|out)\b/gi, "delete"], [/\b(?:throw|put|move) (.{1,60}?) (?:away|out|(?:in|into|to) the (?:bin|trash|garbage))\b/gi, "delete $1"],
   [/\b(?:turn|switch) (it |that |this |them )?on\b/gi, "enable $1"], [/\b(?:turn|switch) (it |that |this |them )?off\b/gi, "disable $1"], [/\bset ?up\b/gi, "setup"],
   [/\b(?:shut|power) (?:(?:it|this|that|my|the|windows|pc|computer|laptop) ){0,2}down\b|\bdisable\s+(?:my|the|this) (?:pc|computer|laptop)\b/gi, "shutdown"],
-  [/\b(?:log|sign) (?:me |us )?(?:out|off)\b(?! (?:the|an?|this|that|these|those) (?!accounts?|sessions?|web ?site|site|app|page|user|computer|pc|browser))(?: (?:of|from)\b)?/gi, "signout"], [/\b(?:hand|turn) (it |that |this |the \w+ |my \w+ )?in\b/gi, "submit $1"],
+  [/\b(?:log|sign) (?:me |us )?(?:out|off)\b(?! (?:the|an?|this|that|these|those) (?!accounts?|sessions?|web ?site|site|app|page|user|computer|pc|browser))(?: (?:of|from)\b)?/gi, "signout"], [/\b(?:hand|turn)ing (it |that |this |them |everything |(?:the|my) \w+ )?in\b/gi, "submitting $1"], [/\b(?:handed|turned) (it |that |this |them |everything )?in\b/gi, "submitted $1"], [/\b(?:hand|turn) (it |that |this |them |everything |(?:the|my) \w+ )?in\b/gi, "submit $1"],
   [/\b(?:share|show|present) (?:my|the|this|our) screen\b/gi, "sharescreen"], [/\b(?:start|make|place) (?:an? |the )?(?:video |voice |phone )?call (?:to|with)\b/gi, "call"],
 ];
 /** Said with the verb of a button, and no wish for one: "allow me to see it", "leave it as it is", "clear the selection", "call it Report", "send me that here". */
 const NOT_MEANT = [
-  /\b(?:allow|let) (?:me|us|yourself) (?:to )?(?:see|know|read|look|think|check|watch|hear|have|finish|explain|show|tell|ask|try|say|understand)\b/gi,
+  /\b(?:allow|let) (?:me|us|yourself) (?:to )?(?:see|know|read|look|think|check|watch|hear|have|finish|explain|show|tell|ask|try|say|understand)\b(?![^.;!?]{0,30}\b(?:first|before)\b)/gi,
   /\bleave (?:[^.,;!?]{1,60}? )?(?:as (?:it|they|that) (?:is|are|was|were)|as is|alone|open|there|unchanged|untouched|like (?:that|this))\b/gi,
   /\bclear (?:the |my |this |that )?(?:\w+ ){0,2}selection\b/gi, /\bcall (?:it|this|that)(?= (?!now\b|off\b|back\b|again\b|in\b|please\b)["'\p{L}\p{N}])/giu,
   /\bsend me\b(?! (?:an? |the |that |this |another )?(?:\w+ )?(?:e-?mails?|mail|texts?|sms|message|copy|note|reminder|invitation|invite|link|file|pdf)\b)(?!.{0,60}\b(?:by|via|per|to my|on (?:whatsapp|telegram|signal|slack))\b)/gi,
 ];
+/** One word for each verb. */
+const verbs_ = (raw: string): string => ONE_VERB.reduce((s, [from, to]) => s.replace(from, to), raw);
 /** The line with one word for each verb, and without what only sounds like a wish. */
 const read = (raw: string): string => ONE_VERB.reduce((s, [from, to]) => s.replace(from, to), NOT_MEANT.reduce((s, r) => s.replace(r, "one"), raw));
 /** A sentence that begins like this is a new job: what was wished before it is over. */
@@ -138,7 +140,7 @@ const KEPT: Record<string, string> = {
 const FIRST_THEM = new RegExp([
   String.raw`\b(?:ask|consult|check with|wait for|confirm with) me\b`, String.raw`\bshow (?:it |this |that |them |these |those )?(?:to )?me\b.{0,30}\b(?:first|before)\b|\bshow (?:it|this|that|them) to me\b`,
   String.raw`\b(?:until|till|unless|once|when|after|as soon as|before) i(?:['’]ve| have)? (?:say|said|tell|told|give|okay|ok|approve|confirm|look|looked|check|checked|see|seen|read|review|reviewed|agree|allow)\b`,
-  String.raw`\blet me (?:\w+ )?(?:look|check|see|read|review|decide|approve|do)\b|\bso (?:that )?i can (?:\w+ )?(?:check|look|see|read|review|decide|approve|send|do)\b`,
+  String.raw`\blet me (?:\w+ )?(?:look|check|see|read|review|decide|approve|do)\b|\bi(?: still)?(?: want|(?:['’]d| would) like| need| have|['’]ll have) to (?:\w+ )?(?:go (?:over|through)|look (?:over|at|through)|check|read|review|proof-?read|see) (?:it|this|that|them|everything)\b|\b(?:just )?leave (?:it|this|that|them) in (?:the|my|a) \w+|\bso (?:that )?i can (?:\w+ )?(?:check|look|see|read|review|decide|approve|send|do)\b`,
   String.raw`\bleave (?:\w+ ){0,3}(?:to|for) me\b|\bi(?:['’]?ll| will)? do (?:the (?:last|final) (?:step|press|click|bit|part)|the rest|(?:it|that|this) myself)\b|\b(?:stop|wait|pause|hold (?:off|on)) (?:right |just )?(?:before|with|on)\b`,
 ].join("|"), "i");
 const LATER = /\b(?:hold it|stop there|not now|not today|get my (?:ok|okay|yes|approval))\b|\b(?:send|post|submit|publish|delete|remove|restart|install|run|start|open) (?:it|that|this|them) (?:at|in|on|tomorrow|tonight|later|next)\b/i;
@@ -148,13 +150,30 @@ const TOLD = /\b(tell|text|write|message|e-?mail|mail|ask|remind) (?!me\b|it\b|t
 const NO_ASKING = /\b(?:don['’]?t|do not|no need to|never|stop|without|not) (?:\w+ ){0,2}?(?:ask|wait|check|show|confirm)(?:ing)?(?: (?:with|for|it to))?(?: me)?(?: (?:first|again|before))?(?=\W|$)|\bdon['’]?t (?:forget|hesitate)(?: to)?\b/gi;
 const AND_SEND = /(?:\b(?:and|then)|,) (?:then )?(?:just )?(?:send|post|submit) (?:it|that|this|them)(?: off| out| to \w+| now| right away)?\W*$/i;
 const ONLY_A_DRAFT = /\b(?:only|just)(?: \w+){0,2} (?:a )?drafts?\b|\b(?:just|only) (?:draft|prepare|write)\b|\bdrafts? only\b|\bready to (?:send|post|submit|go)\b/i;
+/** Handing in and sending that they want left alone, in whatever words: "without submitting", "but I submit it", "skip the submission", "leave it unsubmitted". */
+const KEEPS = new RegExp([
+  String.raw`\b(?:un(?:submitted|sent|published|posted))\b`,
+  String.raw`\b(?:not?|never|nothing|without|skip|except|avoid|minus|besides|(?:leave|leaving) (?:out|off)|apart from|other than|instead of|rather than|(?:every|any)thing but|all but|short of|before|until|till|unless|almost|ready (?:to|for)|don['’]?t|do not|(?:need|should|must)n['’]?t|stop|hold|wait|leave|let me(?! know)|allow me)\b(?:(?!\b(?:and|then)\b)[^.,;!?]){0,30}?\bsubmi(?:t|ts|tted|tting|ssion)\b|\bone (?:who|that|to) submits?\b|\b(?:only|just) (?:save|fill|prepare)\b(?![^.;!?]{0,60}\b(?:submit|send|post|publish|reply))|\b(?:save|fill)(?: \w+){0,3} only\b`,
+  String.raw`(?:^|[.,;!?]\s*|\b(?:but|and|then|so|because|since|as|that|where|when|if|after|once)\s+)(?:i|we)(?:['’]?(?:ll|m|d|re))?\s(?:(?!(?:want|need|told|asked|expect|would like|['’]?d like|have|had|got|gotta|must|should|forgot|supposed|when|if|once|after|can|can['’]t|cannot|could|couldn['’]t|didn['’]t) )[\w'’]+ ){0,4}?submit(?:ting)?\b`,
+  String.raw`\bi(?:['’]?d| would)? (?:want|like|prefer|rather|love|need) (?:to )?(?:\w+ ){0,3}?submit\b(?<!\byou to (?:\w+ ){0,3}submit)`,
+  String.raw`\bsubmi(?:t|tting|ssion)\b[^.,;!?]{0,20}?\b(?:(?:is|are|stays?|will be|remains) (?:mine|my|up to me|on me|for me)|nothing|to me|alone|later|can wait|has to wait|is not|isn['’]?t|by myself)\b`,
+].join("|"), "i");
+/** "Don't stop until it is submitted", "keep going till you submit it": the hand-in is the end they want, not a limit. */
+const TO_THE_END = /\b(?:(?:don['’]?t|do not|never|without) (?:you )?(?:stop|quit|rest|pause|give up)(?:ping|ting|ing)?|(?:keep|go|stay) (?:going|working|on|at it)|continue|work)(?: (?:on it|working|going|at it|with it))? (?:until|till|unless|before)\b(?! (?:i|we)\b)/gi;
+/** "Ok, turn it in now", "looks good, you can submit it": nothing else in the whole line, so it takes back what they kept before. */
+const GO = /^\W*(?:(?:ok(?:ay)?|yes|yep|yeah|sure|alright|now|and|then|so|fine|great|good|perfect|done|(?:it|that|this|all|everything)(?:['’]?s| is| looks?)? (?:good|fine|great|right|ok(?:ay)?|perfect|correct)|(?:looks|sounds) (?:good|fine|great|right|ok(?:ay)?|perfect)|i (?:have )?(?:checked|read|looked at|reviewed) (?:it|that|this|everything)|(?:you )?(?:can|may|should)|please|go ahead(?: and)?|just|impex)\W+)*(submit|send|post|publish)(?: (?:it|this|that|them|everything|(?:my|the) \w+))?(?: (?:now|please|then|off|for me|thanks?|thank you))*\W*$/i;
+/** Speech comes in pieces and a question is no yes: "then send it" may be the rest of "don't send it yet". */
+export const goesNow = (line: string): boolean => !line.includes("?") && !/^\W*(?:and|then|so)\b/i.test(line) && GO.test(read(line).replace(/\s+/g, " ")) && !HOLDS_BACK.test(line);
+
 /** "I'll delete them myself", "don't install anything", "but ask me first": the last press of this kind stays theirs, however few questions they want. */
 export function keepsForThemselves(words: string, kind: string): boolean {
   const verbs = KEPT[kind];
   if (!verbs) return false;
   const doing = verbs.replace(/\w+(?: \w+)?/g, (v) => `${v.split(" ")[0]!.replace(/e$/, "")}\\w*ing`);
   const theirs = new RegExp(`\\b(?:don['’]?t|do not|never|not|i['’]?ll|i will|let me|i want to) (?:\\w+ ){0,3}?(?:${verbs})\\b|\\b(?:no|without|before|not) (?:\\w+ ){0,2}?(?:${doing})\\b|(?:^|, ?|\\band )i (?:${verbs}) (?:it|that|them|this)\\b`, "i");
-  return current(words).map((l) => read(l).replace(TOLD, "$1 $2").replace(NO_ASKING, " ")).some((l) => theirs.test(l) || FIRST_THEM.test(l) || LATER.test(l) || (kind === "send" && ((ONLY_A_DRAFT.test(l) && !AND_SEND.test(l)) || THEMSELVES.test(l.replace(/\b(?:to|for|with|about|send|mail|e-?mail|text|message) myself\b/gi, "")))));
+  const lines = current(words), from = kind === "send" ? lines.findLastIndex(goesNow) + 1 : 0; // their last word counts
+  if (kind === "send" && lines.slice(from).some((l) => KEEPS.test(verbs_(l).replace(NO_ASKING, " ").replace(TO_THE_END, " ")))) return true;
+  return lines.slice(from).map((l) => read(l).replace(TOLD, "$1 $2").replace(NO_ASKING, " ")).some((l) => theirs.test(l) || FIRST_THEM.test(l) || LATER.test(l) || (kind === "send" && ((ONLY_A_DRAFT.test(l) && !AND_SEND.test(l)) || THEMSELVES.test(l.replace(/\b(?:to|for|with|about|send|mail|e-?mail|text|message) myself\b/gi, "")))));
 }
 
 /** Did they ask for a message to go out? `by`: the button when it is one of another kind than Send. */
