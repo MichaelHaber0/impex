@@ -20,7 +20,7 @@ certificate from a shop (from 49 euros a year). The owner chose the free one. It
 - One step in `pc-app.yml` before `build-pc-app.ts`: compile the launcher, have SignPath sign it, put it at `dist/pc-app/IMPEX-Setup.exe`. `build` takes a file that is there
   as it is, and packs the same one as `launcher/IMPEX.exe`. Sign once and use that file again until `src/desktop/app` changes: every signing needs a person's approval.
 - In the same change the installer's first window gets a link to the privacy page (SignPath wants it shown during installation).
-- The page has to say then: "Free code signing provided by SignPath.io, certificate by SignPath Foundation".
+- The page, the text of the releases and the ADR say then that IMPEX is signed. The page has to say: "Free code signing provided by SignPath.io, certificate by SignPath Foundation".
 
 ## Limits
 - The Foundation may refuse, and takes its time. Then only the Store or a paid certificate is left.
