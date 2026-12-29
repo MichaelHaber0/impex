@@ -203,6 +203,47 @@ try {
     is(access().at(-1)?.control === false, `nobody allowed it yet: ${JSON.stringify(access())}`);
     is(all().length && helpers().length === 1, `one helper: ${helpers().join(" | ")}`);
   });
+  // Diagnosis (E-2524), taken out again before the merge: the same step many times, with everything macOS wrote about it when it goes wrong.
+  const times = Number(process.argv.find((x) => x.startsWith("--again="))?.slice(8) ?? 0);
+  if (times) {
+    const root = (...x: string[]) => { try { return execFileSync("/usr/bin/sudo", x, { encoding: "utf8", timeout: 90_000, maxBuffer: 256 * 1024 * 1024 }); } catch (e) { return `${String(e).slice(0, 300)}`; } };
+    const db = "/Library/Application Support/com.apple.TCC", told = () => execFileSync("/usr/bin/osascript", ["-l", "JavaScript", "-e", "ObjC.import('Foundation'); $.NSDistributedNotificationCenter.defaultCenter.postNotificationNameObjectUserInfoDeliverImmediately('com.apple.accessibility.api', $(), $(), true)"], { stdio: "ignore" });
+    const shotSize = (n: string) => { picture(n); const f = path.join(pictures, `${chip}-${n}.png`); return fs.existsSync(f) ? fs.statSync(f).size : 0; };
+    let bad = 0;
+    for (let n = 1; n <= times; n++) {
+      if (n > 1) {
+        await end();
+        for (const s of ["Accessibility", "ScreenCapture"]) root("/usr/bin/tccutil", "reset", s, "org.duckdns.theimpex.app");
+        open();
+        await isUp("1.0.1");
+        const had = access().length;
+        openDive();
+        for (let i = 0; i < 100 && access().length === had; i++) await sleep(100);
+        await sleep([0, 300, 1000, 3000, 6000][n % 5]!);
+      }
+      const from = access().length - 1, before = access().at(-1), ok = async (s: number) => { const t = Date.now(); while (Date.now() - t < s * 1000) { const l = access().slice(from).at(-1); if (l?.control && l.screen) return true; await sleep(200); } return false; };
+      const t = Date.now();
+      allow();
+      told();
+      const good = await ok(15);
+      console.log(`    ${n}: ${good ? "allowed" : "REFUSED"} after ${Date.now() - t} ms, before ${JSON.stringify(before)}, now ${JSON.stringify(access().at(-1))}, picture ${shotSize("again")}`);
+      if (good) continue;
+      bad++;
+      const said = root("/usr/bin/log", "show", "--last", "2m", "--style", "compact", "--info", "--debug", "--predicate", 'subsystem == "com.apple.TCC" OR process == "tccd"');
+      fs.writeFileSync(path.join(pictures, `tcc-${n}.log`), said);
+      console.log(`      ${switches()}\n      ${root("/usr/bin/sqlite3", `${db}/TCC.db`, "PRAGMA integrity_check; PRAGMA journal_mode; SELECT count(*) FROM access; SELECT service, client, auth_value FROM access WHERE service IN ('kTCCServiceAccessibility','kTCCServiceScreenCapture');").trim().replace(/\n/g, " | ")}\n${root("/bin/ls", "-l", db)}`);
+      told();
+      console.log(`      told again: ${await ok(10)}`);
+      allow(); told();
+      console.log(`      written again: ${await ok(10)}`);
+      root("/usr/bin/killall", "tccd"); await sleep(1500); told();
+      console.log(`      tccd again: ${await ok(10)}, picture ${shotSize(`refused-${n}`)}`);
+      await end(); open(); await isUp("1.0.1"); openDive();
+      console.log(`      IMPEX again: ${await ok(20)}, picture ${shotSize(`refused-${n}-after`)}`);
+    }
+    console.log(`    ${bad} of ${times} refused`);
+    process.exit(bad ? 1 : 0);
+  }
   await check("once the person allows IMPEX, Dive goes on by itself", async () => {
     allow();
     // System Settings also tells every program that runs; whoever writes the switch by hand has to do that too.

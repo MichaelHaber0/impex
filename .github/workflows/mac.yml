@@ -48,3 +48,30 @@ jobs:
           path: dive-pictures
           if-no-files-found: ignore
           retention-days: 7
+
+  # Diagnosis (E-2524), taken out again before the merge.
+  switches:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+        code: [mine, joined]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v5
+      - if: matrix.code == 'joined'
+        run: git fetch --depth=1 origin 84c8a3482c9fa69c7ce708ec1762cee3c2ab998a && git checkout FETCH_HEAD -- src
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: node scripts/check-mac-app.ts --again=25
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: switches-${{ matrix.os }}-${{ matrix.code }}
+          path: dist/mac-app-pictures/
+          if-no-files-found: ignore
+          retention-days: 7
