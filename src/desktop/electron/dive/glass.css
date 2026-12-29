@@ -16,10 +16,3 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: transparent;
 #hand.gone { opacity: 0; }
 @keyframes press { 0% { transform: scale(.4); box-shadow: 0 0 0 3px #ffd700; } 100% { transform: scale(1.5); box-shadow: 0 0 0 1px rgba(255, 215, 0, 0); } }
 @media (prefers-reduced-motion: reduce) { #marks g, #marks .line { animation: none; } }
-/* While the bar is hidden: who looks and listens, small, in a corner. It can't be clicked and is in no picture. */
-#sign { position: fixed; right: 14px; top: 10px; max-width: 420px; display: flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 14px; background: rgba(0, 0, 0, .82); color: #fff; font: 600 13px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
-#sign[hidden] { display: none; }
-#sign i { flex: none; width: 9px; height: 9px; border-radius: 50%; background: #8a8a8a; }
-#sign[data-eye="live"] i, #sign[data-eye="slow"] i { background: #ff3b30; box-shadow: 0 0 8px rgba(255, 59, 48, .9); }
-#sign[data-eye="hidden"] i, #sign[data-eye="lost"] i { background: #ff9d2e; }
-#sign span { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }

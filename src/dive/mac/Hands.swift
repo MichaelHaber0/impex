@@ -722,11 +722,27 @@ enum AX {
     }
     private static let filler: Set<String> = ["the", "button", "link", "icon", "field", "box", "tab", "menu", "item", "entry", "text", "bar", "row", "and", "for", "with"]
     static func alike(_ name: String, _ aim: String) -> Bool {
-        let name = name.lowercased(), aim = aim.lowercased()
-        if name.isEmpty { return false }
-        if aim.contains(name) || name.contains(aim) { return true }
-        let words = aim.split(whereSeparator: { " -\"'".contains($0) }).map(String.init).filter { $0.count > 2 && !filler.contains($0) }
-        return !words.isEmpty && words.filter { name.contains($0) }.count * 2 > words.count
+        // Whole words, never letters inside of one: "1" is not "12" and "a" is not "radio", or a click on one answer of a test goes to its neighbour.
+        let n = wordsOf(name), a = wordsOf(aim)
+        if n.isEmpty || a.isEmpty { let plain = name.trimmingCharacters(in: .whitespaces); return !plain.isEmpty && plain == aim.trimmingCharacters(in: .whitespaces) }
+        let numbers = a.filter(isNumber)
+        // "answer 3 of question 2" says two numbers: which one is on the button nobody knows.
+        if n.count == 1 && isNumber(n[0]) && Set(numbers).count > 1 { return false }
+        if holds(a, n) || holds(n, a) { return true }
+        if numbers.contains(where: { !n.contains($0) }) { return false }
+        let words = a.filter { $0.count > 2 && !isNumber($0) && !filler.contains($0) }
+        return !words.isEmpty && words.filter { w in n.contains { $0 == w || (w.count > 3 && $0.hasPrefix(w)) } }.count * 2 > words.count
+    }
+    /** Small letters, but one that stands alone stays as it is: "A" is an answer, "a" only a word. */
+    private static let wordly = try! NSRegularExpression(pattern: "(?<![\\p{L}\\p{N}])-?\\p{N}+(?:[.,/:]\\p{N}+)*|\\p{L}+")
+    private static func wordsOf(_ s: String) -> [String] {
+        let plain = s.replacingOccurrences(of: "\u{2212}", with: "-") as NSString
+        return wordly.matches(in: plain as String, range: NSRange(location: 0, length: plain.length)).map { let w = plain.substring(with: $0.range); return w.count == 1 ? w : w.lowercased() }
+    }
+    private static func isNumber(_ w: String) -> Bool { w.last?.isNumber ?? false }
+    private static func holds(_ all: [String], _ part: [String]) -> Bool {
+        if part.count > all.count { return false }
+        return (0...(all.count - part.count)).contains { Array(all[$0..<($0 + part.count)]) == part }
     }
     static func at(_ x: Int, _ y: Int, _ near: String) -> Map {
         let p = CGPoint(x: x, y: y)

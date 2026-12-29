@@ -19,9 +19,11 @@ Google's live model takes at most one picture a second, and the free tier 65,000
   how many is never told (it could be a password). The model gets it with the user's next words or a tool's answer, so it never talks by itself about it.
 - **The eye** in the bar shows live, slow, not looking (passwords), lost or off, and switches it (`watch` in `data/dive.json`). Off: no film, no
   picture, no notes; Dive works by the names of controls. A lost picture is said at once and tried again (2 to 30 s apart).
-- **Hiding** (`tuck` in `dive.cjs`): Ctrl+Alt+H, taken only while Dive is open, changeable. Everything goes on. A small sign on the pane says
-  that IMPEX sees and hears, and shows what it answers; it can't be switched off, because a hidden Dive that watches must be noticed. Without
-  a key to bring it back, it does not hide. A question that needs an answer brings the bar back; Esc twice still stops.
+- **Hiding** (`tuck` in `dive.cjs`): Ctrl+Alt+H, taken only while Dive is open, changeable. Everything goes on. **Changed 2026-12-29 (owner: "hide completely
+  like u cant see anything of it until u press ctrl alt h again")**: the small sign, the drawings and IMPEX's pointer go too, and neither a question nor an
+  end of the talk brings the bar back. Because nobody can see a question then, none goes by itself after five seconds and none runs out: it waits
+  for the press (`hidden` in `session.ts`; on the owner's phone questions still work). If another program holds the key, Dive does not hide.
+  "Open Dive" in the tray and Dive's own keys bring it back as well. IMPEX's tray icon and the system's own microphone sign stay. Esc twice still stops.
 
 ## Consequences
 - Pictures still go to Google only in Live, and none while passwords can be seen; notes of such a time are thrown away.

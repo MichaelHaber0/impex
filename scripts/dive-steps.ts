@@ -176,15 +176,12 @@ export function diveSteps(h: Harness): Step[] {
         return `scrolling seen, ${sent} pictures in 7.5 s; load of the bar ${still.toFixed(1)}% still, ${moving.toFixed(1)}% while it scrolls; off and on again in ${s} s`;
       } finally { await h.ask('if (globalThis.ear) electron.ipcMain.removeListener("dive", ear); long.destroy(); return 1;'); await pane(true); }
     }],
-    ["hidden with its key it still hears, sees and answers, says so in a small sign, and the key brings it back", async () => {
-      const visible = () => h.ask(`return ${page("bar")}.isVisible();`);
-      const sign = () => inside("glass", 'const s = document.getElementById("sign"); return s.hidden ? "" : s.textContent;') as Promise<string>;
+    ["hidden with its key nothing of it can be seen, whatever happens, while it hears, sees and answers; the key brings it back", async () => {
+      const visible = () => h.ask(`return ${page("bar")}.isVisible() || ${page("glass")}.isVisible();`);
       h.expect(Boolean(await h.ask('return electron.globalShortcut.isRegistered("Control+Alt+H");')), "the key is not taken");
       await inside("bar", 'document.getElementById("hide").click(); return 1;');
-      await h.until("the bar is gone", 5, async () => !(await visible()));
-      await h.until("the sign", 5, async () => /sees your screen and hears you.*Ctrl \+ Alt \+ H/.test(await sign()));
+      await h.until("all of it is gone", 5, async () => !(await visible()));
       await shot("3-hidden");
-      await pane(false);
       await sleep(3000);
       const sounds = talk().sounds, pictures = talk().pictures;
       await h.ask('globalThis.red = new electron.BrowserWindow({ x: 60, y: 60, width: 500, height: 300 }); red.showInactive(); void red.loadURL("data:text/html,<body style=background:red>"); return 1;');
@@ -193,16 +190,18 @@ export function diveSteps(h: Harness): Step[] {
       h.expect(talk().pictures > pictures, "no picture while hidden");
       await h.ask("red.destroy(); return 1;");
       await sleep(1500); // the list of windows is slow for a moment on the test display when one goes
-      await pane(true);
-      talk().say({ serverContent: { outputTranscription: { text: "I am still here." }, turnComplete: true } });
-      await h.until("its words in the sign", 5, async () => /still here/.test(await sign()));
+      const drawn = await call("draw while hidden", "show", { marks: [{ kind: "text", x: 500, y: 500, text: "Here" }] });
+      h.expect(/hidden/.test(drawn), drawn);
       const looked = await call("look while hidden", "look", {});
       h.expect(!/no picture/i.test(looked), looked);
+      talk().say({ serverContent: { outputTranscription: { text: "I am still here." }, turnComplete: true } });
+      await sleep(1000);
       h.expect(!(await visible()), "it came back by itself");
       const back = pressHideKeys();
       if (!back) await h.tray("Open Dive");
       await h.until("the bar is back", 5, async () => Boolean(await visible()));
-      h.expect((await sign()) === "", "the sign stays");
+      h.expect(Boolean(await h.ask(`return ${page("bar")}.isVisible() && ${page("glass")}.isVisible();`)), "a part of it stays away");
+      await h.until("what it said while it was hidden", 5, async () => (await inside("bar", 'const s = document.getElementById("said"); return s.hidden ? "" : s.textContent;')) === "I am still here.");
       return `sound and pictures went on; brought back ${back ? "with the key" : "from the tray (no way to press keys here)"}`;
     }],
     ["it answers in words and draws on the screen", async () => {

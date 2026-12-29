@@ -18,7 +18,7 @@ const PATH = "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGene
 const QUIET_MS = 20_000;
 const SETUP_MS = 20_000;
 /** The session's memory is cut back to `KEEP` tokens once it holds `FULL`: every answer costs what the memory holds, and the free tier allows 65,000 tokens a minute. */
-const FULL = 24_000, KEEP = 12_000;
+const FULL = 14_000, KEEP = 7_000; // 2026-12-29: at twice this three answers used up the minute, and a test stopped after three questions
 const MAX_RETRIES = 4;
 
 /** What IMPEX needs of a WebSocket; Node's own, or a stand-in in tests. */

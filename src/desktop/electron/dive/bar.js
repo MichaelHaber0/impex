@@ -22,14 +22,14 @@ function show(next) {
   send({ t: "busy", on: ["thinking", "working", "paused", "review"].includes(next) });
 }
 
-let fade;
+let fade, away = false; // away: the bar is hidden, so what it says stays until somebody can read it
 function words(id, text) {
   $(id).hidden = !text;
   if (text) $(id).textContent = text;
   $("words").hidden = ["heard", "said", "note"].every((x) => $(x).hidden);
   $("words").scrollTop = 1e6;
   clearTimeout(fade);
-  if (!$("words").hidden) fade = setTimeout(() => { if (!$("words").matches(":hover")) for (const x of ["heard", "said", "note"]) words(x, ""); }, 25_000);
+  if (!away && !$("words").hidden) fade = setTimeout(() => { if (!$("words").matches(":hover")) for (const x of ["heard", "said", "note"]) words(x, ""); }, 25_000);
 }
 let answer = "", answered = true;
 function said(m) {
@@ -144,7 +144,7 @@ let filmedAt, source; // when the last picture came onto the film; what is filme
 const GLANCE_MS = 100, SEND_MS = 1000, SHEET_MS = 6000, MOMENT_MS = 350, MOMENTS = 6;
 let gap = GLANCE_MS, glancedAt = 0, later, sender, sentAt = 0, unsent = false, last = null, movedAt = 0;
 let moments = [], sheetAt = 0, happened = []; // happened: what IMPEX's helper and this page noticed, in words
-let eye = "off", told = "", failures = 0, again_;
+let eye = "off", failures = 0, again_;
 
 /** A screen that stands still gives no new pictures, so the time of the last one says from when on this is what the screen shows. */
 function film_(mine) { film.requestVideoFrameCallback(() => { if (mine !== watching) return; filmedAt = Date.now(); film_(mine); glance(); }); }
@@ -240,6 +240,13 @@ function picture(look) {
   pen.drawImage(film, 0, 0, canvas.width, canvas.height);
   canvas.toBlob(async (b) => { if (b && open) send({ t: "picture", d: await b.arrayBuffer(), at, from, ...(look === undefined ? {} : { look }) }); }, "image/jpeg", .74);
 }
+/** A page glides on for a moment after it was scrolled: a picture of that shows each thing where it will not be when it is clicked. So one that
+ *  was asked for is taken once the screen stands still, or after STILL_MS where it never does (a film, a game). */
+const STILL_MS = 1200, RESTS_MS = 250;
+function whenStill(look, since = Date.now()) {
+  if (open && ready_() && Date.now() - movedAt < RESTS_MS && Date.now() - since < STILL_MS) return void setTimeout(whenStill, 60, look, since);
+  picture(look);
+}
 const spare = [];
 function keepMoment() {
   const c = spare.pop() ?? document.createElement("canvas"), h = Math.round(520 * film.videoHeight / film.videoWidth);
@@ -282,8 +289,6 @@ function eyeIs(next = eye) {
   $("eye").title = EYE[is];
   $("eye").setAttribute("aria-label", EYE[is]);
   $("eye").setAttribute("aria-pressed", String(settings.watch !== false));
-  const now = `${is} ${micIsOn()}`;
-  if (now !== told) { told = now; send({ t: "sign", eye: is, mic: micIsOn() }); }
 }
 $("eye").onclick = () => send({ t: "settings", change: { watch: settings.watch === false } });
 /** All screens in one picture, as they stand on the desk, each with its number: so IMPEX knows what is where. */
@@ -349,7 +354,7 @@ function use(next) {
   for (const f of fields) { if (document.activeElement === f && f.tagName === "TEXTAREA") continue; const v = next[f.dataset.key]; if (f.type === "checkbox") f.checked = Boolean(v); else f.value = v ?? ""; }
   for (const b of $("colors").children) b.setAttribute("aria-checked", String(b.dataset.color === next.textColor));
   for (const k of KEYS) if (choosing !== k) $(k.id).textContent = words_(next[k.key] ?? "");
-  $("hide").title = `Hide me. ${words_(next.hideKeys ?? "")} brings me back; I keep working`;
+  $("hide").title = `Hide me. ${words_(next.hideKeys ?? "")} brings me back; until then nothing of me shows, and I keep working`;
   eyeIs();
 }
 for (const f of fields) f.onchange = () => send({ t: "settings", change: { [f.dataset.key]: f.type === "checkbox" ? f.checked : f.value } });
@@ -460,7 +465,7 @@ window.dive.on((m) => {
     case "hush": hush(); break;
     case "keys": keysWork(m); break;
     case "note": if (m.allow) note(m.text, "Open the switch", () => send({ t: "allow", what: m.allow })); else note(m.text); break;
-    case "look": if (m.anew && source) void watchScreen({ ...source, look: m.look }); else picture(m.look); break;
+    case "look": if (m.anew && source) void watchScreen({ ...source, look: m.look }); else whenStill(m.look); break;
     case "overview": void overview(m).catch(() => {}); break;
     case "watch": void watchScreen(m); break;
     case "watch-failed": lostSight(m.quiet); break;
@@ -468,6 +473,7 @@ window.dive.on((m) => {
     case "reviewed": reviewed(); break;
     case "settings": use(m.settings); break;
     case "mic": if (m.on) void micOn(); else micOff(); break; // the owner's phone has the word, or gives it back
+    case "hidden": away = m.on; words("note", $("note").hidden ? "" : $("note").textContent); break;
     case "focus": box.focus(); break;
     case "offline": open = false; eyeIs(); held = Boolean(m.job); hush(); reviewed(); show("connecting"); words("note", m.text); break;
     case "ended": open = false; eyeIs(); hush(); reviewed(); micOff(); show("off"); note(m.text); break;

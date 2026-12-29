@@ -19,7 +19,19 @@ is; and nothing checked whether the work was handed in. While it waited for a ma
   judge alike, and their last word counts: "ok, turn it in now" takes "don't turn it in yet" back.
 - "Let me check it first" now holds the last press back; before, only longer sentences did.
 
+## Changed 2026-12-29: a test stopped after three questions, and clicks landed beside the target
+The owner's first real try. His PC's log held no line about it, so the causes come from the code, each shown by a test, not from his run.
+- Places: a click used a place from before a scroll in the same act (now refused: "take the place from the new picture", and old control numbers are
+  forgotten); a picture was taken in the middle of a smooth scroll (now it waits up to 1.2 s until the screen stands still); the helper looked for the named
+  control by letters, so answer "1" fitted "12" and "A" fitted "radio", and the click went up to 44 px to the neighbour (now whole words, both helpers).
+- Stopping: "yo do this math test" or "answer these questions" was no goal; a job that became a goal by itself ended at the first "reached" (now only up to 5
+  steps, or with a send on the record); a test nothing went out of gets one more round first (scroll to the end, unanswered questions, Submit); after steps it is
+  asked to go on after 1.5 s instead of 4 to 60 s; every result of a step repeats the goal; the live model's memory is half as large (14,000 tokens cut to 7,000),
+  because three answers used up Google's free minute.
+- The log now has `dive_act` (kinds of steps, how many were done, tokens a minute) and `dive_goal`, without any word of the screen or of the user.
+
 ## Limits
+- Not measured: how well Google's real model remembers with the smaller memory. The goal is repeated for that reason.
 - The record knows that something was sent, not what. One answer sent in a quiz counts as a send; the model still has to see the page say so twice.
 - One picture a second and a second or more of thinking: card, board, puzzle, trivia and turn-based games. Not shooters such as Fortnite.
 - Dive does nothing to get around or hide from a game's protection against automatic play, and tells the model not to.

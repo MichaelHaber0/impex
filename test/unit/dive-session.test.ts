@@ -785,6 +785,32 @@ test("who works on elsewhere during the five seconds is waited for", async (t) =
   assert.match(String((await p).result), /done/);
 });
 
+// Hidden means that nothing shows, not even a question (owner, 2026-12-29): then none may go by itself, and none may run out before he can see it.
+test("while Dive is hidden a question waits without an end, also one that was already there, and only the press goes on", async (t) => {
+  for (const before of [true, false]) {
+    const d = start(t, { world: mail });
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    d.session.from({ t: "text", text: "send that mail to Sam" });
+    if (before) d.session.from({ t: "hidden", on: true });
+    let done = false;
+    const p = d.act({ do: "click", x: 1, y: 1 }).finally(() => (done = true));
+    await asked(d);
+    if (!before) d.session.from({ t: "hidden", on: true });
+    assert.equal(d.of("review").at(-1)!.hold, true);
+    t.mock.timers.tick(3_600_000);
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual([done, went(d)], [false, false], "nobody could see it");
+    assert.match(String((await d.brains[0]!.ev.call({ id: "s", name: "show", args: { marks: [{ kind: "text", x: 1, y: 1, text: "here" }] } })).error), /hidden/);
+    d.session.from({ t: "hidden", on: false });
+    t.mock.timers.tick(60_000);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(done, false, "back again it does not go by itself either");
+    d.session.from({ t: "review", id: d.of("review").at(-1)!.id, ok: true });
+    t.mock.timers.reset();
+    await p.catch(() => {});
+  }
+});
+
 // "no not him" typed into the bar landed in the chat that the next step brought to the front, and was sent there (E-1809).
 test("while the user writes into the bar nothing moves, and what they wrote goes first", async (t) => {
   const d = start(t);
@@ -989,7 +1015,7 @@ test("a goal: it is asked to go on until it sees twice that it is reached, and t
   ev.ready();
   g.session.from({ t: "text", text: "play the whole game to the end" });
   await g.act({ do: "click", x: 500, y: 500, target: "Save" });
-  await on(6000);
+  await on(3000);
   assert.equal(told().length, 1);
   assert.match(told()[0]!, /"play the whole game to the end"/);
   ev.thinking(true);
@@ -1208,7 +1234,7 @@ test("a small job that is done stays quiet: it is asked once, says no second tim
   d.session.from({ t: "text", text: "now sort them by name please" });
   await d.act(...Array.from({ length: 3 }, () => ({ do: "move", x: 5, y: 5 })));
   await on(20 * 60_000);
-  assert.ok(told() <= 5, String(told()));
+  assert.ok(told() <= 7, String(told()));
   assert.equal(d.of("note").filter((n) => n.text).length, 0);
 });
 
@@ -1913,4 +1939,36 @@ test("eyes only: the first question can be older than their first look, and is a
   const never = start(t, { noHands: "computer control is off", parts: { eyes: () => ({ guard() {}, secret: async () => { throw new Error("broken"); }, close() {} }) } });
   await sleep(50);
   assert.match(never.of("note").at(-1)!.text, /did not start/);
+});
+
+test("a test on a web page: three answers and a look further down are not its end (owner, 2026-12-29)", async (t) => {
+  let clock = 1_000_000;
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const on = async (ms: number) => { for (let i = 0; i < ms / 1000; i++) { clock += 1000; t.mock.timers.tick(1000); await sleep(2); } };
+  const d = start(t, { settings: { asks: false }, parts: { now: () => clock } }), ev = d.brains[0]!.ev;
+  const told = () => d.brains[0]!.told.filter((x) => x.includes("From IMPEX")).length;
+  ev.ready();
+  d.session.from({ t: "text", text: "yo take this math test" });
+  for (let i = 0; i < 3; i++) assert.match(JSON.stringify(await d.act({ do: "click", x: 300, y: 300 + i * 100, target: "answer B" })), /Not finished yet/);
+  await d.act({ do: "scroll", x: 500, y: 500, dy: 5 });
+  ev.said("Done.", false); ev.said("", true); ev.thinking(false);
+  await on(3000);
+  assert.equal(told(), 1, "it is told to go on within seconds");
+  const reached = async () => String((await ev.call({ id: "g", name: "goal", args: { state: "reached", why: "done" } })).result);
+  assert.match(await reached(), /answer every question that has no answer yet/);
+  assert.match(await reached(), /Look at the screen/);
+  assert.equal(d.of("note").filter((n) => /^Done/.test(n.text)).length, 0);
+  assert.match(await reached(), /Tell the user/);
+  const acts = d.logs.map((l) => JSON.stringify(l)).filter((l) => l.includes("dive_act"));
+  assert.equal(acts.length, 4, "the log shows what it did");
+  assert.equal(acts.some((l) => /answer B|math/.test(l)), false, "without a word of what stood there");
+});
+
+test("a place on the page from before a scroll is not clicked any more (owner, 2026-12-29)", async (t) => {
+  const d = start(t, { settings: { asks: false } });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "take this math test" });
+  const out = JSON.stringify(await d.act({ do: "scroll", x: 500, y: 500, dy: 5 }, { do: "click", x: 300, y: 600, target: "answer C" }));
+  assert.match(out, /new picture/);
+  assert.equal(d.world.did.some((x) => x.startsWith("left")), false);
 });

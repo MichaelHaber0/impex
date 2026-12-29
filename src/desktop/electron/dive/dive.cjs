@@ -28,7 +28,6 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
   let live = false;
   let shortcut = "", held = false; // the keys, and whether Windows gave them to this window
   let hidden = false, hideKeys = "", hideHeld = false; // the bar is out of sight, Dive goes on; the keys for that, taken only while it is open
-  let sign = { eye: "none", mic: false }, says = "", saysTimer = null;
   let retry = null;
   let silentSince = 0, talkingSince = 0; // no answer from IMPEX, or a session with it
   let ready = false; // the bar's page listens
@@ -180,7 +179,7 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
   }
 
   /** It is the user's turn. On the phone too. */
-  function over(text) { tuck(false); works(null); toBar({ t: "ended", text }); phone?.({ t: "state", state: "stopped" }); phone?.({ t: "note", text }); }
+  function over(text) { works(null); toBar({ t: "ended", text }); phone?.({ t: "state", state: "stopped" }); phone?.({ t: "note", text }); }
 
   /** IMPEX is starting, restarting or was updated: a while of trying, then it is the user's turn. */
   function tryAgain(what, why) {
@@ -224,9 +223,7 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
     switch (m.t) {
       case "cover": return;
       case "happened": if (m.click) follow(); break;
-      case "said": case "note": if (hidden && m.text) whisper(m.text, m.t === "said"); break;
-      case "review": tuck(false); break; // it needs an answer
-      case "open": talkingSince = Date.now(); use(m.settings); if (phone) link.send({ t: "phone", on: true }); if (job) link.send({ ...job, t: "resume" }); break;
+      case "open": talkingSince = Date.now(); use(m.settings); if (phone) link.send({ t: "phone", on: true }); if (hidden) link.send({ t: "hidden", on: true }); if (job) link.send({ ...job, t: "resume" }); break;
       case "job": return works(m.words ? m : null);
       case "settings": use(m.settings); break;
       case "mode": live = m.mode === "live"; void watchScreen(); break;
@@ -239,7 +236,7 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
         if (m.all && displays().length > 1) return void overview().then(() => toBar(m));
         break;
       }
-      case "pointer": case "draw": return toGlass({ ...m, from: share(screen.getCursorScreenPoint()) });
+      case "pointer": case "draw": return hidden ? undefined : toGlass({ ...m, from: share(screen.getCursorScreenPoint()) });
       case "way": return makeWay(m);
       case "acted": if (!m.taken) acted(); break; // they have the keyboard: the rest of what they type must not land here
       case "hush": toGlass({ t: "clear" }); break;
@@ -297,33 +294,21 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
 
   // ---------- out of sight (ADR-0472) ----------
   const nice = (keys) => keys.replaceAll("Control", "Ctrl").replaceAll("Super", MAC ? "Command" : "Windows").replaceAll("+", " + ");
-  const SIGNS = { live: "sees your screen", slow: "sees your screen (slowly)", hidden: "is not looking now", lost: "can't see the screen", off: "", none: "" };
-  function signNow() {
-    const does = [SIGNS[sign.eye], sign.mic ? "hears you" : ""].filter(Boolean).join(" and ") || "is hidden";
-    toGlass({ t: "sign", on: hidden, eye: sign.eye, text: says || `IMPEX ${does}${hideHeld ? ` · ${nice(hideKeys)}` : ""}` });
-  }
-  /** What it has to say while the bar is hidden stands in the sign for a moment. */
-  function whisper(text, more) {
-    says = `${more ? says : ""}${text}`.slice(-300);
-    clearTimeout(saysTimer);
-    saysTimer = setTimeout(() => { says = ""; signNow(); }, 9000);
-    signNow();
-  }
-  /** Hidden, everything goes on: the pictures, the microphone, the work, Esc twice. */
+  /** Hidden, nothing of Dive is on the screen, whatever happens, until the user brings it back: no bar, no drawing, no pointer, no sign. The rest
+   *  goes on: the pictures, the microphone, the work, Esc twice. A question waits for as long as they can't see it (session.ts). */
   function tuck(on) {
     if (!alive(bar) || hidden === on || (on && !ready)) return;
-    if (on && !hideHeld && !held) { toBar({ t: "note", text: `Another program uses ${nice(hideKeys)}. Choose other keys to bring me back first, in the settings.` }); return; }
+    if (on && !hideHeld) { toBar({ t: "note", text: `Another program uses ${nice(hideKeys)}. Choose other keys to bring me back first, in the settings.` }); return; }
     hidden = on;
-    says = "";
-    if (on) bar.hide(); else { bar.showInactive(); place(); }
-    signNow();
+    toBar({ t: "hidden", on });
+    link?.send({ t: "hidden", on });
+    if (on) { toGlass({ t: "hidden" }); bar.hide(); glass.hide(); } else { glass.showInactive(); bar.showInactive(); place(); }
   }
   function takeHide(wanted) {
     if (hideHeld) globalShortcut.unregister(hideKeys);
     hideKeys = wanted;
     try { hideHeld = alive(bar) && wanted !== shortcut && globalShortcut.register(wanted, () => { const back = hidden; tuck(!hidden); if (back) { take_(bar); toBar({ t: "focus" }); } }); } catch { hideHeld = false; }
-    if (!hideHeld) tuck(false);
-    signNow();
+    if (!hideHeld) tuck(false); // no key would bring it back
   }
 
   // ---------- open, close, shortcut ----------
@@ -345,7 +330,6 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
     works(null);
     if (hideHeld) globalShortcut.unregister(hideKeys);
     hideHeld = hidden = false;
-    clearTimeout(saysTimer);
     clearTimeout(retry);
     clearTimeout(wayTimer);
     clearInterval(listTimer);
@@ -415,7 +399,6 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
       case "phone": setUpPhone?.(); break;
       case "close": close(); break;
       case "hide": tuck(true); break;
-      case "sign": sign = { eye: m.eye, mic: Boolean(m.mic) }; signNow(); break;
       case "scrolled": link?.send({ t: "scrolled", dir: m.dir }); break;
       case "watch-again": if (mayLook()) void watchScreen(); else toBar({ t: "watch-failed", quiet: true }); break; // asking for the screens would open macOS' question again
     }

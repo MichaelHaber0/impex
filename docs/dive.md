@@ -40,7 +40,7 @@ The eye in the bar shows it: a red dot while IMPEX sees your screen, orange whil
 IMPEX looks at the screen about ten times a second on your PC and sends Google a picture as soon as something changes, but at most one a second: Google takes no more. After you scrolled or something moved, it also sends the last seconds as small pictures in their order. On Windows it notices clicks, scrolling, that you type (never what or how much) and windows that open, close, move or change, by the program's name. It does not comment on it unless you ask.
 
 ## Hide it
-**Ctrl + Alt + H** (or the line in the bar) hides Dive, and the same keys bring it back. It goes on seeing, hearing and working. A small sign in the corner says so and shows its answers. A question that needs you brings the bar back. Esc twice stops the work, hidden or not. You can choose other keys in the settings.
+**Ctrl + Alt + H** (or the line in the bar) hides Dive, and the same keys bring it back. While it is hidden nothing of it is on the screen: no bar, no sign, no drawing, no pointer. It goes on seeing, hearing and working, and what it said last is there when you bring it back. A question, such as before paying, waits until then; nothing is paid without your press. "Open Dive" in the tray brings it back too. Esc twice stops the work, hidden or not. You can choose other keys in the settings.
 
 ## Several monitors
 Dive sees all of them: with every wish, and after it opened an app, it gets one picture of all monitors side by side with their numbers. It works on one at a time, because it needs a sharp picture of that one to click well, and goes to

@@ -1039,11 +1039,27 @@ public static class ImpexHands
 
     static bool Alike(string name, string aim)
     {
-        name = name.ToLowerInvariant(); aim = aim.ToLowerInvariant();
-        if (name.Length == 0) return false;
-        if (aim.Contains(name) || name.Contains(aim)) return true;
-        var words = aim.Split(' ', '-', '"', '\'').Where(delegate(string w) { return w.Length > 2 && !filler.Contains(w); }).ToList();
-        return words.Count > 0 && words.Count(delegate(string w) { return name.Contains(w); }) * 2 > words.Count;
+        // Whole words, never letters inside of one: "1" is not "12" and "a" is not "radio", or a click on one answer of a test goes to its neighbour.
+        List<string> n = WordsOf(name), a = WordsOf(aim);
+        if (n.Count == 0 || a.Count == 0) return name.Trim().Length > 0 && name.Trim() == aim.Trim();
+        var numbers = a.Where(IsNumber).ToList();
+        // "answer 3 of question 2" says two numbers: which one is on the button nobody knows.
+        if (n.Count == 1 && IsNumber(n[0]) && numbers.Distinct().Count() > 1) return false;
+        if (Holds(a, n) || Holds(n, a)) return true;
+        if (numbers.Any(delegate(string w) { return !n.Contains(w); })) return false;
+        var words = a.Where(delegate(string w) { return w.Length > 2 && !IsNumber(w) && !filler.Contains(w); }).ToList();
+        return words.Count > 0 && words.Count(delegate(string w) { return n.Any(delegate(string x) { return x == w || (w.Length > 3 && x.StartsWith(w, StringComparison.Ordinal)); }); }) * 2 > words.Count;
+    }
+    /** Small letters, but one that stands alone stays as it is: "A" is an answer, "a" only a word. */
+    static List<string> WordsOf(string s)
+    {
+        return Regex.Matches(s.Replace('\u2212', '-'), @"(?<![\p{L}\p{N}])-?\p{N}+(?:[.,/:]\p{N}+)*|\p{L}+").Cast<Match>().Select(delegate(Match m) { return m.Length == 1 ? m.Value : m.Value.ToLowerInvariant(); }).ToList();
+    }
+    static bool IsNumber(string w) { return char.IsDigit(w[w.Length - 1]); }
+    static bool Holds(List<string> all, List<string> part)
+    {
+        for (int i = 0; i + part.Count <= all.Count; i++) { int k = 0; while (k < part.Count && all[i + k] == part[k]) k++; if (k == part.Count) return true; }
+        return false;
     }
     static readonly HashSet<string> filler = new HashSet<string> { "the", "button", "link", "icon", "field", "box", "tab", "menu", "item", "entry", "text", "bar", "row", "and", "for", "with" };
 

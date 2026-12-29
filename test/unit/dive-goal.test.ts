@@ -112,3 +112,8 @@ test("while it waits for a match, something that moves on the screen brings the 
   for (; asked.length < 8; at += 1000) g.tick();
   assert.ok(asked.at(-1)! - asked.at(-2)! >= 59_000, "a still screen is not asked about that often");
 });
+
+test("a test or its questions in his everyday words are schoolwork to finish (owner, 2026-12-29)", () => {
+  for (const w of ["take this math test", "yo do this math test", "hey can you do the math test thats open right now", "help me with this math test", "solve these math problems", "answer these questions", "do all the questions", "answer every question on this page", "start the test and answer the questions"]) { assert.equal(pursues(w), true, w); assert.equal(endOf(w).kind, "work", w); }
+  for (const w of ["answer my question", "answer the question Tom sent me by mail", "start the test server", "solve the problem with my printer", "what is this test about"]) assert.equal(endOf(w).kind === "work", false, w);
+});
