@@ -27,7 +27,8 @@ Format:
 - Cause: the owner's real run stopped, because Oracle lists its paid A2 servers for his free account. No other paid kind is listed.
 - Changed: `deploy/model-host/create.sh --unattended` locks A2 with the account's own quota and goes on only when Oracle confirms that none is left.
 - Verified: `own-model-server-adr0416.test.ts` (Oracle is a stand-in); Oracle's real program sends the four new calls as Oracle's documentation has them (to a local stand-in).
-- Not verified: whether Oracle lets a free account set a quota. If it refuses, the line stops as before, gives no right and shows Oracle's words.
+- His run of 2026-12-29 went through: the quota, the right and the nightly copies are set. The server's order was then refused with 404 (E-2187): the right now
+  also has the reads Oracle's table of verbs asks for. Not verified until he pastes the line again.
 
 ## 2026-12-28: IMPEX has a computer of its own (Claude Code, branch claude/project-thread-r80sze, PR #410; E-2560, ADR-0469)
 - Changed: new `deploy/model-host/computer/` (Debian with screen, browser, office), `src/computer/`, `scripts/probe-own-computer.ts`; `gateway.mjs` hands on `/computer/`, `install.sh` sets it up last; `src/workspace/browser.ts` works in that browser where there is no Chrome.
