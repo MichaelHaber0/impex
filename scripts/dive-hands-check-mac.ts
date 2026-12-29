@@ -504,6 +504,10 @@ nr.addEventListener("input", () => { say(); if (nr.value.length === 4) code.focu
 document.querySelector("#ask").addEventListener("click", () => setTimeout(() => { document.title = "Dive page asked=" + confirm("Delete this project for good?"); }));</script>`;
 }
 
+if (only && !steps.some(([name]) => name.includes(only))) {
+  console.error(`No step has the words "${only}" in its name.`);
+  process.exit(2);
+}
 try {
   for (const [name, run] of steps) {
     if (only && name !== steps[0]![0] && !name.includes(only)) continue;
