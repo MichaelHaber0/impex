@@ -41,7 +41,7 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
 ## What runs where (2026-12-29 06:31 UTC, from the deploy reports)
 | Where | Runs | Since (UTC) | Way back |
 |-|-|-|-|
-| Owner's PC (folder `impex-core` on the Desktop; Node 24.24) | main a4424aaa | 2026-12-29 02:09 | quit the window, `git reset --hard 9815feed` in that folder (no `npm ci` needed), start again. Copies of `.env` and `data/`: the `pc-predeploy-…` folders in the PC's backups folder |
+| Owner's PC (folder `impex-core` on the Desktop; Node 24.24) | main d1f94387 | 2026-12-29 21:53 | quit the window, `git reset --hard a4424aaa` in that folder, start again. Copies of `.env` and `data/`: the `pc-predeploy-…` folders in the PC's backups folder |
 | Server, owner's agent (`impex.service`) | 8e93032e | 2026-12-29 06:27 | the updater: name 554c9b5e again |
 | Server, public iMessage line and its broker | 16ded802 | 2026-12-28 02:27 | `"line"` on 3ffa90ee in `deploy/live.json`, by the updater |
 | Server, public website (`impex-public.service`) | 3ffa90ee | 2026-12-28 00:32 | the updater, back to 100f8bcd |
