@@ -182,11 +182,9 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
         app.logger.error("inbox_failed", { detail: e instanceof Error ? e.message : String(e) });
       }
       // A channel that is down must not lose the reminder or stop the other jobs due now: the inbox and the push below still go out (audit B-04).
-      let reached = (opts.covers ?? []).length > 0;
       try {
         await opts.deliver(job, text, sessionId);
       } catch (e) {
-        reached = false;
         app.logger.warn("schedule_deliver_failed", { job: job.id, detail: app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });
       }
       // And to his phone, through every push channel that is set up (browsers and iPhone, ntfy): with the PC off
@@ -198,7 +196,7 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
         const files = reminder ? [] : filesIn(body);
         const extra = { category: kind ?? (reminder ? "reminder" as const : "message" as const), ...(kind ? { priority: kind === "problem" ? "high" as const : "normal" as const } : {}), ...(files.length ? { files } : {}), ...(reminder || kind === "problem" ? {} : { deferrable: true }), ...mark };
         // A reminder he set for one moment and no phone took is worth a mail, when only urgent things are mailed (ADR-0481).
-        const lastWay = reminder === true && !job.check && !reached && job.repeat === "none" && !job.everyMs && !job.cron && !job.trigger;
+        const lastWay = reminder === true && !job.check && job.repeat === "none" && !job.everyMs && !job.cron && !job.trigger;
         let sent = await app.notifier.deliver(body, { title, ...extra, skipChannels: [...covers, "email", "sms"] });
         if (!sent.delivered.some((c) => c !== "desktop") && (!sent.skipped || sent.skipped === "retry")) sent = await app.notifier.deliver(body, { title, ...extra, key: `fallback:${job.id}:${Date.now()}`, ...(lastWay ? { priority: "urgent" as const } : {}), skipChannels: [...covers, ...sent.delivered, ...sent.failed.map((f) => f.channel)] });
         if (sent.failed.length && !sent.delivered.some((c) => c !== "desktop")) app.logger.warn("schedule_not_on_phone", { job: job.id, failed: sent.failed.map((f) => f.channel) });

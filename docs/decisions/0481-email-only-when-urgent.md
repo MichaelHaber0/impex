@@ -21,5 +21,6 @@ could become the first one: results of scheduled tasks and goals, questions, res
 
 ## Known limits
 - A model that works in the background decides what it calls urgent (`notify_michael`); its description says that this emails him.
+- A background goal may still mail him one result when he ordered exactly that; only repeating tasks are held.
 - With no phone notification switched on, what is not urgent is seen only in the IMPEX window.
 - The feedback digests (`npm run feedback:mail`) wait in their folder.

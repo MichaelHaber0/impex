@@ -8,6 +8,11 @@ import { runWithOrigin } from "../../src/brain/initiative.ts";
 import { startAgent } from "../../src/cli/agent-runner.ts";
 import { createEmailChannel } from "../../src/email/channel.ts";
 import { emailTools } from "../../src/email/tools.ts";
+import { createCourier } from "../../src/notify/courier.ts";
+import { createInbox } from "../../src/notify/inbox.ts";
+import { createNotifier } from "../../src/notify/notifier.ts";
+import { runDueJobs } from "../../src/scheduler/runner.ts";
+import { createLogger } from "../../src/shared/logger.ts";
 import { createByEmail } from "../../src/notify/by-email.ts";
 import { NOTIFY_TOOL } from "../../src/notify/tools.ts";
 import { fakeGmail } from "./fake-gmail.ts";
@@ -113,7 +118,7 @@ test("a held task cannot mail him, however it writes his address; others still g
   const g = fakeGmail({ address: ME });
   const send = emailTools(g.gmail, { own: ["me@work.com"], keepOut: () => true }).find((t) => t.name === "email_send")!;
   const ctx = { signal: new AbortController().signal, now: () => Date.now() } as never;
-  for (const to of ["me", ME, `Michael <${ME.toUpperCase()}>`, "me@work.com", "me, me@work.com"]) await assert.rejects(async () => send.run({ to, subject: "Morning", body: "News" }, ctx), /only when something is urgent/, to);
+  for (const to of ["me", ME, `Michael <${ME.toUpperCase()}>`, "me@work.com", "me, me@work.com", "m.ichael+news@googlemail.com"]) await assert.rejects(async () => send.run({ to, subject: "Morning", body: "News" }, ctx), /only when something is urgent/, to);
   assert.equal(g.calls.sent.length, 0);
   await send.run({ to: "bob@x.com", cc: ME, subject: "Invoice", body: "Hi" }, ctx);
   assert.equal(g.calls.sent.length, 1);
@@ -141,4 +146,38 @@ test("notify_michael says that urgent also emails him", async () => {
     await app.tools.get(NOTIFY_TOOL)!.run({ text: "The shop is down.", urgent: true }, ctx);
     assert.equal(mails.length, 1);
   });
+});
+
+test("a summary he asked for is in the window when no phone takes it", async () => {
+  const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? "/tmp", "impex-by-email-"));
+  const timers: Array<() => void> = [], mails: string[] = [];
+  const inbox = createInbox(path.join(dir, "inbox.json"));
+  const courier = createCourier({ file: path.join(dir, "h.json"), prefsFile: path.join(dir, "p.json"), daily: "0 8 * * *", setTimer: (fn) => (timers.push(fn), fn), clearTimer: () => {} });
+  const n = createNotifier({ inbox, courier, logger: createLogger({ file: path.join(dir, "log.jsonl"), level: "info", secrets: [] }) });
+  n.addChannel({ name: "email", priority: 40, kind: "push", urgentOnly: () => true, send: async (t) => void mails.push(t) });
+  await n.notify("The site is built.", { category: "mission", title: "Goal finished" });
+  timers.at(-1)!();
+  await until(() => inbox.after(0).length > 1);
+  assert.equal(inbox.after(0)[1]?.title, "Daily summary");
+  assert.equal(mails.length, 0);
+  courier.stop();
+});
+
+test("with Telegram running, a one-time reminder that Telegram leaves out is still mailed", async () => {
+  const g = fakeGmail({ inbox: [], address: ME });
+  const { app } = testApp({}, {}, { gmail: g.gmail });
+  const mails: string[] = [];
+  app.notifier.addChannel({ name: "email", priority: 40, kind: "push", urgentOnly: () => true, send: async (t) => void mails.push(t) });
+  app.schedule.add({ objective: "call", message: "Call Bob", at: Date.now() - 1000, repeat: "none" });
+  await runDueJobs(app, app.schedule, { deliver: async () => {}, covers: ["telegram"], signal: new AbortController().signal });
+  assert.deepEqual(mails, ["Call Bob"]);
+});
+
+test("a wish file that cannot be read stops neither the start nor a message", () => {
+  const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? "/tmp", "impex-by-email-")), warned: string[] = [];
+  fs.mkdirSync(path.join(dir, "email-wish.json"));
+  const w = createByEmail({ file: path.join(dir, "email-wish.json"), warn: (d) => void warned.push(d) });
+  w.begin();
+  assert.equal(w.mode(), "urgent");
+  assert.ok(warned.length > 0);
 });

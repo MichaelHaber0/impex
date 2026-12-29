@@ -25,13 +25,17 @@ export function createByEmail(o: { file: string; now?: () => number; warn?: (det
     },
     empty: () => ({ mode: "urgent" }),
   });
-  const mode = () => store.read().mode;
-  const set = (m: EmailMode) => store.write({ mode: m, since: new Date(now()).toISOString() });
+  // A file that cannot be read or written never stops IMPEX or a message: the last known wish holds, "urgent" at first.
+  let last: { mode: EmailMode; since?: string } = { mode: "urgent" };
+  const why = (e: unknown) => o.warn?.(e instanceof Error ? e.message : String(e));
+  const read = () => { try { last = store.read(); } catch (e) { why(e); } return last; };
+  const mode = () => read().mode;
+  const set = (m: EmailMode) => { const next = { mode: m, since: new Date(now()).toISOString() }; store.write(next); last = next; };
   return {
     mode, set,
-    begin() { const s = store.read(); if (s.mode === "urgent" && !s.since) set("urgent"); },
+    begin() { const s = read(); if (s.mode === "urgent" && !s.since) try { set("urgent"); } catch (e) { why(e); } },
     holds(job) {
-      const s = store.read();
+      const s = read();
       if (!job || s.mode === "all") return false;
       const repeats = Boolean((job.repeat && job.repeat !== "none") || job.everyMs || job.cron || job.trigger);
       return repeats && (!s.since || Date.parse(job.createdAt) < Date.parse(s.since));

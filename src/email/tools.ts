@@ -52,6 +52,12 @@ function askedAgain(): boolean {
  */
 const fromMailbox = (input: Outgoing): boolean => Boolean(input.replyTo);
 
+/** Gmail delivers dots, "+anything" and googlemail.com to one mailbox. */
+const sameMailbox = (address: string): string => {
+  const a = address.trim().toLowerCase(), at = a.lastIndexOf("@"), gmail = /^(?:gmail|googlemail)\.com$/.test(a.slice(at + 1));
+  return gmail ? `${a.slice(0, at).replace(/\+.*$/, "").replaceAll(".", "")}@gmail.com` : a;
+};
+
 const HIMSELF = /^(?:me|myself)$/i;
 
 const isAccounts = (s: GmailClient | MailAccounts): s is MailAccounts => typeof (s as MailAccounts).resolve === "function";
@@ -87,8 +93,8 @@ export function emailTools(source: GmailClient | MailAccounts, opts: MailOptions
     return withHis(input, hisAddress() ?? await accounts.verify((await accounts.resolve({ ...(account ? { account } : {}), ...(input.replyTo ? { id: input.replyTo } : {}), purpose: "send" }, signal)).account, signal));
   }
   const isHis = (a: string, from: string): boolean => {
-    const address = (/<([^<>\s]+)>/.exec(a)?.[1] ?? a).trim().toLowerCase();
-    return address === from.toLowerCase() || accounts.list().some((x) => x.address?.toLowerCase() === address) || Boolean(opts.own?.includes(address));
+    const mailbox = sameMailbox(/<([^<>\s]+)>/.exec(a)?.[1] ?? a);
+    return [from, ...accounts.list().map((x) => x.address), ...(opts.own ?? [])].some((his) => his !== undefined && sameMailbox(his) === mailbox);
   };
   /** Before anything looks at the call, once his address is known: with "me" in it he was asked "OK to send this email to me?", and "sent to <his address>" was taken for an untrue answer. */
   const spelledOut = (input: Readonly<Record<string, unknown>>): Record<string, unknown> | undefined => {

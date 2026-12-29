@@ -1163,7 +1163,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     const note = ownChangeNote(changes, "A program I had started");
     if (!note || now() - toldOfChange < 10 * 60_000) return; // a program that goes on is told once
     toldOfChange = now();
-    void notifier.notify(note, { title: "A program changed IMPEX's own files", kind: "alert" }).catch(() => {});
+    void notifier.notify(note, { title: "A program changed IMPEX's own files", kind: "alert", urgent: true }).catch(() => {});
   });
   const baseShell = overrides.pcExec ?? hostExec(platform);
   // On the server and on a Mac IMPEX's own code changes only through edit_code and self_check, never a shell edit (as server_shell).
