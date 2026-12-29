@@ -24,3 +24,10 @@ npm run doctor    # checks the whole setup in plain words
 ```
 
 Keys, tokens and runtime data live in `.env` and `data/`, which are never committed.
+
+## Download, licence, code signing policy
+
+- Download for Windows and Mac: [the newest release](https://github.com/MichaelHaber0/impex/releases/latest). It keeps itself up to date.
+- IMPEX is open source under the [GNU AGPL, version 3 or later](LICENSE): anyone may use, change and share it, and has to share changes under the same licence, also
+  when they run it as a service for others. [Parts made by others](THIRD-PARTY-NOTICES.md) keep their own licence.
+- [Code signing policy](docs/code-signing.md) and [privacy](docs/store/privacy.md).

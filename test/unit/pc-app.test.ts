@@ -24,12 +24,27 @@ const tracked = execFileSync("git", ["ls-files"], { cwd: ROOT, encoding: "utf8" 
 test("the package holds IMPEX's code only, and no key", () => {
   const files = appFiles(tracked);
   assert.ok(files.includes("src/cli/app.ts") && files.includes("package.json") && files.includes("impex.mcp.json"));
-  assert.deepEqual(files.filter((f) => !/^(?:src\/|package\.json$|impex\.mcp\.json$)/.test(f) || /(?:^|\/)\.env|^src\/desktop\/.*\.cs$|^src\/.*\.(?:sqlite|jsonl|pem|key)$/.test(f)), []);
+  assert.deepEqual(files.filter((f) => !/^(?:src\/|package\.json$|impex\.mcp\.json$|LICENSE$|THIRD-PARTY-NOTICES\.md$)/.test(f) || /(?:^|\/)\.env|^src\/desktop\/.*\.cs$|^src\/.*\.(?:sqlite|jsonl|pem|key)$/.test(f)), []);
   assert.deepEqual(secretsIn(files.filter((f) => /\.(?:[cm]?[jt]s|json|html|css|md)$/.test(f)).map((name) => ({ name, text: fs.readFileSync(path.join(ROOT, name), "utf8") }))), []);
   assert.ok(!files.includes("src/business-os/saunders.ts"), "the owner's business");
   assert.ok(files.includes("src/dive/windows/Hands.cs"), "IMPEX Dive builds its mouse and keyboard from this file while it runs (E-2113)");
   for (const f of files.filter((n) => n.endsWith(".ts"))) assert.doesNotMatch(fs.readFileSync(path.join(ROOT, f), "utf8"), /^import [^;]*saunders\.ts"/m, f);
   assert.deepEqual(secretsIn([{ name: "a.ts", text: `const k = "gsk_${"a".repeat(48)}"` }]), ["Groq key in a.ts"]);
+});
+
+test("the package brings the open licence and names every part made by others (ADR-0461)", () => {
+  const files = appFiles(tracked);
+  const read = (f: string) => fs.readFileSync(path.join(ROOT, f), "utf8");
+  assert.ok(files.includes("LICENSE") && files.includes("THIRD-PARTY-NOTICES.md"));
+  assert.match(read("LICENSE"), /^\s+GNU AFFERO GENERAL PUBLIC LICENSE\s+Version 3/);
+  assert.equal(JSON.parse(read("package.json")).license, "AGPL-3.0-or-later");
+  const rows = read("THIRD-PARTY-NOTICES.md").split("\n").filter((l) => l.startsWith("|"));
+  const lock = JSON.parse(read("package-lock.json")) as { packages: Record<string, { license?: string; dev?: boolean; optional?: boolean }> };
+  for (const where of runtimePackages(lock)) {
+    const name = where.split("node_modules/").at(-1)!, licence = lock.packages[where]!.license ?? "none";
+    assert.match(licence, /^(?:MIT|Apache-2\.0|BSD-[23]-Clause|ISC)$/, `${name}: may it be part of an AGPL program? Look it up, then add it here and to the notices`);
+    assert.ok(rows.some((l) => l.includes(`\`${name}\``) && l.endsWith(`| ${licence} |`)), `${name} (${licence}) is missing in THIRD-PARTY-NOTICES.md`);
+  }
 });
 
 test("the packages IMPEX needs to run come along, those for its development do not", () => {

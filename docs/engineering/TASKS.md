@@ -13,6 +13,7 @@ is kept as an idea for the day the owner asks for more.
 | Task | Owner | Status | Evidence / next |
 |-|-|-|-|
 | IMPEX Dive in the Mac app: mouse, keyboard, eyes and voice as on Windows (ADR-0463, E-2520..E-2539) | Claude (Mac Dive thread) | done | branch `claude/project-thread-m5cpmp`; `dive-mac.test.ts`, `scripts/dive-hands-check-mac.ts` on GitHub's Macs (`mac.yml`) |
+| The Windows download signed for free by the SignPath Foundation (ADR-0461, E-2501; owner's ask of 2026-12-29) | Claude | waiting | licence and policy done; waits for the owner's form and SignPath's answer |
 | A computer of IMPEX's own on the free Oracle server (ADR-0469, E-2560; owner's ask of 2026-12-28) | Claude | waiting | PR 410 merged, on the server since 2026-12-28 22:04 UTC; waits for Oracle's free server, then `scripts/probe-own-computer.ts` against it |
 | Work on PDFs, photos and videos somebody has, and memory from ChatGPT or Claude, on both lines (ADR-0451..0453, E-2440..E-2442) | Claude (abilities thread) | done (merged) | branch `claude/project-thread-j3m8dy`, on top of PR 393; `edit-files.test.ts`; scripted models only; next: independent review, tonight's release |
 | iPhone shortcuts people ask for, on the owner's line and the public number: made as a file, described, explained (ADR-0384, E-1650..E-1659) | Claude | done (merged) | branch `claude/project-thread-nxokao`, draft PR 209; `test/unit/shortcut-*.test.ts`, `docs/evals/shortcuts-live-2026-12-24.md`; next: the release after PR 357, then a real iPhone |

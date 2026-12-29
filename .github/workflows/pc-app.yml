@@ -216,7 +216,7 @@ jobs:
           COMMIT: ${{ needs.approved.outputs.commit }}
           TAG: pc-v1.0.${{ github.run_number }}
         run: |
-          gh release create "$TAG" pc-app/* --repo "$GITHUB_REPOSITORY" --target "$COMMIT" --title "IMPEX 1.0.${{ github.run_number }}" --notes "Windows: IMPEX-Setup.exe. Mac with an Apple chip: IMPEX-Mac.dmg. Mac with an Intel chip: IMPEX-Mac-Intel.dmg. An IMPEX that is installed already brings this version by itself at its next start." --draft
+          gh release create "$TAG" pc-app/* --repo "$GITHUB_REPOSITORY" --target "$COMMIT" --title "IMPEX 1.0.${{ github.run_number }}" --notes "IMPEX is a free, open source AI assistant for your computer: tell it in plain words what you need, and it works on your files, programs and websites. Windows: IMPEX-Setup.exe. Mac with an Apple chip: IMPEX-Mac.dmg. Mac with an Intel chip: IMPEX-Mac-Intel.dmg. An IMPEX that is installed already brings this version by itself at its next start. [Code signing policy](https://github.com/$GITHUB_REPOSITORY/blob/main/docs/code-signing.md) (not signed yet; a free signature by the SignPath Foundation is planned), [privacy](https://github.com/$GITHUB_REPOSITORY/blob/main/docs/store/privacy.md), [licence](https://github.com/$GITHUB_REPOSITORY/blob/main/LICENSE)." --draft
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
 
   try-mac:

@@ -81,6 +81,9 @@ async function buildShell(chip: Chip, version: string, trust: Trust, work: strin
   fs.mkdirSync(dir, { recursive: true });
   run("/usr/bin/ditto", "-x", "-k", zip, dir);
   fs.renameSync(path.join(dir, "Electron.app"), bundle);
+  // The licences lie beside Electron's app, which is all that is kept: they go into it (ADR-0461). One that is missing stops the build.
+  for (const [from, to] of [["LICENSE", "LICENSE.electron.txt"], ["LICENSES.chromium.html", "LICENSES.chromium.html"]] as const) fs.renameSync(path.join(dir, from), path.join(inside, "Resources", to));
+  for (const f of ["LICENSE", "THIRD-PARTY-NOTICES.md"]) copy(path.join(ROOT, f), path.join(inside, "Resources", f));
   for (const f of fs.readdirSync(dir)) if (f !== "IMPEX.app") fs.rmSync(path.join(dir, f), { recursive: true });
   fs.renameSync(path.join(inside, "MacOS", "Electron"), path.join(inside, "MacOS", "IMPEX"));
   for (const [key, value] of Object.entries({ ...PLIST, CFBundleVersion: version, CFBundleShortVersionString: version })) run("/usr/bin/plutil", "-replace", key, "-string", value, path.join(inside, "Info.plist"));
