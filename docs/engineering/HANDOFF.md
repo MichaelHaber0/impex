@@ -17,6 +17,22 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-28: Dive carries a game or an assignment to its real end (Claude Code, branch claude/dive-whole-goals; ADR-0475)
+- Changed: `src/dive/goal.ts` (`endOf`, schoolwork as a goal, `changed`, `sent`), `session.ts`, `prompt.ts`, `words.ts` ("let me check it first" now holds the last press back).
+- Verified: Dive's unit tests (pretend model). Not verified: Google's real model, a real game or a real school page.
+
+## 2026-12-28: Dive sees the screen live, and hides with a key (Claude Code, branch claude/project-thread-ldmy06; ADR-0472)
+- Changed: `bar.*`, new `motion.js`, `glass.*`, `dive.cjs` (`tuck`, `follow`), `src/dive/{session,hands,store,prompt}.ts`, new `noticed.ts`, `Hands.cs` (`Notice`). Settings `watch` and `hideKeys` in `data/dive.json`.
+- A flaw repaired on the way: a picture that came too soon after the last one was dropped, so the model could stay with an old screen; now it waits for its second.
+- Verified: Dive tests (mocked), real Electron on Linux (scrolling seen, the last seconds in one picture, eye off and on, hidden and brought back by the keys while sound and pictures went on), `check-phone`. Windows in CI (`dive-hands-check.ts`).
+- Not verified: Google's real model, the owner's PC.
+
+## 2026-12-28: One no-guardrails setting for all of IMPEX (Claude Code, branch claude/project-thread-rda6yq; E-2620, ADR-0478)
+- Changed: new `src/override/guardrails.ts`; `access.ts`, `gate.ts`, `safeword.ts`, `agent.ts` (`levelFor`), `orchestrator.ts`, `app.ts`, `server.ts`, `cloud.ts`, `account/saved.ts`, `dashboard.ts`, the Settings page. `src/dive/*` untouched: its store is wrapped in `app.ts`.
+- For whoever adds code: `fullAccessOpen()` / `openByWord()` mean his safeword; `fullAccess.open()` is true with the setting too.
+- Verified: `guardrails-adr0478.test.ts` and the safeword, account and settings tests (mocked); the button in a real headless Chrome.
+- Not verified: the change carried between the real PC and server.
+
 ## 2026-12-28: IMPEX Dive in IMPEX for Mac (Claude Code, branch claude/project-thread-m5cpmp, PR #409; E-2520..E-2523, ADR-0463)
 - Changed: new `src/dive/mac/` (`Hands.swift` = mouse, keyboard, controls, screen; `keys.ts`, `apps.ts`), `scripts/{build-mac-hands,dive-hands-check-mac}.ts`, `scripts/mac/window.swift`, `mac.yml`; a Mac's keys, names and files in `policy.ts`, `steps.ts`, `lines.ts`, `hands.ts`, `session.ts`; `dive.cjs`, `check-mac-app.ts`, `window-check.ts`, `dive-steps.ts`; `shared/running.ts` (E-2523).
 - Review (`/code-review`, twice): 12 and 8 points, all right, all repaired (E-2521).
@@ -28,7 +44,8 @@ Format:
 - Cause: the owner's real run stopped, because Oracle lists its paid A2 servers for his free account. No other paid kind is listed.
 - Changed: `deploy/model-host/create.sh --unattended` locks A2 with the account's own quota and goes on only when Oracle confirms that none is left.
 - Verified: `own-model-server-adr0416.test.ts` (Oracle is a stand-in); Oracle's real program sends the four new calls as Oracle's documentation has them (to a local stand-in).
-- Not verified: whether Oracle lets a free account set a quota. If it refuses, the line stops as before, gives no right and shows Oracle's words.
+- His run of 2026-12-29 went through: the quota, the right and the nightly copies are set. The server's order was then refused with 404 (E-2187): the right now
+  also has the reads Oracle's table of verbs asks for. Not verified until he pastes the line again.
 
 ## 2026-12-28: IMPEX has a computer of its own (Claude Code, branch claude/project-thread-r80sze, PR #410; E-2560, ADR-0469)
 - Changed: new `deploy/model-host/computer/` (Debian with screen, browser, office), `src/computer/`, `scripts/probe-own-computer.ts`; `gateway.mjs` hands on `/computer/`, `install.sh` sets it up last; `src/workspace/browser.ts` works in that browser where there is no Chrome.

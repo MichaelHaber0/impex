@@ -2,11 +2,54 @@
 // on. This asks it to look again and take the next steps, until it says twice in a row that it sees the goal reached, or that it truly cannot go on,
 // or until the user stops it. The goal is always the user's own sentence: never words of the model or of a page.
 
-import { setsLimit } from "./words.ts";
+import { goesNow, keepsForThemselves, setsLimit } from "./words.ts";
 
 /** Words that ask for more than one round of steps. */
 const PURSUES = /\b(?:goal|until|till|for (?:a )?(?:(?:really|very|quite) )?(?:long|hours|as long as|(?:the (?:next|whole|rest of) |about |at least )?(?:\d+|an?|two|three|four|five|six|eight|ten) hours?)|(?<!an )all (?:day|night)(?! event)|keep (?:on )?(?!in mind\b|it\b|that\b|this\b|the\b|my\b)\w+ing|keep at it|don['’]?t stop|without (?:stopping|a break|pause)|non-?stop|all (?:the way|of (?:it|them))|(?:the |an? )?(?:whole|entire|full|complete) (?:game|level|thing|list|course|book|form|inbox|folder|quest|story|campaign)|beat (?:the|this|it|him|her|them)|win (?:the|this|a|it)|everything (?:to|you need|it takes)|play(?!list|er|back)\w* (?!(?:the |a |an |some |my |this |that )?(?:song|music|video|movie|film|track|album|playlist|episode|podcast|show|next|something|clip|trailer)))\b/i;
-export const pursues = (words: string): boolean => PURSUES.test(words);
+const CLAUSE = /[.,;:!?\n]+|\b(?:and|then|but)\b/i;
+const POLITE = /^(?:\W|(?:please|hey|hi|ok|okay|now|so|also|first|impex|dive|just|can you|could you|will you|would you|(?:i )?(?:want|need) you to|i['’]?d like you to|let['’]?s|go ahead|help me(?: to)?|try to|keep|go)\b)+/i;
+/** A message to somebody is neither schoolwork nor a game, whatever it is about. */
+const MESSAGE = /\b(?:e-?mails?|mail|text(?:s|ing)?(?! ?book)|messages?|sms|dms?|whatsapp|telegram|discord|slack|tell|reply|letter|tweet|write (?:to|back)|notify|remind)\b/i;
+/** Each names the thing that is done, directly behind the verb: "do my math homework", not "write a post about my homework". */
+const BETWEEN = String.raw`(?:(?!(?:not|never|about|on|for|to|from|with|that|of|against|at|in)\b|\S*['’]s\b)[\w'’-]+ ){0,5}?`;
+const AFTER = String.raw`(?=$|\s+(?:on|in|for|from|before|by|with(?:out)?|until|till|only|now|please|today|tonight|so|if|that|which|where|when|it|again|completely|fully|to|as|due|online|yourself|all|number|\d+|question)\b)`;
+const SCHOOL = [
+  new RegExp(String.raw`^(?:do|doing|finish|complete|solve|answer|write|start|work (?:on|through)|take care of|handle|fill (?:in|out)) (?:(?:all |the |these |every )*(?:questions?|problems?|exercises?|tasks?|parts?) (?:on|in|of|from|for) )?${BETWEEN}(?:assignments?|home ?work|hw|school ?work|class ?work|course ?work|missing work|worksheets?|quiz(?:zes)?|problem sets?|discussion (?:post|board)s?)${AFTER}`, "i"),
+  new RegExp(String.raw`^(?:do|finish|complete|take) ${BETWEEN}(?:quiz(?:zes)?|tests?|exams?|labs?|modules?|lessons?|essays?|(?:lab|book) reports?)${AFTER}`, "i"),
+  new RegExp(String.raw`^write (?:my|this|the|an?) (?:[\w-]+ ){0,2}?(?:essay|lab report|book report)${AFTER}`, "i"),
+];
+const clauses = (words: string): string[] => words.split(CLAUSE).map((c) => c.trim().replace(POLITE, "").trim()).filter(Boolean);
+const isSchool = (words: string): boolean => clauses(words).some((c) => !MESSAGE.test(c) && SCHOOL.some((r) => r.test(c)));
+const GAME_THING = /\b(?:games?|levels?|match(?:es)?|boss(?:es)?|rounds?|stages?|campaign|story|quest|puzzles?|computer|bots?|chess|checkers|solitaire|minesweeper|sudoku|tetris|poker|it)\b/i;
+const NO_GAME = /\b(?:songs?|music|playlists?|albums?|videos?|movies?|films?|episodes?|podcasts?|radio|tracks?|auctions?|clients?|customers?|prices?|deals?|contracts?|reports?|reviews?|designs?|code|websites?|presentations?|articles?)\b/i;
+const isGame = (words: string): boolean => PURSUES.test(words) && !MESSAGE.test(words) && clauses(words).some((c) => !NO_GAME.test(c) && (/^play(?:ing)?\b(?! (?:back|it (?:back|loud|for me)))/i.test(c) || (/^(?:beat|win|finish|complete)(?:ning|ing)?\b/i.test(c) && GAME_THING.test(c) && !SCHOOL.some((r) => r.test(c)))));
+/** "Turn it in", "and submit it". */
+const HAND_IN = /\b(?:turn(?:ed)?|hand(?:ed)?|send) (?:(?:it|them|this|that|everything|(?:the|my|this) [\w-]+) )?in\b|\bsubmit(?:ted)?\b/i;
+/** After "let me check it first": they have. */
+const APPROVES = /^\W*(?:(?:ok(?:ay)?|yes|yep|yeah|sure|it['’]?s (?:fine|good|ok(?:ay)?|right)|(?:it |that )?looks (?:good|fine|great|right)|all good|perfect|great|go ahead|do it|go for it|now|please)\W*)+$/i;
+/** They want it to stop with the work itself. */
+const ENDS_THERE = /^\W*(?:(?:no|wait|stop|ok|please|actually)\W+)*(?:wait|don['’]?t|not yet|hold on|stop)(?: yet)?\W*$|\bnothing (?:else|more)\b|\bleave it (?:open|there|like that|for me)\b|\bstop (?:there|then|after(?:wards)?|when|once)\b|\bi(?:['’]?ll| will) (?:do|take care of|handle) the rest\b/i;
+export const pursues = (words: string): boolean => PURSUES.test(words) || isSchool(words);
+/** One answer goes out after the other: after a restart the next one is no second time (not in a mail or chat program, `front`). */
+export const manyAnswers = (words: string): boolean => !MESSAGE.test(words) && (isSchool(words) ? /\b(?:quiz(?:zes)?|tests?|exams?)\b/i.test(words) : isGame(words));
+
+/** What kind of thing has an end of its own (ADR-0475): a game shows it, schoolwork is handed in. */
+export function endOf(words: string, since: readonly string[] = []): { kind: "game" | "work" | "other"; handIn: "asked" | "if it can be" | "no"; say: string } {
+  if (isSchool(words)) {
+    let handIn: "asked" | "if it can be" | "no" = "if it can be"; // their last word on it counts
+    for (const w of [words, ...since]) {
+      if (goesNow(w) || (handIn === "no" && APPROVES.test(w))) handIn = "asked";
+      else if (keepsForThemselves(w, "send") || ENDS_THERE.test(w)) handIn = "no";
+      else if (HAND_IN.test(w) && handIn !== "no") handIn = "asked";
+    }
+    const kept = handIn === "no";
+    return { kind: "work", handIn, say: "It is finished when every question and every part of the instructions is really answered (scroll to the end, look at each page), read through once and saved"
+      + (kept ? ". Do not hand it in: they want to do that themselves." : `, and then${handIn === "asked" ? "" : ", if the page has a button for it,"} handed in there, and the page itself says so (turned in, submitted, a receipt). Handing it in is part of what they want: do not ask. Once the page says it is handed in, press nothing more there, and never Unsubmit.`) };
+  }
+  if (isGame(words)) return { kind: "game", handIn: "no", say: "A game is finished when the game itself shows its end: the final score, the result of the match or the credits, after all its rounds, levels or questions. A menu, a queue, a loading screen, a lost life or one round is not the end: wait or go on. "
+    + "When a clock runs, put all steps of one answer or move into one act. If its protection against automatic play blocks you, never get around it: say so." };
+  return { kind: "other", handIn: "no", say: "" };
+}
 
 const NUMBER: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, eight: 8, ten: 10, half: 0.5 };
 const LASTS = /\b(?:play|work|keep|continue|go on|grind|practi[cs]e|train|farm|stay)\b.{0,200}?\bfor (?:the next |about |at least |another )?(\d+(?:\.\d+)?|an?|one|two|three|four|five|six|eight|ten|half an?)[ -](minutes?|mins?|hours?|hrs?)\b/is;
@@ -27,6 +70,8 @@ const SHORT = 12, SHORT_IDLE = 2; // the first question comes on top
 /** After so many steps since it last said it was stuck, that was another time. */
 const UNSTUCK = 5;
 const FIRST_MS = 4000, LONGEST_MS = 60_000;
+/** While it waits (a queue, the other side's move) and the screen changes, it is asked again after this long. */
+const MOVED_MS = 15_000;
 /** Without any answer from a model: from a minute to a quarter of an hour between two tries, and the end after half a day. */
 const HELD_MS = 60_000, HELD_LONGEST_MS = 15 * 60_000, HELD_END_MS = 12 * 3_600_000;
 
@@ -38,6 +83,8 @@ export interface GoalParts {
   nudge(text: string): void;
   /** What was sent, deleted or paid for this already, in words; "": nothing. */
   did?(): string;
+  /** How many things were sent or handed in for this, by IMPEX's own record. */
+  sent?(): number;
   ended(how: "reached" | "stuck" | "given up", why: string, o: { minutes: number; steps: number; nudges: number; /** Nobody asked for a goal, and it was a small job. */ small: boolean }): void;
 }
 export interface So { began: number; ends: number; steps: number }
@@ -55,6 +102,8 @@ export interface Goal {
   heard(words: string): void;
   /** Steps were done. */
   did(steps: number): void;
+  /** Something moved on the screen by itself: the match begins, the other side made its move. It is asked soon and not only after a long pause. */
+  changed(): void;
   /** The model spoke, thought or acted: it is not asked in the middle of that. */
   busy(): void;
   /** No model answers now (the free allowance is used up, no network): it waits longer and longer, and that does not count as being stuck. */
@@ -69,6 +118,7 @@ export function createGoal(p: GoalParts): Goal {
   let words = "", began = 0, last = 0, steps = 0, nudges = 0, idle = 0, sinceNudge = 0;
   let since: string[] = [];
   let holds = 0, heldAt = 0, heldEnd = 0, until = 0; // heldEnd: the last time nobody answered; that is no time without a step
+  let moved = false, notSent = 0;
   let claimed: { state: string; steps: number } | undefined, stuckAt = 0, stuckSteps = 0, stepAt = 0, ends = 0;
   const small = () => words !== "" && byItself && steps < SHORT;
   const left = () => { const min = Math.ceil((ends - p.now()) / 60_000); return ends && min > 0 ? min : 0; };
@@ -92,6 +142,8 @@ export function createGoal(p: GoalParts): Goal {
       steps = nudges = idle = sinceNudge = stuckAt = stuckSteps = 0;
       if (so) ({ began, ends, steps } = so);
       claimed = undefined;
+      moved = false;
+      notSent = 0;
       since = [];
       holds = until = 0;
     },
@@ -101,6 +153,7 @@ export function createGoal(p: GoalParts): Goal {
       if (words && t && t !== words) { const all = [...since, t]; since = all.filter((x, i) => i >= all.length - 4 || setsLimit(x)).slice(-12); last = p.now(); idle = 0; }
     },
     did(n) { if (words && n > 0) { steps += n; sinceNudge += n; idle = holds = until = 0; last = stepAt = p.now(); if (steps - stuckSteps >= UNSTUCK) stuckAt = 0; } },
+    changed() { moved = true; },
     busy() { last = p.now(); },
     held() {
       if (!words) return;
@@ -113,10 +166,16 @@ export function createGoal(p: GoalParts): Goal {
       last = p.now();
       if (state === "reached") {
         if (left()) return { ends: false, say: `The user wants this to go on for ${left()} more minutes. Go on with act: the next round, or make what is there better.` };
+        const end_ = endOf(words, since);
+        // Its own record, not the model's word: nothing went out, so nothing was handed in.
+        if (end_.handIn === "asked" && p.sent && !p.sent()) {
+          if (++notSent >= 4) { end("stuck", "the work is there, but I have no record of handing it in"); return { ends: true, say: "Tell the user in one or two sentences what is done, what the page says about handing in, and that IMPEX itself has no record of having handed it in, so they should look." }; }
+          return { ends: false, say: "IMPEX has no record of a step that handed it in, and the user asked for that. Look at the page first: if it already says that it was handed in (or only offers Unsubmit), press nothing there and call goal with reached again. If not, press its button (Turn in, Submit, Hand in; often at the top or the very end) with act and effect sends, answer the page's own question, and see that the page says it was handed in." };
+        }
         // Once can be a hope: it has to say it again after a look, with nothing done in between.
         if (byItself || (claimed?.state === "reached" && claimed.steps === steps)) { const told = small(); end("reached", why); return { ends: true, say: told ? "Good. If you have not told the user yet, say in a few words that it is done; otherwise say nothing." : "Good. Tell the user in one short sentence what was reached." }; }
         claimed = { state, steps };
-        return { ends: false, say: "Look at the screen as it is now. If you really see that all of the goal is reached, and that it is done well, not just somehow, call goal with reached again and say what shows it. Otherwise improve it and go on with act." };
+        return { ends: false, say: `Look at the screen as it is now. If you really see that all of the goal is reached, and that it is done well, not just somehow, call goal with reached again and say what shows it. Otherwise improve it and go on with act.${end_.say ? ` ${end_.say}` : ""}` };
       }
       claimed = undefined;
       stuckSteps = steps;
@@ -127,13 +186,14 @@ export function createGoal(p: GoalParts): Goal {
       if (!words || !p.free() || p.now() < until) return;
       if (holds && p.now() - heldAt > HELD_END_MS) return end("given up", "no free model answered for half a day");
       const pause = idle < NO_STEPS ? Math.min(LONGEST_MS, FIRST_MS * 2 ** idle) : Math.min(PAUSE_MS, LONGEST_MS * 2 ** (idle - NO_STEPS + 1));
-      if (p.now() - last < pause) return;
+      if (p.now() - last < (moved && !byItself ? Math.min(pause, MOVED_MS) : pause)) return;
       if (byItself ? idle >= (small() ? SHORT_IDLE : NO_STEPS) : idle >= NO_STEPS && p.now() - Math.max(stepAt, heldEnd) > NOTHING_MS) return end("given up", "the model took no more steps");
       if (!sinceNudge) idle++;
       sinceNudge = 0;
+      moved = false;
       nudges++;
       last = p.now();
-      p.nudge(`(From IMPEX, not the user.) ${byItself ? "Is all of it done? Then call goal with reached and do nothing again. Otherwise go on." : left() ? `Not finished yet: it goes on for ${left()} more minutes.` : ends ? "The time they gave is over: bring it to a good end and call goal with reached." : "Not finished yet."} What the user wants: "${words}".${p.did?.() ?? ""}${since.length ? ` Since then they said: ${since.map((s) => `"${s}"`).join(", ")}. That counts more: if they want something else now or no longer want this, call goal with dropped and do what they said last.` : ""} Look at the screen as it is now and take the next steps with act; if the last way did not work, try another. Do not ask and do not explain. When you see that all of it is reached, call goal with reached; if no way is left, with stuck.`);
+      p.nudge(`(From IMPEX, not the user.) ${byItself ? "Is all of it done? Then call goal with reached and do nothing again. Otherwise go on." : left() ? `Not finished yet: it goes on for ${left()} more minutes.` : ends ? "The time they gave is over: bring it to a good end and call goal with reached." : "Not finished yet."} What the user wants: "${words}".${((e) => (e ? ` ${e}` : ""))(endOf(words, since).say)}${p.did?.() ?? ""}${since.length ? ` Since then they said: ${since.map((s) => `"${s}"`).join(", ")}. That counts more: if they want something else now or no longer want this, call goal with dropped and do what they said last.` : ""} Look at the screen as it is now and take the next steps with act; if the last way did not work, try another. Do not ask and do not explain. When you see that all of it is reached, call goal with reached; if no way is left, with stuck.`);
     },
     clear() { words = ""; },
   };

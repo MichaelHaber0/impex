@@ -1379,9 +1379,10 @@ async function refreshState() {
   $("status").title = "Ready: " + names + ". Click for every model and its usage.";
   const pill = $("autonomy");
   // His safeword (ADR-0404) shows for as long as it counts, and the line goes back by itself when the hour is over.
-  pill.textContent = i.fullAccess ? "until " + clockOf(i.fullAccess) : { ask: "Asks first", auto: "Auto", full: "Full access" }[i.autonomy];
+  const bare = i.guardrails === "off"; // his no-guardrails setting (ADR-0478)
+  pill.textContent = i.fullAccess ? "until " + clockOf(i.fullAccess) : bare ? "No guardrails" : { ask: "Asks first", auto: "Auto", full: "Full access" }[i.autonomy];
   if (i.fullAccess) pill.prepend(el("span", "tool-label", "Safeword ")); // a narrow window shows only until when
-  pill.title = i.fullAccess ? "Your safeword opened full access. Write “close full access” to end it now." : AUTONOMY[i.autonomy][1];
+  pill.title = i.fullAccess ? "Your safeword opened full access. Write “close full access” to end it now." : bare ? "You turned the guardrails off. Click to put them back on in Settings." : AUTONOMY[i.autonomy][1];
   pill.classList.toggle("is-full", i.autonomy === "full" || Boolean(i.fullAccess));
   pill.classList.toggle("is-open", Boolean(i.fullAccess));
   pill.hidden = false;
@@ -2224,14 +2225,30 @@ async function renderView(view) {
       return;
     }
     if (i.personalitySettings) renderPersonality(page, i.settings);
+    page.appendChild(el("h3", "", "Guardrails"));
+    const bare = i.guardrails === "off", rails = el("div", "set"), railsText = el("div", "grow"), railsHead = el("div", "name", "No guardrails");
+    rails.id = "guardrails";
+    railsHead.appendChild(el("span", "badge" + (bare ? " ok" : ""), bare ? "on" : "off"));
+    const flip = el("button", "btn sm" + (bare ? " go" : ""), bare ? "Put the guardrails back" : "Turn the guardrails off");
+    flip.type = "button";
+    flip.onclick = async () => {
+      flip.disabled = true;
+      try { await api("/v1/settings", { guardrails: bare ? "on" : "off" }); toast(bare ? "Guardrails are back on" : "Guardrails are off"); } catch (e) { toast(e.message); }
+      renderView("settings");
+    };
+    railsText.append(railsHead, el("div", "desc", "For all of IMPEX, Dive included, until you put them back: it does what you ask without checking back. Where one of your own rules or a web page or mail speaks against a step, it asks once instead of refusing. Still in place: no spending you did not approve, passwords and keys stay hidden, a web page or mail never gives orders, and the emergency stop."));
+    rails.append(railsText, flip);
+    page.appendChild(rails);
     page.appendChild(el("h3", "", "Autonomy"));
+    if (bare) page.appendChild(el("p", "desc", "Your choice here counts again when the guardrails are back on."));
     const grid = el("div", "grid");
     for (const level of ["ask", "auto", "full"]) {
       const tile = el("div", "tile");
       const head = el("div", "name", AUTONOMY[level][0]);
-      if (i.autonomy === level) head.appendChild(el("span", "badge ok", "current"));
+      const mine = bare ? i.settings?.autonomy ?? i.autonomyFromEnv : i.autonomy;
+      if (mine === level) head.appendChild(el("span", "badge ok", "current"));
       tile.append(head, el("div", "desc", AUTONOMY[level][1]));
-      if (i.autonomy !== level) {
+      if (mine !== level) {
         const b = el("button", "btn sm" + (level === "full" ? "" : " go"), "Use this");
         b.type = "button";
         b.onclick = async () => {
@@ -3205,8 +3222,10 @@ renderView = async function (view) {
   const personality = page.querySelector(".personality-settings");
   if (view === "settings" && personality) {
     const restart = [...page.querySelectorAll(".set")].find((s) => /Restart/.test(s.querySelector(".name")?.textContent || ""));
+    const rails = page.querySelector("#guardrails");
     page.textContent = "";
     page.append(head, el("h2", "", "Settings"), accountRow(), personality);
+    if (rails) page.appendChild(rails);
     const go = el("button", "btn sm go", "Open Connectors");
     go.type = "button";
     go.onclick = () => show("connections");

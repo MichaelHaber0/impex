@@ -4,6 +4,7 @@
 //                                      API (127.0.0.1, its own token, which never leaves the server), and the reply comes back.
 //   node src/cli/cloud.ts goal      -> stdin {"op":"add","title","objective","maxRounds"} or {"op":"list"}: a background goal
 //                                      placed on this server from the PC's start_goal (ADR-0100), so it runs with the PC off.
+//   node src/cli/cloud.ts guardrails -> stdin {"off": true|false}: his no-guardrails setting, changed in the window on the PC (ADR-0478).
 // The job text arrives on stdin only, never on the command line, so nothing in it is ever run by a shell.
 import path from "node:path";
 import { loadEnvFile } from "../config/env-file.ts";
@@ -70,6 +71,24 @@ if (process.argv[2] === "machine") {
       say({ ok: false, error: e instanceof Error ? e.message : String(e) });
     }
   }
+} else if (process.argv[2] === "guardrails") {
+  const chunks: Buffer[] = [];
+  for await (const c of process.stdin) chunks.push(c as Buffer);
+  let off: unknown;
+  try { off = (JSON.parse(Buffer.concat(chunks).toString("utf8")) as { off?: unknown }).off; } catch { /* answered below */ }
+  const token = process.env.IMPEX_API_TOKEN?.trim();
+  if (typeof off !== "boolean") say({ ok: false, error: 'Send {"off": true} or {"off": false}.' });
+  else if (!token) say({ ok: false, error: "The server's IMPEX has no API set up (IMPEX_API_TOKEN)." });
+  else {
+    try {
+      const res = await fetch(`http://127.0.0.1:${Number(process.env.IMPEX_API_PORT) || 7700}/v1/settings`, {
+        method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ guardrails: off ? "off" : "on", relayed: true }), signal: AbortSignal.timeout(20_000),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      say(res.ok ? { ok: true } : { ok: false, error: data.error ?? `HTTP ${res.status}` });
+    } catch (e) { say({ ok: false, error: e instanceof Error ? e.message : String(e) }); }
+  }
 } else {
-  say({ ok: false, error: "Use: machine | task | goal" });
+  say({ ok: false, error: "Use: machine | task | goal | guardrails" });
 }

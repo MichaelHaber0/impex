@@ -34,8 +34,12 @@ export interface Was { win?: number; name?: string; type?: string; loose?: true 
 export const was = (seen: { control?: Control | undefined; front: Front }, loose = false): Was => ({ ...(seen.front.win !== undefined ? { win: seen.front.win } : {}), ...(seen.control ? { name: seen.control.name, type: seen.control.type, ...(loose && /\d/.test(seen.control.name) ? { loose: true as const } : {}) } : {}) });
 export interface Listed { name: string; type: string; x: number; y: number; on: boolean }
 
+/** What the helper noticed on the screen (ADR-0472): programs by their name, never a title, a word, which key or how many. */
+export type Noticed = { k: "click"; x: number; y: number; right?: true } | { k: "wheel"; n: number } | { k: "keys" } | { k: "mouse"; x: number; y: number }
+  | { k: "scrolled"; dir: "up" | "down" } | { k: "opened" | "closed" | "moved" | "sized" | "minimized" | "back" | "front" | "page"; app: string };
+const APPS = ["opened", "closed", "moved", "sized", "minimized", "back", "front", "page"];
 /** "elsewhere": while a question stood there the user clicked or typed in another window. */
-export type HandsEvent = { ev: "taken" | "idle" | "stop" | "elsewhere" } | { ev: "gone"; why: string }
+export type HandsEvent = { ev: "saw"; what: Noticed[] } | { ev: "taken" | "idle" | "stop" | "elsewhere" } | { ev: "gone"; why: string }
   /** On a Mac: what the user has allowed IMPEX in macOS' settings by now. */
   | { ev: "access"; control: boolean; screen: boolean };
 
@@ -107,6 +111,18 @@ export function handsCommand(source = SOURCE, eyesOnly = false): [string, string
   return ["powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script]];
 }
 
+function noticed(all: unknown): Noticed[] {
+  if (!Array.isArray(all)) return [];
+  return all.slice(0, 20).flatMap((o: Record<string, unknown>): Noticed[] => {
+    const k = String(o?.k), n = Number(o?.n), x = Number(o?.x), y = Number(o?.y);
+    if (APPS.includes(k)) return [{ k: k as "opened", app: String(o.app ?? "") }];
+    if (k === "keys") return [{ k }];
+    if (k === "wheel") return n ? [{ k, n }] : [];
+    if (k === "mouse" || k === "click") return Number.isFinite(x) && Number.isFinite(y) ? [k === "click" ? { k, x, y, ...(o.right ? { right: true as const } : {}) } : { k, x, y }] : [];
+    return [];
+  });
+}
+
 /** The Mac's helper, compiled with the app (scripts/build-mac-hands.ts). In a checkout without it Apple's own compiler makes it once per version of the source. */
 export const MAC_SOURCE = path.join(import.meta.dirname, "mac", "Hands.swift"), MAC_HELPER = path.join(import.meta.dirname, "mac", "impex-hands");
 export function macHandsCommand(eyesOnly = false, helper = MAC_HELPER, source = MAC_SOURCE): [string, string[]] {
@@ -147,6 +163,7 @@ export function startHands(o: HandsOptions): Hands {
       let m: Record<string, unknown>;
       try { m = JSON.parse(line) as Record<string, unknown>; } catch { continue; }
       if (m.ev === "taken" || m.ev === "idle" || m.ev === "stop" || m.ev === "elsewhere") { o.onEvent({ ev: m.ev }); continue; }
+      if (m.ev === "saw") { const what = noticed(m.what); if (what.length) o.onEvent({ ev: "saw", what }); continue; }
       if (m.ev === "access") { o.onEvent({ ev: "access", control: m.control === true, screen: m.screen === true }); continue; }
       // Then the user could not take over, and Esc would do nothing.
       if (m.ev === "nohook") { end(`${system} does not let it notice when you take the mouse or press Esc.`); child.kill(); continue; }

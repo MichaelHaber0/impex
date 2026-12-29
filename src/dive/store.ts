@@ -11,6 +11,7 @@ import { isSafeLesson, keywords } from "../memory/insights.ts";
 import { COLORS } from "./actions.ts";
 
 export const DEFAULT_SHORTCUT = "Control+Shift+Space";
+export const DEFAULT_HIDE = "Control+Alt+H";
 export const SHORTCUT = /^(?:(?:Control|Alt|Shift|Super)\+){1,3}(?:[A-Z0-9]|F(?:[1-9]|1\d|2[0-4])|Space|Tab|Insert|Home|End|PageUp|PageDown|Up|Down|Left|Right)$/;
 
 const FIELDS = {
@@ -23,6 +24,10 @@ const FIELDS = {
   speak: z.boolean(),
   mic: z.boolean(),
   memory: z.boolean(),
+  /** The live model gets pictures of the screen. */
+  watch: z.boolean(),
+  /** Hides the bar and brings it back. */
+  hideKeys: z.string().regex(SHORTCUT, "Use Ctrl, Alt, Shift or Windows with one other key."),
   /** Ask before risky steps. */
   asks: z.boolean(),
 };
@@ -39,6 +44,8 @@ export const DiveSettings = z.object({
   speak: FIELDS.speak.default(false),
   mic: FIELDS.mic.default(true),
   memory: FIELDS.memory.default(true),
+  watch: FIELDS.watch.default(true),
+  hideKeys: FIELDS.hideKeys.default(DEFAULT_HIDE),
   asks: FIELDS.asks.optional(), // not chosen: as free as IMPEX itself (IMPEX_AUTONOMY)
 }).strip();
 export type DiveSettings = z.infer<typeof DiveSettings>;
