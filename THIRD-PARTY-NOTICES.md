@@ -17,7 +17,7 @@ Each one brings its licence text in its own folder under `node_modules`.
 |-|-|
 | `@anthropic-ai/sdk`, `groq-sdk`, `@photon-ai/api`, `@opentelemetry/api` | Apache-2.0 |
 | `zod`, `quickjs-wasi`, `@babel/runtime`, `json-schema-to-ts`, `standardwebhooks`, `ts-algebra` | MIT |
-| `electron` | MIT; Chromium's many parts are listed in its file `LICENSES.chromium.html` |
+| `electron` | MIT; Chromium's many parts are listed in `LICENSES.chromium.html` beside it (Mac: in `IMPEX.app/Contents/Resources`) |
 | Node.js with npm (`runtime`) | MIT, and Artistic-2.0 for npm; the text is in `runtime/LICENSE` |
 
 Nothing else is in the packages. Programs and voices that a person installs later (Ollama and its models, Piper's voices, ffmpeg, Chrome) come from their makers

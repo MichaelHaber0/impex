@@ -26,4 +26,5 @@ IMPEX and is signed by anybody is not ours.
   needs no administrator. Everything else IMPEX changes on a PC is a task its user gave it.
 - To remove it: Windows Settings, Apps, IMPEX, Uninstall. It asks whether your chats and files go too.
 
-To report misuse or a security problem: <https://github.com/MichaelHaber0/impex/issues> (public: leave out what is private).
+To report misuse: <https://github.com/MichaelHaber0/impex/issues>. That page is public. For a security problem write only that you found one, without the details: you get
+a private way to send them.
