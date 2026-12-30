@@ -1,4 +1,4 @@
-// What a step did, seen and not believed (ADR-0483, owner 2026-12-30: "A click is not proof of success ... A scroll command is not proof that
+// What a step did, seen and not believed (ADR-0482, owner 2026-12-30: "A click is not proof of success ... A scroll command is not proof that
 // the page moved"). Small grey pictures before and after, compared here on the computer: they go to no model.
 import type { Grey } from "./sketch.ts";
 import type { Step } from "./actions.ts";

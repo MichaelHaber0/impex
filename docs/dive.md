@@ -36,7 +36,7 @@ Dive does not answer "I can't" before it really tried: IMPEX sends it back to wo
 the end, it says so and why.
 
 ## It watches live
-The eye in the bar shows it: a red dot while IMPEX sees your screen, orange while it does not look (passwords can be seen, or the computer gives no picture), crossed out in red when you switched it off. Press the eye to switch it off or on.
+The eye in the bar shows it: a red dot while IMPEX sees your screen, orange while it does not look (passwords can be seen, or the computer gives no picture, or only an old one), crossed out in red when you switched it off. Press the eye to switch it off or on.
 IMPEX looks at the screen about ten times a second on your PC and sends Google a picture as soon as something changes, but at most one a second: Google takes no more. After you scrolled or something moved, it also sends the last seconds as small pictures in their order. On Windows it notices clicks, scrolling, that you type (never what or how much) and windows that open, close, move or change, by the program's name. It does not comment on it unless you ask.
 
 ## Hide it
@@ -56,7 +56,9 @@ It gives up only when nothing at all was done for three hours. Google ends each 
 
 **To the real end** (ADR-0475). "Play X" goes on until the game itself shows its end (final score, result of the match, credits), through every round, menu and queue. "Do this assignment" means every
 question answered and read through, and then handed in when the page has a button for it, without another question (with "Ask me before risky steps" on, it still asks). "But don't turn it in" keeps the last
-press for you. When you asked for "turn it in", Dive only says it is done if its own record holds a step that sent something; otherwise it tells you that it has no record of handing it in. On a page with questions it goes from the top down, and does not scroll on while a question in view has no answer.
+press for you. When you asked for "turn it in", Dive only says it is done if its own record holds a step that sent something; otherwise it tells you that it has no record of handing it in. On a page with questions it goes from the top down, and does not scroll on while a question in view has no answer. It keeps a list of all questions it found, and tells you at the end if one stayed open.
+
+**Pause.** The button beside Stop, or "pause": it stops at once and keeps the job. Press it again or say "go on", and it looks at the screen first. The box says what it is doing.
 
 **Games.** It can hold keys down, turn the view with the mouse and click where the mouse is. It gets about one picture a second and needs a second or more to think, so card, board, puzzle,
 turn-based and slow point-and-click games are what it is made for. Shooters, racing and anything that needs quick reactions are too fast for it. Games with a guard against

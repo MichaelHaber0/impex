@@ -1455,9 +1455,9 @@ test("a model that says it thinks and then is silent does not hold a goal up for
   await sleep(20);
   d.brains[0]!.ev.thinking(true);
   const before = d.brains[0]!.told.length;
-  await on(4 * 60_000);
-  assert.equal(d.brains[0]!.told.length, before);
-  await on(2 * 60_000);
+  await on(50_000);
+  assert.equal(d.brains[0]!.told.length, before, "a minute is its to think");
+  await on(70_000);
   assert.ok(d.brains[0]!.told.length > before);
 });
 
@@ -2031,7 +2031,7 @@ test("a window that names no fields is asked about once, and what went by withou
   assert.match(String((await e.brains[0]!.ev.call({ id: "g", name: "goal", args: { state: "reached", why: "done" } })).result), /went by with questions that had no answer/);
 });
 
-// ---------- the owner's twelve scenarios (2026-12-30, ADR-0483) ----------
+// ---------- the owner's twelve scenarios (2026-12-30, ADR-0482) ----------
 /** A page with questions as a browser shows it, drawn in grey as well: `late` ms until what is new shows, `more` loads questions at the end,
  *  `panel` puts them into a part of the window that scrolls by itself (left of x 600), `deaf` clicks do nothing. */
 function site(n: number, o: { late?: number; more?: number; panel?: boolean; deaf?: number; popup?: boolean; edit?: boolean } = {}) {

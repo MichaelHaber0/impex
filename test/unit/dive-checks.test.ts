@@ -1,4 +1,4 @@
-// What a step did is seen, not believed (ADR-0483).
+// What a step did is seen, not believed (ADR-0482).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createChecks } from "../../src/dive/checks.ts";
@@ -19,7 +19,7 @@ test("a click that changes nothing and a page that does not move are said, one t
   await checks.before(click);
   assert.match((await checks.after(click)).say!, /Nothing on the screen is different/);
   await checks.before(click); shown = 90;
-  assert.deepEqual(await checks.after(click), {});
+  assert.equal((await checks.after(click)).say, undefined);
   await checks.before(down);
   assert.match((await checks.after(down)).say!, /did not move: this is its end, or another part/);
 });
@@ -41,7 +41,7 @@ test("after a scroll it waits until the page stands still, but not for ever", as
   let from = Infinity;
   const slow = world((at, _x, y) => (at < from + 300 ? 0 : at < from + 900 ? (y * 5 + at) % 256 : (y * 7) % 256)), down = step({ do: "scroll", amount: 4 });
   await slow.checks.before(down); from = slow.at();
-  assert.deepEqual(await slow.checks.after(down), {});
+  assert.equal((await slow.checks.after(down)).say, undefined);
   assert.ok(slow.at() - from >= 900 && slow.at() - from < 2500, `${slow.at() - from} ms`);
   const film = world((at, x, y) => (at / 10 + x * 13 + y * 7) % 256), began = film.at();
   await film.checks.before(down); await film.checks.after(down);

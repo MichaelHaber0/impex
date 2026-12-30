@@ -152,6 +152,8 @@ const DONE: Partial<Record<Kind, string>> = { send: "sent", delete: "deleted", p
 const LONG_JOB = 3;
 /** A model that says it thinks and gives no sign of life for so long is asked again. */
 const DEAD_MS = 5 * 60_000;
+/** The live model answers within seconds. Once it said nothing for 70 s in the middle of a job (his PC, 2026-12-30), and nobody asked it to go on. */
+const DEAD_LIVE_MS = 60_000;
 /** Google's connection broke while nothing ran: the first try to have it back. */
 const BROKEN_MS = 10_000;
 /** Only a line that had worked for so long is asked for again that soon; one that drops at once is asked more and more slowly. */
@@ -1126,7 +1128,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     tellJob();
   }
   const goOn = setInterval(() => {
-    if (goal.on && thinking && !acting && !studying && !reviews.size && now() - alive > DEAD_MS) { thinking = false; alive = now(); rest(); }
+    if (goal.on && thinking && !acting && !studying && !reviews.size && now() - alive > (brain?.kind === "live" ? DEAD_LIVE_MS : DEAD_MS)) { thinking = false; alive = now(); rest(); }
     goal.tick();
     tellJob();
   }, 1000);
