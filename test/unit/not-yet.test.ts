@@ -229,10 +229,16 @@ test("E-2212: a mail does not go to the one he rules out, and may go to him inst
 
 test("E-2210: reading a long or odd message for a refusal costs no time", () => {
   for (const u of ["no ", "wait, ", "ok, ", "wait, actually, no, ", "hmm wait ", "is too ", "who is ", "let me check a ", "should I send ", "not to bob ", "keep it ", "hold on. ", "instead of a ", ". ", "don't send it to b "]) {
-    const from = process.cpuUsage(); // the work itself: GitHub's busy computer once needed 300 ms by the clock for 30 ms of it (PR 355)
-    held([ORDERED, u.repeat(4_000)]);
-    const used = process.cpuUsage(from);
-    assert.ok(used.user + used.system < 300_000, u);
+    // The work itself: GitHub's busy computer once needed 300 ms by the clock for 30 ms of it (PR 355). The count is the whole
+    // process's, the engine's own threads included, so one reading can be theirs (E-2704): the least of three is the work.
+    let least = Infinity;
+    for (let n = 0; n < 3 && least >= 300_000; n++) {
+      const from = process.cpuUsage();
+      held([ORDERED, u.repeat(4_000)]);
+      const used = process.cpuUsage(from);
+      least = Math.min(least, used.user + used.system);
+    }
+    assert.ok(least < 300_000, u);
   }
 });
 
