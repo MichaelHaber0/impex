@@ -17,6 +17,16 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-30: Dive's leftovers, found and closed with Google's real model (Claude Code, branch claude/project-thread-93wz15; E-2680..E-2687)
+- Changed: `src/dive/aim.ts` (`sameOfMany`), `src/dive/session.ts` (an answer is never pressed as a step that sends; careful thinking by question; a tick is confirmed and not taken away by accident;
+  the buttons of a box that asks before handing in are named; 20 s instead of a minute when the model is silent after its own call; 7 s for the first reading of words),
+  `scripts/probe-dive-test.ts` + `probe-dive-page.cjs` (`careful` thinks with a real free model; `--page=school`: a quiz laid out like a school's site; `--page=essay`: "Only humanized text"),
+  two tests that failed by timing (`guardrails-adr0478.test.ts`, `scripts/dive-steps.ts`).
+- Verified: Dive's unit tests (mocked). Google's real model on the owner's PC, in the probe's hidden window (its hands are the page's own, not the real mouse): math test fast 12 of 12 (44 s) and careful 12 of 12 (55 s);
+  school-like quiz before the repairs 11 of 12 answered in 159 s, after them 12 of 12 right three times (53 s fast, 63 s careful with 6 times thought, 117 s before E-2687); essay page: written, rewritten by a real free model, posted (23 s).
+- Not verified: a real school's site (none may be used for this), the real mouse with Google's real model on such a page, two real monitors, Windows' own 200 % scaling, the Mac.
+- Open: nothing of this list. The live model can still answer a question wrong.
+
 ## 2026-12-30: "Humanize this", and Dive's setting "Only humanized text" (Claude Code, branch claude/project-thread-gfcewf; ADR-0486, ADR-0487, E-2660, E-2661)
 - Changed: `src/humanize/` and `src/dive/human.ts` new; `src/app.ts`, `src/public/conversation.ts` (one place for side calls to a model), `src/dive/session.ts`, the settings of the bar.
 - Verified: unit tests with made-up models; the finished rewriting live with two free models, measured with two open detectors (`docs/evals/humanizer-2026-12-30.md`).

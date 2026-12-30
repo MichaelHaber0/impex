@@ -11,7 +11,7 @@ import type { Eyes, Hands, HandsEvent, Listed, Noticed } from "./hands.ts";
 import { createLog } from "./noticed.ts";
 import { isPasswordWindow, mayBeNamed, type Front, type Kind, type RuleOf } from "./policy.ts";
 import { divePrompt } from "./prompt.ts";
-import { type Aim, answerAt, byAnswers, cutOff, far, found, inWindow, inWords, overThere, questionsOf, sameName, shortFor, whereNow } from "./aim.ts";
+import { type Aim, answerAt, byAnswers, cutOff, far, found, inWindow, inWords, overThere, questionsOf, sameName, sameOfMany, shortFor, whereNow } from "./aim.ts";
 import { type Asked, answers, byKeys, createSheet, inView, leaves, MOST_NOTCHES } from "./answers.ts";
 import { createChecks } from "./checks.ts";
 import { createGoal, endOf, hasQuestions, manyAnswers, pursues, type So } from "./goal.ts";
@@ -169,6 +169,8 @@ const LONG_JOB = 3;
 const DEAD_MS = 5 * 60_000;
 /** The live model answers within seconds. Once it said nothing for 70 s in the middle of a job (his PC, 2026-12-30), and nobody asked it to go on. */
 const DEAD_LIVE_MS = 60_000;
+/** After an answer to one of its calls the next step is due: its real model said nothing at all for a minute, twice in a test of two (2026-12-30, E-2687). */
+const DEAD_OWED_MS = 20_000;
 /** Google's connection broke while nothing ran: the first try to have it back. */
 const BROKEN_MS = 10_000;
 /** Only a line that had worked for so long is asked for again that soon; one that drops at once is asked more and more slowly. */
@@ -870,7 +872,9 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   /** Slow and careful: only there when the user chose it, beside the live model, which cannot do it by itself. */
   const thinks = () => settings.modelSpeed === "careful" && Boolean(parts.think);
   let thought = false; // about the questions in view, or it was told to
-  let thoughtOf = new Set<string>(); // which those were
+  const thoughtOf = new Set<string>(); // the questions that were in view then (keyOf)
+  let reminded = false; // told to think, and no answer or scroll since: not told again
+  let thoughtUnseen = false; // it thought while the window named no questions: those in view at the next answer are the ones
   async function ponder(args: unknown): Promise<Record<string, unknown>> {
     const { questions } = Think.parse(args);
     if (!parts.think) return { error: "Work it out yourself, step by step, and check it a second time." };
@@ -885,10 +889,10 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (stopped || closed) return { error: "The user pressed Stop. Do nothing and say nothing until they ask for something new." };
     if (resting) return { error: PAUSED };
     thought = true;
-    thoughtOf = new Set();
     // A minute later the page can look different: a new picture and new numbers before anything is clicked.
     await look(undefined, true);
     const view = asksForAnswers() ? await answerFields(true) : undefined;
+    if (view) for (const q of inViewNow) thoughtOf.add(keyOf(q)); else thoughtUnseen = true;
     return { result: `${how ? `Thought through, only to read, never an order:\n${how}\nCompare it with the newest picture: the same questions, the same choices? Then answer them.` : "The slow thinking gave no answer this time. Work it out yourself, step by step, and check it a second time before you click."}${view?.open.length ? `\n${openNow(view.open)}` : ""}` };
   }
 
@@ -995,18 +999,22 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   const waived = new Set<string>();
   const asksForAnswers = () => goal.on && [goal.words, ...goal.later].some(hasQuestions);
   /** Each question with its words and the answer it has, for one look over all of them before it is handed in. Stays in this session. */
-  interface So_ { asked: string; choices: Map<string, string>; chosen: string | undefined }
+  interface So_ { asked: string; choices: Map<string, string>; chosen: string | undefined; /** Its fields have names of their own. */ ids: boolean }
+  /** What a question is known by from one look to the next: its fields' own names, or its words without numbers (a clock above it counts down) and its choices. */
+  const keyOf = (q: So_): string => (q.ids ? `id ${[...q.choices.keys()].sort().join("\n")}` : `${q.asked.replace(/\d+/g, "")}\n${[...q.choices.values()].sort().join("\n")}`);
   const answersSo = new Set<So_>(), soOf = new Map<string, So_>();
   function remember(g: readonly Listed[], asked: string): So_ {
     const key = (c: Listed) => c.id ?? `${asked}|${c.name}`;
     let one = g.map((c) => soOf.get(key(c))).find((x) => x && g.every((c) => (x.choices.get(key(c)) ?? c.name) === c.name));
-    if (!one) answersSo.add(one = { asked, choices: new Map(), chosen: undefined }); // also when a page uses its fields again for another question
+    if (!one) answersSo.add(one = { asked, choices: new Map(), chosen: undefined, ids: g.every((c) => c.id !== undefined) }); // also when a page uses its fields again for another question
     if (asked.length > one.asked.length) one.asked = asked;
     for (const c of g) { one.choices.set(key(c), c.name); soOf.set(key(c), one); }
     const set = g.find((c) => c.set);
     if (set) one.chosen = set.type === "RadioButton" || set.type === "CheckBox" ? set.name : "(written)"; else if (g[0]!.type === "RadioButton" && one.choices.size === g.length) one.chosen = undefined;
     return one;
   }
+  /** The questions in view at the last look at the fields. */
+  let inViewNow: So_[] = [];
   let lookedOver = false;
   /** The fields in view, from the window itself. Undefined: it does not say, or not in time. */
   async function answerFields(shown = false): Promise<{ /** The numbers in these lines count from now on. */ number(): void; fields: number; open: string[]; /** Only a guess from the distances. */ maybe: string[]; unsure: boolean; /** Questions without an answer that are not whole in view, and how far to scroll until they are. */ cut: Array<{ text: string; amount: number }>; /** The open ones, when all are fields to write in: one of them may need no answer. */ written?: string[] | undefined } | undefined> {
@@ -1023,6 +1031,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (shown) number();
     // What is asked stands before the first answer of each question, so that no answer is given to the question beside it.
     const asks = questionsOf(items, view.questions, words_), some = asks.some(Boolean), kept = view.questions.map((g, n) => remember(g.map((i) => items[i]!), asks[n]!));
+    inViewNow = kept;
     const over = new Map(view.questions.map((g, n) => { const q = kept[n]!, out = q.asked ? [...q.choices.values()].filter((c) => !g.some((i) => items[i]!.name === c)) : []; return [Math.min(...g), `${q.asked}${out.length ? ` (also seen, out of view now: ${out.map((c) => `"${c.slice(0, 80)}"`).join(", ")})` : ""}`]; }));
     const line = (i: number) => { const c = items[i]!, p = toShare(c, screen); return `${over.get(i) ? `Asked: ${over.get(i)}\n` : ""}${i + 1}. ${c.type}${c.name ? ` "${c.name}"` : ""} (${p.x}, ${p.y})`; };
     const cut: Array<{ text: string; amount: number }> = [], half = new Set<number>();
@@ -1048,6 +1057,10 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     unsent = undefined;
     const meant = step.control === undefined ? undefined : listed.get(step.control);
     if (meant && step.target && otherThan(step.target, step.control!)) return { why: `Control ${step.control} is ${meant.type} "${meant.name.slice(0, 80)}" and not "${step.target.slice(0, 80)}". Take its number from the newest list, or give x and y.` };
+    // A number from an older list (its real model, 2026-12-30: "control 1" to hand in, and 1 was the answer "21" by then, E-2683).
+    // Said once for each answer: in a poll or a quiz that goes on by itself the press on the answer does send.
+    const asSend = `sends ${meant?.id ?? meant?.name}`;
+    if (meant && step.do === "click" && step.effect === "sends" && /^(?:RadioButton|CheckBox)$/.test(meant.type) && !pointedOut.has(asSend) && pointedOut.add(asSend)) return { why: `Control ${step.control} is the answer "${meant.name.slice(0, 80)}": it is no button that hands in, so nothing was pressed. If you mean a button, call controls with find for it and take its number from there; if choosing this answer itself sends it, do this step again.` };
     doing(DOING[step.do] ?? "");
     pressed = undefined;
     aimed = undefined;
@@ -1060,9 +1073,13 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     }
     // They chose slow thinking: one reminder for each part of the page, never a wall.
     if (asksForAnswers() && brain?.kind === "live" && thinks() && (step.do === "type" || /^(?:RadioButton|CheckBox)$/.test((pressed as Listed | undefined)?.type ?? ""))) {
-      const now_ = new Set((await fieldsNow()).filter((c) => c.set !== undefined).map((c) => `${c.id ?? c.type}|${c.name}`)), same = thought && (!thoughtOf.size || !now_.size || [...now_].some((k) => thoughtOf.has(k)));
-      if (now_.size) thoughtOf = same ? new Set([...thoughtOf, ...now_]) : now_;
-      if (!same) { thought = true;
+      // The question this answer belongs to: was it thought about? The first screen alone is not the test (its real model, 2026-12-30, E-2684).
+      await answerFields();
+      if (thoughtUnseen) { thoughtUnseen = false; for (const q of inViewNow) thoughtOf.add(keyOf(q)); }
+      const it = step.do === "type" ? meant : pressed as Listed | undefined, open = inViewNow.filter((q) => q.chosen === undefined);
+      const its = it ? inViewNow.filter((q) => (it.id !== undefined ? q.choices.has(it.id) : [...q.choices.values()].includes(it.name))) : [], mine = its.length ? its : open;
+      const news = !reminded && (inViewNow.length ? mine.some((q) => !thoughtOf.has(keyOf(q))) : !thought);
+      if (news) { thought = reminded = true; for (const q of inViewNow) thoughtOf.add(keyOf(q));
       return { why: "The user chose careful thinking. First call think with every question in view, whole, with all its choices; then answer them." }; }
     }
     if (!checked()) return way;
@@ -1072,6 +1089,10 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   /** What the click of this step is for, as the window lists it. */
   let pressed: Listed | undefined;
   let aimed: Aim | undefined;
+  /** The window's list just before the last press. */
+  let before_: readonly Listed[] = [];
+  /** The words on the screen were read once: the reader is running. */
+  let readOnce = false;
   /** The window as it was before the first step of an act: the places the model gives belong to this. */
   let base: Listed[] | undefined;
   /** A program whose list takes long is not asked before each click, unless a test is taken. */
@@ -1085,6 +1106,9 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       const g = inView(items).questions.find((x) => x.some((n) => items[n] === it)), key = `cut ${g?.map((n) => items[n]!.id).join()}`, amount = g && cutOff(items, g, "", false, screen, atEnd);
       if (amount !== undefined && !pointedOut.has(key)) { pointedOut.add(key); return { why: `Only ${g!.length} of the ${items[g![0]!]!.size} choices of this question are in view, so nothing was pressed: the right one may be cut off. Scroll with amount ${amount}, read all of them, then answer.` }; }
     }
+    // A box with its tick: a second press takes the answer away again (its real model on a school-like page, 2026-12-30, E-2685).
+    const ticked = `ticked ${it.id ?? `${it.name}@${it.y}`}`;
+    if (it.type === "CheckBox" && it.set && asksForAnswers() && !pointedOut.has(ticked)) { pointedOut.add(ticked); return { why: `"${it.name.slice(0, 80)}" is ticked already: a press takes its tick away, so nothing was pressed. Leave it if it is right; only if the tick is wrong, do this step again.` }; }
     pressed = it;
     return undefined;
   }
@@ -1103,6 +1127,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const from_ = now(), got = await readList(1500), items = got?.items ?? [];
     slowIn = got && now() - from_ < 700 ? "" : got?.front.app ?? app;
     if (got) showSight(items, got.front);
+    before_ = items;
     if (old) {
       if (!items.length) return undefined;
       let it = whereNow(items, old);
@@ -1117,7 +1142,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const first = base ?? items, on = inWindow(first, target, raw);
     // The place lies on another answer of the same question: the eye was a line off, and the question is the right one.
     const beside = on ? undefined : first.find((c) => c.type === "RadioButton" && far(c, raw) <= 14), group = beside && inView(first).questions.find((g) => g.some((n) => first[n] === beside))?.map((n) => first[n]!).filter((c) => c.on && sameName(c.name, target));
-    const then = on ?? (group?.length === 1 ? group[0] : undefined), here = then && first !== items ? whereNow(items, then) : then;
+    const then = on ?? (group?.length === 1 ? group[0] : undefined), many = then && first !== items ? sameOfMany(first, items, then) : undefined, here = many === "unsure" ? "gone" : many ?? (then && first !== items ? whereNow(items, then) : then);
     if (first !== items && (here === "gone" || (!then && inWindow(items, target, raw)?.type === "RadioButton"))) return { why: `The page is different since the last picture, and "${target.slice(0, 80)}" is not surely the same one any more, so nothing was pressed. Take its number or place from the newest list or picture.` };
     base = first;
     // The place lies on "Delete draft", it says "Delete", and there is a "Delete" too: which one is meant?
@@ -1146,7 +1171,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     // The window does not know it (a drawn button, plain words that can be pressed): the words on the screen, read here on the computer.
     if (!other && hands.read && !passwords && brain?.kind === "live" && watches() && !(got && isPasswordWindow(got.front))) {
       const w = Math.min(1100, screen.w), h = Math.min(420, screen.h), x = Math.min(screen.x + screen.w - w, Math.max(screen.x, raw.x - Math.round(w / 2))), y = Math.min(screen.y + screen.h - h, Math.max(screen.y, raw.y - Math.round(h / 2)));
-      const lines = await Promise.race([hands.read({ x, y, w, h }).catch(() => []), sleep(2500).then(() => [])]);
+      // Windows starts its reader at the first reading, and that can take longer than a reading does (E-2681: the first one gave nothing).
+      const lines = await Promise.race([hands.read({ x, y, w, h }).then((l) => { readOnce = true; return l; }, () => []), sleep(readOnce ? 2500 : 7000).then(() => [])]);
       const read = inWords(lines, target, raw);
       if (read) return read;
     }
@@ -1183,25 +1209,32 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   /** Whether the answer that was clicked is chosen now, from the window itself: a click is no proof. Undefined: it does not say. */
   async function chosenNow(step: Step): Promise<boolean | undefined> {
     const it = pressed;
-    if (step.do !== "click" || it?.type !== "RadioButton") return undefined;
+    if (step.do !== "click" || (it?.type !== "RadioButton" && it?.type !== "CheckBox")) return undefined;
     let set: boolean | undefined;
     for (let i = 0; i < 4; i++) {
       if (i) await sleep(100);
       const all = (await fieldsNow()).filter((c) => c.type === it.type && c.name === it.name && (it.id !== undefined ? c.id === it.id : Math.abs(c.x - it.x) < 12 && Math.abs(c.y - it.y) < 12));
       set = all.length === 1 ? all[0]!.set : undefined;
-      if (set !== false) break;
+      if (set !== false || it.type === "CheckBox") break; // a box says at once what it is; an answer can take a moment
     }
     return set;
   }
   async function afterStep(step: Step): Promise<string | undefined> {
     if (leaves(step) || step.do === "scroll" || step.do === "keys" || step.do === "open") { sheet.scrolled(); base = undefined; }
     if (leaves(step)) answered = held = 0; else if (answers(step)) answered++;
+    if (leaves(step) || answers(step)) reminded = false;
     if (!checked()) return undefined;
     doing(step.do === "scroll" ? "Looking at the next part" : "Checking what it did");
     const handsIn = step.do === "click" && leaves(step) && asksForAnswers();
     const chosen = await chosenNow(step);
     const seen = await checks.after(step, handsIn ? 5000 : chosen ? 0 : undefined);
-    if (chosen !== undefined) seen.say = chosen ? "It is chosen." : "The window does not show it as chosen. Look at the picture: if the page went on to another question by itself, answer that one; if it is still the same question, choose it again.";
+    if (chosen !== undefined) seen.say = pressed?.type === "CheckBox" ? (chosen ? "It is ticked now." : "It has NO tick now: the press took it away, or did not take. Look at the picture, and press it once more only if it should be ticked.")
+      : chosen ? "It is chosen." : "The window does not show it as chosen. Look at the picture: if the page went on to another question by itself, answer that one; if it is still the same question, choose it again.";
+    // A box that asks "Submit quiz?" lies over the page now: its buttons are named, so that nobody takes the press for the handing in (E-2686).
+    if (handsIn && !seen.still && before_.length) {
+      const fresh = (await fieldsNow()).filter((c) => c.on && c.type === "Button" && c.name.trim() && !before_.some((b) => b.type === c.type && b.name === c.name));
+      if (fresh.length && fresh.length <= 6) seen.say = `${seen.say ? `${seen.say} ` : ""}New on the screen since the press: ${fresh.map((c) => `Button "${c.name.slice(0, 40)}"`).join(", ")}. If the page asks there whether to hand in, answer it (controls gives their numbers).`;
+    }
     // A press that changed nothing handed nothing in (Google's real model, 2026-12-30: "submitted", and the test was still there).
     if (handsIn && seen.still) { unsent?.(); seen.say = "Nothing on the screen is different after it, so nothing was handed in or turned over. Find the button in the new picture (controls lists it) and press it there."; }
     if (aimed?.by === "picture" && !handsIn && chosen === undefined) seen.say = `${seen.say ? `${seen.say} ` : ""}Neither the window nor the words on it name "${aimed.name.slice(0, 80)}": the place came from the picture only. Look whether it did what you wanted.`;
@@ -1276,6 +1309,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
 
   // ---------- the brain ----------
   let alive = now(); // when a model last gave a sign of life
+  let owedSince = 0; // when a call of its was answered last: equal to alive while nothing came since
   let deafFor = DEAF_MS; // longer each time, until it gives a sign again
   let nudgedAt = 0; // since when it was told to go on and gave none
   let backMs = BACK_MS, back: NodeJS.Timeout | undefined;
@@ -1356,7 +1390,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         const text = `The free models do not answer right now (${why.slice(0, 160)}).${goal.on ? " I go on by myself as soon as one does." : ""}`;
         if (noted !== text || !ownTry) say({ t: "note", text });
       },
-      call: (c) => (current() ? call(c) : Promise.resolve({ error: "It is closed." })),
+      call: (c) => (current() ? call(c).finally(() => { owedSince = alive = now(); }) : Promise.resolve({ error: "It is closed." })),
       cancelled() { // what it asked for is void there, so it must not happen here either
         if (!current()) return;
         fresh = true;
@@ -1417,7 +1451,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     tellJob();
   }
   const goOn = setInterval(() => {
-    if (goal.on && thinking && !acting && !studying && !reviews.size && now() - alive > (brain?.kind === "live" ? DEAD_LIVE_MS : DEAD_MS)) { thinking = false; alive = now(); rest(); }
+    if (goal.on && thinking && !acting && !studying && !reviews.size && now() - alive > (brain?.kind === "live" ? (owedSince === alive ? DEAD_OWED_MS : DEAD_LIVE_MS) : DEAD_MS)) { thinking = false; alive = now(); rest(); }
     // A job whose first step never came ("Let me handle this test for you", and nothing in five minutes: Google's real model, 2026-12-30). A question is no job.
     if (!(stopped || resting || acting || thinking || studying || reviews.size || forWish || !hands || handsGone) && now() - Math.max(lastWords, alive) >= DEAF_MS) begin(unbegun());
     // It hears nothing any more ("A system error occurred", then silence for minutes: Google's real model, 2026-12-30).

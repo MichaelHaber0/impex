@@ -347,6 +347,8 @@ export function diveSteps(h: Harness): Step[] {
     ["closed, everything is let go", async () => {
       await inside("bar", 'document.getElementById("close").click(); return 1;');
       await h.until("the bar and the pane are gone", 10, async () => Number(await h.ask('return electron.BrowserWindow.getAllWindows().filter((w) => w.webContents.getURL().includes("/dive/")).length;')) === 0);
+      // A piece of sound that was sent before the windows went can still be on its way: counted after it has arrived.
+      await sleep(700);
       const sounds = talk().sounds;
       await sleep(1500);
       h.expect(talk().sounds === sounds, "it still sends sound");

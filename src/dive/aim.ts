@@ -91,6 +91,21 @@ export function whereNow(items: readonly Listed[], old: Listed): Listed | "gone"
   return same[0];
 }
 
+/**
+ * The same for a control without an id that has namesakes ("Remove" in every row), from the list it was seen in to the list of now (E-2680):
+ * where a row went away the others moved up into its place, and the nearest one is another row. They are the same ones only when there are
+ * as many as before and all of them moved alike; then it is the one at the same place in their order. "unsure": nobody can tell.
+ */
+export function sameOfMany(first: readonly Listed[], items: readonly Listed[], old: Listed): Listed | "unsure" | undefined {
+  if (old.id !== undefined) return undefined;
+  const of = (l: readonly Listed[]) => l.filter((c) => c.type === old.type && c.name === old.name).sort((a, b) => a.y - b.y || a.x - b.x), a = of(first), b = of(items);
+  if (a.length < 2 && b.length < 2) return undefined;
+  const n = a.indexOf(old);
+  if (n < 0 || a.length !== b.length) return "unsure";
+  const dx = b[0]!.x - a[0]!.x, dy = b[0]!.y - a[0]!.y;
+  return a.every((c, i) => Math.abs(b[i]!.x - c.x - dx) <= 2 && Math.abs(b[i]!.y - c.y - dy) <= 2) ? b[n]! : "unsure";
+}
+
 /** The words that stand over each group of answers: from the end of the group before down to its first answer. */
 export function questionsOf(items: readonly Listed[], groups: readonly (readonly number[])[], text: readonly Listed[]): string[] {
   const words = text.filter((c) => c.type === "Text" && c.name.trim());

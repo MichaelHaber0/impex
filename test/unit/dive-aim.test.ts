@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { test } from "node:test";
-import { cutOff, found, inWindow, inWords, questionsOf, safePoint, sameName, whereNow } from "../../src/dive/aim.ts";
+import { cutOff, found, inWindow, inWords, questionsOf, safePoint, sameName, sameOfMany, whereNow } from "../../src/dive/aim.ts";
 
 const c = (name: string, x: number, y: number, o: object = {}) => ({ name, x, y, on: true, type: "RadioButton", ...o });
 
@@ -68,4 +68,14 @@ test("a question larger than the view is read down to its end, never up and down
     top = Math.min(760, top + a * 100);
   }
   assert.deepEqual(hints, [4, 4, undefined]);
+});
+
+test("buttons with one name and no id: the same one only when all of them moved alike (E-2680)", () => {
+  const rows = (ys: number[]) => ys.map((y) => c("Remove", 500, y));
+  const first = rows([100, 130, 160, 190]);
+  assert.equal(sameOfMany(first, rows([100, 130, 160]), first[2]!), "unsure", "a row went away: the nearest is another row");
+  assert.equal((sameOfMany(first, rows([60, 90, 120, 150]), first[2]!) as { y: number }).y, 120, "all moved up alike");
+  assert.equal(sameOfMany(first, rows([100, 130, 175, 190]), first[2]!), "unsure");
+  assert.equal(sameOfMany([c("Next", 5, 10)], [c("Next", 5, 90)], c("Next", 5, 10)), undefined, "one alone is found by its name");
+  assert.equal(sameOfMany(first, first, c("Remove", 500, 100, { id: "r" })), undefined, "an id says which");
 });

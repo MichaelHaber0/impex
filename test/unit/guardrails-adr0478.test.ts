@@ -217,7 +217,8 @@ test("the button stands on the Settings page he sees; a page without his window'
   await page.until(`document.getElementById("toasts").innerText.includes("Only you can turn the guardrails off")`, "told no");
   assert.equal(x.app.guardrails.off(), false);
   x.app.guardrails.set(true);
-  await page.until(`(location.reload(), true)`, "the window starts again");
+  // The mark goes first: else "Settings opens" can be answered by the page that is on its way out, and the new one stays on its first view.
+  await page.until(`(document.documentElement.dataset.appReady = "", location.reload(), true)`, "the window starts again");
   await open();
   await page.until(`${row}?.querySelector("button").textContent === "Put the guardrails back" && ${row}.querySelector(".badge").textContent === "on"`, "the row says it is on");
   assert.equal(await page.until(`document.querySelector("#autonomy").textContent`, "the sign by the message box"), "No guardrails");

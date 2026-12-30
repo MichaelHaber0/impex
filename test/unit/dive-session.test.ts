@@ -2478,3 +2478,105 @@ test("a button that the step before moved is found again in the same act; one th
     assert.deepEqual(d.world.did.filter((x) => x.startsWith("pressed")), twice ? ["pressed Open notes 50"] : ["pressed Open notes 50", "pressed Continue 220"], r);
   }
 });
+
+// Rows whose buttons all have one name and no id (E-2680): after the first press the rows moved up, and nobody can tell which is which.
+function btns(list: any[], o: any = {}) {
+  const log: string[] = [], world: any = { front: { app: "chrome", title: "Shop" } }; const all = list.map((c, i) => ({ type: "Button", w: 80, h: 20, on: true, ...c }));
+  const page = ({ hands: h }: any) => { const hit = (p: any) => all.find((c) => Math.abs(c.x - p.x) < c.w / 2 && Math.abs(c.y - p.y) < c.h / 2); h.controls = async (_s: any, f?: string) => ({ front: world.front, items: all.filter((c) => !f || c.name.toLowerCase().includes(f.toLowerCase())).slice(0, 150).map((c) => ({ ...c })) }); h.at = async (p: any) => ({ name: hit(p)?.name ?? "", type: hit(p)?.type ?? "Document", ...p, front: world.front }); h.click = async (p: any) => { const f = hit(p); log.push(f?.id ?? f?.name ?? "nothing"); if (f) o.on?.(f, all, log); }; };
+  return { world, page, log, all };
+}
+const go5 = (t: TestContext, s: any, say = "do it") => { const d = start(t, { settings: { asks: false }, world: s.world, page: s.page }); d.brains[0]!.ev.ready(); d.session.from({ t: "text", text: say }); return d; };
+test("ROWS WITHOUT ID: the same, nothing says which is which", async (t) => {
+  const s = btns([0, 1, 2, 3].map((i) => ({ name: "Remove", x: 500, y: 100 + i * 30, n: "r" + i })), { on: (f: any, all: any[], log: string[]) => { log.push(f.n); const i = all.indexOf(f); all.splice(i, 1); all.slice(i).forEach((c) => { c.y -= 30; }); } }), d = go5(t, s);
+  const r = JSON.stringify(await d.act({ do: "click", x: 500, y: 200, target: "Remove" }, { do: "click", x: 500, y: 260, target: "Remove" })); assert.ok(s.log.filter((x) => x !== "Remove").every((x) => ["r0", "r1"].includes(x)), s.log.join() + r.slice(0, 300));
+});
+
+test("the first reading of the words on the screen gets the time Windows needs to start its reader (E-2681)", async (t) => {
+  const waits: number[] = [], d = start(t, { settings: { asks: false }, world: { items: [], under: { name: "", type: "Custom" } } as never, page: ({ hands }) => { hands.read = async () => [{ text: "Start lesson", x: 380, y: 240, w: 100, h: 20 }]; },
+    parts: { sleep: (ms: number) => { waits.push(ms); return ms >= 2500 ? new Promise(() => {}) : sleep(1); } } });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "start the lesson" });
+  for (let i = 0; i < 2; i++) await d.act({ do: "click", x: 400, y: 560, target: "Start lesson" });
+  assert.deepEqual(waits.filter((ms) => ms >= 2500), [7000, 2500]);
+});
+
+test("an answer is never pressed as the button that hands in: the number came from an older list (E-2683)", async (t) => {
+  const s = btns([{ name: "21", type: "RadioButton", x: 500, y: 300, id: "a", set: false }, { name: "Submit test", x: 500, y: 600, id: "s" }]), d = go5(t, s, "take this test");
+  await d.brains[0]!.ev.call({ id: "c", name: "controls", args: { find: "21" } });
+  const r = JSON.stringify(await d.act({ do: "click", control: 1, effect: "sends" }));
+  assert.match(r, /no button that hands in/, r.slice(0, 300));
+  assert.deepEqual(s.log, []);
+});
+
+test("careful: the questions further down are thought about too, each part once (E-2684)", async (t) => {
+  const s = site(6), asked: string[][] = [];
+  const d = start(t, { settings: { asks: false, modelSpeed: "careful" }, world: s.world, page: s.page, parts: { think: async (q: readonly string[]) => { asked.push([...q]); return "1. 1"; } } });
+  const ev = d.brains[0]!.ev, think = () => ev.call({ id: "k", name: "think", args: { questions: ["what is it? 1, 2, 3, 4"] } });
+  ev.ready();
+  d.session.from({ t: "text", text: "take this math test" });
+  await think();
+  for (const q of [0, 1]) await d.act({ do: "click", x: 100, y: Math.round((q * 230 + 60) / 0.5), target: "1" }); // the two in view: thought about
+  assert.deepEqual([s.chosen.get(0), s.chosen.get(1)], [0, 0]);
+  await d.act({ do: "scroll", amount: 2 }); // the second question stays in view, the third is new
+  const chosen = s.chosen.size, r = JSON.stringify(await d.act({ do: "click", x: 100, y: 639, target: "1" }));
+  assert.match(r, /First call think/, r.slice(0, 400));
+  assert.equal(s.chosen.size, chosen, "nothing is pressed before it thought about this part");
+  await think();
+  assert.doesNotMatch(JSON.stringify(await d.act({ do: "click", x: 100, y: 639, target: "1" })), /First call think/);
+  assert.equal(s.chosen.get(2), 0);
+});
+
+test("a box that is ticked is not unticked by a second press, and each press says what the box shows (E-2685)", async (t) => {
+  const s = btns([{ name: "2", type: "CheckBox", x: 300, y: 100, id: "a", set: false }, { name: "11", type: "CheckBox", x: 300, y: 130, id: "b", set: false }], { on: (f: any) => { f.set = !f.set; } }), d = go5(t, s, "take this quiz");
+  const press = async () => JSON.stringify(await d.act({ do: "click", x: 300, y: 200, target: "2" }));
+  assert.match(await press(), /It is ticked now/);
+  const again = await press();
+  assert.match(again, /ticked already/, again.slice(0, 300));
+  assert.equal(s.all[0].set, true, "the answer stays");
+  assert.match(await press(), /NO tick now/, "asked for twice: it is their wish");
+});
+
+test("a box that asks before it hands in: its buttons are named after the press (E-2686)", async (t) => {
+  const s = btns([{ name: "Paris", type: "RadioButton", x: 300, y: 100, id: "a", set: true, pos: 1, size: 2 }, { name: "Rome", type: "RadioButton", x: 300, y: 130, id: "b", set: false, pos: 2, size: 2 }, { name: "Submit quiz", x: 300, y: 300, id: "s" }],
+    { on: (f: any, all: any[]) => { if (f.id === "s") all.push({ name: "Cancel", type: "Button", x: 500, y: 200, w: 80, h: 20, on: true, id: "c" }, { name: "Submit", type: "Button", x: 600, y: 200, w: 80, h: 20, on: true, id: "y" }); } }), d = go5(t, s, "take this quiz");
+  let r = "";
+  for (let i = 0; i < 3 && !/New on the screen/.test(r); i++) r = JSON.stringify(await d.act({ do: "click", x: 300, y: 600, target: "Submit quiz", effect: "sends" }));
+  assert.match(r, /New on the screen since the press: Button \\"Cancel\\", Button \\"Submit\\"/, r.slice(0, 600));
+});
+
+test("silent after an answer to its own call: it is asked to go on after 20 seconds, not after a minute (E-2687)", async (t) => {
+  let clock = 1_000_000;
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const on = async (ms: number) => { for (let i = 0; i < ms / 1000; i++) { clock += 1000; t.mock.timers.tick(1000); await sleep(1); } };
+  const d = start(t, { settings: { asks: false }, parts: { now: () => clock } });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "/goal sort these pictures" });
+  await sleep(20);
+  d.brains[0]!.ev.thinking(true);
+  await d.brains[0]!.ev.call({ id: "g", name: "goal", args: { state: "reached", why: "done" } });
+  const before = d.brains[0]!.told.length;
+  await on(15_000);
+  assert.equal(d.brains[0]!.told.length, before, "a moment is its own");
+  await on(15_000);
+  assert.ok(d.brains[0]!.told.length > before, "the next step was due");
+});
+
+// The reviewer's two cases for PR 435: a poll whose answer sends by its press, and a clock that counts down above the questions (E-2683, E-2684).
+function quiz(o: any = {}) {
+  const log: string[] = []; let tick = 0; const chosen = new Map<number, string>(), world: any = { front: { app: "chrome", title: "Quiz" } };
+  const items = (): any[] => [...(o.timer ? [{ name: `Time left 12:${59 - (tick++ % 60)}`, type: "Text", x: 200, y: 20, w: 200, h: 16, on: true }] : []), ...[0, 1].flatMap((q) => [{ name: `Question ${q + 1}: which one?`, type: "Text", x: 200, y: 50 + q * 200, w: 300, h: 16, on: true }, ...["Paris", "Rome"].map((n, a) => ({ name: n + (q ? "x" : ""), type: "RadioButton", x: 100, y: 90 + q * 200 + a * 30, w: 80, h: 16, on: true, set: chosen.get(q) === n, ...(o.ids ? { id: `${q}.${a}` } : {}), pos: a + 1, size: 2, q, n }))])];
+  const page = ({ hands: h }: any) => { const hit = (p: any) => items().find((c) => c.type !== "Text" && Math.abs(c.x - p.x) < 40 && Math.abs(c.y - p.y) < 9); h.controls = async (_s: any, f: any, w: any) => ({ front: world.front, items: items().filter((c) => (w || c.type !== "Text") && (!f || c.name.toLowerCase().includes(f.toLowerCase()))) }); h.at = async (p: any) => ({ name: hit(p)?.name ?? "", type: hit(p)?.type ?? "Document", ...p, front: world.front }); h.click = async (p: any) => { const f = hit(p); log.push(f?.name ?? "nothing"); if (f) chosen.set(f.q, f.n); };
+    h.grey = async (_p: any, w: number, hh: number) => { const d = new Uint8Array(w * hh).fill(240); for (const f of items()) d[Math.floor(f.y / 501 * hh) * w + Math.floor(f.x / 1001 * w)] = f.set ? 10 : 120; return { w, h: hh, d }; }; };
+  return { world, page, log, chosen };
+}
+const go6 = (t: TestContext, s: any, say: string, careful = false) => { const d = start(t, { settings: { asks: false, ...(careful ? { modelSpeed: "careful" } : {}) } as any, world: s.world, page: s.page, parts: careful ? { think: async () => "1. Rome" } : {} }); d.brains[0]!.ev.ready(); d.session.from({ t: "text", text: say }); return d; };
+test("POLL: an answer that is sent by the press itself can be pressed by its number when it insists", async (t) => {
+  const s = quiz({ ids: true }), d = go6(t, s, "vote for Rome in this poll"); let r = "";
+  for (let i = 0; i < 3; i++) { const l = String((await d.brains[0]!.ev.call({ id: "c", name: "controls", args: {} } as any) as any).result), n = Number(/(\d+)\. RadioButton "Rome"/.exec(l)![1]); r = JSON.stringify(await d.act({ do: "click", control: n, target: "Rome", effect: "sends" })); }
+  assert.ok(s.log.includes("Rome"), r.slice(0, 300));
+});
+for (const ids of [true, false]) test(`TIMER, ids ${ids}: careful, a clock runs above the questions: it is reminded, then it can answer`, async (t) => {
+  const s = quiz({ timer: true, ids }), d = go6(t, s, "take this quiz", true); let told = 0, r = "";
+  for (let i = 0; i < 6 && !s.chosen.has(0); i++) { r = JSON.stringify(await d.act({ do: "click", x: 100, y: 240, target: "Rome" })); if (/First call think/.test(r)) { told++; await d.brains[0]!.ev.call({ id: "k" + i, name: "think", args: { questions: ["which one? Paris, Rome"] } } as any); } }
+  assert.ok(s.chosen.has(0) && told <= 2, `${told} times told, ${r.slice(0, 200)}`);
+});
