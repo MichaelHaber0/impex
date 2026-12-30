@@ -71,6 +71,9 @@ export interface StepWorld {
   halted(): string | undefined;
   signal: AbortSignal;
   sleep?(ms: number): Promise<void>;
+  /** Asked before a step: why it must wait (questions in view have no answer yet), or a smaller amount for it. */
+  before?(step: Step): Promise<{ why?: string; amount?: number } | undefined>;
+  after?(step: Step): void;
   /** Makes a picture of these words to draw after. */
   picture?: PictureMaker;
 }
@@ -146,7 +149,11 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
       still();
       // The places all come from the picture before the first step (owner, 2026-12-29: "its mouse placement is off").
       if (moved && PLACED.has(step.do) && (step.control !== undefined || step.x !== undefined)) return stopHere(MOVED);
-      const said = await one(step);
+      const wait = await w.before?.(step);
+      if (wait?.why) return stopHere(wait.why);
+      still();
+      const said = await one(wait?.amount === undefined ? step : { ...step, amount: wait.amount });
+      if (typeof said === "string") w.after?.(step);
       if (movesPage(step)) { moved = true; w.listed.clear(); }
       if (typeof said === "string") { lines.push(`${label}${clean(said)}`); done++; } else return stopHere(said.why);
     } catch (e) {

@@ -44,7 +44,7 @@ class Canvas {
 }
 
 /** `helpers`: how many times Windows' helper can be started. */
-function start(t: TestContext, o: { mac?: boolean; helpers?: number; autonomy?: Autonomy; settings?: z.input<typeof SettingsChange>; world?: Partial<World>; noHands?: string; noLive?: string; halted?: () => string | undefined; eyes?: boolean; parts?: Partial<DiveParts>; answerLooks?: boolean; arm?: Promise<void> } = {}) {
+function start(t: TestContext, o: { page?: (d: { hands: Hands }) => void; mac?: boolean; helpers?: number; autonomy?: Autonomy; settings?: z.input<typeof SettingsChange>; world?: Partial<World>; noHands?: string; noLive?: string; halted?: () => string | undefined; eyes?: boolean; parts?: Partial<DiveParts>; answerLooks?: boolean; arm?: Promise<void> } = {}) {
   const world: World = { front: { app: "notepad", title: "Notes" }, under: { name: "Save", type: "Button" }, did: [], ...o.world };
   const store = createDiveStore(fs.mkdtempSync(path.join(os.tmpdir(), "impex-dive-")));
   store.change({ mode: "live", ...o.settings });
@@ -74,6 +74,7 @@ function start(t: TestContext, o: { mac?: boolean; helpers?: number; autonomy?: 
     picture: async (_f, w, h) => ({ w, h, d: Uint8Array.from({ length: w * h }, (_, i) => { const r = Math.hypot((i % w) / w - 0.5, Math.floor(i / w) / h - 0.5); return r < 0.3 ? 20 + r * 500 : 250; }) }),
     open: async (w) => { await op("open"); world.did.push(`open ${w}`); return w; }, close: () => void world.did.push("close"),
   };
+  o.page?.({ hands });
   const brains: Array<{ kind: "live" | "private"; ev: BrainEvents; setup: BrainSetup; told: string[]; seen: number; closed: boolean }> = [];
   const make = (kind: "live" | "private") => (setup: BrainSetup, _tools: unknown, ev: BrainEvents): Brain => {
     const b = { kind, ev, setup, told: [] as string[], seen: 0, closed: false };
@@ -1968,17 +1969,17 @@ test("a place on the page from before a scroll is not clicked any more (owner, 2
   const d = start(t, { settings: { asks: false } });
   d.brains[0]!.ev.ready();
   d.session.from({ t: "text", text: "take this math test" });
-  const out = JSON.stringify(await d.act({ do: "scroll", x: 500, y: 500, dy: 5 }, { do: "click", x: 300, y: 600, target: "answer C" }));
+  const out = JSON.stringify(await d.act({ do: "click", x: 300, y: 300, target: "answer A" }, { do: "scroll", x: 500, y: 500, amount: 4 }, { do: "click", x: 300, y: 600, target: "answer C" }));
   assert.match(out, /new picture/);
-  assert.equal(d.world.did.some((x) => x.startsWith("left")), false);
+  assert.equal(d.world.did.filter((x) => x.startsWith("left")).length, 1);
 });
 
 test("a key or a button that brings another page ends the act, and what they said since counts more (review of PR 426)", async (t) => {
-  for (const first of [{ do: "keys", keys: "end" }, { do: "keys", keys: "down down" }, { do: "keys", keys: "enter" }, { do: "click", x: 900, y: 900, target: "Next button" }]) {
+  for (const first of [{ do: "keys", keys: "down down" }, { do: "keys", keys: "enter" }, { do: "click", x: 900, y: 900, target: "Next button" }]) {
     const d = start(t, { settings: { asks: false } });
     d.brains[0]!.ev.ready();
     d.session.from({ t: "text", text: "take this math test" });
-    assert.match(JSON.stringify(await d.act(first, { do: "click", x: 300, y: 600, target: "answer C" })), /new picture/, JSON.stringify(first));
+    assert.match(JSON.stringify(await d.act({ do: "click", x: 300, y: 300, target: "answer A" }, first, { do: "click", x: 300, y: 600, target: "answer C" })), /new picture/, JSON.stringify(first));
   }
   const d = start(t, { settings: { asks: false } });
   d.brains[0]!.ev.ready();
@@ -1987,4 +1988,45 @@ test("a key or a button that brings another page ends the act, and what they sai
   assert.doesNotMatch(both, /new picture/, "several answers on one page still go in one act");
   d.session.from({ t: "text", text: "don't turn it in, I want to look first" });
   assert.match(JSON.stringify(await d.act({ do: "click", x: 300, y: 300 })), /counts more.*look first/);
+});
+
+/** A page of `n` questions with four answers each, 400 high, seen through a window of 500; the pretend hands move and answer it. */
+function questionPage(n: number) {
+  const chosen = new Map<number, number>();
+  let top = 0;
+  const world: Partial<World> = { front: { app: "chrome", title: "Math test" }, under: { name: "", type: "RadioButton" } };
+  const list = () => Array.from({ length: n * 4 }, (_, i) => ({ q: Math.floor(i / 4), a: i % 4 })).map(({ q, a }) => ({ name: String(a + 1), type: "RadioButton", x: 100, y: q * 400 + 100 + a * 30 - top, on: true, set: chosen.get(q) === a, q, a })).filter((f) => f.y >= 0 && f.y < 500);
+  return { chosen, world, list, parts: (d: { hands: Hands }) => { d.hands.controls = async () => ({ front: world.front!, items: list() }); d.hands.scroll = async (_p, k) => { top = Math.max(0, Math.min(n * 400 - 500, top + k * 100)); };
+    d.hands.click = async (p) => { const f = list().find((x) => Math.abs(x.y - p.y) < 12); if (f) chosen.set(f.q, f.a); }; } };
+}
+
+test("a page of questions: whoever only wants to scroll on is held until what is in view has its answers (owner, 2026-12-30)", async (t) => {
+  const page = questionPage(8), d = start(t, { settings: { asks: false }, world: page.world, page: page.parts });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "take this math test" });
+  const notepad = JSON.stringify(await d.act({ do: "open", text: "notepad" }));
+  assert.match(notepad, /No other program is needed/);
+  assert.match(JSON.stringify(await d.act({ do: "keys", keys: "ctrl+end" })), /jump over questions/);
+  // As the live model did on his PC: scroll, scroll, scroll. It answers only what it is told of.
+  let calls = 0, said = "";
+  for (; calls < 80 && page.chosen.size < 8; calls++) {
+    const first = /1?\n(\d+)\. RadioButton/.exec(said)?.[1];
+    said = String(Object.values(await d.act(first ? { do: "click", control: Number(first), target: "answer" } : { do: "scroll", x: 500, y: 500, amount: 20 }))[0]);
+    if (first) said = "";
+  }
+  assert.equal(page.chosen.size, 8, `after ${calls} calls`);
+});
+
+test("a window that names no fields is asked about once, and what went by without an answer comes back at the end", async (t) => {
+  const d = start(t, { settings: { asks: false }, world: { front: { app: "chrome", title: "Quiz" }, items: [] } });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "take this quiz" });
+  assert.match(JSON.stringify(await d.act({ do: "scroll", x: 5, y: 5 })), /Nothing was answered in this part/);
+  assert.doesNotMatch(JSON.stringify(await d.act({ do: "scroll", x: 5, y: 5 })), /NOT done/, "it looked and there was none");
+  const page = questionPage(3), e = start(t, { settings: { asks: false }, world: page.world, page: page.parts });
+  e.brains[0]!.ev.ready();
+  e.session.from({ t: "text", text: "take this quiz" });
+  for (let i = 0; i < 3; i++) assert.match(JSON.stringify(await e.act({ do: "scroll", x: 5, y: 5 })), /have no answer yet/);
+  assert.doesNotMatch(JSON.stringify(await e.act({ do: "scroll", x: 5, y: 5 })), /NOT done/, "never for ever");
+  assert.match(String((await e.brains[0]!.ev.call({ id: "g", name: "goal", args: { state: "reached", why: "done" } })).result), /went by with questions that had no answer/);
 });

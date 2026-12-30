@@ -1168,13 +1168,24 @@ public static class ImpexHands
         return m;
     }
 
+    /** Whether this field holds an answer; null: it takes none. Only yes or no goes out, never what stands in it. */
+    static object Answered(AutomationElement e, string type)
+    {
+        if (type == "RadioButton") { object on = e.GetCachedPropertyValue(SelectionItemPattern.IsSelectedProperty, true); return on is bool ? on : null; }
+        if (type == "CheckBox") { object how = e.GetCachedPropertyValue(TogglePattern.ToggleStateProperty, true); return how is ToggleState ? (object)((ToggleState)how != ToggleState.Off) : null; }
+        if (type != "Edit" && type != "ComboBox") return null;
+        object secret = e.GetCachedPropertyValue(AutomationElement.IsPasswordProperty, true), only = e.GetCachedPropertyValue(ValuePattern.IsReadOnlyProperty, true), value = e.GetCachedPropertyValue(ValuePattern.ValueProperty, true);
+        if ((secret is bool && (bool)secret) || !(value is string) || (type == "Edit" && only is bool && (bool)only)) return null;
+        string v = ((string)value).Trim();
+        return v.Length > 0 && !(type == "ComboBox" && Regex.IsMatch(v, @"^(?:[-\u2013\u2026. ]+|(?:please )?(?:select|choose|pick)\b.*)$", RegexOptions.IgnoreCase));
+    }
     static Dictionary<string, object> List(int sx, int sy, int sw, int sh, string find)
     {
         IntPtr f = Outside();
         var items = Within(9000, delegate()
         {
             var cache = new CacheRequest { TreeScope = TreeScope.Element };
-            foreach (var p in new[] { AutomationElement.NameProperty, AutomationElement.ControlTypeProperty, AutomationElement.BoundingRectangleProperty, AutomationElement.IsEnabledProperty }) cache.Add(p);
+            foreach (var p in new[] { AutomationElement.NameProperty, AutomationElement.ControlTypeProperty, AutomationElement.BoundingRectangleProperty, AutomationElement.IsEnabledProperty, AutomationElement.IsPasswordProperty, SelectionItemPattern.IsSelectedProperty, TogglePattern.ToggleStateProperty, ValuePattern.ValueProperty, ValuePattern.IsReadOnlyProperty }) cache.Add(p);
             var kinds = new OrCondition(worthListing.Select(delegate(ControlType t) { return (Condition)new PropertyCondition(AutomationElement.ControlTypeProperty, t); }).ToArray());
             var seen = new AndCondition(kinds, new PropertyCondition(AutomationElement.IsOffscreenProperty, false));
             AutomationElementCollection all;
@@ -1187,9 +1198,12 @@ public static class ImpexHands
                 double cx = r.X + r.Width / 2, cy = r.Y + r.Height / 2;
                 if (cx < sx || cy < sy || cx >= sx + sw || cy >= sy + sh) continue;
                 string name = Clean(e.Cached.Name), type = TypeName(e.Cached.ControlType);
-                if (name.Length == 0 && type != "Edit" && type != "ComboBox") continue;
+                if (name.Length == 0 && type != "Edit" && type != "ComboBox" && type != "RadioButton" && type != "CheckBox") continue;
                 if (!string.IsNullOrEmpty(find) && !Alike(name, find)) continue;
-                list.Add(Map("name", Cut(name, 90), "type", type, "x", (int)cx, "y", (int)cy, "on", e.Cached.IsEnabled));
+                var one = Map("name", Cut(name, 90), "type", type, "x", (int)cx, "y", (int)cy, "on", e.Cached.IsEnabled);
+                object set = Answered(e, type);
+                if (set != null) one["set"] = set;
+                list.Add(one);
                 if (list.Count >= 150) break;
             }
             return list;

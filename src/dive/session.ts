@@ -5,13 +5,14 @@ import { z } from "zod";
 import type { Autonomy } from "../governor.ts";
 import type { ToolSpec } from "../models/types.ts";
 import type { Logger } from "../shared/logger.ts";
-import { GoalCall, Learn, Act, Controls, Look, Show, Style, toolsFor, toShare, type Point, type Rect } from "./actions.ts";
+import { GoalCall, Learn, Act, Controls, Look, Show, Style, toolsFor, toShare, type Point, type Rect, type Step } from "./actions.ts";
 import type { Brain, BrainCall, BrainEvents, BrainSetup } from "./brain.ts";
 import type { Eyes, Hands, HandsEvent, Noticed } from "./hands.ts";
 import { createLog } from "./noticed.ts";
 import { isPasswordWindow, mayBeNamed, type Kind, type RuleOf } from "./policy.ts";
 import { divePrompt } from "./prompt.ts";
-import { createGoal, endOf, manyAnswers, pursues, type So } from "./goal.ts";
+import { answers, byKeys, inView, leaves, MOST_NOTCHES } from "./answers.ts";
+import { createGoal, endOf, hasQuestions, manyAnswers, pursues, type So } from "./goal.ts";
 import { createQuiet, givesUp } from "./quiet.ts";
 import { general, type Teacher, NOTHING_FOUND } from "./learn.ts";
 import type { PictureMaker } from "./picture.ts";
@@ -177,7 +178,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   let fresh = false; // new words since the running steps began
   let thinking = false;
   const draft = newDraft();
-  let listed = new Map<number, Point & { name: string; type: string }>();
+  const listed = new Map<number, Point & { name: string; type: string }>();
   /** The user's own words of the last minutes; `used`: a wish in them was done already by a step of this kind. */
   interface Said { at: number; text: string; used?: Set<Kind>; /** Stopped or taken back: no job any more. */ over?: true }
   const said: Said[] = [];
@@ -209,6 +210,12 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     now, free: () => !closed && !stopped && !acting && !studying && !thinking && !reviews.size && !writing && !taken && brain !== undefined && up && perMinute() < TIGHT,
     nudge: (text) => void look().then(() => { if (closed || stopped || !goal.on) return; quiet.works(); ownTry = true; brain?.tell(text); }),
     did: () => done(),
+    passed: () => {
+      if (!skipped || sentBack++ >= 2) return undefined; // a field that is no question must not hold it for ever
+      const n = skipped;
+      skipped = 0;
+      return `Not yet: ${n === 1 ? "one part" : `${n} parts`} of the page went by with questions that had no answer. Go back to the top and down in small steps (scroll, amount 4), and answer in each part what has no answer yet. Then call goal with reached again.`;
+    },
     sent: () => deeds.list.filter((k) => k === "send").length,
     ended(how, why, o) {
       tellJob();
@@ -243,7 +250,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   let told = "", was_ = false;
   /** The window hears what the long job is, when that changes: at once, because IMPEX can end at any moment. */
   function tellJob(): void {
-    if (goal.on !== was_) { was_ = goal.on; if (goal.on) parts.logger.info("dive_goal", { how: goal.byItself ? "own" : "asked", kind: endOf(goal.words).kind }); }
+    if (goal.on !== was_) { was_ = goal.on; if (goal.on && asksForAnswers()) brain?.deep?.(true); answered = held = skipped = sentBack = 0; if (goal.on) parts.logger.info("dive_goal", { how: goal.byItself ? "own" : "asked", kind: endOf(goal.words).kind }); }
     const at = said.findIndex(isGoals);
     const job: ToWindow = !goal.on ? { t: "job" } : {
       t: "job", words: goal.words, own: goal.byItself, did: deeds.list.filter((k) => k in DONE).slice(-2000), so: goal.so, refused: [...refused].slice(-100),
@@ -552,6 +559,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (!toQuestion) { newWish(); instead(text); }
     if (takesBack(text)) over(said.at(-1));
     if (!asGoal && !toQuestion) onGoal(text);
+    brain?.deep?.(hasQuestions(text) || asksForAnswers()); // before the words: they go to the one that thinks
     if (asGoal) { from.add(text.trim()); refused.clear(); pursue(text); }
     wake(true, turnsRound(text));
     void look(undefined, true).then((why) => { const was = meanwhile(); brain?.tell(`${text}${why && (passwords || !watches()) ? `\n(No picture goes with this. ${why})` : ""}${was ? `\n(${was})` : ""}`); });
@@ -801,7 +809,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       if (handsGone) return { error: "The mouse and keyboard cannot be used here. Point with show instead." };
       await untilIdle(); // they are using the mouse this moment: after them
       const out = await runSteps(wanted, {
-        hands, screen: () => screen, listed, words, used, untilWritten, autonomy: parts.autonomy, unasked, draft, review, again: twice, answers: () => goal.on && manyAnswers(goal.words), halted: parts.halted, signal: mine.signal, sleep,
+        hands, before: beforeStep, after: afterStep, screen: () => screen, listed, words, used, untilWritten, autonomy: parts.autonomy, unasked, draft, review, again: twice, answers: () => goal.on && manyAnswers(goal.words), halted: parts.halted, signal: mine.signal, sleep,
         newWords: () => fresh,
         pointer: (at, step) => say({ t: "pointer", ...at, do: step.do }),
         makeWay: async (at) => { say({ t: "way", ...at }); await sleep(300); },
@@ -819,7 +827,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       tellJob();
       if (stopped || closed) return { error: "The user pressed Stop. Do nothing and say nothing until they ask for something new." };
       // What it did, without a word of what stood there: a fault on the owner's PC left no trace at all (2026-12-29).
-      parts.logger.info("dive_act", { steps: wanted.map((s) => s.do).join(" ").slice(0, 200), done: out.done, all: out.all, goal: goal.on ? (goal.byItself ? "own" : "asked") : "none", tokens: perMinute() });
+      parts.logger.info("dive_act", { steps: wanted.map((s) => s.do).join(" ").slice(0, 200), done: out.done, all: out.all, goal: goal.on ? (goal.byItself ? "own" : "asked") : "none", brain: brain?.kind ?? "none", tokens: perMinute() });
       await sleep(350); // what a click opens needs a moment to be there
       const lines = [...out.lines];
       if (out.front?.title && !isPasswordWindow(out.front)) lines.push(`In front: ${out.front.title.slice(0, 120)}.${where(out.front)}`);
@@ -831,6 +839,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         const list = await controls().catch(() => undefined);
         if (typeof list?.result === "string") lines.push(list.result);
       }
+      const view = asksForAnswers() && brain?.kind !== "private" ? await answerFields() : undefined;
+      if (view) lines.push(view.open.length ? openNow(view.open) : "Every field in view has an answer. Check them in the picture, then scroll on (amount 4).");
       // The live model's memory is short: without this it forgets in the middle what it is at, and stops.
       if (goal.on && !goal.byItself) lines.push(`Not finished yet: the user wants "${goal.words.slice(0, 300)}"${goal.later.length ? `, and said since (this counts more): ${goal.later.map((x) => `"${x.slice(0, 200)}"`).join(", ")}` : ""}. Go on at once with the next act, without a word, until all of it is done; then call goal with reached.`);
       return out.all ? { result: lines.join("\n") } : { error: lines.join("\n") };
@@ -845,6 +855,36 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
 
   const where = (front: { mid?: Point }): string => { const n = elsewhere(front.mid); return n ? ` It is on screen ${n}, not on the one you see: call look with screen ${n} to work there.` : ""; };
 
+  // ---------- questions on a page: answered before the page goes on (owner, 2026-12-30) ----------
+  let answered = 0, held = 0, skipped = 0, sentBack = 0;
+  const asksForAnswers = () => goal.on && [goal.words, ...goal.later].some(hasQuestions);
+  /** The fields in view, from the window itself. Undefined: it does not say, or not in time. */
+  async function answerFields(): Promise<{ fields: number; open: string[] } | undefined> {
+    const got = hands && !handsGone ? await Promise.race([hands.controls(screen).catch(() => undefined), sleep(4000).then(() => undefined)]) : undefined;
+    if (!got || isPasswordWindow(got.front)) return undefined;
+    const items = got.items.slice(0, LISTED), view = inView(items);
+    if (!view.fields) return undefined;
+    listed.clear();
+    items.forEach((c, i) => listed.set(i + 1, { x: c.x, y: c.y, name: c.name, type: c.type }));
+    return { fields: view.fields, open: view.open.map((i) => { const c = items[i]!, p = toShare(c, screen); return `${i + 1}. ${c.type}${c.name ? ` "${c.name}"` : ""} (${p.x}, ${p.y})`; }) };
+  }
+  const openNow = (open: readonly string[]) => `In view without an answer (the numbers work as control in act):\n${open.slice(0, 40).join("\n")}`;
+  async function beforeStep(step: Step): Promise<{ why?: string; amount?: number } | undefined> {
+    if (!asksForAnswers()) return undefined;
+    if (step.do === "open" && !/calc/i.test(step.text ?? "") && !words().toLowerCase().includes((step.text ?? "").toLowerCase().replace(/^https?:\/\/|\.exe$/g, "").trim())) return { why: "No other program is needed for this: the questions are on the page in front. Read them in the picture, work the answer out yourself and click it there." };
+    if (byKeys(step)) return { why: "These keys jump over questions. Use scroll with amount 4, after everything in view has its answer." };
+    if (!leaves(step)) return undefined;
+    const view = await answerFields();
+    // The window's own word counts; without it, going on twice in a row without an answer is asked about once.
+    if (view ? view.open.length > 0 : answered === 0) {
+      if (held++ < (view ? 3 : 1)) return { why: view ? `Questions in view have no answer yet. Read each in the picture, work it out, and click its answer first.\n${openNow(view.open)}`
+        : "Nothing was answered in this part of the page. Look at the newest picture: is there a question without an answer? Then answer it first. Only if there is none, do this step again." };
+      if (view) skipped++;
+    }
+    return step.do === "scroll" && (step.amount ?? 3) > MOST_NOTCHES ? { amount: MOST_NOTCHES } : undefined;
+  }
+  function afterStep(step: Step): void { if (leaves(step)) answered = held = 0; else if (answers(step)) { answered++; } }
+
   async function controls(find?: string): Promise<Record<string, unknown>> {
     await untilUp();
     if (!hands || handsGone) return { error: "The controls cannot be read here." };
@@ -852,7 +892,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const secret = isPasswordWindow(front);
     if (secret && !unasked()) return { error: "This window holds passwords. The user has to do this part." };
     if (secret) { items = items.filter((c) => c.type !== "Document" && mayBeNamed(c.name)); front = { ...front, title: "a window with passwords" }; }
-    listed = new Map(items.slice(0, LISTED).map((c, i) => [i + 1, { x: c.x, y: c.y, name: c.name, type: c.type }]));
+    listed.clear();
+    items.slice(0, LISTED).forEach((c, i) => listed.set(i + 1, { x: c.x, y: c.y, name: c.name, type: c.type }));
     if (!items.length) return { result: `${front.title.slice(0, 120) || front.app}: no controls${find ? ` with "${find}"` : ""} that the computer can name.` };
     const lines = items.slice(0, LISTED).map((c, i) => { const p = toShare(c, screen); return `${i + 1}. ${c.type}${c.name ? ` "${c.name}"` : ""} (${p.x}, ${p.y})${c.on ? "" : " off"}`; });
     return { result: `Window: ${front.title.slice(0, 120)}${where(front)}\n${lines.join("\n")}${items.length > LISTED ? `\nand ${items.length - LISTED} more: use find` : ""}` };
@@ -1015,7 +1056,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         case "audio": brain?.hear(Buffer.from(m.d, "base64")); break;
         case "mic": if (!m.on) brain?.micOff(); break;
         case "frame": void frame(m); break;
-        case "screen": screen = m.screen; if (m.all) screens = m.all; listed = new Map(); gone?.(); gone = undefined; break;
+        case "screen": screen = m.screen; if (m.all) screens = m.all; listed.clear(); gone?.(); gone = undefined; break;
         case "text": typed(m.text, m.from === "phone"); break;
         case "typing": writes(m.on); break;
         case "stop": stop(); break;

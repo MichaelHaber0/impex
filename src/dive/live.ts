@@ -43,6 +43,8 @@ export interface LiveOptions {
   models?: readonly string[];
   connect?: (url: string) => Socket;
   redact?: (s: string) => string;
+  /** How long it thinks over a test or homework. */
+  level?: "LOW" | "MEDIUM" | "HIGH";
   /** Test hooks for the clock. */
   retryMs?: number;
 }
@@ -71,15 +73,15 @@ interface ServerMessage {
   usageMetadata?: { totalTokenCount?: number };
 }
 
-export function setupMessage(model: string, o: Pick<LiveOptions, "setup" | "tools">, handle?: string): object {
-  const careful = o.setup.speed === "careful";
+export function setupMessage(model: string, o: Pick<LiveOptions, "setup" | "tools" | "level">, handle?: string, deep = false): object {
+  const careful = o.setup.speed === "careful" || deep;
   return {
     setup: {
       model: `models/${model}`,
       generationConfig: {
         responseModalities: ["AUDIO"],
         mediaResolution: "MEDIA_RESOLUTION_HIGH", // words on a screen are small
-        ...(careful ? { thinkingConfig: { thinkingLevel: "LOW" } } : {}),
+        ...(careful ? { thinkingConfig: { thinkingLevel: deep ? o.level ?? "MEDIUM" : "LOW" } } : {}),
       },
       systemInstruction: { parts: [{ text: o.setup.instructions }] },
       tools: [{ functionDeclarations: forGoogle(o.tools, careful ? "NON_BLOCKING" : "BLOCKING") }],
@@ -110,6 +112,7 @@ export function createLiveBrain(o: LiveOptions): Brain {
   let waiting: string[] = []; // what was typed before it listened
   const calls = new Set<string>(); // asked for and not answered yet
   let leaving = false; // Google closes this connection soon, and a step still runs
+  let deep = false; // a setting of the connection: it changes with a new one
   let round = 0; // which connection an answer belongs to
 
   const send = (message: object): boolean => {
@@ -147,7 +150,7 @@ export function createLiveBrain(o: LiveOptions): Brain {
     socket.binaryType = "arraybuffer";
     clearTimeout(setupTimer);
     setupTimer = setTimeout(() => { if (mine === round && !open) { try { socket.close(); } catch { /* gone */ } lost(mine, 1006, "Google's live model did not answer."); } }, SETUP_MS);
-    socket.onopen = () => { if (mine === round) socket.send(JSON.stringify(setupMessage(models[at]!, o, handle))); };
+    socket.onopen = () => { if (mine === round) socket.send(JSON.stringify(setupMessage(models[at]!, o, handle, deep))); };
     socket.onmessage = (e) => { if (mine === round && !closed) read(e.data, mine); };
     socket.onerror = () => {}; // onclose follows, with the reason
     socket.onclose = (e) => lost(mine, e.code, e.reason);
@@ -240,6 +243,12 @@ export function createLiveBrain(o: LiveOptions): Brain {
     micOff: () => void send({ realtimeInput: { audioStreamEnd: true } }),
     see: (jpeg) => void send({ realtimeInput: { video: { data: jpeg.toString("base64"), mimeType: "image/jpeg" } } }),
     tell(text) { if (!send({ realtimeInput: { text } }) && !closed) waiting = [...waiting, text].slice(-10); },
+    deep(on) {
+      if (on === deep || closed) return;
+      deep = on;
+      leaving = true;
+      move();
+    },
     close() {
       if (closed) return;
       closed = true;

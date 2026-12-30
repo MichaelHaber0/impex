@@ -32,7 +32,8 @@ export interface Found extends Control { x: number; y: number; front: Front }
 export interface Was { win?: number; name?: string; type?: string; loose?: true }
 /** `loose`: a number in the name may have changed since, as on a button that counts seconds. */
 export const was = (seen: { control?: Control | undefined; front: Front }, loose = false): Was => ({ ...(seen.front.win !== undefined ? { win: seen.front.win } : {}), ...(seen.control ? { name: seen.control.name, type: seen.control.type, ...(loose && /\d/.test(seen.control.name) ? { loose: true as const } : {}) } : {}) });
-export interface Listed { name: string; type: string; x: number; y: number; on: boolean }
+/** `set`: a button that is chosen, a box that is ticked, a field with something in it (never what); left out where that means nothing. */
+export interface Listed { name: string; type: string; x: number; y: number; on: boolean; set?: boolean }
 
 /** What the helper noticed on the screen (ADR-0472): programs by their name, never a title, a word, which key or how many. */
 export type Noticed = { k: "click"; x: number; y: number; right?: true } | { k: "wheel"; n: number } | { k: "keys" } | { k: "mouse"; x: number; y: number }
