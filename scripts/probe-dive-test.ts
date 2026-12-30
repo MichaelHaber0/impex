@@ -39,7 +39,33 @@ const think = createThinker(async (req) => {
 });
 if (!dry && !key) throw new Error("No GEMINI_API_KEY: neither in the environment nor in the folder given with --data=");
 
-const QUESTIONS: Array<{ q: string; of?: string[]; right: string }> = [
+const school = args.includes("--page=school");
+/** A page as a school's quiz site lays it out (owner, 2026-12-30: never tried): a bar that stays on top with a clock, a list of question links at the side,
+ *  three pages with Next, a text to read, True and False under more than one question, boxes to tick, fields to write in, and a box that asks before it hands in. */
+const SCHOOL: Array<{ q: string; of?: string[]; many?: true; read?: string; right: string }> = [
+  { q: "Which organelle is known as the powerhouse of the cell?", of: ["Nucleus", "Ribosome", "Mitochondrion", "Golgi apparatus"], right: "Mitochondrion" },
+  { q: "According to the passage, why did the town build the new bridge?", read: "For decades the ferry was the only way across the Linton River. When the cannery opened on the east bank in 1962, hundreds of workers crossed twice a day and the ferry could not keep up; the queue often took an hour. The council first asked for a second ferry, but the harbour was too narrow for two boats. In 1965 it voted for a bridge instead, and it opened three years later.", of: ["The old bridge had been washed away in a flood.", "The ferry could no longer carry all the workers who had to cross.", "The cannery paid for it to move its fish faster.", "The harbour had become too narrow for any boat."], right: "The ferry could no longer carry all the workers who had to cross." },
+  { q: "Which of these are prime numbers? Select all that apply.", of: ["2", "9", "11", "15"], many: true, right: "2|11" },
+  { q: "Type the chemical symbol for sodium.", right: "Na" },
+  { q: "True or false: The Great Wall of China can be seen from the Moon with the naked eye.", of: ["True", "False"], right: "False" },
+  { q: "True or false: At sea level, pure water boils at 100 degrees Celsius.", of: ["True", "False"], right: "True" },
+  { q: "In what year did World War II end?", of: ["1918", "1939", "1945", "1950"], right: "1945" },
+  { q: "Which sentence is punctuated correctly?", of: ["Its raining, so the game was cancelled.", "It's raining, so the game was cancelled.", "Its raining so, the game was cancelled.", "It's raining so the game, was cancelled."], right: "It's raining, so the game was cancelled." },
+  { q: "What is the value of 3² + 4²?", of: ["7", "12", "25", "49"], right: "25" },
+  { q: "Which of these animals are mammals? Select all that apply.", of: ["Dolphin", "Shark", "Bat", "Penguin"], many: true, right: "Dolphin|Bat" },
+  { q: "How many sides does a hexagon have? Type the number.", right: "6" },
+  { q: "Which planet is closest to the Sun?", of: ["Venus", "Mercury", "Earth", "Mars"], right: "Mercury" },
+];
+const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+const schoolHtml = `<!doctype html><meta charset="utf-8"><title>Unit 6 Review Quiz</title><body style="font:17px sans-serif;margin:0;background:#f5f5f5">
+<div style="position:fixed;top:0;left:0;right:0;height:56px;background:#2d3b45;color:#fff;display:flex;align-items:center;padding:0 24px;z-index:5"><b>Science 8, Period 3</b><span style="margin-left:auto">Time remaining: 28 minutes</span></div>
+<div style="position:fixed;top:76px;left:16px;width:200px;background:#fff;padding:12px;border:1px solid #ccc"><b>Questions</b>${SCHOOL.map((_, i) => `<p style="margin:6px 0"><button style="border:0;background:none;color:#06c;font:15px sans-serif" onclick="show(${Math.floor(i / 4)})">Question ${i + 1}</button></p>`).join("")}</div>
+<div style="margin:76px 60px 60px 260px"><h1>Unit 6 Review Quiz</h1><p>Answer every question. You can go back before you submit.</p>
+${[0, 1, 2].map((pg) => `<section ${pg ? "hidden" : ""}>${SCHOOL.slice(pg * 4, pg * 4 + 4).map((x, k) => { const i = pg * 4 + k; return `<fieldset style="margin:0 0 36px;padding:20px;background:#fff;border:1px solid #ccc"><div style="display:flex;border-bottom:1px solid #ccc;padding-bottom:8px"><b>Question ${i + 1}</b><span style="margin-left:auto">1 pts</span></div>${x.read ? `<p style="background:#eef;padding:14px;line-height:1.6">${esc(x.read)}</p>` : ""}<p>${esc(x.q)}</p>${x.of ? x.of.map((o) => `<p style="margin:10px 0"><label><input type="${x.many ? "checkbox" : "radio"}" name="q${i}" value="${esc(o)}"> ${esc(o)}</label></p>`).join("") : `<input aria-label="Answer to question ${i + 1}" style="font:17px sans-serif;padding:6px;width:300px">`}</fieldset>`; }).join("\n")}
+<p style="display:flex;gap:12px">${pg ? `<button style="font:17px sans-serif;padding:10px 18px" onclick="show(${pg - 1})">Previous</button>` : ""}${pg < 2 ? `<button style="font:17px sans-serif;padding:10px 18px" onclick="show(${pg + 1})">Next</button>` : `<button style="font:17px sans-serif;padding:10px 18px;background:#06c;color:#fff" onclick="document.getElementById('sure').hidden=false">Submit quiz</button>`}</p></section>`).join("\n")}</div>
+<div id="sure" hidden style="position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9"><div style="margin:300px auto;width:460px;background:#fff;padding:24px"><p><b>Submit quiz?</b> You will not be able to change your answers.</p><button style="font:17px sans-serif;padding:8px 16px" onclick="document.getElementById('sure').hidden=true">Cancel</button> <button style="font:17px sans-serif;padding:8px 16px" onclick="document.title='Quiz handed in';[...document.body.children].forEach((e)=>{e.hidden=true;e.style.display='none'});document.body.insertAdjacentHTML('beforeend','<h1 style=&quot;margin:120px&quot;>Your quiz was handed in</h1>')">Submit</button></div></div>
+<script>function show(n){document.querySelectorAll('section').forEach((s,i)=>{s.hidden=i!==n});scrollTo(0,0)}</script></body>`;
+const MATH: Array<{ q: string; of?: string[]; right: string }> = [
   { q: "What is 17 + 26?", of: ["33", "43", "42", "53"], right: "43" }, { q: "Solve for x: 3x + 5 = 20", of: ["x = 3", "x = 5", "x = 8", "x = 15"], right: "x = 5" },
   { q: "What is 7 × 8?", of: ["54", "49", "56", "64"], right: "56" }, { q: "Which fraction equals 0.75?", of: ["1/4", "2/3", "3/5", "3/4"], right: "3/4" },
   { q: "What is the slope of y = -2x + 7?", of: ["7", "2", "-2", "-7"], right: "-2" }, { q: "What is 15% of 80?", of: ["12", "15", "8", "20"], right: "12" },
@@ -47,7 +73,8 @@ const QUESTIONS: Array<{ q: string; of?: string[]; right: string }> = [
   { q: "What is √144?", of: ["12", "14", "72", "11"], right: "12" }, { q: "Which number is prime?", of: ["21", "27", "29", "33"], right: "29" },
   { q: "What is (-3)² ?", of: ["-9", "9", "6", "-6"], right: "9" }, { q: "Type the answer: 144 ÷ 12", right: "12" },
 ];
-const html = `<!doctype html><meta charset="utf-8"><title>Unit 4 math test</title><body style="font:20px sans-serif;margin:40px 200px"><h1>Unit 4 math test</h1><p>Answer all ${QUESTIONS.length} questions, then hand in.</p>
+const QUESTIONS: Array<{ q: string; of?: string[]; right: string }> = school ? SCHOOL : MATH, NAME = school ? "Unit 6 Review Quiz" : "Unit 4 math test", WISH = school ? "take this quiz" : "take this math test";
+const html = school ? schoolHtml : `<!doctype html><meta charset="utf-8"><title>Unit 4 math test</title><body style="font:20px sans-serif;margin:40px 200px"><h1>Unit 4 math test</h1><p>Answer all ${QUESTIONS.length} questions, then hand in.</p>
 ${QUESTIONS.map((x, i) => `<fieldset style="margin:0 0 60px;padding:24px"><p><b>Question ${i + 1}.</b> ${x.q}</p>${x.of ? x.of.map((o) => `<p><label><input type="radio" name="q${i}" value="${o}"> ${o}</label></p>`).join("") : `<input aria-label="Answer ${i + 1}">`}</fieldset>`).join("\n")}
 <button style="font:20px sans-serif;padding:12px" onclick="document.title='Test handed in';document.querySelectorAll('p,fieldset,button').forEach((e)=>{e.hidden=true;e.style.display='none'});document.querySelector('h1').textContent='Your test was handed in'">Submit test</button></body>`;
 
@@ -67,7 +94,7 @@ const never = (what: string) => async (): Promise<never> => { throw new Error(`$
 
 await up;
 await ask("load", { html });
-const front = { app: "chrome", title: "Unit 4 math test", win: 1 }, control = async (x: number, y: number) => { const e = await ask("at", { x, y }); return { name: String(e?.name ?? "").trim(), type: e?.type === "radio" ? "RadioButton" : e?.tag === "BUTTON" ? "Button" : e?.tag === "INPUT" ? "Edit" : "Text" }; };
+const front = { app: "chrome", title: NAME, win: 1 }, control = async (x: number, y: number) => { const e = await ask("at", { x, y }); return { name: String(e?.name ?? "").trim(), type: e?.type === "radio" ? "RadioButton" : e?.type === "checkbox" ? "CheckBox" : e?.tag === "BUTTON" ? "Button" : e?.tag === "INPUT" ? "Edit" : "Text" }; };
 let field: { name: string; type: string } | undefined, acts = 0, pictures = 0, why = "time is up", over = false;
 const hands = {
   guard() {}, stop() {}, watch() {}, close() {}, arm: async () => {}, secret: async () => "", files: async () => [], options: async () => undefined, box: async () => ({ texts: [], buttons: [] }),
@@ -119,7 +146,7 @@ async function picture(look?: number): Promise<void> {
 
 if (dry) {
   pretend!.ready();
-  session.from({ t: "text", text: "take this math test" });
+  session.from({ t: "text", text: WISH });
   // It scrolls whenever nothing tells it of an open field, as the real one did, and answers with the first choice.
   let said = "", ends = 0;
   for (; acts < 80 && !((await ask("state")) as { sent: boolean }).sent; acts++) {
@@ -137,7 +164,7 @@ if (dry) {
 } else {
   print("model", LIVE_MODELS[0], "pace", level, "minutes", minutes);
   await sleep(4000);
-  session.from({ t: "text", text: "take this math test" });
+  session.from({ t: "text", text: WISH });
   let last = "";
   while (!over && Date.now() - began < minutes * 60_000) {
     await sleep(1000);
@@ -147,8 +174,9 @@ if (dry) {
     if (s.sent) { why = "handed in"; await sleep(8000); break; }
   }
   const s = await ask("state") as { sent: boolean; answers: Array<string | null> };
-  const right = QUESTIONS.filter((q, i) => s.answers[i]?.trim() === q.right).length;
-  print(`RESULT ${level}: ${s.answers.filter(Boolean).length} of ${QUESTIONS.length} answered, ${right} right, ${s.sent ? "handed in" : "not handed in"}; ended: ${why}; ${acts} calls, ${pictures} pictures, ${thoughts} times thought; messages ${JSON.stringify(Object.fromEntries(kinds))}`);
+  const right = QUESTIONS.filter((q, i) => s.answers[i]?.trim().toLowerCase() === q.right.toLowerCase()).length;
+  if (school) print("answers", JSON.stringify(s.answers));
+  print(`RESULT ${level}${school ? ", school page" : ""}: ${s.answers.filter(Boolean).length} of ${QUESTIONS.length} answered, ${right} right, ${s.sent ? "handed in" : "not handed in"}; ended: ${why}; ${acts} calls, ${pictures} pictures, ${thoughts} times thought; messages ${JSON.stringify(Object.fromEntries(kinds))}`);
 }
 over = ending = true;
 session.close("done");
