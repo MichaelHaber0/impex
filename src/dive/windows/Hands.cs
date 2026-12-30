@@ -1186,23 +1186,8 @@ public static class ImpexHands
     /** Which radio buttons belong together: "the 2nd of 4", as a browser and most programs say it. Without it only the distances are left. */
     static void Placed(AutomationElement e, Dictionary<string, object> one)
     {
-        object at = Raw(e, 30152), of = Raw(e, 30153); // position in set, size of set
+        object at = Property(e, 30152), of = Property(e, 30153); // position in set, size of set
         if (at is int && of is int && (int)at > 0 && (int)of >= (int)at) { one["pos"] = at; one["size"] = of; }
-    }
-    [DllImport("UIAutomationCore.dll")] static extern int UiaGetPropertyValue(IntPtr node, int property, [MarshalAs(UnmanagedType.Struct)] out object value);
-    static readonly System.Reflection.FieldInfo nodeOf = typeof(AutomationElement).GetField("_hnode", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-    /** A property that .NET's own list of them does not know (it is older than these two). Undefined where Windows has no answer. */
-    static object Raw(AutomationElement e, int property)
-    {
-        try
-        {
-            var node = nodeOf == null ? null : nodeOf.GetValue(e) as SafeHandle;
-            object value;
-            if (node == null || node.IsInvalid || UiaGetPropertyValue(node.DangerousGetHandle(), property, out value) != 0) return null;
-            GC.KeepAlive(node);
-            return value;
-        }
-        catch (Exception) { return null; }
     }
     static Dictionary<string, object> List(int sx, int sy, int sw, int sh, string find)
     {
