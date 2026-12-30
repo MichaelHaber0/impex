@@ -2504,7 +2504,7 @@ test("an answer is never pressed as the button that hands in: the number came fr
   const s = btns([{ name: "21", type: "RadioButton", x: 500, y: 300, id: "a", set: false }, { name: "Submit test", x: 500, y: 600, id: "s" }]), d = go5(t, s, "take this test");
   await d.brains[0]!.ev.call({ id: "c", name: "controls", args: { find: "21" } });
   const r = JSON.stringify(await d.act({ do: "click", control: 1, effect: "sends" }));
-  assert.match(r, /sends nothing/, r.slice(0, 300));
+  assert.match(r, /no button that hands in/, r.slice(0, 300));
   assert.deepEqual(s.log, []);
 });
 
@@ -2559,4 +2559,24 @@ test("silent after an answer to its own call: it is asked to go on after 20 seco
   assert.equal(d.brains[0]!.told.length, before, "a moment is its own");
   await on(15_000);
   assert.ok(d.brains[0]!.told.length > before, "the next step was due");
+});
+
+// The reviewer's two cases for PR 435: a poll whose answer sends by its press, and a clock that counts down above the questions (E-2683, E-2684).
+function quiz(o: any = {}) {
+  const log: string[] = []; let tick = 0; const chosen = new Map<number, string>(), world: any = { front: { app: "chrome", title: "Quiz" } };
+  const items = (): any[] => [...(o.timer ? [{ name: `Time left 12:${59 - (tick++ % 60)}`, type: "Text", x: 200, y: 20, w: 200, h: 16, on: true }] : []), ...[0, 1].flatMap((q) => [{ name: `Question ${q + 1}: which one?`, type: "Text", x: 200, y: 50 + q * 200, w: 300, h: 16, on: true }, ...["Paris", "Rome"].map((n, a) => ({ name: n + (q ? "x" : ""), type: "RadioButton", x: 100, y: 90 + q * 200 + a * 30, w: 80, h: 16, on: true, set: chosen.get(q) === n, ...(o.ids ? { id: `${q}.${a}` } : {}), pos: a + 1, size: 2, q, n }))])];
+  const page = ({ hands: h }: any) => { const hit = (p: any) => items().find((c) => c.type !== "Text" && Math.abs(c.x - p.x) < 40 && Math.abs(c.y - p.y) < 9); h.controls = async (_s: any, f: any, w: any) => ({ front: world.front, items: items().filter((c) => (w || c.type !== "Text") && (!f || c.name.toLowerCase().includes(f.toLowerCase()))) }); h.at = async (p: any) => ({ name: hit(p)?.name ?? "", type: hit(p)?.type ?? "Document", ...p, front: world.front }); h.click = async (p: any) => { const f = hit(p); log.push(f?.name ?? "nothing"); if (f) chosen.set(f.q, f.n); };
+    h.grey = async (_p: any, w: number, hh: number) => { const d = new Uint8Array(w * hh).fill(240); for (const f of items()) d[Math.floor(f.y / 501 * hh) * w + Math.floor(f.x / 1001 * w)] = f.set ? 10 : 120; return { w, h: hh, d }; }; };
+  return { world, page, log, chosen };
+}
+const go6 = (t: TestContext, s: any, say: string, careful = false) => { const d = start(t, { settings: { asks: false, ...(careful ? { modelSpeed: "careful" } : {}) } as any, world: s.world, page: s.page, parts: careful ? { think: async () => "1. Rome" } : {} }); d.brains[0]!.ev.ready(); d.session.from({ t: "text", text: say }); return d; };
+test("POLL: an answer that is sent by the press itself can be pressed by its number when it insists", async (t) => {
+  const s = quiz({ ids: true }), d = go6(t, s, "vote for Rome in this poll"); let r = "";
+  for (let i = 0; i < 3; i++) { const l = String((await d.brains[0]!.ev.call({ id: "c", name: "controls", args: {} } as any) as any).result), n = Number(/(\d+)\. RadioButton "Rome"/.exec(l)![1]); r = JSON.stringify(await d.act({ do: "click", control: n, target: "Rome", effect: "sends" })); }
+  assert.ok(s.log.includes("Rome"), r.slice(0, 300));
+});
+for (const ids of [true, false]) test(`TIMER, ids ${ids}: careful, a clock runs above the questions: it is reminded, then it can answer`, async (t) => {
+  const s = quiz({ timer: true, ids }), d = go6(t, s, "take this quiz", true); let told = 0, r = "";
+  for (let i = 0; i < 6 && !s.chosen.has(0); i++) { r = JSON.stringify(await d.act({ do: "click", x: 100, y: 240, target: "Rome" })); if (/First call think/.test(r)) { told++; await d.brains[0]!.ev.call({ id: "k" + i, name: "think", args: { questions: ["which one? Paris, Rome"] } } as any); } }
+  assert.ok(s.chosen.has(0) && told <= 2, `${told} times told, ${r.slice(0, 200)}`);
 });

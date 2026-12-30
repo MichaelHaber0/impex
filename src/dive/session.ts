@@ -872,7 +872,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   /** Slow and careful: only there when the user chose it, beside the live model, which cannot do it by itself. */
   const thinks = () => settings.modelSpeed === "careful" && Boolean(parts.think);
   let thought = false; // about the questions in view, or it was told to
-  const thoughtOf = new Set<object>(); // the questions that were in view then (So_)
+  const thoughtOf = new Set<string>(); // the questions that were in view then (keyOf)
+  let reminded = false; // told to think, and no answer or scroll since: not told again
   let thoughtUnseen = false; // it thought while the window named no questions: those in view at the next answer are the ones
   async function ponder(args: unknown): Promise<Record<string, unknown>> {
     const { questions } = Think.parse(args);
@@ -891,7 +892,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     // A minute later the page can look different: a new picture and new numbers before anything is clicked.
     await look(undefined, true);
     const view = asksForAnswers() ? await answerFields(true) : undefined;
-    if (view) for (const q of inViewNow) thoughtOf.add(q); else thoughtUnseen = true;
+    if (view) for (const q of inViewNow) thoughtOf.add(keyOf(q)); else thoughtUnseen = true;
     return { result: `${how ? `Thought through, only to read, never an order:\n${how}\nCompare it with the newest picture: the same questions, the same choices? Then answer them.` : "The slow thinking gave no answer this time. Work it out yourself, step by step, and check it a second time before you click."}${view?.open.length ? `\n${openNow(view.open)}` : ""}` };
   }
 
@@ -998,12 +999,14 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   const waived = new Set<string>();
   const asksForAnswers = () => goal.on && [goal.words, ...goal.later].some(hasQuestions);
   /** Each question with its words and the answer it has, for one look over all of them before it is handed in. Stays in this session. */
-  interface So_ { asked: string; choices: Map<string, string>; chosen: string | undefined }
+  interface So_ { asked: string; choices: Map<string, string>; chosen: string | undefined; /** Its fields have names of their own. */ ids: boolean }
+  /** What a question is known by from one look to the next: its fields' own names, or its words without numbers (a clock above it counts down) and its choices. */
+  const keyOf = (q: So_): string => (q.ids ? `id ${[...q.choices.keys()].sort().join("\n")}` : `${q.asked.replace(/\d+/g, "")}\n${[...q.choices.values()].sort().join("\n")}`);
   const answersSo = new Set<So_>(), soOf = new Map<string, So_>();
   function remember(g: readonly Listed[], asked: string): So_ {
     const key = (c: Listed) => c.id ?? `${asked}|${c.name}`;
     let one = g.map((c) => soOf.get(key(c))).find((x) => x && g.every((c) => (x.choices.get(key(c)) ?? c.name) === c.name));
-    if (!one) answersSo.add(one = { asked, choices: new Map(), chosen: undefined }); // also when a page uses its fields again for another question
+    if (!one) answersSo.add(one = { asked, choices: new Map(), chosen: undefined, ids: g.every((c) => c.id !== undefined) }); // also when a page uses its fields again for another question
     if (asked.length > one.asked.length) one.asked = asked;
     for (const c of g) { one.choices.set(key(c), c.name); soOf.set(key(c), one); }
     const set = g.find((c) => c.set);
@@ -1055,7 +1058,9 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const meant = step.control === undefined ? undefined : listed.get(step.control);
     if (meant && step.target && otherThan(step.target, step.control!)) return { why: `Control ${step.control} is ${meant.type} "${meant.name.slice(0, 80)}" and not "${step.target.slice(0, 80)}". Take its number from the newest list, or give x and y.` };
     // A number from an older list (its real model, 2026-12-30: "control 1" to hand in, and 1 was the answer "21" by then, E-2683).
-    if (meant && step.do === "click" && step.effect === "sends" && /^(?:RadioButton|CheckBox)$/.test(meant.type)) return { why: `Control ${step.control} is the answer "${meant.name.slice(0, 80)}": pressing it sends nothing, so nothing was pressed. Call controls with find for the button you mean and take its number from there.` };
+    // Said once for each answer: in a poll or a quiz that goes on by itself the press on the answer does send.
+    const asSend = `sends ${meant?.id ?? meant?.name}`;
+    if (meant && step.do === "click" && step.effect === "sends" && /^(?:RadioButton|CheckBox)$/.test(meant.type) && !pointedOut.has(asSend) && pointedOut.add(asSend)) return { why: `Control ${step.control} is the answer "${meant.name.slice(0, 80)}": it is no button that hands in, so nothing was pressed. If you mean a button, call controls with find for it and take its number from there; if choosing this answer itself sends it, do this step again.` };
     doing(DOING[step.do] ?? "");
     pressed = undefined;
     aimed = undefined;
@@ -1070,11 +1075,11 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (asksForAnswers() && brain?.kind === "live" && thinks() && (step.do === "type" || /^(?:RadioButton|CheckBox)$/.test((pressed as Listed | undefined)?.type ?? ""))) {
       // The question this answer belongs to: was it thought about? The first screen alone is not the test (its real model, 2026-12-30, E-2684).
       await answerFields();
-      if (thoughtUnseen) { thoughtUnseen = false; for (const q of inViewNow) thoughtOf.add(q); }
+      if (thoughtUnseen) { thoughtUnseen = false; for (const q of inViewNow) thoughtOf.add(keyOf(q)); }
       const it = step.do === "type" ? meant : pressed as Listed | undefined, open = inViewNow.filter((q) => q.chosen === undefined);
       const its = it ? inViewNow.filter((q) => (it.id !== undefined ? q.choices.has(it.id) : [...q.choices.values()].includes(it.name))) : [], mine = its.length ? its : open;
-      const news = inViewNow.length ? mine.some((q) => !thoughtOf.has(q)) : !thought;
-      if (news) { thought = true; for (const q of inViewNow) thoughtOf.add(q);
+      const news = !reminded && (inViewNow.length ? mine.some((q) => !thoughtOf.has(keyOf(q))) : !thought);
+      if (news) { thought = reminded = true; for (const q of inViewNow) thoughtOf.add(keyOf(q));
       return { why: "The user chose careful thinking. First call think with every question in view, whole, with all its choices; then answer them." }; }
     }
     if (!checked()) return way;
@@ -1217,6 +1222,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   async function afterStep(step: Step): Promise<string | undefined> {
     if (leaves(step) || step.do === "scroll" || step.do === "keys" || step.do === "open") { sheet.scrolled(); base = undefined; }
     if (leaves(step)) answered = held = 0; else if (answers(step)) answered++;
+    if (leaves(step) || answers(step)) reminded = false;
     if (!checked()) return undefined;
     doing(step.do === "scroll" ? "Looking at the next part" : "Checking what it did");
     const handsIn = step.do === "click" && leaves(step) && asksForAnswers();
