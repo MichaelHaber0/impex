@@ -17,7 +17,8 @@ export interface View {
   questions: number[][];
 }
 
-const NOT_ANSWERS = /address|search|url|e-?mail|password|find in page|zoom|optional|comment|feedback|\bchat\b|\bmessage\b|\bnotes?\b/i;
+/** Fields to write in that are no answers. The whole name has to be such a label: "What is the message of the poem?" is a question. */
+const NOT_ANSWERS = /\(optional\)\W*$|^(?:address and search bar|search\b.{0,20}\bor (?:type|enter)\b.{0,20}|find in page|zoom|password|user ?name|(?:web |e-?mail |site )?address|url|(?:(?:type|write|enter|add|leave|send|post|your|an?|any|the|new|public|private|class|optional|additional|other|to|here|search|e-?mail|chat|for|teacher|everyone)\s+)*(?:search|e-?mail|comments?|feedback|chat|messages?|notes?)(?: (?:here|box|field|to (?:the |your )?(?:teacher|class|everyone)|this (?:page|site)))?)[\s.:*\u2026]*$/i;
 const ROW = 12;
 type Known = { i: number; f: Listed };
 
@@ -52,9 +53,14 @@ function counted(all: readonly Known[]): number[][] {
 }
 
 export function inView(items: readonly Listed[]): View {
-  const known = items.map((f, i) => ({ f, i })).filter(({ f }) => f.set !== undefined && f.on && !NOT_ANSWERS.test(f.name));
+  const known = items.map((f, i) => ({ f, i })).filter(({ f }) => f.set !== undefined && f.on && !((f.type === "Edit" || f.type === "ComboBox") && NOT_ANSWERS.test(f.name.trim())));
   const radios = known.filter(({ f }) => f.type === "RadioButton"), told = (f: Listed) => Boolean(f.pos) && (f.size ?? 0) > 1; // "1 of 1": the page did not say what belongs together
-  const sure = radios.filter(({ f }) => told(f)), loose = radios.filter(({ f }) => !told(f));
+  const sure: Known[] = [], loose = radios.filter(({ f }) => !told(f));
+  // Answers without a group around them can be told as one set over the whole page: so many, or the same one twice, are no single question.
+  for (const g of counted(radios.filter(({ f }) => told(f)))) {
+    const names = g.map((i) => items[i]!.name.trim()).filter(Boolean);
+    (items[g[0]!]!.size! > 5 || new Set(names).size < names.length ? loose : sure).push(...g.map((i) => ({ i, f: items[i]! })));
+  }
   // A field nobody names can be the search box of the page.
   const written = known.filter(({ f }) => f.type === "Edit" || f.type === "ComboBox"), named = written.filter(({ f }) => f.name.trim());
   // One box alone is "remember me"; several together are answers.

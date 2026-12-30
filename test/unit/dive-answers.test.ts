@@ -27,6 +27,20 @@ test("what the computer says belongs together counts more than the distances", (
   assert.deepEqual(inView(told([1, 1])).open, [], "1 of 1: the page does not say");
 });
 
+test("an answer or a question with the word message, note or search in it is one like any other", () => {
+  const names = ["The message", "A whole note", "Binary search", "The Gettysburg Address"];
+  for (let set = 0; set < 4; set++) assert.deepEqual(inView(told([4], { 0: set }).map((r, i) => ({ ...r, name: names[i]! }))).open, [], names[set]);
+  const empty = (name: string) => inView([{ name, type: "Edit", x: 1, y: 1, on: true, set: false }]).open.length;
+  for (const q of ["What is the message of the poem?", "Name the note on the second line", "Address used in the letter", "Binary search runs in O of", "Which e-mail is polite?"]) assert.equal(empty(q), 1, q);
+  for (const l of ["Message", "Type a message...", "Comments (optional)", "Search", "Search Google or type a URL", "Email address", "Add a comment", "Leave feedback here", "Send a message to everyone", "Notes:"]) assert.equal(empty(l), 0, l);
+});
+
+test("answers without a group, told as one set over the whole page, are only a guess", () => {
+  const page = told([8], { 0: 0 }).map((r, i) => ({ ...r, name: `answer ${i}`, y: 100 + i * 30 + (i > 3 ? 60 : 0) }));
+  assert.deepEqual([inView(page).open, inView(page).maybe, inView(page).questions], [[], [4, 5, 6, 7], []]);
+  assert.deepEqual(inView(told([4], { 0: 0 }).map((r, i) => ({ ...r, name: i % 2 ? "False" : "True" }))).questions, [], "true and false twice");
+});
+
 test("a page that is drawn anew after an answer does not count its questions twice, the next page does", () => {
   const s = createSheet();
   s.see(told([2, 2, 2]));
