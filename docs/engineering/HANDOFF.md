@@ -18,11 +18,11 @@ Format:
 ```
 
 ## 2026-12-30: a build request is no standing rule (Claude Code, branch claude/project-thread-2zkye5; E-2650, E-2651)
-- Changed: `src/directives/` (owner, store, tools): in an order to make something only what forbids IMPEX itself is a rule, and only those words
-  are kept; Dive and the system prompt get rules as forbidden things, never as a job; a curly apostrophe forbids too.
+- Changed: `src/directives/` (owner, store, tools): in an order to make something a bare "never" about the thing or its looks is no rule, and of the
+  rest only the forbidding sentence is kept; Dive and the system prompt get rules as forbidden things, never as a job; a curly apostrophe forbids too.
 - Verified: `directives.test.ts`, both faults repeated on main first; the evals. All with made-up models.
 - Not verified: Google's real model in Dive with the new wording. His own rule is lifted on his PC, so Dive gets none there now.
-- Known limit: in a build request a rule about using a tool ("don't use the browser") is not read; said on its own it is.
+- Known limit: a bare "never delete a task without asking" in a build request is still saved as a rule: in doubt it is one.
 
 ## 2026-12-29: Dive hides completely, clicks the right place, and does not stop early (Claude Code, branch claude/dive-hide-completely; E-2580, E-2600)
 - Changed: `src/dive/` (goal, session, steps, live, both helpers), `src/desktop/electron/dive/`; ADR-0472 and ADR-0475 each have a part "Changed 2026-12-29".

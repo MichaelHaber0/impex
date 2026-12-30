@@ -54,27 +54,35 @@ export const saidToImpex = (text: string, businesses: readonly string[] = []): s
 const MAYBE_DICTATED = /(\b(?:tell|ask|remind|inform|let|e-?mail|text|message|write(?: to)?) (?!me\b|us\b|you\b|(?:whoever|any(?:one|body)|every(?:one|body)) you (?:want|like|need)\b)[\w@.'’+-]{1,60}(?: [\w'’-]{1,40})?)[,;–—-]? ?(?:\b(?:know|that|to|you|he|she|they)\b|["“'‘:])[^.!?;\n]*?(?=[.!?;\n]|$| (?:and|so) you (?:can|may)\b)/gi;
 
 // "Build a tip splitter. It must never show NaN: show a short message instead" describes the app (E-2650): saved as "never send messages", it stood in every
-// prompt, and Dive built the app again at every start. In an order to make something only an order to IMPEX itself forbids: "..., and don't email anyone until I say so".
-const THING = "(?:app|application|web ?site|site|web ?page|page|game|tool|script|program|software|widget|extension|plug-?in|dashboard|calculator|form|bot|prototype|component|api|[\\w-]{1,60}\\.(?:html?|jsx?|tsx?|py|css|exe))s?";
-const MAKES = new RegExp(`(?<!(?:n['’]?t|\\bnot|\\bnever|\\bstop|\\bno) )\\b(?:build|create|make|code|program|design|develop|generate|write|fix|improve|update|change|redo|finish|rebuild)\\b[^.!?\\n]{0,120}?\\b${THING}\\b`, "i");
-const FORBIDS_ACT = new RegExp("\\b(?:(?:don['’]?t|do not|never(?![ -]*mind\\b)|stop|no more|hold off|quit|pause|not allowed to|must not|mustn['’]?t)(?: (?:ever|again|even|just|please|be|start|keep|go|to|you|also|on|with|the|any|all|my|our)){0,4} "
-  + "(?:(?:e-?mail|mail|text|messag|sms|dm|whatsapp|post|publish|tweet|spend|buy|purchas|pay|charg|order|delet|remov|trash|wip|send|repl|forward|contact|call|reach|outreach|campaign|newsletter|bulk|cold|mass)\\w*|writ(?:e|ing) to|(?:plac|mak)(?:e|ing) (?:\\w+ ){0,2}(?:order|purchase|payment|post)s?)"
-  + "|(?:stop|pause|hold off(?: on)?|quit|no more|(?:don['’]?t|do not|never) (?:run|do|launch|start))(?: (?!(?:than|and|or|buttons?|signs?|show\\w*|display\\w*|print\\w*)\\b)[\\w'’-]{1,40}){1,4} (?:e-?mails?|texts|messages|outreach|campaigns?|newsletters?|posts|posting|orders|payments|spending)"
-  + "|no (?:bulk |cold |mass )?(?:e-?mails?|e-?mailing|texts|texting|messages|sms|posts|posting|spending|purchases?|outreach|campaigns?))\\b", "gi");
-/** "It must never ...", "the page should not ...": about the thing he wants made. */
+// prompt, and Dive built the app again at every start. So in an order to make something a bare "never" about that thing, or about how it looks, is no rule.
+// Everything else stays one: a rule missed lets something out. A time of his ("until I say so") makes it a rule whatever it is about.
+const THING = "(?:app|application|web ?site|site|web ?page|page|game|tool|script|program|software|widget|extension|plug-?in|dashboard|calculator|form|bot|prototype|component|api|spreadsheet|sheet|presentation|slide|tracker|poster|document|chart|table|field|screen|menu|[\\w-]{1,60}\\.(?:html?|jsx?|tsx?|py|css|exe))s?";
+const MAKES = new RegExp("(?<!(?:n['’]?t|\\bnot|\\bnever|\\bstop|\\bno) )\\b(?:(?:re)?build|create|make(?! sure)|code|program|design|develop|generate|write|draw) (?=\\w)"
+  + `|(?<!(?:n['’]?t|\\bnot|\\bnever|\\bstop|\\bno) )\\b(?:fix|improve|update|change|redo|finish) [^.!?\\n]{0,120}?\\b${THING}\\b`, "i");
+const TIMED = /\buntil (?:i|you hear|further notice|we)\b|\buntil (?:i['’]?ve|tomorrow|tonight|next (?:week|month)|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b|\bfor (?:now|the time being)\b|\bfrom now on\b|\bgoing forward\b/i;
+const EACH_BAN = new RegExp(FORBIDS.source, "gi");
+/** "It must never ...", "the page should not ...", "an app that never ...": about the thing he wants made. */
 const OF_THE_THING = new RegExp(`\\b(?:it|they|this|that|which|users?|buttons?|${THING})(?: (?:must|should|shall|can|may|will|would|does|do|has to|needs to|also)){0,3} $`, "i");
+/** "Never show ...", "never overlap ...", "no more than 3 messages", "a stop button": how it looks and works, whoever is meant. */
+const OF_LOOKS = /^ (?:(?:ever|again|just|even) ){0,2}(?:show|display|print|overlap|cut|crash|freez|lag|break|hid|los|repeat|clip|contain|look|forget|miss|skip|render|flash|cover|wrap|truncat|round|fail|than\b|buttons?\b|signs?\b)/i;
+/** "Don't stop until it's done" keeps him working and forbids nothing. */
+const GO_ON = /^ (?:ever )?stop(?:ping)?\b/i;
 /** `orders`: the words that forbid IMPEX something, up to the end of the sentence. `kinds`: where they name what. `rest`: his message without what he says about the thing. */
 interface Forbidding { orders: string; kinds: string; rest: string }
 function forbidding(text: string): Forbidding {
   if (!MAKES.test(text)) return { orders: text, kinds: text, rest: text };
   const orders: string[] = [], kinds: string[] = [], rest: string[] = [];
   for (const sentence of text.split(/(?<=[.!?])\s+|\n+/)) {
-    const m = [...sentence.matchAll(FORBIDS_ACT)].find((x) => !OF_THE_THING.test(sentence.slice(Math.max(0, x.index - 80), x.index)));
-    if (!m) { if (!FORBIDS.test(sentence)) rest.push(sentence); continue; }
-    const order = sentence.slice(m.index), clause = order.split(/[;:]/)[0]!;
+    const bans = [...sentence.matchAll(EACH_BAN)].filter((m, i, all) => {
+      const after = sentence.slice(m.index + m[0].length, m.index + m[0].length + 40), before = sentence.slice(Math.max(0, m.index - 80), m.index);
+      if (GO_ON.test(after) || (i > 0 && GO_ON.test(sentence.slice(all[i - 1]!.index + all[i - 1]![0].length, m.index + m[0].length)))) return false;
+      return TIMED.test(sentence) || !(OF_THE_THING.test(before) || OF_LOOKS.test(after));
+    });
+    if (!bans.length) { if (!FORBIDS.test(sentence)) rest.push(sentence); continue; }
+    const order = MAKES.test(sentence.slice(0, bans[0]!.index)) ? sentence.slice(bans[0]!.index) : sentence;
     orders.push(order.trim());
     rest.push(sentence);
-    kinds.push(actionsIn(clause).length ? clause : sentence); // "Emails: don't send any until I say so"
+    kinds.push(actionsIn(order).length ? order : sentence);
   }
   return { orders: orders.join(" "), kinds: kinds.join(" "), rest: rest.join(" ") };
 }

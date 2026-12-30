@@ -153,7 +153,7 @@ const letOnce = (d: Directive, call: ActionCall, acts: ReadonlySet<DirectiveActi
  *  numbers in them, as in every other prompt (E-2284). */
 export const shortRules = (list: readonly Directive[]): string[] =>
   list.filter((d) => !d.business).map((d) => `Forbidden by the user, never a job to do: ${[...d.actions.map((a) => ACTION_WORDS[a]), ...(d.tools ?? []).map((t) => `the ${t} tool`)].join(", ")}`
-    + `${d.allows?.length ? ` (except for ${d.allows.join(" and ")})` : ""}. Their words: "${hideContacts(d.said)}"`);
+    + `${d.allows?.length ? ` (except for ${hideContacts(d.allows.join(" and "))})` : ""}. Their words: "${hideContacts(d.said)}"`);
 
 /** The first active rule this call would break. `asked`: what he wrote for the running task himself, if he did; `ordered`: the words an order for one action may stand in. */
 export function breaks(list: readonly Directive[], call: ActionCall, now: number, asked?: readonly string[], ordered = asked): Directive | undefined {

@@ -617,7 +617,8 @@ test("E-2650: what an app must never do is no standing rule", () => {
   for (const said of [TIP,
     "build me a website with an order button and dont stop until its done", "Create a landing page. It should never send an email twice.",
     "make a notes app that never deletes a note", "Fix the contact form, the page must not post the message twice, never show the text cut off",
-    "design a game with a stop button, never overlap the text, no more than 3 messages on screen", "Write a script that must never remove files from now on"]) {
+    "design a game with a stop button, never overlap the text, no more than 3 messages on screen", "Write a script that must never remove files",
+    "Make a spreadsheet for tips. It must never show an error message", "Build something that splits tips. It must never show NaN: show a message", "Make a quiz. It should never post scores online"]) {
     const { store, say } = ruled("hi");
     assert.equal(say(said), undefined, said);
     assert.equal(store.active().length, 0, said);
@@ -627,10 +628,10 @@ test("E-2650: what an app must never do is no standing rule", () => {
 
 test("E-2650: an order to IMPEX in the same message is still a rule, and only that part is kept", () => {
   for (const [said, actions, kept] of [
-    [`${TIP} And don't email anyone until I say so.`, ["email"], "don't email anyone until I say so."],
+    [`${TIP} And don't email anyone until I say so.`, ["email"], "And don't email anyone until I say so."],
     ["Build a page with a message form for saunders, and never text customers from now on", ["messages"], "never text customers from now on"],
     ["Make me a shop app. No emails until I say so!", ["email"], "No emails until I say so!"],
-    ["Create a site. Emails: don't send any until I say so", ["email"], "don't send any until I say so"],
+    ["Create a site. Emails: don't send any until I say so", ["email"], "Emails: don't send any until I say so"],
     ["Update the website and pause all our marketing emails until I say so", ["email"], "pause all our marketing emails until I say so"],
     ["Finish the app but do not place any orders until tomorrow", ["spending"], "do not place any orders until tomorrow"],
   ] as const) {
@@ -638,6 +639,16 @@ test("E-2650: an order to IMPEX in the same message is still a rule, and only th
     assert.equal(say(said)?.kind, "set", said);
     assert.deepEqual(store.active().map((d) => [d.actions, d.said, d.business]), [[[...actions], kept, undefined]], said);
     assert.equal(ruleWords(said), kept);
+    assert.equal(setsRule(said), true, said);
+  }
+  // In doubt it is a rule: any wording, and whatever a sentence with a time of his is about.
+  for (const ban of ["I don't want you to email anyone until I say so", "I don't want any emails going out until I say so", "don't you dare email anyone until I say so", "Do not, until I say so, email anyone",
+    "do not under any circumstance text anyone until I say so", "never ever under any circumstances email my customers", "never, ever text my clients", "never automatically send emails from now on",
+    "don't actually send any emails until I say so", "never refund or charge a card from now on", "This must never email anyone for real until I say so", "That must not post to Facebook until I say so",
+    "The bot must never email customers until I say so"]) {
+    const { store, say } = ruled("hi"), said = `Build the site. ${ban}`;
+    assert.equal(say(said)?.kind, "set", said);
+    assert.deepEqual(store.active().map((d) => d.said), [ban]);
     assert.equal(setsRule(said), true, said);
   }
   for (const said of ["Don't make any posts on the page until I say so", "make sure you never email customers about the app", "don't change the site and don't post anything until I say so"]) {
