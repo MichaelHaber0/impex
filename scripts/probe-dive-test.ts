@@ -110,6 +110,7 @@ if (dry) {
       : ends ? [{ do: "click", x: 150, y: 960, target: "Submit test", effect: "sends" }] : [{ do: "scroll", amount: 9 }];
     if (ends && !n) { const b = ((await ask("list")) as Listed[]).find((x) => x.name === "Submit test"); if (b) Object.assign(steps[0]!, { x: Math.round(b.x / 1.92), y: Math.round(b.y / 1.04) }); }
     said = String(Object.values(await pretend!.call({ id: "1", name: "act", args: { steps: steps.map((x) => ({ effect: "nothing", ...x })) } }))[0]);
+    if (process.env.LOUD) print(JSON.stringify(steps), "->", said.slice(0, 600));
     ends = /goes no further/.test(said) ? 1 : 0;
   }
   const s = await ask("state") as { sent: boolean; answers: Array<string | null> }, n = s.answers.filter(Boolean).length;
