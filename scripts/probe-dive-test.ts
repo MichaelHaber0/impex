@@ -24,6 +24,7 @@ import { GROQ_BASE_URL } from "../src/models/free-providers.ts";
 
 const args = process.argv.slice(2), dry = args.includes("--dry");
 const level = args.includes("careful") ? "careful" : "fast"; // the pace that can be chosen in Dive's settings
+const school = args.includes("--page=school"), essay = args.includes("--page=essay");
 const minutes = Math.min(6, Number(args.find((a) => /^\d+$/.test(a)) ?? 5));
 const data = args.find((a) => a.startsWith("--data="))?.slice(7);
 const key = dry ? "" : process.env.GEMINI_API_KEY || (data && storedKeys(data).GEMINI_API_KEY) || "";
@@ -48,7 +49,6 @@ const groqAsk: Ask = async (system, text, maxTokens, signal) => {
 if (essay && !dry && !groq) throw new Error("The essay page needs GROQ_API_KEY for the rewriting.");
 if (!dry && !key) throw new Error("No GEMINI_API_KEY: neither in the environment nor in the folder given with --data=");
 
-const school = args.includes("--page=school"), essay = args.includes("--page=essay");
 /** A field for a few sentences of the user's own, with "Only humanized text" switched on (ADR-0487, never tried with Google's real model). */
 const essayHtml = `<!doctype html><meta charset="utf-8"><title>Week 9 discussion</title><body style="font:18px sans-serif;margin:40px 200px"><h1>Week 9 discussion</h1>
 <fieldset style="padding:24px"><p><b>Discussion post.</b> In four or five sentences, explain why cities should plant more trees. Write in your own words.</p><textarea aria-label="Your post" style="font:18px sans-serif;width:900px;height:260px"></textarea></fieldset>
