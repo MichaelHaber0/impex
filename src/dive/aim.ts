@@ -114,7 +114,16 @@ export function questionsOf(items: readonly Listed[], groups: readonly (readonly
     const above = Math.max(-Infinity, ...spans.filter((o) => o !== s && o.end < s.top && Math.abs(o.left - s.left) < 300).map((o) => o.end));
     const last = spans.find((o) => o.end === above);
     const over = words.filter((w) => w.y < s.top - 4 && w.y > above + 8 && s.top - w.y < 420 && !s.names.has(plain(w.name)) && !last?.names.has(plain(w.name)) && Math.abs(w.x - s.left) < 1100);
-    return over.sort((a, b) => a.y - b.y || a.x - b.x).slice(-12).map((w) => w.name.trim()).join(" ").replace(/\s+/g, " ").slice(-300);
+    // Upward from the answers, line by line, for as long as the lines stand together: a heading, an introduction or a list of links further up
+    // or beside it is not the question (tests.com, E-2689: question 1 was told as the page's introduction and its related links).
+    const near: Listed[] = [];
+    let at = s.top;
+    for (const w of over.filter((w) => w.x - (w.w ?? 0) / 2 < s.left + 700).sort((a, b) => b.y - a.y || b.x - a.x)) {
+      if (near.length && at - w.y > Math.max(56, 2.5 * (w.h ?? 0))) break;
+      near.push(w);
+      at = Math.min(at, w.y);
+    }
+    return near.reverse().slice(-12).map((w) => w.name.trim()).join(" ").replace(/\s+/g, " ").slice(-300);
   });
 }
 
@@ -126,8 +135,11 @@ export function cutOff(items: readonly Listed[], group: readonly number[], asked
     const first = Math.min(...g.map((c) => c.pos!)), last = Math.max(...g.map((c) => c.pos!)), size = g[0]!.size!, gap = g.length > 1 ? (end - top) / (g.length - 1) : 40;
     // Larger than the view it is never whole: down to its end, once, and what was seen is remembered (session.ts).
     if (size * gap + 150 > screen.h * 0.85) return last < size && !atEnd ? 4 : undefined;
-    if (first > 1 && top < screen.y + screen.h * 0.4) return -notches((first - 1) * gap + 150);
-    if (last < size && !atEnd && end > screen.y + screen.h * 0.6) return notches(top - screen.y - screen.h * 0.25);
+    // Only the edge cuts a question: choices that are missing while the ones in view stand far from it are simply not shown (a page that holds
+    // each choice twice, one copy out of sight: "4 of 8" for a whole question, tests.com, E-2689; it was sent up and down and answered nothing).
+    const edge = Math.max(1.5 * gap, 60);
+    if (first > 1 && top < screen.y + screen.h * 0.4 && top - edge < screen.y + 230) return -notches((first - 1) * gap + 150);
+    if (last < size && !atEnd && end > screen.y + screen.h * 0.6 && end + edge > screen.y + screen.h - 150) return notches(top - screen.y - screen.h * 0.25);
   }
   return !asked && others && top < screen.y + screen.h * 0.3 ? -2 : undefined;
 }

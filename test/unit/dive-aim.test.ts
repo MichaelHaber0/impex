@@ -79,3 +79,19 @@ test("buttons with one name and no id: the same one only when all of them moved 
   assert.equal(sameOfMany([c("Next", 5, 10)], [c("Next", 5, 90)], c("Next", 5, 10)), undefined, "one alone is found by its name");
   assert.equal(sameOfMany(first, first, c("Remove", 500, 100, { id: "r" })), undefined, "an id says which");
 });
+
+test("a page that holds each choice twice, one copy out of sight: its questions are whole, and only the edge cuts one (E-2689)", () => {
+  const screen = { x: 0, y: 0, w: 1920, h: 1000 }, four = (top: number) => ["a. 14", "b. 13", "c. 15", "d. 16"].map((n, k) => c(n, 82, top + k * 25, { pos: k + 1, size: 8 }));
+  for (const top of [300, 620, 700]) assert.equal(cutOff(four(top), [0, 1, 2, 3], "1. 6 + 7 =", true, screen, false), undefined, `whole at ${top}`);
+  assert.ok(cutOff(four(800), [0, 1, 2, 3], "1. 6 + 7 =", true, screen, false)! > 0, "at the lower edge the rest can still follow");
+  assert.equal(cutOff(four(800), [0, 1, 2, 3], "1. 6 + 7 =", true, screen, true), undefined, "not at the end of the page");
+});
+
+test("a question's words are the lines right above its answers, not the page's introduction or the links beside it (E-2689)", () => {
+  const w = (name: string, x: number, y: number, wide = 200) => ({ name, type: "Text", x, y, w: wide, h: 20, on: true });
+  const items = ["a. 14", "b. 13"].map((n, k) => c(n, 82, 506 + k * 25));
+  const page = [w("Whether you are studying for a school math exam, this test will help you.", 400, 250, 700), w("Related Links", 1300, 300), w("Basic Math Test Guide", 1300, 330), w("Addition and Subtraction", 180, 430), w("1. 6 + 7 =", 120, 470)];
+  assert.deepEqual(questionsOf(items, [[0, 1]], page), ["Addition and Subtraction 1. 6 + 7 ="]);
+  const long = [w("Read the text.", 150, 300), w("It was a dark night", 150, 330), w("and nobody came.", 150, 360), w("Who came?", 150, 400)];
+  assert.deepEqual(questionsOf(["x", "y"].map((n, k) => c(n, 82, 440 + k * 25)), [[0, 1]], long), ["Read the text. It was a dark night and nobody came. Who came?"], "a text that belongs to it stays");
+});

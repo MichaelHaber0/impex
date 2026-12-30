@@ -25,6 +25,9 @@ import { GROQ_BASE_URL } from "../src/models/free-providers.ts";
 const args = process.argv.slice(2), dry = args.includes("--dry");
 const level = args.includes("careful") ? "careful" : "fast"; // the pace that can be chosen in Dive's settings
 const school = args.includes("--page=school"), essay = args.includes("--page=essay");
+/** A real page instead of the made-up ones (owner, 2026-12-30: a public practice test Dive failed on). Only this address is opened, in the same hidden window. */
+const url = args.find((a) => a.startsWith("--url="))?.slice(6);
+if (url && !/^https:\/\//.test(url)) { console.error("--url takes an https address."); process.exit(1); }
 const minutes = Math.min(6, Number(args.find((a) => /^\d+$/.test(a)) ?? 5));
 const data = args.find((a) => a.startsWith("--data="))?.slice(7);
 const key = dry ? "" : process.env.GEMINI_API_KEY || (data && storedKeys(data).GEMINI_API_KEY) || "";
@@ -92,7 +95,7 @@ ${QUESTIONS.map((x, i) => `<fieldset style="margin:0 0 60px;padding:24px"><p><b>
 <button style="font:20px sans-serif;padding:12px" onclick="document.title='Test handed in';document.querySelectorAll('p,fieldset,button').forEach((e)=>{e.hidden=true;e.style.display='none'});document.querySelector('h1').textContent='Your test was handed in'">Submit test</button></body>`;
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "impex-dive-probe-"));
-const child = spawn(createRequire(import.meta.url)("electron") as string, [path.resolve(import.meta.dirname, "probe-dive-page.cjs"), ...(process.platform === "linux" ? ["--no-sandbox"] : []), `--data=${path.join(tmp, "window")}`],
+const child = spawn(createRequire(import.meta.url)("electron") as string, [path.resolve(import.meta.dirname, "probe-dive-page.cjs"), ...(process.platform === "linux" ? ["--no-sandbox"] : []), ...(url ? ["--open"] : []), `--data=${path.join(tmp, "window")}`],
   { stdio: ["ignore", "ignore", "ignore", "ipc"], env: Object.fromEntries(Object.entries(process.env).filter(([k]) => !/key|token|secret|password/i.test(k))) });
 const waits = new Map<number, (v: any) => void>();
 let id = 0, ending = false;
@@ -102,12 +105,19 @@ child.once("exit", gone).once("error", (e) => { console.error(String(e)); gone(n
 child.on("message", (m: { id: number; value: unknown }) => { waits.get(m.id)?.(m.value); waits.delete(m.id); });
 const ask = (op: string, more: object = {}): Promise<any> => new Promise((resolve) => { const n = ++id; waits.set(n, resolve); child.send({ id: n, op, ...more }); });
 // Whatever hangs, the page or Google: the connection ends here.
-setTimeout(() => { ending = true; console.error("The time limit was reached while something hung."); child.kill("SIGKILL"); try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 }); } catch { /* the temp folder stays */ } process.exit(1); }, dry ? 60_000 : minutes * 60_000 + 30_000);
+setTimeout(() => { ending = true; console.error("The time limit was reached while something hung."); child.kill("SIGKILL"); try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 }); } catch { /* the temp folder stays */ } process.exit(1); }, dry ? (url ? 240_000 : 60_000) : minutes * 60_000 + 30_000);
 const never = (what: string) => async (): Promise<never> => { throw new Error(`${what} is not part of this test.`); };
 
 await up;
-await ask("load", { html });
-const front = { app: "chrome", title: NAME, win: 1 }, control = async (x: number, y: number) => { const e = await ask("at", { x, y }); return { name: String(e?.name ?? "").trim(), type: e?.type === "radio" ? "RadioButton" : e?.type === "checkbox" ? "CheckBox" : e?.tag === "BUTTON" ? "Button" : e?.tag === "INPUT" || e?.tag === "TEXTAREA" ? "Edit" : "Text" }; };
+const title = url ? String(await ask("load", { url })) : (await ask("load", { html }), NAME);
+type Group = { chosen: string | null; right: string | null };
+/** What the page holds now. A real page tells its groups of choices; nothing there says "handed in". */
+const state = async (): Promise<{ sent: boolean; top: number; answers: Array<string | null>; right?: number; end?: boolean }> => {
+  if (!url) return await state();
+  const g = await ask("groups") as { top: number; height: number; groups: Group[] };
+  return { sent: false, top: g.top, answers: g.groups.map((x) => x.chosen), right: g.groups.filter((x) => x.chosen !== null && x.chosen === x.right).length, end: g.top + 1040 >= g.height - 4 };
+};
+const front = { app: "chrome", title, win: 1 }, control = async (x: number, y: number) => { const e = await ask("at", { x, y }); return { name: String(e?.name ?? "").trim(), type: e?.type === "radio" ? "RadioButton" : e?.type === "checkbox" ? "CheckBox" : e?.tag === "BUTTON" ? "Button" : e?.tag === "INPUT" || e?.tag === "TEXTAREA" ? "Edit" : "Text" }; };
 let field: { name: string; type: string } | undefined, acts = 0, pictures = 0, why = "time is up", over = false;
 const hands = {
   guard() {}, stop() {}, watch() {}, close() {}, arm: async () => {}, secret: async () => "", files: async () => [], options: async () => undefined, box: async () => ({ texts: [], buttons: [] }),
@@ -162,7 +172,7 @@ if (dry) {
   session.from({ t: "text", text: WISH });
   // It scrolls whenever nothing tells it of an open field, as the real one did, and answers with the first choice.
   let said = "", ends = 0;
-  for (; acts < 80 && !((await ask("state")) as { sent: boolean }).sent; acts++) {
+  for (; acts < 80 && !((await state())).sent; acts++) {
     const [, n, type] = /answer \(the numbers[^\n]*\n(?:Asked:[^\n]*\n)?(\d+)\. (\w+)/.exec(said) ?? [], cut = /scroll with amount (-?\d)/i.exec(said)?.[1], steps = !n && cut ? [{ do: "scroll", amount: Number(cut) }] : n ? [{ do: type === "Edit" ? "type" : "click", control: Number(n), target: "answer", ...(type === "Edit" ? { text: "12" } : {}) }]
       : ends ? [{ do: "click", x: 150, y: 960, target: "Submit test", effect: "sends" }] : [{ do: "scroll", amount: 9 }];
     if (ends && !n) { const b = ((await ask("list")) as Listed[]).find((x) => x.name === "Submit test"); if (b) Object.assign(steps[0]!, { x: Math.round(b.x / 1.92), y: Math.round(b.y / 1.04) }); }
@@ -170,27 +180,29 @@ if (dry) {
     if (process.env.LOUD) print(JSON.stringify(steps), "->", said.slice(0, 600));
     ends = /goes no further/.test(said) ? 1 : 0;
   }
-  const s = await ask("state") as { sent: boolean; answers: Array<string | null> }, n = s.answers.filter(Boolean).length;
+  const s = await state(), n = s.answers.filter(Boolean).length;
   fs.writeFileSync(path.join(os.tmpdir(), "impex-dive-probe.jpg"), Buffer.from(await ask("shot"), "base64"));
+  if (url) { print(`dry, ${title}: ${n} of ${s.answers.length} questions answered in ${acts} calls`); if (n < Math.min(12, s.answers.length)) { console.error(said); process.exitCode = 1; } } else
   print(`dry: ${n} of ${QUESTIONS.length} answered, ${s.sent ? "handed in" : "not handed in"}, ${acts} calls`);
-  if (n !== QUESTIONS.length || !s.sent) { console.error(said); process.exitCode = 1; }
+  if (!url && (n !== QUESTIONS.length || !s.sent)) { console.error(said); process.exitCode = 1; }
 } else {
   print("model", LIVE_MODELS[0], "pace", level, "minutes", minutes);
   await sleep(4000);
-  session.from({ t: "text", text: WISH });
+  session.from({ t: "text", text: url ? "take this test" : WISH });
   let last = "";
   while (!over && Date.now() - began < minutes * 60_000) {
     await sleep(1000);
     await picture();
-    const s = await ask("state") as { sent: boolean; top: number; answers: Array<string | null> }, n = `${s.answers.filter(Boolean).length} answered, at ${s.top}`;
+    const s = await state(), n = `${s.answers.filter(Boolean).length} answered, at ${s.top}`;
     if (n !== last) print("page:", last = n);
     if (s.sent) { why = "handed in"; await sleep(8000); break; }
   }
-  const s = await ask("state") as { sent: boolean; answers: Array<string | null> };
-  const right = QUESTIONS.filter((q, i) => s.answers[i]?.trim().toLowerCase() === q.right.toLowerCase()).length;
+  const s = await state();
+  if (url) print(`RESULT ${level}, ${title}: ${s.answers.filter(Boolean).length} of ${s.answers.length} answered, ${s.right} right; ended: ${why}; ${acts} calls, ${pictures} pictures, ${thoughts} times thought`);
+  const right = url ? 0 : QUESTIONS.filter((q, i) => s.answers[i]?.trim().toLowerCase() === q.right.toLowerCase()).length;
   if (school || essay) print("answers", JSON.stringify(s.answers));
   if (essay) print(`rewriting asked a model ${rewrites} times`);
-  print(`RESULT ${level}${school ? ", school page" : ""}: ${s.answers.filter(Boolean).length} of ${QUESTIONS.length} answered, ${right} right, ${s.sent ? "handed in" : "not handed in"}; ended: ${why}; ${acts} calls, ${pictures} pictures, ${thoughts} times thought; messages ${JSON.stringify(Object.fromEntries(kinds))}`);
+  if (!url) print(`RESULT ${level}${school ? ", school page" : ""}: ${s.answers.filter(Boolean).length} of ${QUESTIONS.length} answered, ${right} right, ${s.sent ? "handed in" : "not handed in"}; ended: ${why}; ${acts} calls, ${pictures} pictures, ${thoughts} times thought; messages ${JSON.stringify(Object.fromEntries(kinds))}`);
 }
 over = ending = true;
 session.close("done");
