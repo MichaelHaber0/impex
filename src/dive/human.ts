@@ -37,7 +37,7 @@ const COMMON = /^(?:[$€£]?\d[\d.,]*\p{Ll}{0,2}(?:[-/]\p{Ll}+)+|(?:\p{Ll}+-)+\
 const WHEN = /^(?:\d{1,2}[-/.]\p{L}{3,9}[-/.]\d{2,4}|\d{4}-\d\d-\d\dT[\d:.]+Z?|\d[\d:.]*(?:[ap]\.?m\.?)?[-–]\d[\d:.]*(?:[ap]\.?m\.?)?)$/iu;
 /** "Blue-Tiger-77", "Winter2026!": letters and digits with a sign, or a capital inside. No word around it has to say what it is. */
 function generated(text: string): boolean {
-  return text.replace(/\bhttps?:\/\/\S+|(?<!\S)[\w.+-]{1,64}@[\w.-]+/gi, " ").split(/\s+/).some((raw) => {
+  return text.replace(/\bhttps?:\/\/\S+|(?<!\S)[\w.+-]{1,64}@(?:[\w-]+\.)+[a-z]{2,}(?!\w)/gi, " ").split(/\s+/).some((raw) => {
     if (raw.length > 300) return false;
     const w = raw.replace(/^[#@"'“‘([]+|[.,;:?"'”’)\]…]+$/gu, "");
     return w.length >= 8 && /\p{L}/u.test(w) && /\d/.test(w) && /[^\p{L}\p{N}]|[\p{Ll}\d]\p{Lu}/u.test(w) && !COMMON.test(w) && !WHEN.test(w);
