@@ -31,6 +31,15 @@ steps is no limit while the job gets another round.
 What ends unfinished still says so, from the record, also when no model answers any more: then the job ends as it would have
 ended without the last push.
 
+## Changed 2026-12-30 (E-2740): every job, not only a building one
+The owner: "make sure it always finishes a job". His PC's record from 2026-12-22 to 12-29: four of six runs of his scheduled routine
+ended unfinished (a plan with open steps; a command that failed with nothing in its place while every step was marked done), and so
+did jobs that only looked something up. None of them had made a file, and the scheduled ones ran without him, so nothing sent them back.
+Now a job is under way once one step of real work succeeded (anything but the plan and loading tools), and a scheduled job is sent
+back like one he watches. All bounds above hold unchanged. Left out: a goal's run (the orchestrator passes it no `persist`; it has
+its own rounds), a check that owes a verdict, and a job that comes round again within the hour (E-2155). A job nobody watches still
+does not wait for a free model: nobody would be told, and its next run comes anyway.
+
 ## Not chosen
 Starting the job again from outside (`src/cli/resume.ts`): a second run loses what the loop knows, and "stopped" would be told first.
 Catching the fault in the command reader only: the next fault would end the next job.

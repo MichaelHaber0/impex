@@ -653,6 +653,8 @@ const TAKE_STOCK_EVERY = 96;
 export interface Persist { pause: (ms: number, signal: AbortSignal) => Promise<void> }
 /** What makes or changes a thing he asked for: a job that did this is a building job. */
 const MAKES = /^(?:write_code|edit_code|write_file|write_document|create_\w+|make_\w+|site_(?:plan|build|image|package)|workspace_(?:write|edit|make|open|deliver))$/;
+/** Steps that prepare work and are none of it. */
+const HOUSEKEEPING = new Set(["update_plan", "load_tools"]);
 const MAX_PUSHES = 2; // sent back to unfinished work this many times in a row without one new step (ADR-0454)
 const MAX_SAME_DEBT = 12; // ... and this many times while nothing of what is owed gets settled: new small things are no end (E-2463)
 const MAX_PUSHES_IN_ALL = 60; // ... and in one job, whatever moves
@@ -1686,9 +1688,11 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   /** The call being handled: what a fault of IMPEX's own must be written against. `acted`: it was started and may have changed something. `marked`: what it read and wrote has its private marks. */
   let handling: { call: ToolCall; ran?: boolean; acted?: boolean; marked?: boolean; since: number; signature?: string; risk?: Risk; step?: StepRecord } | undefined;
   let lane = new Map<string, ReturnType<ToolRegistry["execute"]>>(); // the reads of this turn that were started side by side
-  const goesOn = opts.persist !== undefined && !opts.unattended && !opts.finding;
-  /** Something is made already, now or before a stop. A model that made nothing after being told twice is not asked a third time. */
-  const underWay = () => goesOn && !only && wholeRecord().some((s) => s.ok && MAKES.test(s.tool));
+  // E-2740: every job goes on, not only one that builds and not only while he watches. Who has rounds of its own (a goal) passes no `persist`.
+  const goesOn = opts.persist !== undefined && !opts.finding;
+  /** Work is done already, now or before a stop: a step that is more than the plan or a look at the tools. A model that did nothing after being told twice is not asked a third time. */
+  // A job that comes round again within the hour is not pushed: its next run is the other try (E-2155: one such job used up a day's free tokens).
+  const underWay = () => goesOn && !only && currentTaskOrigin()?.often !== "soon" && wholeRecord().some((s) => s.ok && !s.denied && !HOUSEKEEPING.has(s.tool));
   const mayExtend = () => autoContinues < Math.min(opts.limits.autoContinueMax ?? AUTO_CONTINUE_MAX, currentTaskOrigin()?.often === "soon" ? OFTEN_CONTINUE_MAX : Infinity);
   /** A limit that ends the job. The end of a round of steps is none while the loop gives it another one (E-2469). */
   const endsHere = () => { const hit = limitReached(); return hit?.startsWith("step limit") && mayExtend() ? undefined : hit; };

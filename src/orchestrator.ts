@@ -773,7 +773,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(h.ask ? { ask: h.ask } : {}),
           ...(access ? { fullAccess: access } : {}),
           ...(h.onWait ? { onWait: h.onWait } : {}),
-          ...(opts.persist ? { persist: opts.persist } : {}),
+          ...(opts.persist && h.unattended !== GOAL_RUN ? { persist: opts.persist } : {}), // a goal has its own rounds and its own waiting (ADR-0454)
           onRecord: (record) => {
             lastTasks.set(session.id, { status: record.status, ...(record.plan && !trial ? { plan: record.plan } : {}) });
             if (!trial) opts.onTaskRecord?.(record); // nothing is learned from calls that were never made
