@@ -7,6 +7,7 @@ const { randomBytes } = require("node:crypto");
 const os = require("node:os");
 const path = require("node:path");
 const { createLink, waiting } = require("./link.cjs");
+const { createKeyStep } = require("./key.cjs");
 const { barAt, covers, isFileIn, movedTo, shortcutIn, writeCode } = require("./places.cjs");
 
 const FONT = path.join(__dirname, "..", "..", "..", "http", "web", "font.woff2");
@@ -397,6 +398,8 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
       case "review": case "typing": case "pause": link?.send(m); break;
       case "settings": change(m.change); break;
       case "forget": void ask("/v1/dive/forget", {}); break;
+      case "key-page": void keyStep.page(); break;
+      case "key": void keyStep.use(m.key); break;
       case "again": clearTimeout(retry); silentSince = 0; void begin(); break;
       case "mic-settings": if (MIC_SETTINGS[process.platform]) void shell.openExternal(MIC_SETTINGS[process.platform]); break;
       case "allow": if (MAC && Object.hasOwn(ALLOW, m.what)) void shell.openExternal(ALLOW[m.what]); break;
@@ -417,6 +420,11 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
       return answer;
     } catch { toBar({ t: "note", text: "IMPEX does not answer." }); }
   }
+  /** Live's one step for a new user: their own free key (key.cjs). Afterwards the bar learns that Live can be chosen. */
+  const keyStep = createKeyStep({
+    ask: askImpex, open: (url) => shell.openExternal(url), say: (m) => toBar({ t: "key-said", ...m }),
+    known: async () => { const a = await askImpex("/v1/dive"); if (!a.ok || !alive(bar)) return; const status = await a.json(); use(status.settings); toBar({ t: "status", status: { ...status, keys: keys() } }); },
+  });
   /** Over the open session, so it counts at once; before there is one, to the store. */
   function change(part) {
     if (link) return link.send({ t: "settings", change: part });

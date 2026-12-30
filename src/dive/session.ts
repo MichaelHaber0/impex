@@ -154,6 +154,8 @@ const QUIET_END_MS = 15 * 60_000;
 const QUIET_FREE_MS = 60 * 60_000;
 /** Google's live model refused (the free allowance of the minute or the day): when it is asked again. */
 const BACK_MS = 60_000, BACK_LONGEST_MS = 15 * 60_000;
+/** How soon Live is tried when it was asked for by hand in the middle of a step. */
+const AGAIN_MS = 2_000;
 const LISTED = 90;
 /** A picture is a moment older than the time it came onto the film. */
 const FILM_MS = 1000;
@@ -1305,7 +1307,9 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     }
     if (settings.mouseSpeed !== before.mouseSpeed && !stopped && !acting) void arm();
     // Another brain or another pace needs a new talk with it.
-    if (settings.mode !== before.mode || settings.modelSpeed !== before.modelSpeed || settings.asks !== before.asks) { brain?.close(); brain = undefined; think(); }
+    // Live was chosen and Private works instead (no key then, ADR-0494): chosen again, Live is tried again, between two steps.
+    const liveAgain = part.mode === "live" && settings.mode === "live" && brain?.kind === "private";
+    if (liveAgain && (acting || thinking || reviews.size)) { backMs = AGAIN_MS; backSoon(); } else if (settings.mode !== before.mode || settings.modelSpeed !== before.modelSpeed || settings.asks !== before.asks || liveAgain) { brain?.close(); brain = undefined; think(); }
   }
 
   // ---------- the brain ----------
