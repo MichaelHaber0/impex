@@ -222,7 +222,8 @@ export function createLiveBrain(o: LiveOptions): Brain {
         void Promise.resolve(brief).then((text) => go(text ?? undefined), () => go());
       }
     }
-    if (m.sessionResumptionUpdate?.resumable && m.sessionResumptionUpdate.newHandle) handle = { id: m.sessionResumptionUpdate.newHandle, of };
+    // Not before it knows what it is about: whoever went on with that talk would never be told.
+    if (!held && m.sessionResumptionUpdate?.resumable && m.sessionResumptionUpdate.newHandle) handle = { id: m.sessionResumptionUpdate.newHandle, of };
     if (m.usageMetadata?.totalTokenCount) ev.used(m.usageMetadata.totalTokenCount);
     const c = m.serverContent;
     if (c) {

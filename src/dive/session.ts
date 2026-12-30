@@ -291,6 +291,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     goal.heard(text);
     tellJob();
   }
+  let unsent: (() => void) | undefined; // takes back that the last step sent something
   const from = new Set<string>(); // sentences that were a goal already
   /** What of their words still counts for a step of this kind: "delete that" covers one press, not the next one minutes later. */
   const words = (kind?: Kind) => lately().filter((w) => !(kind && w.used?.has(kind))).map((w) => w.text).join(".\n").slice(-2000);
@@ -301,7 +302,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     list.push(kind);
     tellJob(); // at once: IMPEX may be ended this moment
     if ((kind === "send" || kind === "delete" || kind === "end") && !meansMany(words(kind))) for (const w of said) if (!w.used?.has(kind)) { (w.used ??= new Set()).add(kind); marked.push(w); }
-    return () => { const at = list.lastIndexOf(kind); if (at >= 0) list.splice(at, 1); for (const w of marked) w.used?.delete(kind); tellJob(); };
+    return unsent = () => { unsent = undefined; const at = list.lastIndexOf(kind); if (at >= 0) list.splice(at, 1); for (const w of marked) w.used?.delete(kind); tellJob(); };
   }
 
   const handsOrWhy = parts.hands(onHands);
@@ -951,6 +952,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   const maybeNow = (maybe: readonly string[]) => `Perhaps without an answer (only guessed from the distances, an answer on two lines can look like this). Look at the picture and never change an answer that is right:\n${maybe.slice(0, 40).join("\n")}`;
   const openNow = (open: readonly string[]) => `In view without an answer (the numbers work as control in act):\n${open.slice(0, 40).join("\n")}`;
   async function beforeStep(step: Step): Promise<{ why?: string; amount?: number; at?: Point } | undefined> {
+    unsent = undefined;
     doing(DOING[step.do] ?? "");
     const way = asksForAnswers() ? await onPage(step) : undefined;
     if (way?.why || !checked()) return way;
@@ -962,7 +964,10 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (leaves(step)) answered = held = 0; else if (answers(step)) answered++;
     if (!checked()) return undefined;
     doing(step.do === "scroll" ? "Looking at the next part" : "Checking what it did");
-    const seen = await checks.after(step);
+    const handsIn = step.do === "click" && leaves(step) && asksForAnswers();
+    const seen = await checks.after(step, handsIn ? 5000 : undefined);
+    // A press that changed nothing handed nothing in (Google's real model, 2026-12-30: "submitted", and the test was still there).
+    if (handsIn && seen.still) { unsent?.(); seen.say = "Nothing on the screen is different after it, so nothing was handed in or turned over. Find the button in the new picture (controls lists it) and press it there."; }
     if (seen.since !== undefined) changedAt = seen.since;
     atEnd = step.do === "scroll" && (step.amount ?? 3) > 0 && Boolean(seen.still);
     return seen.say;
@@ -1037,8 +1042,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   }
   /** The new one is told what the job is, once the step that still ran is over. A goal does that by itself. */
   /** What a model has to know that begins a new talk in the middle of ours: the old one is forgotten there. */
-  function brief(): string | undefined {
-    if (stopped || closed) return undefined;
+  function brief(inWork: boolean): string | undefined {
+    if (stopped || closed || !(goal.on || inWork)) return undefined; // a wish that was done is not asked for again, hours later
     const want = goal.on ? goal.words : takesBack(wish()) ? "" : wish(), before = done(), open = sheet.open();
     if (!want) return undefined;
     if (before) ownTry = pickedUp = true; // what was sent or deleted for it already is not done twice
@@ -1086,7 +1091,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         if (note) say({ t: "note", text: note });
         thinking = false;
         rest();
-        if (anew) { cut = false; return look(undefined, true).then(brief); }
+        if (anew) { const inWork = cut; cut = false; return look(undefined, true).then(() => brief(inWork)); }
         void look(undefined, true).then(pickUp);
         return undefined;
       },

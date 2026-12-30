@@ -2205,5 +2205,27 @@ test("a new talk in the middle of a job hears what counts: the wish, what was sa
   assert.equal(await ev.ready(undefined, true), undefined);
   const idle = start(t, { settings: { asks: false } });
   idle.brains[0]!.ev.ready();
-  assert.equal(await idle.brains[0]!.ev.ready(undefined, true), undefined, "nothing was asked for");
+  idle.session.from({ t: "text", text: "turn the volume up" });
+  await idle.act({ do: "keys", keys: "volumeup" });
+  idle.brains[0]!.ev.said("Done.", true);
+  idle.brains[0]!.ev.thinking(false);
+  await sleep(20);
+  assert.equal(await idle.brains[0]!.ev.ready(undefined, true), undefined, "a wish that was done is not asked for again");
+});
+
+test("a press on Submit that changes nothing on the screen handed nothing in (Google's real model, 2026-12-30)", async (t) => {
+  const s = site(1); let press = false;
+  const d = start(t, { settings: { asks: false }, world: s.world, page: (x) => { s.page(x); const click = x.hands.click; x.hands.click = async (...a) => { if (press) s.popup = true; else await click(...a); }; } });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "take this math test" });
+  const ev = d.brains[0]!.ev, reached = async () => String((await ev.call({ id: "g", name: "goal", args: { state: "reached", why: "submitted" } })).result);
+  s.chosen.set(0, 1);
+  const did = () => (d.of("job").at(-1) as { did?: string[] }).did ?? [];
+  const said = JSON.stringify(await d.act({ do: "click", x: 700, y: 400, target: "Submit test", effect: "sends" }));
+  assert.match(said, /nothing was handed in/);
+  assert.deepEqual(did(), []);
+  assert.match(await reached(), /no record of a step that handed/);
+  press = true;
+  assert.doesNotMatch(JSON.stringify(await d.act({ do: "click", x: 600, y: 300, target: "Submit test", effect: "sends" })), /nothing was handed in/);
+  assert.deepEqual(did(), ["send"]);
 });

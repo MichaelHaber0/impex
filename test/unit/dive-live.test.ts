@@ -232,6 +232,7 @@ test("a handle that is refused for whatever reason is left out at once; a model 
   await sleep(5);
   sockets[2]!.up();
   assert.deepEqual([sockets[2]!.sent[0]!.setup.sessionResumption, log.at(-1)], [{}, ["ready", undefined, "anew"]]);
+  await sleep(1);
   sockets[2]!.say({ sessionResumptionUpdate: { newHandle: "new", resumable: true } });
   for (let i = 2; i < 4; i++) { sockets[i]!.drop(1011, "You exceeded your current quota"); await sleep(5); sockets[i + 1]!.readyState = 1; sockets[i + 1]!.onopen?.({}); }
   assert.deepEqual([sockets[4]!.sent[0]!.setup.model, sockets[4]!.sent[0]!.setup.sessionResumption], ["models/gemini-live-1", {}]);
@@ -251,5 +252,20 @@ test("a step that runs while the thinking changes is answered to the one who ask
   sockets[1]!.up();
   assert.equal(sockets[0]!.sent.at(-1)!.toolResponse.functionResponses[0].id, "a");
   assert.equal(sockets[1]!.sent.some((m) => m.toolResponse), false);
+  brain.close();
+});
+
+test("a talk that breaks off before it was told what it is about is not gone on with", async () => {
+  let asked = 0;
+  const { brain, sockets } = start({ brief: () => (asked++ ? Promise.resolve("What counts.") : new Promise(() => {})) });
+  sockets[0]!.up();
+  brain.deep!(true);
+  sockets[1]!.up();
+  sockets[1]!.say({ sessionResumptionUpdate: { newHandle: "untold", resumable: true } });
+  sockets[1]!.drop(1006);
+  await sleep(20);
+  sockets[2]!.up();
+  await sleep(1);
+  assert.deepEqual([sockets[2]!.sent[0]!.setup.sessionResumption, sockets[2]!.sent[1]!.realtimeInput.text], [{}, "What counts."]);
   brain.close();
 });

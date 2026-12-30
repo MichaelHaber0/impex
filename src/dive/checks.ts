@@ -35,8 +35,8 @@ export interface ChecksWorld {
 export interface Checks {
   /** Before a step. `own`: IMPEX goes on by itself (a job), so nobody else ends a circle. A text: the step leads nowhere and is not done again. */
   before(step: Step, own?: boolean): Promise<string | undefined>;
-  /** After it. `still`: nothing on the screen is different; `say`: what the model has to know. */
-  after(step: Step): Promise<{ still?: true; say?: string; /** Something is different, and it was not yet at this time (now()). */ since?: number }>;
+  /** After it. `patience`: how long something may take to change (ms). `still`: nothing on the screen is different; `say`: what the model has to know. */
+  after(step: Step, patience?: number): Promise<{ still?: true; say?: string; /** Something is different, and it was not yet at this time (now()). */ since?: number }>;
   /** Something new was asked for: what was tried before counts no more. */
   forget(): void;
 }
@@ -61,14 +61,14 @@ export function createChecks(w: ChecksWorld): Checks {
       if (tried.filter((t) => t.key === key && changed(t.end, now) === 0).length < SAME) return undefined;
       return `This same step was done ${SAME} times and the screen is as it was: it leads nowhere. Look at the picture afresh and find out why (a window over it, a button that is off, the wrong part of the page, still loading), then do something else. If nothing else is left, say what does not work.`;
     },
-    async after(step) {
+    async after(step, patience = step.do === "scroll" ? 1200 : 800) {
       const was = first;
       first = undefined;
       if (!was) return {};
       let now = await shot(), share = now ? changed(was, now) : 1;
       // Until something is different: a slow page gets its time, a quick one costs none.
       const enough = (s: number) => (step.do === "scroll" ? s > 0.01 : s > 0);
-      for (let waited = 0; now && !enough(share) && waited < (step.do === "scroll" ? 1200 : 800) && !w.stopped?.(); waited += 200) { await w.sleep(200); now = await shot(); share = now ? changed(was, now) : 1; }
+      for (let waited = 0; now && !enough(share) && waited < patience && !w.stopped?.(); waited += 200) { await w.sleep(200); now = await shot(); share = now ? changed(was, now) : 1; }
       if (now && enough(share) && (step.do === "scroll" || share > 0.2)) {
         // A new part of the page: until it stands still, and what comes later is there. Something that always moves is not waited for long.
         for (let i = 0; i < 8 && !w.stopped?.(); i++) {
