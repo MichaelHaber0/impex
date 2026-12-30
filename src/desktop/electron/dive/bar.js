@@ -403,7 +403,9 @@ function keySaid(m) {
   $("key-use").disabled = m.ok === null;
   if (m.ok) $("key").value = "";
 }
-function choose(mode) { $("choose").hidden = true; show("connecting"); send({ t: "settings", change: { mode } }); }
+const modeNow = () => settings?.mode ?? status?.settings?.mode;
+/** Opened again from the settings while a mode works: the same choice only closes the card, the session goes on as it is. */
+function choose(mode) { $("choose").hidden = true; if (modeNow() === mode) return; show("connecting"); send({ t: "settings", change: { mode } }); }
 /** Another program can hold the keys: said here, because a notification is easily missed. */
 function keysWork(keys) {
   status.keys = keys;
@@ -467,6 +469,7 @@ addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   if (asked) reviewed(false);
   else if (!$("settings").hidden) gear(false);
+  else if (!$("choose").hidden && modeNow()) $("choose").hidden = true; // opened from the settings: Escape closes it and stops nothing
   else if (!$("stop").hidden) halt();
 });
 

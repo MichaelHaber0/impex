@@ -26,7 +26,7 @@ function createKeyStep(o) {
         const a = await o.ask("/v1/models/key", { method: "POST", body: JSON.stringify({ provider: "gemini", key }) });
         const answer = await a.json().catch(() => ({}));
         if (!a.ok) return o.say({ ok: false, text: String(answer.error ?? "Google did not take the key.").split(key).join("[key]").slice(0, 300) });
-        o.say({ ok: true, text: "The key works. Press Live." });
+        o.say({ ok: true, text: "The key works. Close Google's page, so that the key is not in Live's first picture, then press Live." });
         await o.known();
       } catch { o.say({ ok: false, text: "IMPEX does not answer. Try again in a moment." }); } finally { busy = false; }
     },
