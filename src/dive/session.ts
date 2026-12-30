@@ -1048,6 +1048,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     unsent = undefined;
     const meant = step.control === undefined ? undefined : listed.get(step.control);
     if (meant && step.target && otherThan(step.target, step.control!)) return { why: `Control ${step.control} is ${meant.type} "${meant.name.slice(0, 80)}" and not "${step.target.slice(0, 80)}". Take its number from the newest list, or give x and y.` };
+    // A number from an older list (its real model, 2026-12-30: "control 1" to hand in, and 1 was the answer "21" by then, E-2683).
+    if (meant && step.do === "click" && step.effect === "sends" && /^(?:RadioButton|CheckBox)$/.test(meant.type)) return { why: `Control ${step.control} is the answer "${meant.name.slice(0, 80)}": pressing it sends nothing, so nothing was pressed. Call controls with find for the button you mean and take its number from there.` };
     doing(DOING[step.do] ?? "");
     pressed = undefined;
     aimed = undefined;

@@ -17,12 +17,26 @@ import type { Hands, Listed } from "../src/dive/hands.ts";
 import { createLiveBrain, LIVE_MODELS, type Socket } from "../src/dive/live.ts";
 import { openDive, type DiveParts, type ToWindow } from "../src/dive/session.ts";
 import { createDiveStore } from "../src/dive/store.ts";
+import { createThinker } from "../src/dive/think.ts";
+import { DEFAULT_GROQ_MODEL } from "../src/models/catalog.ts";
+import { GROQ_BASE_URL } from "../src/models/free-providers.ts";
 
 const args = process.argv.slice(2), dry = args.includes("--dry");
 const level = args.includes("careful") ? "careful" : "fast"; // the pace that can be chosen in Dive's settings
 const minutes = Math.min(6, Number(args.find((a) => /^\d+$/.test(a)) ?? 5));
 const data = args.find((a) => a.startsWith("--data="))?.slice(7);
 const key = dry ? "" : process.env.GEMINI_API_KEY || (data && storedKeys(data).GEMINI_API_KEY) || "";
+// Careful: the questions go, as text, to the free model that thinks for Dive (ADR-0483). Here straight to Groq with IMPEX's own key, which is never printed.
+const groq = dry ? "" : process.env.GROQ_API_KEY || (data && storedKeys(data).GROQ_API_KEY) || "";
+if (!dry && level === "careful" && !groq) throw new Error("Careful needs GROQ_API_KEY: neither in the environment nor in the folder given with --data=");
+let thoughts = 0;
+const think = createThinker(async (req) => {
+  thoughts++;
+  const res = await fetch(`${GROQ_BASE_URL}/chat/completions`, { method: "POST", signal: req.signal ?? null, headers: { authorization: `Bearer ${groq}`, "content-type": "application/json" },
+    body: JSON.stringify({ model: DEFAULT_GROQ_MODEL, max_completion_tokens: req.maxTokens, messages: [{ role: "system", content: req.system }, ...req.messages.map((m) => ({ role: m.role, content: m.text }))] }) });
+  if (!res.ok) throw new Error(`Groq answered ${res.status}`);
+  return { text: String(((await res.json()) as { choices?: Array<{ message?: { content?: string } }> }).choices?.[0]?.message?.content ?? "") } as never;
+});
 if (!dry && !key) throw new Error("No GEMINI_API_KEY: neither in the environment nor in the folder given with --data=");
 
 const QUESTIONS: Array<{ q: string; of?: string[]; right: string }> = [
@@ -86,7 +100,7 @@ let pretend: BrainEvents | undefined;
 const store = createDiveStore(tmp);
 store.change({ mode: "live", asks: false, modelSpeed: level });
 const session = openDive("probe", { screen: { x: 0, y: 0, w: 1920, h: 1040 }, screens: 1, own: [] }, {
-  store, logger, autonomy: () => "full", halted: () => undefined, hands: () => hands,
+  store, logger, autonomy: () => "full", halted: () => undefined, hands: () => hands, ...(level === "careful" && !dry ? { think } : {}),
   live(setup, tools, ev) {
     if (dry) { pretend = ev; return { kind: "live", hear() {}, micOff() {}, see() {}, tell() {}, close() {} }; }
     const events: BrainEvents = { ...ev, call: async (c) => { if (++acts > 80) { why = "80 acts"; over = true; } const t = Date.now(), r = await ev.call(c); print(c.name, JSON.stringify(c.args).slice(0, 400), "->", JSON.stringify(r).slice(0, 200), `(${Date.now() - t} ms)`); return r; }, said: (text, done) => { if (text) print("said", text); ev.said(text, done); } };
@@ -134,7 +148,7 @@ if (dry) {
   }
   const s = await ask("state") as { sent: boolean; answers: Array<string | null> };
   const right = QUESTIONS.filter((q, i) => s.answers[i]?.trim() === q.right).length;
-  print(`RESULT ${level}: ${s.answers.filter(Boolean).length} of ${QUESTIONS.length} answered, ${right} right, ${s.sent ? "handed in" : "not handed in"}; ended: ${why}; ${acts} calls, ${pictures} pictures; messages ${JSON.stringify(Object.fromEntries(kinds))}`);
+  print(`RESULT ${level}: ${s.answers.filter(Boolean).length} of ${QUESTIONS.length} answered, ${right} right, ${s.sent ? "handed in" : "not handed in"}; ended: ${why}; ${acts} calls, ${pictures} pictures, ${thoughts} times thought; messages ${JSON.stringify(Object.fromEntries(kinds))}`);
 }
 over = ending = true;
 session.close("done");

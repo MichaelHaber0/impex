@@ -2499,3 +2499,11 @@ test("the first reading of the words on the screen gets the time Windows needs t
   for (let i = 0; i < 2; i++) await d.act({ do: "click", x: 400, y: 560, target: "Start lesson" });
   assert.deepEqual(waits.filter((ms) => ms >= 2500), [7000, 2500]);
 });
+
+test("an answer is never pressed as the button that hands in: the number came from an older list (E-2683)", async (t) => {
+  const s = btns([{ name: "21", type: "RadioButton", x: 500, y: 300, id: "a", set: false }, { name: "Submit test", x: 500, y: 600, id: "s" }]), d = go5(t, s, "take this test");
+  await d.brains[0]!.ev.call({ id: "c", name: "controls", args: { find: "21" } });
+  const r = JSON.stringify(await d.act({ do: "click", control: 1, effect: "sends" }));
+  assert.match(r, /sends nothing/, r.slice(0, 300));
+  assert.deepEqual(s.log, []);
+});
