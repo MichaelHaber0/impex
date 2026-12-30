@@ -7,6 +7,7 @@ import { aboutShortcuts, asksForShortcut } from "../shortcuts/asked.ts";
 import { EDIT_WORDS } from "../shared/edit-words.ts";
 import { BRING_WORDS, holdsBrought, UNDO_BRING } from "../shared/memory-import.ts";
 import { COMPARE_WORDS } from "../shared/compare-words.ts";
+import { HUMANIZE_WORDS } from "../shared/humanize-words.ts";
 import { WHEN_LANDS } from "../shared/folder-words.ts";
 import { LINK_WORDS } from "../shared/link-words.ts";
 import { STYLE_WORDS } from "../shared/mail-style-words.ts";
@@ -49,6 +50,7 @@ const HINTS: Record<string, { test(text: string): boolean }> = {
   // Work on a PDF, a photo or a video he has (ADR-0451).
   edits: EDIT_WORDS,
   links: LINK_WORDS,
+  writing: HUMANIZE_WORDS,
   // Who owes him, spending, habits, hours, saved links, the journal (ADR-0430).
   records: { test: aboutRecords },
   study: STUDY_WORDS,
@@ -106,6 +108,7 @@ const OWN_WORDS: Record<string, RegExp> = {
   computer: OWN_COMPUTER,
   program: /\b(sudokus?|simulat\w+|dice|(?:random|strong) (?:\w+ )?(?:passwords?|numbers?|names?|winners?)|secret santa|raffles?)\b/i,
   moving: /\b(gifs?|mp3|mp4|ring ?tones?)\b/i,
+  writing: /\bhumani[sz]e\b/i,
   edits: /\b(pdfs?|(?:this|that|the|my) (?:photo|picture|video))\b/i,
   records: /\b(owes? me|i owe|i spent|my (?:spending|habits?|streak|journal|diary|hours|time ?sheet)|(?:start|stop) timing|habit streak)\b/i,
   links: /\b(uber|lyft|doordash|my (?:package|parcel)|(?:get|call|book|order|find) me an? \w+)\b/i,
@@ -172,7 +175,7 @@ export function groupsFor(text: string, groups: ToolGroup[]): string[] {
   // A source file, a failing test or `npm test` says so as plainly as the word "code" does (E-1541).
   if (coding && names.has("code") && !wanted.includes("code")) wanted.push("code");
   if (coding) {
-    const narrow = wanted.includes("code") ? Object.keys(OWN_WORDS) : ["program", "moving", "edits", "links", "records"];
+    const narrow = wanted.includes("code") ? Object.keys(OWN_WORDS) : ["program", "moving", "edits", "links", "records", "writing"];
     for (let i = wanted.length - 1; i >= 0; i--) {
       if (narrow.includes(wanted[i]!) && !OWN_WORDS[wanted[i]!]!.test(t)) wanted.splice(i, 1);
     }

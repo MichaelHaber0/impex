@@ -32,6 +32,8 @@ const FIELDS = {
   hideKeys: z.string().regex(SHORTCUT, "Use Ctrl, Alt, Shift or Windows with one other key."),
   /** Ask before risky steps. */
   asks: z.boolean(),
+  /** What Dive writes goes through the humanizer first (ADR-0487). */
+  human: z.boolean(),
 };
 /** "live": Google's free live model sees and hears. "private": no Google; words, typed or spoken, and the names of controls. */
 const Mode = z.enum(["live", "private"]);
@@ -49,6 +51,7 @@ export const DiveSettings = z.object({
   watch: FIELDS.watch.default(true),
   preview: FIELDS.preview.default(false),
   hideKeys: FIELDS.hideKeys.default(DEFAULT_HIDE),
+  human: FIELDS.human.default(false),
   asks: FIELDS.asks.optional(), // not chosen: as free as IMPEX itself (IMPEX_AUTONOMY)
 }).strip();
 export type DiveSettings = z.infer<typeof DiveSettings>;

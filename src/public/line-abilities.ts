@@ -35,7 +35,7 @@ const NO_VOICE = "(I can't make voice notes right now, so here it is in writing.
 /** What IMPEX says it can do names only what works here now: calls may be off, and the server may have no voice of its own. */
 export const lineHelp = (can: { calls: boolean; voice: boolean }) => [
   "Text me what you need. For example:",
-  "• Research with sources, comparisons, plans, letters. Ask for a Word, PDF, Excel or PowerPoint file and I'll send one.",
+  "• Research with sources, comparisons, plans, letters. \"Humanize this: …\" rewrites a text so it sounds like a person. Ask for a Word, PDF, Excel or PowerPoint file and I'll send one.",
   "• Also a web page, a table (CSV), a calendar event, a contact card, a QR code or a chart as a file. Or a small program: sums, dice, puzzles.",
   "• \"Draw a fox in the snow\" for a picture; also GIFs, short clips, tunes and ringtones. Send a photo or a PDF: \"crop it\", \"brighter\", \"fill in this form\".",
   "• \"Pharmacy open late near Times Square\", \"how long is the drive to Boston\", \"250 dollars in euros\", \"what's in the news\".",

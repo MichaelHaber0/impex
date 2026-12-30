@@ -2297,6 +2297,46 @@ test("a live model that never takes the first step, or gives no sign after it wa
   assert.deepEqual([asks.b.told, asks.renewed()], [["is this math test hard?"], 0]);
 });
 
+test("only humanized text: what Dive writes is humanized before anything judges or types it, the model is told, and off means off (ADR-0487)", async (t) => {
+  const own = "Furthermore, the new schedule ensures that every member of the team can enjoy a balanced week with plenty of rest.", human = "The new schedule gives everyone on the team a calmer week, with real time to rest.";
+  const field = { front: { app: "notepad", title: "Notes" }, focus: { name: "Text", type: "Document", h: 400, lines: true } };
+  const got: Array<[string, boolean]> = [];
+  const parts: Partial<DiveParts> = { humanize: async (text, _s, secret) => { got.push([text, secret]); return { text: human, lost: [], added: [] }; } };
+  for (const on of [true, false]) {
+    const d = start(t, { settings: { asks: false, human: on }, world: field, parts });
+    d.brains[0]!.ev.ready();
+    d.session.from({ t: "text", text: "write a note about the new schedule" });
+    const r = await d.act({ do: "type", text: own });
+    assert.ok(d.world.did.some((x) => x.includes(on ? human : own)), JSON.stringify(d.world.did));
+    assert.equal(d.world.did.some((x) => x.includes(on ? own : human)), false);
+    assert.equal(/on purpose: leave it/.test(JSON.stringify(r)), on);
+  }
+  assert.deepEqual(got, [[own, false]]);
+});
+
+test("only humanized text: nothing is typed into another window than the one it was written for, and nothing from a password field goes out (ADR-0487)", async (t) => {
+  const own = "The town grew quickly after the railway came, and many families moved there to find work in the mills.", human = "The railway came and the town took off, with families moving in for work at the mills.";
+  const open = (world: object, during: (d: ReturnType<typeof start>) => void) => {
+    const sent: string[] = [];
+    const d: ReturnType<typeof start> = start(t, { settings: { asks: false, human: true }, world, parts: { humanize: async (text) => { sent.push(text); during(d); return { text: human, lost: [], added: [] }; } } });
+    d.brains[0]!.ev.ready();
+    d.session.from({ t: "text", text: "write an essay about the town" });
+    return { d, sent };
+  };
+  const typed = (d: ReturnType<typeof start>) => d.world.did.filter((x) => x.startsWith("type"));
+  const page = { front: { app: "winword", title: "Essay", win: 1 }, focus: { name: "Page", type: "Edit", h: 400, lines: true } };
+  const { d, sent } = open(page, (x) => { if (x.world.front.win === 1) { x.world.front = { app: "whatsapp", title: "Chat with boss", win: 2 }; x.world.focus = { name: "Message", type: "Edit" }; } });
+  assert.match(JSON.stringify(await d.act({ do: "type", text: own })), /nothing was typed/);
+  assert.deepEqual(typed(d), []);
+  Object.assign(d.world, page);
+  await d.act({ do: "type", text: own });
+  assert.ok(typed(d).some((x) => x.includes(human)), "back in the document it goes on");
+  assert.equal(sent.length, 1, "without writing it again a second time");
+  const login = open({ front: { app: "chrome", title: "Log in", win: 3 }, focus: { name: "Password", type: "Edit", password: true } }, () => {});
+  await login.d.act({ do: "type", text: own });
+  assert.deepEqual(login.sent, []);
+});
+
 // ---------- better aim and slow thinking (owner, 2026-12-30 02:42Z and 02:44Z, ADR-0483) ----------
 test("a click a line beside the answer it names goes to that answer, and the window says that it is chosen", async (t) => {
   const s = site(2), d = begin(t, s);
