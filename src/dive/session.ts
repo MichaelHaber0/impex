@@ -19,7 +19,7 @@ import { general, type Teacher, NOTHING_FOUND } from "./learn.ts";
 import type { PictureMaker } from "./picture.ts";
 import { newDraft, runSteps, type Answer, type Review } from "./steps.ts";
 import { SettingsChange, type DiveSettings, type DiveStore } from "./store.ts";
-import { isJob, isSound, meansMany, newJob, saysNo, saysNothing, saysStop, saysYes, setsLimit, takesBack, turnsRound, wantsKept } from "./words.ts";
+import { isJob, isSound, meansMany, newJob, saysNo, saysNothing, saysPause, saysResume, saysStop, saysYes, setsLimit, takesBack, turnsRound, wantsKept } from "./words.ts";
 
 const pixel = z.number().int().min(-100_000).max(100_000);
 const ScreenShape = z.object({ x: pixel, y: pixel, w: z.number().int().min(1).max(100_000), h: z.number().int().min(1).max(100_000) });
@@ -43,6 +43,8 @@ export const FromWindow = z.discriminatedUnion("t", [
   /** The user is writing into the bar's box: the keyboard is theirs until it says off. What they wrote goes before that. */
   z.object({ t: z.literal("typing"), on: z.boolean() }),
   z.object({ t: z.literal("stop") }),
+  /** The job stays, and nothing is done for it until they let it go on. */
+  z.object({ t: z.literal("pause"), on: z.boolean() }),
   /** What is on the screen went up or down, whoever moved it. */
   z.object({ t: z.literal("scrolled"), dir: z.enum(["up", "down"]) }),
   /** The screen is shown on the user's phone from now on, or no longer (ADR-0457): `cover` says when it must not be. */
@@ -196,6 +198,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   const reviews = new Map<number, { kind: Kind; clickOnly(): boolean; answer(a: Answer): void; wait(forGood?: true): void; goOn(): void; shown(): void }>();
   let settling: NodeJS.Timeout | undefined, settled: NodeJS.Timeout | undefined;
   let idle: Array<(ok: boolean) => void> = [];
+  let resting = false; // the user pressed Pause
   let taken = false; // the user has the mouse or the keyboard right now
   let took = false; // they took it since the running steps began
   let writing = false; // they are writing into the bar's box
@@ -205,8 +208,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
 
   let noted = "";
   const say = (m: ToWindow) => { if (closed) return; if (m.t === "note") noted = m.text; send(m); };
-  const show = (s: State) => { if (s !== "working") doing(""); if (s !== state) { state = s; say({ t: "state", state: s }); } };
-  const rest = () => { if (!closed && !stopped && !acting && !reviews.size) show(thinking ? "thinking" : "listening"); };
+  const show = (s: State) => { if (s !== "working" && !(resting && s === "paused")) doing(""); if (s !== state) { state = s; say({ t: "state", state: s }); } };
+  const rest = () => { if (resting) return show("paused"); if (!closed && !stopped && !acting && !reviews.size) show(thinking ? "thinking" : "listening"); };
   const quiet = createQuiet({
     text: (text) => say({ t: "said", text, done: false }), done: () => say({ t: "said", text: "", done: true }),
     voice: (pcm) => { if (settings.speak || onPhone) say({ t: "voice", d: pcm.toString("base64") }); },
@@ -214,7 +217,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   let ownTry = false; // IMPEX, not the user, asked the model to go on
   let forWish = 0; // steps done since they last asked for something
   const goal = createGoal({
-    now, free: () => !closed && !stopped && !acting && !studying && !thinking && !reviews.size && !writing && !taken && brain !== undefined && up && perMinute() < TIGHT,
+    now, free: () => !closed && !stopped && !acting && !studying && !thinking && !reviews.size && !writing && !taken && !resting && brain !== undefined && up && perMinute() < TIGHT,
     nudge: (text) => void look().then(() => { if (closed || stopped || !goal.on) return; quiet.works(); ownTry = true; brain?.tell(text); }),
     did: () => done(),
     passed: () => {
@@ -403,7 +406,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (e.ev === "saw") return saw(e.what);
     if (e.ev === "taken") { taken = took = true; if (acting) show("paused"); return; }
     if (e.ev === "elsewhere") { for (const r of reviews.values()) r.wait(true); return; } // they went on working and may not have seen the question
-    if (e.ev === "idle") { letGo(true); if (state === "paused") show(acting ? "working" : "listening"); return; }
+    if (e.ev === "idle") { letGo(true); if (state === "paused" && !resting) show(acting ? "working" : "listening"); return; }
     if (e.ev === "access") { const saw = allowed.screen; allowed = e; parts.logger.info("dive_access", { control: e.control, screen: e.screen }); askForAccess(brain?.kind === "live"); if (!saw && e.screen) say({ t: "allowed" }); return; } // the window can ask for the film now
     if (e.ev === "gone" && !revive(e.why)) lost(e.why, up ? "ended" : "did not start");
   }
@@ -435,9 +438,32 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   function letGo(ok: boolean): void { taken = false; const waiting = idle; idle = []; for (const go of waiting) go(ok); }
   const untilIdle = (): Promise<boolean> => (stopped || closed ? Promise.resolve(false) : !taken ? Promise.resolve(true) : new Promise((resolve) => { show("paused"); idle.push(resolve); }));
 
+  const PAUSED = "The user paused you. Do nothing and say nothing until IMPEX tells you that they let you go on.";
+  function pause(on: boolean): void {
+    if (closed || stopped || resting === on) return;
+    if (on && !goal.on && !acting) return say({ t: "note", text: "There is nothing to pause: I'm not working on anything." });
+    resting = on;
+    if (on) {
+      if (acting) { hands?.stop(); acting.abort(); }
+      studying?.abort();
+      answerAll("none");
+      say({ t: "hush" });
+      show("paused");
+      doing("Paused. Press the button or say \"go on\"");
+      return;
+    }
+    doing("");
+    if (!acting) void arm();
+    show("thinking");
+    lastWords = now();
+    ownTry = true;
+    void look(undefined, true).then(() => { if (!resting && !stopped && !closed) brain?.tell(`(From IMPEX, not the user.) The user had paused you and lets you go on now. The screen may be different from before: look at the new picture first, and go on where you were.${goal.on ? ` They want: "${goal.words.slice(0, 1000)}".` : ""}${sheet.found ? ` ${sheet.answered} of the ${sheet.found} questions found so far have an answer.` : ""}`); rest(); });
+  }
+
   function stop(): void {
     if (closed) return;
     stopped = true;
+    resting = false;
     drop();
     over();
     quiet.drop();
@@ -456,6 +482,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   /** The user said something that is a wish, not a stop: IMPEX may move again. `turn`: it may turn round what is being done, so that ends in the middle. */
   function wake(news: boolean, turn = false): void {
     lastWords = now();
+    if (resting) { resting = false; doing(""); if (!acting) void arm(); }
     if (acting && news) fresh = true;
     if (acting && news && turn && !acting.signal.aborted) { hands?.stop(); acting.abort(); }
     if (!stopped) return;
@@ -477,6 +504,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     say({ t: "heard", text: utterance, done: !more });
     // "Stop" halts at the first word; if it goes on as "stop the music" the next words wake it again.
     if (saysStop(utterance)) { if (sentence) said.splice(said.indexOf(sentence), 1); sentence = undefined; return stop(); }
+    if (saysPause(utterance) || (resting && saysResume(utterance))) { if (sentence) said.splice(said.indexOf(sentence), 1); sentence = undefined; return pause(!saysResume(utterance)); }
     if (!utterance.trim()) return;
     if (reviews.size) return overheard(more);
     quiet.asked(utterance, early);
@@ -556,6 +584,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     utterance = "";
     sentence = undefined;
     if (saysStop(text)) return stop();
+    if (saysPause(text) || (resting && saysResume(text))) return pause(!saysResume(text));
     lastWords = now();
     if (reviews.size && yes(text)) {
       // Money, and whatever else waits for a click, is never let go from afar: a yes there needs somebody at the computer.
@@ -804,6 +833,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
 
   async function act(args: unknown): Promise<Record<string, unknown>> {
     if (!hands || handsGone) return { error: "The mouse and keyboard cannot be used here. Point with show instead." };
+    if (resting) return { error: PAUSED };
     if (acting) return { error: "The last steps are still running." };
     const { steps: wanted } = Act.parse(args);
     const rule = parts.rule?.("any", undefined);
@@ -838,6 +868,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       tellJob();
       if (stopped || closed) return { error: "The user pressed Stop. Do nothing and say nothing until they ask for something new." };
       // What it did, without a word of what stood there: a fault on the owner's PC left no trace at all (2026-12-29).
+      if (resting) return { error: PAUSED };
       parts.logger.info("dive_act", { steps: wanted.map((s) => s.do).join(" ").slice(0, 200), done: out.done, all: out.all, goal: goal.on ? (goal.byItself ? "own" : "asked") : "none", brain: brain?.kind ?? "none", tokens: perMinute() });
       await sleep(350); // what a click opens needs a moment to be there
       const lines = [...out.lines];
@@ -852,7 +883,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       }
       const view = asksForAnswers() && brain?.kind !== "private" ? await answerFields() : undefined;
       if (view) {
-        lines.push(view.open.length ? openNow(view.open) : "Every field in view has an answer. Check them in the picture, then scroll on (amount 4).");
+        lines.push(view.open.length ? openNow(view.open) : `Every field in view has an answer. ${atEnd ? "The page goes no further here: if nothing below is still loading, press its button (Next, Submit), or call goal with reached when all is done." : "Check them in the picture, then scroll on (amount 4)."}`);
         if (sheet.found) lines.push(`Questions so far: ${sheet.found} found, ${sheet.answered} answered.${sheet.open().length ? ` Without an answer when last seen: ${numbers(sheet.open())}, counted from the top.` : ""}`);
         tellJob();
       }
@@ -871,6 +902,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   const where = (front: { mid?: Point }): string => { const n = elsewhere(front.mid); return n ? ` It is on screen ${n}, not on the one you see: call look with screen ${n} to work there.` : ""; };
 
   // ---------- questions on a page: answered before the page goes on (owner, 2026-12-30) ----------
+  let atEnd = false; // the last scroll down moved nothing
   let answered = 0, held = 0, skipped = 0, sentBack = 0, handed = 0;
   /** A place on the questions: what is scrolled there is the part of the window they stand in. */
   let onThem: Point | undefined;
@@ -907,7 +939,9 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (leaves(step)) answered = held = 0; else if (answers(step)) answered++;
     if (!checked()) return undefined;
     doing(step.do === "scroll" ? "Looking at the next part" : "Checking what it did");
-    return (await checks.after(step)).say;
+    const seen = await checks.after(step);
+    atEnd = step.do === "scroll" && (step.amount ?? 3) > 0 && Boolean(seen.still);
+    return seen.say;
   }
   async function onPage(step: Step): Promise<{ why?: string; amount?: number; at?: Point } | undefined> {
     if (step.do === "open" && !/calc/i.test(step.text ?? "") && !words().toLowerCase().includes((step.text ?? "").toLowerCase().replace(/^https?:\/\/|\.exe$/g, "").trim())) return { why: "No other program is needed for this: the questions are on the page in front. Read them in the picture, work the answer out yourself and click it there." };
@@ -916,7 +950,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const view = await answerFields();
     // The window's own word counts; without it, going on twice in a row without an answer is asked about once.
     if (view ? view.open.length > 0 : answered === 0) {
-      if (held++ < (view ? 3 : 1)) return { why: view ? `Questions in view have no answer yet. Read each in the picture, work it out, and click its answer first.\n${openNow(view.open)}`
+      if (held++ < (view ? 3 : 1)) return { why: view ? `Questions in view have no answer yet. Read each in the picture, work it out, and click its answer first.${brain?.kind === "private" ? `\n${openNow(view.open)}` : ""}`
         : "Nothing was answered in this part of the page. Look at the newest picture: is there a question without an answer? Then answer it first. Only if there is none, do this step again." };
       if (view) skipped++;
     }
@@ -1104,6 +1138,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         case "text": typed(m.text, m.from === "phone"); break;
         case "typing": writes(m.on); break;
         case "stop": stop(); break;
+        case "pause": pause(m.on); break;
         case "scrolled": if (!log.wheeled()) { const at = activeAt; saw([{ k: "scrolled", dir: m.dir }]); activeAt = at; } break;
         case "resume": resume(m); break;
         case "phone": onPhone = m.on; clearAt = undefined; void watchFilm(); whoSees(); break;

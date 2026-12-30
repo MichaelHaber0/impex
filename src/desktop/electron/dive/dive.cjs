@@ -390,7 +390,7 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
       case "busy": busy = Boolean(m.on); break;
       case "mic": if (phone) { if (m.on) toBar({ t: "mic", on: false }); } else link?.send(m); break;
       case "stop": works(null); link?.send(m); break;
-      case "review": case "typing": link?.send(m); break;
+      case "review": case "typing": case "pause": link?.send(m); break;
       case "settings": change(m.change); break;
       case "forget": void ask("/v1/dive/forget", {}); break;
       case "again": clearTimeout(retry); silentSince = 0; void begin(); break;

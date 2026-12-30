@@ -7,7 +7,7 @@ const COLORS = { yellow: "#ffff00", red: "#ff4d4d", green: "#37e05b", blue: "#4d
 const send = (m) => window.dive.send(m);
 const MAC = /Macintosh/.test(navigator.userAgent);
 
-let state = "connecting", settings = {}, status = {}, open = false, hears = true, held = false; // held: a long job waits for IMPEX to come back
+let state = "connecting", settings = {}, status = {}, open = false, hears = true, held = false, doing = ""; // held: a long job waits for IMPEX to come back
 
 // ---------- what is going on ----------
 const SAYS = {
@@ -17,8 +17,13 @@ const SAYS = {
 function show(next) {
   state = next;
   document.body.dataset.state = next;
-  box.placeholder = next === "listening" ? (micIsOn() ? "Listening. Talk or type" : "Type what you need") : SAYS[next] ?? "";
+  box.placeholder = next === "listening" ? (micIsOn() ? "Listening. Talk or type" : "Type what you need") : next === "working" && doing ? `${doing}…  Esc twice stops me` : next === "paused" && doing ? doing : SAYS[next] ?? "";
   $("stop").hidden = !["thinking", "working", "paused", "review"].includes(next) && !(held && next === "connecting");
+  const rests = next === "paused" && Boolean(doing);
+  $("pause").hidden = !(rests || ["thinking", "working"].includes(next));
+  $("pause").dataset.rests = String(rests);
+  $("pause").title = rests ? "Go on" : "Pause";
+  $("pause").setAttribute("aria-label", $("pause").title);
   send({ t: "busy", on: ["thinking", "working", "paused", "review"].includes(next) });
 }
 
@@ -433,6 +438,7 @@ function halt() {
   note("Stopped. I won't go on with that job.");
 }
 $("stop").onclick = halt;
+$("pause").onclick = () => send({ t: "pause", on: $("pause").dataset.rests !== "true" });
 $("hide").onclick = () => send({ t: "hide" });
 $("close").onclick = () => send({ t: "close" });
 addEventListener("keydown", (e) => {
@@ -459,6 +465,7 @@ window.dive.on((m) => {
     case "happened": happened = [...happened, { at: m.at, text: m.text }].slice(-20); break;
     case "mode": hears = m.mode === "live" || status.hears !== false; if (settings.mic && hears && !ears) void micOn(); if (!hears && ears) micOff(); break;
     case "state": if (m.state !== "connecting") held = false; show(m.state); break;
+    case "doing": doing = m.text; if (state === "working" || state === "paused") show(state); break;
     case "heard": if (!m.typed) send({ t: "spoken" }); words("said", ""); answered = true; words("heard", m.text); break;
     case "said": said(m); break;
     case "voice": speak(m.d); break;

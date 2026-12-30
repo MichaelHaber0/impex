@@ -2030,3 +2030,110 @@ test("a window that names no fields is asked about once, and what went by withou
   assert.doesNotMatch(JSON.stringify(await e.act({ do: "scroll", x: 5, y: 5 })), /NOT done/, "never for ever");
   assert.match(String((await e.brains[0]!.ev.call({ id: "g", name: "goal", args: { state: "reached", why: "done" } })).result), /went by with questions that had no answer/);
 });
+
+// ---------- the owner's twelve scenarios (2026-12-30, ADR-0483) ----------
+/** A page with questions as a browser shows it, drawn in grey as well: `late` ms until what is new shows, `more` loads questions at the end,
+ *  `panel` puts them into a part of the window that scrolls by itself (left of x 600), `deaf` clicks do nothing. */
+function site(n: number, o: { late?: number; more?: number; panel?: boolean; deaf?: number; popup?: boolean; edit?: boolean } = {}) {
+  let top = 0, seenTop = 0, movedAt = 0, count = n, deaf = o.deaf ?? 0, popup = o.popup ?? false;
+  const chosen = new Map<number, number>(), log: string[] = [], TALL = 230;
+  const shownTop = () => (Date.now() - movedAt < (o.late ?? 0) ? seenTop : top);
+  const items = () => (popup ? [{ name: "Got it", type: "Button", x: 500, y: 250, on: true }]
+    : Array.from({ length: count * 4 }, (_, i) => ({ q: Math.floor(i / 4), a: i % 4 })).map(({ q, a }) => ({ name: String(a + 1), type: "RadioButton", x: 100, y: q * TALL + 60 + a * 30 - shownTop(), on: true, set: chosen.get(q) === a, id: `${q}.${a}`, q, a })).filter((f) => f.y > 0 && f.y < 501));
+  const world: Partial<World> = { front: { app: "chrome", title: "Math test" } };
+  const page = ({ hands: h }: { hands: Hands }) => {
+    h.controls = async () => ({ front: world.front!, items: items() });
+    h.at = async (p) => { const f = items().find((x) => Math.abs(x.y - p.y) < 14 && Math.abs(x.x - p.x) < 60); return { name: f?.name ?? "", type: f?.type ?? "Document", ...p, front: world.front! }; };
+    h.click = async (p) => {
+      log.push("click");
+      if (deaf-- > 0) return;
+      const f = items().find((x) => Math.abs(x.y - p.y) < 14 && Math.abs(x.x - p.x) < 60);
+      if (popup) { if (f) popup = false; } else if (f && "q" in f) { const { q, a } = f as unknown as { q: number; a: number }; chosen.set(q, a); }
+    };
+    h.scroll = async (p, k) => {
+      log.push(`scroll ${k}`);
+      if (popup || (o.panel && !(p && p.x < 600))) return;
+      seenTop = shownTop(); movedAt = Date.now();
+      if (o.more && count < o.more && top + k * 100 >= count * TALL - 500) count = Math.min(o.more, count + 3);
+      top = Math.max(0, Math.min(Math.max(0, count * TALL - 480), top + k * 100));
+    };
+    h.grey = async (_p, w, hh) => { const d = new Uint8Array(w * hh).fill(popup ? 90 : 240); for (const f of items()) { const x = Math.min(w - 1, Math.floor(f.x / 1001 * w)), y = Math.min(hh - 1, Math.floor(f.y / 501 * hh)); d[y * w + x] = "set" in f && f.set ? 10 : 120; if ("q" in f) { const { q, a } = f as unknown as { q: number; a: number }; for (let i = 0; i < 20; i++) d[y * w + x + 4 + i] = (q * 37 + a * 11 + i * 5) % 200; } } return { w, h: hh, d }; };
+  };
+  return { world, page, chosen, log, total: () => count, items, get popup() { return popup; }, set popup(on: boolean) { popup = on; }, push(k: number) { top += k; } };
+}
+/** A model as hasty as the one on his PC: it scrolls whenever nothing tells it of an open field, and says "reached" at the end. */
+async function hasty(d: ReturnType<typeof start>, s: ReturnType<typeof site>, most = 150): Promise<{ calls: number; end: string }> {
+  let said = "", calls = 0, stuck = 0;
+  for (; calls < most; calls++) {
+    const got = /Got it/.test(JSON.stringify(s.items())) && s.popup, first = /answer \(the numbers[^\n]*\n(\d+)\. /.exec(said)?.[1];
+    if (!got && stuck >= 2) { let end = ""; for (let i = 0; i < 3 && !/Go back/.test(end); i++) { end = String((await d.brains.at(-1)!.ev.call({ id: "g", name: "goal", args: { state: "reached", why: "all answered" } })).result); if (!d.of("job").at(-1)?.words) return { calls, end }; } stuck = 0; await d.act({ do: "scroll", amount: -40 }); said = ""; continue; }
+    said = String(Object.values(await d.act(got ? { do: "click", x: 500, y: 500, target: "Got it" } : first ? { do: "click", control: Number(first), target: "answer" } : { do: "scroll", amount: 9 }))[0]);
+    stuck = /did not move|leads nowhere/.test(said) ? stuck + 1 : 0;
+  }
+  return { calls, end: "never" };
+}
+const begin = (t: TestContext, s: ReturnType<typeof site>) => { const d = start(t, { settings: { asks: false }, world: s.world, page: s.page }); d.brains[0]!.ev.ready(); d.session.from({ t: "text", text: "take this math test" }); return d; };
+
+for (const [name, o, n] of [["1 and 2: a long test, questions cut by the edge", {}, 12], ["3: what is new comes late", { late: 5 }, 6], ["5: a page that ignores the first clicks", { deaf: 2 }, 5], ["6: a part of the window that scrolls by itself", { panel: true }, 6], ["10: more is loaded at the end", { more: 11 }, 5], ["11: something lies over the page", { popup: true }, 5]] as Array<[string, Parameters<typeof site>[1], number]>)
+  test(`scenario ${name}`, async (t) => {
+    const s = site(n, o), d = begin(t, s), r = await hasty(d, s);
+    assert.deepEqual([s.chosen.size, s.total()], [o?.more ?? n, o?.more ?? n], `${r.calls} calls, end: ${r.end}`);
+    assert.notEqual(r.end, "never");
+    assert.match(d.of("note").at(-1)!.text, /^Done \(/);
+    assert.doesNotMatch(d.of("note").at(-1)!.text, /no answer/);
+    assert.ok(d.of("doing").some((m) => /questions found so far have an answer/.test(m.text)));
+  });
+
+test("scenario 4: a button that moved is not clicked at its old place", async (t) => {
+  const s = site(3), d = begin(t, s);
+  await d.brains[0]!.ev.call({ id: "c", name: "controls", args: {} });
+  s.push(15); // everything stands half a row higher now, between two answers
+  const r = JSON.stringify(await d.act({ do: "click", control: 2, target: "2" }));
+  assert.ok(s.chosen.size === 0 || s.chosen.get(0) === 1, `${r} chose ${[...s.chosen]}`);
+});
+
+test("scenarios 7 and 8: they move the page, pause and let it go on; what was answered is still known", async (t) => {
+  const s = site(6), d = begin(t, s);
+  await d.act({ do: "click", x: 100, y: 120, target: "1" });
+  d.session.from({ t: "text", text: "pause" });
+  assert.equal(d.of("state").at(-1)!.state, "paused");
+  const before = s.log.length;
+  assert.match(JSON.stringify(await d.act({ do: "scroll", amount: 4 })), /paused you/);
+  assert.equal(s.log.length, before, "nothing is done while it rests");
+  s.push(230);
+  const told = d.brains[0]!.told.length;
+  d.session.from({ t: "pause", on: false });
+  for (let i = 0; i < 100 && d.brains[0]!.told.length === told; i++) await sleep(5);
+  assert.match(d.brains[0]!.told.at(-1)!, /look at the new picture first/);
+  const r = await hasty(d, s);
+  assert.equal(s.chosen.size, 6, r.end);
+  // IMPEX ended in the middle and is back: the list comes along.
+  const e = site(6), f = begin(t, e);
+  await f.act({ do: "click", x: 100, y: 120, target: "1" });
+  const job = f.of("job").at(-1)! as Extract<ToWindow, { t: "job" }>;
+  assert.equal(job.asked?.filter((q) => q.set.length).length, 1);
+  const g = start(t, { settings: { asks: false }, world: e.world, page: e.page });
+  g.brains[0]!.ev.ready();
+  g.session.from(FromWindow.parse({ ...job, t: "resume" }));
+  e.push(200);
+  assert.match(String((await g.act({ do: "click", x: 5, y: 5, target: "page" })).result), /found, 1 answered/);
+});
+
+test("scenario 9: words go only into a field, and what the field did not take is said", async (t) => {
+  const d = start(t, { settings: { asks: false }, world: { front: { app: "chrome", title: "Form" }, focus: { name: "Submit", type: "Button" } } });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "write 12345 into the answer field" });
+  assert.match(JSON.stringify(await d.act({ do: "type", text: "12345" })), /NOT done.*Click the field first/);
+  assert.equal(d.world.did.some((x) => x.startsWith("type")), false);
+  d.world.focus = { name: "Answer", type: "Edit", value: "123" };
+  assert.match(JSON.stringify(await d.act({ do: "type", text: "12345" })), /does not hold all of it/);
+  d.world.focus = { name: "Answer", type: "Edit", value: "12345" };
+  assert.doesNotMatch(JSON.stringify(await d.act({ do: "type", text: "12345" })), /does not hold/);
+});
+
+test("scenario 12: what never works is not tried for ever, and the end says so", async (t) => {
+  const s = site(2, { deaf: 1e9 }), d = begin(t, s), r = await hasty(d, s, 60);
+  assert.equal(s.chosen.size, 0);
+  assert.ok(s.log.filter((x) => x === "click").length <= 12, `${s.log.length} steps, ${r.calls} calls`);
+  assert.match(d.of("note").at(-1)!.text, /2 of the 2 questions I found had no answer/);
+});
