@@ -1184,16 +1184,10 @@ public static class ImpexHands
         return v.Length > 0 && !(type == "ComboBox" && Regex.IsMatch(v, @"^(?:[-\u2013\u2026. ]+|(?:please )?(?:select|choose|pick)\b.*)$", RegexOptions.IgnoreCase));
     }
     /** Which radio buttons belong together: "the 2nd of 4", as a browser and most programs say it. Without it only the distances are left. */
-    static readonly AutomationProperty inSet = AutomationProperty.LookupById(30152), ofSet = AutomationProperty.LookupById(30153);
     static void Placed(AutomationElement e, Dictionary<string, object> one)
     {
-        if (inSet == null || ofSet == null) return;
-        try
-        {
-            object at = e.GetCurrentPropertyValue(inSet, true), of = e.GetCurrentPropertyValue(ofSet, true);
-            if (at is int && of is int && (int)at > 0 && (int)of >= (int)at) { one["pos"] = at; one["size"] = of; }
-        }
-        catch (Exception) { }
+        object at = Property(e, 30152), of = Property(e, 30153); // position in set, size of set
+        if (at is int && of is int && (int)at > 0 && (int)of >= (int)at) { one["pos"] = at; one["size"] = of; }
     }
     static Dictionary<string, object> List(int sx, int sy, int sw, int sh, string find)
     {

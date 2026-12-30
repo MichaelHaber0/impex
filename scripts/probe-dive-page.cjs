@@ -18,6 +18,8 @@ app.whenReady().then(async () => {
     shot: async () => { const p = await win.webContents.capturePage(); return p.resize({ width: 1600 }).toJPEG(74).toString("base64"); },
     grey: async (m) => { const b = (await win.webContents.capturePage()).resize({ width: m.cols, height: m.rows }).toBitmap({ scaleFactor: 1 }), d = []; for (let i = 0; i + 3 < b.length; i += 4) d.push(Math.round((b[i] + b[i + 1] + b[i + 2]) / 3)); return d; },
     click: async (m) => { for (const type of ["mouseDown", "mouseUp"]) win.webContents.sendInputEvent({ type, x: m.x, y: m.y, button: "left", clickCount: 1 }); await new Promise((r) => setTimeout(r, 120)); },
+    all: () => page(`document.activeElement.select?.()`),
+    value: () => page(`document.activeElement.value ?? ""`),
     text: async (m) => { await win.webContents.insertText(m.text); },
     scroll: async (m) => { await page(`scrollBy(0, ${Number(m.by)})`); await new Promise((r) => setTimeout(r, 120)); },
     at: (m) => page(`(() => { let e = document.elementFromPoint(${Number(m.x)}, ${Number(m.y)}); e = e && (e.closest("label")?.querySelector("input") ?? e.closest("input,button") ?? e); return e ? { tag: e.tagName, type: e.type ?? "", name: (e.closest("label")?.innerText ?? e.getAttribute("aria-label") ?? e.innerText ?? "").slice(0, 80) } : null; })()`),

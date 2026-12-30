@@ -75,11 +75,11 @@ function start(t: TestContext, o: { page?: (d: { hands: Hands }) => void; mac?: 
     open: async (w) => { await op("open"); world.did.push(`open ${w}`); return w; }, close: () => void world.did.push("close"),
   };
   o.page?.({ hands });
-  const brains: Array<{ kind: "live" | "private"; ev: BrainEvents; setup: BrainSetup; told: string[]; seen: number; closed: boolean }> = [];
+  const brains: Array<{ kind: "live" | "private"; ev: BrainEvents; setup: BrainSetup; told: string[]; seen: number; closed: boolean; renew?: () => void }> = [];
   const make = (kind: "live" | "private") => (setup: BrainSetup, _tools: unknown, ev: BrainEvents): Brain => {
     const b = { kind, ev, setup, told: [] as string[], seen: 0, closed: false };
     brains.push(b);
-    return { kind, hear() {}, micOff() {}, see: () => void b.seen++, tell: (s) => void b.told.push(s), close: () => void (b.closed = true) };
+    return { kind, hear() {}, micOff() {}, see: () => void b.seen++, tell: (s) => void b.told.push(s), close: () => void (b.closed = true), renew: () => (b as { renew?: () => void }).renew?.() };
   };
   const out: ToWindow[] = [];
   let ended = 0;
@@ -2205,7 +2205,96 @@ test("a new talk in the middle of a job hears what counts: the wish, what was sa
   assert.equal(await ev.ready(undefined, true), undefined);
   const idle = start(t, { settings: { asks: false } });
   idle.brains[0]!.ev.ready();
-  assert.equal(await idle.brains[0]!.ev.ready(undefined, true), undefined, "nothing was asked for");
+  idle.session.from({ t: "text", text: "turn the volume up" });
+  await idle.act({ do: "keys", keys: "volumeup" });
+  idle.brains[0]!.ev.said("Done.", true);
+  idle.brains[0]!.ev.thinking(false);
+  await sleep(20);
+  assert.equal(await idle.brains[0]!.ev.ready(undefined, true), undefined, "a wish that was done is not asked for again");
+});
+
+test("a press on Submit that changes nothing on the screen handed nothing in (Google's real model, 2026-12-30)", async (t) => {
+  const s = site(1); let press = false;
+  const d = start(t, { settings: { asks: false }, world: s.world, page: (x) => { s.page(x); const click = x.hands.click; x.hands.click = async (...a) => { if (press) s.popup = true; else await click(...a); }; } });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "take this math test" });
+  const ev = d.brains[0]!.ev, reached = async () => String((await ev.call({ id: "g", name: "goal", args: { state: "reached", why: "submitted" } })).result);
+  s.chosen.set(0, 1);
+  const did = () => (d.of("job").at(-1) as { did?: string[] }).did ?? [];
+  const said = JSON.stringify(await d.act({ do: "click", x: 700, y: 400, target: "Submit test", effect: "sends" }));
+  assert.match(said, /nothing was handed in/);
+  assert.deepEqual(did(), []);
+  assert.match(await reached(), /no record of a step that handed/);
+  press = true;
+  assert.doesNotMatch(JSON.stringify(await d.act({ do: "click", x: 600, y: 300, target: "Submit test", effect: "sends" })), /nothing was handed in/);
+  assert.deepEqual(did(), ["send"]);
+});
+
+// ---------- the first runs with Google's real model (2026-12-30) ----------
+test("a number of a list means the same in the next act, whatever IMPEX looked up meanwhile; a name that does not fit it is refused", async (t) => {
+  const s = site(1), button = { name: "Submit test", type: "Button", x: 700, y: 400, on: true }, clicked: string[] = [];
+  s.chosen.set(0, 1);
+  const d = start(t, { settings: { asks: false }, world: s.world, page: (x) => {
+    s.page(x);
+    x.hands.controls = async (_s, find) => ({ front: s.world.front!, items: [...s.items(), button].filter((c) => !find || c.name.includes(find)) as never });
+    const at = x.hands.at, click = x.hands.click;
+    x.hands.at = async (p) => (p.x > 600 ? { ...button, ...p, front: s.world.front! } : at(p));
+    x.hands.click = async (p, ...a) => { clicked.push(p.x > 600 ? "Submit" : "answer"); if (p.x > 600) s.popup = true; else await click(p, ...a); };
+  } });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "take this math test" });
+  await d.brains[0]!.ev.call({ id: "c", name: "controls", args: { find: "Submit" } });
+  await d.act({ do: "click", control: 1, target: "Submit test", effect: "sends" });
+  assert.deepEqual([clicked, s.chosen.get(0)], [["Submit"], 1]);
+  s.popup = false;
+  await d.brains[0]!.ev.call({ id: "c", name: "controls", args: {} });
+  assert.match(JSON.stringify(await d.act({ do: "click", control: 1, target: "Submit test", effect: "sends" })), /Control 1 is RadioButton .* and not/);
+  assert.match(JSON.stringify(await d.act({ do: "scroll", control: 0, x: 500, y: 500, amount: -4 })), /scroll: done/, "0 is what Google puts where nothing is meant");
+});
+
+test("a second answer in a field takes the place of the first; an essay is written on", async (t) => {
+  const typed = async (field: object) => {
+    const d = start(t, { settings: { asks: false }, world: { front: { app: "chrome", title: "Test" }, under: { name: "Answer 12", type: "Edit" }, focus: { name: "Answer 12", type: "Edit", ...field }, items: [] } });
+    d.brains[0]!.ev.ready();
+    d.session.from({ t: "text", text: "take this english test" });
+    await d.act({ do: "type", x: 100, y: 100, text: "6" });
+    return d.world.did.some((x) => /ctrl\+a/.test(x));
+  };
+  assert.equal(await typed({ value: "10", lines: false }), true);
+  for (const field of [{ value: "10" }, { value: "10", lines: true }, { value: "My first paragraph. ".repeat(5), lines: false }, { value: "", lines: false }]) assert.equal(await typed(field), false, JSON.stringify(field));
+});
+
+test("a live model that never takes the first step, or gives no sign after it was told to go on, is not waited for in silence", async (t) => {
+  let now = 1_000_000;
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const pass = async (n: number) => { for (let i = 0; i < n; i++) { now += 1000; t.mock.timers.tick(1000); await sleep(3); } };
+  const begin_ = async (text: string) => {
+    const s = site(2), d = start(t, { settings: { asks: false }, world: s.world, page: s.page, parts: { now: () => now } }), b = d.brains[0]!;
+    let renewed = 0;
+    b.renew = () => void renewed++;
+    b.ev.ready();
+    d.session.from({ t: "text", text });
+    await sleep(20);
+    b.ev.said("Let me handle this for you.", true);
+    b.ev.thinking(false);
+    return { b, renewed: () => renewed, pause: () => d.session.from({ t: "pause", on: true }) };
+  };
+  const { b, renewed } = await begin_("take this math test");
+  await pass(30);
+  assert.ok(b.told.some((x) => /Not finished yet/.test(x)));
+  assert.equal(renewed(), 0);
+  await pass(25);
+  assert.equal(renewed(), 1);
+  await pass(300);
+  assert.ok(renewed() <= 4, `${renewed()} new talks in five minutes`);
+  const paused = await begin_("take this math test");
+  await pass(30);
+  paused.pause();
+  await pass(120);
+  assert.equal(paused.renewed(), 0, "not while they paused it");
+  const asks = await begin_("is this math test hard?");
+  await pass(60);
+  assert.deepEqual([asks.b.told, asks.renewed()], [["is this math test hard?"], 0]);
 });
 
 test("only humanized text: what Dive writes is humanized before anything judges or types it, the model is told, and off means off (ADR-0487)", async (t) => {

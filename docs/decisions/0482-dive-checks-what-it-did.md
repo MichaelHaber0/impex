@@ -27,10 +27,18 @@ asked for proof after every step, a list of questions that survives scrolling, n
 - "Pause" without a job goes to the model ("pause it" means their video). A paused job stays paused after a restart.
 - A single empty field to write in holds Submit back once; comments, chat boxes and fields without a name never do.
 
-## Changed after the first run with Google's real model (E-2648)
-Google refuses to resume a talk with another thinking level (1007). Dive kept the old handle, asked five times and closed itself after 14 seconds; the pretend Google of the tests
-had taken any handle. Now a handle is used only with the model and thinking it was given for, one that is refused is dropped at once, and a new talk is told first, in one message, what the
-user wants, what they said since and said no to, what is done, the open questions and whether it is paused. Words typed or spoken during the change (15 seconds of sound) follow it.
+## Changed after the first runs with Google's real model (E-2648, E-2649)
+Runs on the owner's PC, 2026-12-30, made-up test of 12 questions (`scripts/probe-dive-test.ts`). With thinking switched on: 0 answered, twice. At the fast pace: 12 answered, 11 right, handed in, 145 s.
+- Google refuses to resume a talk with another thinking level (1007), and a new talk with thinking did nothing. The switch is gone; "careful" in the settings stays as it was and was not tried.
+- A handle is used only with the model it was given for; one that is refused is dropped at once. A new talk is told first what the user wants, what they said since and said no to, what is
+  done, the open questions and whether it is paused, but only for unfinished work. Words typed or spoken meanwhile (15 seconds of sound) follow it.
+- A model that gives no sign for 20 seconds after it was told to go on gets such a new talk (not while paused, and after a longer wait each time). A job whose first step never came is a goal all the same after 20 seconds.
+- IMPEX's own look at the fields renumbered the list: "Submit test", number 1, clicked an answer and was reported as done. Only what the model is shown changes numbers now,
+  and a name that belongs to another control is refused.
+- A press on Submit after which nothing on the screen is different handed nothing in, and is no longer recorded as sent.
+- A second short answer in a field with one line replaces the first. A control number 0 means none.
+- The 60 seconds of silence were IMPEX's own brake (50,000 tokens a minute; Google counted 540,000 in that run). The brake stays: Google's page gives 65,000 a minute for free, so the number
+  can also mean that the key belongs to a project with billing. That is the owner's to look up.
 
 ## Known limits
 - The list needs a window that names its fields. A test drawn as one picture, or answers that are plain boxes without a role, are known only by the picture.

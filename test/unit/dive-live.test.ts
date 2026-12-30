@@ -191,19 +191,18 @@ test("the address: encrypted, except to a stand-in on this computer", () => {
   assert.match(liveUrl("http://example.com/v1beta", "k"), /^wss:/);
 });
 
-test("thinking on and off is a new talk without the old handle; it hears first what it is about, then what was said meanwhile", async () => {
+test("a new talk is begun without the old handle; it hears first what it is about, then what was said meanwhile", async () => {
   let tell: (s: string) => void = () => {};
   const { brain, sockets, log } = start({ brief: () => new Promise((r) => { tell = r; }) });
   sockets[0]!.up();
   sockets[0]!.say({ sessionResumptionUpdate: { newHandle: "fast1", resumable: true } });
-  for (const [n, on] of [[1, true], [2, false]] as const) {
-    brain.deep!(on);
+  for (const n of [1, 2]) {
+    brain.renew!();
     brain.tell("take this test");
     brain.hear(Buffer.from([1, 2])); // spoken while nobody listens
     const ws = sockets[n]!;
     ws.up();
     assert.deepEqual(ws.sent[0]!.setup.sessionResumption, {});
-    assert.equal(ws.kind(), on ? "models/gemini-4-live MEDIUM" : "models/gemini-4-live undefined");
     brain.micOff();
     assert.equal(ws.sent.length, 1, "nothing before it knows what it is about");
     tell("What the user wants: a test.");
@@ -232,24 +231,37 @@ test("a handle that is refused for whatever reason is left out at once; a model 
   await sleep(5);
   sockets[2]!.up();
   assert.deepEqual([sockets[2]!.sent[0]!.setup.sessionResumption, log.at(-1)], [{}, ["ready", undefined, "anew"]]);
+  await sleep(1);
   sockets[2]!.say({ sessionResumptionUpdate: { newHandle: "new", resumable: true } });
   for (let i = 2; i < 4; i++) { sockets[i]!.drop(1011, "You exceeded your current quota"); await sleep(5); sockets[i + 1]!.readyState = 1; sockets[i + 1]!.onopen?.({}); }
   assert.deepEqual([sockets[4]!.sent[0]!.setup.model, sockets[4]!.sent[0]!.setup.sessionResumption], ["models/gemini-live-1", {}]);
   brain.close();
 });
 
-test("a step that runs while the thinking changes is answered to the one who asked", async () => {
+test("a step that runs when a new talk begins is answered to nobody", async () => {
   let finish: (r: Record<string, unknown>) => void = () => {};
   const { brain, sockets } = start({ call: () => new Promise((r) => { finish = r; }) });
   sockets[0]!.up();
   sockets[0]!.say({ toolCall: { functionCalls: [{ id: "a", name: "act", args: {} }] } });
-  brain.deep!(true);
-  await sleep(5);
-  assert.equal(sockets.length, 1);
+  brain.renew!();
+  sockets[1]!.up();
   finish({ result: "done" });
   await sleep(5);
+  assert.equal(sockets.flatMap((x) => x.sent).some((m) => m.toolResponse), false);
+  brain.close();
+});
+
+test("a talk that breaks off before it was told what it is about is not gone on with", async () => {
+  let asked = 0;
+  const { brain, sockets } = start({ brief: () => (asked++ ? Promise.resolve("What counts.") : new Promise(() => {})) });
+  sockets[0]!.up();
+  brain.renew!();
   sockets[1]!.up();
-  assert.equal(sockets[0]!.sent.at(-1)!.toolResponse.functionResponses[0].id, "a");
-  assert.equal(sockets[1]!.sent.some((m) => m.toolResponse), false);
+  sockets[1]!.say({ sessionResumptionUpdate: { newHandle: "untold", resumable: true } });
+  sockets[1]!.drop(1006);
+  await sleep(20);
+  sockets[2]!.up();
+  await sleep(1);
+  assert.deepEqual([sockets[2]!.sent[0]!.setup.sessionResumption, sockets[2]!.sent[1]!.realtimeInput.text], [{}, "What counts."]);
   brain.close();
 });

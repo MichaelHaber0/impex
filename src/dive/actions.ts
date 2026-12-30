@@ -11,6 +11,9 @@ export interface Point { x: number; y: number }
 const place = z.coerce.number().transform((n) => Math.min(1000, Math.max(0, n)));
 const some = <T extends z.ZodType>(t: T) => t.nullish().transform((v) => v ?? undefined);
 
+/** Google's model fills what it does not use with 0. */
+const control = some(z.coerce.number().int().min(0).max(999)).transform((n) => n || undefined);
+
 /** Pixels the mouse goes from where it is. */
 const far = z.coerce.number().transform((n) => Math.round(Math.min(5000, Math.max(-5000, n))));
 
@@ -21,7 +24,7 @@ export type Effect = (typeof EFFECTS)[number];
 export const Step = z.object({
   do: z.enum(STEP_KINDS),
   x: some(place), y: some(place), to_x: some(place), to_y: some(place),
-  control: some(z.coerce.number().int().min(1).max(999)),
+  control,
   text: some(z.string().max(8000)),
   keys: some(z.string().max(600)),
   amount: some(z.coerce.number().transform((n) => Math.min(100, Math.max(-100, n)))),
@@ -40,7 +43,7 @@ export const COLORS = ["yellow", "red", "green", "blue", "orange", "pink", "whit
 export const Mark = z.object({
   kind: z.enum(["text", "arrow", "circle", "box", "line"]),
   x: some(place), y: some(place), to_x: some(place), to_y: some(place),
-  control: some(z.coerce.number().int().min(1).max(999)),
+  control,
   size: some(z.coerce.number().transform((n) => Math.min(500, Math.max(5, n)))),
   text: some(z.string().transform((s) => s.slice(0, 400))),
   color: some(z.enum(COLORS).catch("yellow")),

@@ -33,8 +33,8 @@ export interface Brain {
   see(jpeg: Buffer): void;
   /** Words the user typed, or a note from IMPEX itself. */
   tell(text: string, from?: "user" | "impex"): void;
-  /** Works things out before it acts: slower to talk with, but right (a test, homework). */
-  deep?(on: boolean): void;
+  /** It answers nothing any more though the line is open: a new talk, told what counts (`ready` with `anew`). */
+  renew?(): void;
   close(): void;
 }
 
