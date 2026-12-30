@@ -1185,7 +1185,7 @@ public static class ImpexHands
         var items = Within(9000, delegate()
         {
             var cache = new CacheRequest { TreeScope = TreeScope.Element };
-            foreach (var p in new[] { AutomationElement.NameProperty, AutomationElement.ControlTypeProperty, AutomationElement.BoundingRectangleProperty, AutomationElement.IsEnabledProperty, AutomationElement.IsPasswordProperty, SelectionItemPattern.IsSelectedProperty, TogglePattern.ToggleStateProperty, ValuePattern.ValueProperty, ValuePattern.IsReadOnlyProperty }) cache.Add(p);
+            foreach (var p in new[] { AutomationElement.NameProperty, AutomationElement.ControlTypeProperty, AutomationElement.BoundingRectangleProperty, AutomationElement.IsEnabledProperty, AutomationElement.IsPasswordProperty, AutomationElement.RuntimeIdProperty, SelectionItemPattern.IsSelectedProperty, TogglePattern.ToggleStateProperty, ValuePattern.ValueProperty, ValuePattern.IsReadOnlyProperty }) cache.Add(p);
             var kinds = new OrCondition(worthListing.Select(delegate(ControlType t) { return (Condition)new PropertyCondition(AutomationElement.ControlTypeProperty, t); }).ToArray());
             var seen = new AndCondition(kinds, new PropertyCondition(AutomationElement.IsOffscreenProperty, false));
             AutomationElementCollection all;
@@ -1202,7 +1202,7 @@ public static class ImpexHands
                 if (!string.IsNullOrEmpty(find) && !Alike(name, find)) continue;
                 var one = Map("name", Cut(name, 90), "type", type, "x", (int)cx, "y", (int)cy, "on", e.Cached.IsEnabled);
                 object set = Answered(e, type);
-                if (set != null) one["set"] = set;
+                if (set != null) { one["set"] = set; int[] id = e.GetRuntimeId(); if (id != null) one["id"] = string.Join(".", id.Select(delegate(int n) { return n.ToString(); }).ToArray()); }
                 list.Add(one);
                 if (list.Count >= 150) break;
             }

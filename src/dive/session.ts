@@ -11,7 +11,8 @@ import type { Eyes, Hands, HandsEvent, Noticed } from "./hands.ts";
 import { createLog } from "./noticed.ts";
 import { isPasswordWindow, mayBeNamed, type Kind, type RuleOf } from "./policy.ts";
 import { divePrompt } from "./prompt.ts";
-import { answers, byKeys, inView, leaves, MOST_NOTCHES } from "./answers.ts";
+import { type Asked, answers, byKeys, createSheet, leaves, MOST_NOTCHES } from "./answers.ts";
+import { createChecks } from "./checks.ts";
 import { createGoal, endOf, hasQuestions, manyAnswers, pursues, type So } from "./goal.ts";
 import { createQuiet, givesUp } from "./quiet.ts";
 import { general, type Teacher, NOTHING_FOUND } from "./learn.ts";
@@ -52,10 +53,14 @@ export const FromWindow = z.discriminatedUnion("t", [
   z.object({ t: z.literal("settings"), change: SettingsChange }),
   /** IMPEX was started again in the middle of a long job: what the last session said with `job`. */
   z.object({ t: z.literal("resume"), words: z.string().trim().min(1).max(1000), own: z.boolean(), did: z.array(z.enum(["send", "delete", "pay", "end"])).max(2000),
-    since: z.array(z.string().max(8000)).max(40).optional(), refused: z.array(z.string().max(300)).max(100).optional(), so: z.object({ began: z.number(), ends: z.number(), steps: z.number().int().min(0) }).optional() }),
+    since: z.array(z.string().max(8000)).max(40).optional(), refused: z.array(z.string().max(300)).max(100).optional(), so: z.object({ began: z.number(), ends: z.number(), steps: z.number().int().min(0) }).optional(),
+    asked: z.array(z.object({ ids: z.array(z.string().max(200)).max(200), set: z.array(z.string().max(200)).max(200) })).max(2000).optional() }),
 ]);
 export type FromWindow = z.infer<typeof FromWindow>;
 
+const DOING: Partial<Record<Step["do"], string>> = {
+  click: "Clicking", double_click: "Clicking", right_click: "Clicking", drag: "Dragging", type: "Writing", keys: "Pressing keys", scroll: "Scrolling", open: "Opening a program", draw: "Drawing", wait: "Waiting",
+};
 export type State = "connecting" | "listening" | "thinking" | "working" | "paused" | "review" | "stopped";
 export type ToWindow =
   | { t: "open"; id: string; settings: DiveSettings; hands: boolean; why?: string }
@@ -88,7 +93,9 @@ export type ToWindow =
   /** Noticed on the screen; for the picture of the last seconds. */
   | { t: "happened"; at: number; text: string; click?: true }
   /** A long job runs: the computer stays awake, and the window says it again to an IMPEX that was started anew. No words: none runs. */
-  | { t: "job"; words?: string; own?: boolean; did?: Kind[]; /** What they said since, and said no to. */ since?: string[]; refused?: string[]; so?: So }
+  | { t: "job"; words?: string; own?: boolean; did?: Kind[]; /** What they said since, and said no to. */ since?: string[]; refused?: string[]; so?: So; /** The questions found so far, by the computer's names for their fields: never a word of them. */ asked?: Asked[] }
+  /** What it is at, in a few words, for the bar. Empty: only the state. */
+  | { t: "doing"; text: string }
   /** `again`: only IMPEX itself ends, and comes back. */
   | { t: "end"; why: string; again?: true };
 
@@ -198,7 +205,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
 
   let noted = "";
   const say = (m: ToWindow) => { if (closed) return; if (m.t === "note") noted = m.text; send(m); };
-  const show = (s: State) => { if (s !== state) { state = s; say({ t: "state", state: s }); } };
+  const show = (s: State) => { if (s !== "working") doing(""); if (s !== state) { state = s; say({ t: "state", state: s }); } };
   const rest = () => { if (!closed && !stopped && !acting && !reviews.size) show(thinking ? "thinking" : "listening"); };
   const quiet = createQuiet({
     text: (text) => say({ t: "said", text, done: false }), done: () => say({ t: "said", text: "", done: true }),
@@ -211,9 +218,11 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     nudge: (text) => void look().then(() => { if (closed || stopped || !goal.on) return; quiet.works(); ownTry = true; brain?.tell(text); }),
     did: () => done(),
     passed: () => {
-      if (!skipped || sentBack++ >= 2) return undefined; // a field that is no question must not hold it for ever
+      const left = asksForAnswers() ? sheet.open() : [];
+      if ((!skipped && !left.length) || sentBack++ >= 2) return undefined; // a field that is no question must not hold it for ever
       const n = skipped;
       skipped = 0;
+      if (left.length) return `Not yet: of ${sheet.found} questions found, ${left.length} had no answer when they were last seen: ${numbers(left)}, counted from the top. Go back up in small steps, answer them, and call goal with reached again. If one cannot be answered, say which and why.`;
       return `Not yet: ${n === 1 ? "one part" : `${n} parts`} of the page went by with questions that had no answer. Go back to the top and down in small steps (scroll, amount 4), and answer in each part what has no answer yet. Then call goal with reached again.`;
     },
     sent: () => deeds.list.filter((k) => k === "send").length,
@@ -224,7 +233,9 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       parts.logger.info("dive_goal", { how, ...o });
       if (o.small) return; // its last words were heard already
       const work = `${o.steps} steps, ${o.minutes} min`;
-      say({ t: "note", text: how === "reached" ? `Done (${work}).` : `I could not finish it (${work}): ${why.slice(0, 200) || "no way was left"}.` });
+      const left = sheet.open().length;
+      const open_ = sheet.found && left ? ` ${left} of the ${sheet.found} questions I found had no answer when I last saw ${left === 1 ? "it" : "them"}.` : "";
+      say({ t: "note", text: how === "reached" ? `Done (${work}).${open_}` : `I could not finish it (${work}): ${why.slice(0, 200) || "no way was left"}.${open_}` });
     },
   });
   // The sentence a goal comes from counts for as long as the goal does, and so does each limit they set on it.
@@ -250,10 +261,10 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   let told = "", was_ = false;
   /** The window hears what the long job is, when that changes: at once, because IMPEX can end at any moment. */
   function tellJob(): void {
-    if (goal.on !== was_) { was_ = goal.on; if (goal.on && asksForAnswers()) brain?.deep?.(true); answered = held = skipped = sentBack = 0; if (goal.on) parts.logger.info("dive_goal", { how: goal.byItself ? "own" : "asked", kind: endOf(goal.words).kind }); }
+    if (goal.on !== was_) { was_ = goal.on; if (goal.on && asksForAnswers()) brain?.deep?.(true); answered = held = skipped = sentBack = handed = 0; if (goal.on) { sheet.start(); checks.forget(); } if (goal.on) parts.logger.info("dive_goal", { how: goal.byItself ? "own" : "asked", kind: endOf(goal.words).kind }); }
     const at = said.findIndex(isGoals);
     const job: ToWindow = !goal.on ? { t: "job" } : {
-      t: "job", words: goal.words, own: goal.byItself, did: deeds.list.filter((k) => k in DONE).slice(-2000), so: goal.so, refused: [...refused].slice(-100),
+      t: "job", words: goal.words, own: goal.byItself, did: deeds.list.filter((k) => k in DONE).slice(-2000), so: goal.so, refused: [...refused].slice(-100), ...(sheet.found ? { asked: [...sheet.list] } : {}),
       since: lately().filter((w) => !w.over && said.indexOf(w) > at).map((w) => w.text.slice(0, 8000)).slice(-39),
     };
     const text = goal.on ? JSON.stringify(job) : "";
@@ -840,7 +851,11 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         if (typeof list?.result === "string") lines.push(list.result);
       }
       const view = asksForAnswers() && brain?.kind !== "private" ? await answerFields() : undefined;
-      if (view) lines.push(view.open.length ? openNow(view.open) : "Every field in view has an answer. Check them in the picture, then scroll on (amount 4).");
+      if (view) {
+        lines.push(view.open.length ? openNow(view.open) : "Every field in view has an answer. Check them in the picture, then scroll on (amount 4).");
+        if (sheet.found) lines.push(`Questions so far: ${sheet.found} found, ${sheet.answered} answered.${sheet.open().length ? ` Without an answer when last seen: ${numbers(sheet.open())}, counted from the top.` : ""}`);
+        tellJob();
+      }
       // The live model's memory is short: without this it forgets in the middle what it is at, and stops.
       if (goal.on && !goal.byItself) lines.push(`Not finished yet: the user wants "${goal.words.slice(0, 300)}"${goal.later.length ? `, and said since (this counts more): ${goal.later.map((x) => `"${x.slice(0, 200)}"`).join(", ")}` : ""}. Go on at once with the next act, without a word, until all of it is done; then call goal with reached.`);
       return out.all ? { result: lines.join("\n") } : { error: lines.join("\n") };
@@ -856,21 +871,45 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   const where = (front: { mid?: Point }): string => { const n = elsewhere(front.mid); return n ? ` It is on screen ${n}, not on the one you see: call look with screen ${n} to work there.` : ""; };
 
   // ---------- questions on a page: answered before the page goes on (owner, 2026-12-30) ----------
-  let answered = 0, held = 0, skipped = 0, sentBack = 0;
+  let answered = 0, held = 0, skipped = 0, sentBack = 0, handed = 0;
+  /** A place on the questions: what is scrolled there is the part of the window they stand in. */
+  let onThem: Point | undefined;
+  const sheet = createSheet();
+  const numbers = (n: readonly number[]) => n.slice(0, 20).join(", ") + (n.length > 20 ? ` and ${n.length - 20} more` : "");
+  let doingNow = "";
+  const doing = (what: string) => { const text = what && asksForAnswers() && sheet.found ? `${what}. ${sheet.answered} of ${sheet.found} questions found so far have an answer` : what; if (text !== doingNow) { doingNow = text; say({ t: "doing", text }); } };
+  const checks = createChecks({ shot: (cols, rows) => hands!.grey(screen, cols, rows), sleep, stopped: () => stopped || closed || !acting || acting.signal.aborted, waits: () => doing("Waiting for the page") });
+  /** A game's picture never stands still, and there a second is a lot. With the eye closed nothing is looked at. */
+  const checked = () => Boolean(hands) && !handsGone && watches() && !(goal.on && endOf(goal.words).kind === "game");
   const asksForAnswers = () => goal.on && [goal.words, ...goal.later].some(hasQuestions);
   /** The fields in view, from the window itself. Undefined: it does not say, or not in time. */
   async function answerFields(): Promise<{ fields: number; open: string[] } | undefined> {
     const got = hands && !handsGone ? await Promise.race([hands.controls(screen).catch(() => undefined), sleep(4000).then(() => undefined)]) : undefined;
     if (!got || isPasswordWindow(got.front)) return undefined;
-    const items = got.items.slice(0, LISTED), view = inView(items);
+    const items = got.items.slice(0, LISTED), view = sheet.see(items);
+    onThem = undefined;
     if (!view.fields) return undefined;
+    const mid = items[view.questions[Math.floor(view.questions.length / 2)]?.[0] ?? -1];
+    if (mid) onThem = toShare(mid, screen);
     listed.clear();
     items.forEach((c, i) => listed.set(i + 1, { x: c.x, y: c.y, name: c.name, type: c.type }));
     return { fields: view.fields, open: view.open.map((i) => { const c = items[i]!, p = toShare(c, screen); return `${i + 1}. ${c.type}${c.name ? ` "${c.name}"` : ""} (${p.x}, ${p.y})`; }) };
   }
   const openNow = (open: readonly string[]) => `In view without an answer (the numbers work as control in act):\n${open.slice(0, 40).join("\n")}`;
-  async function beforeStep(step: Step): Promise<{ why?: string; amount?: number } | undefined> {
-    if (!asksForAnswers()) return undefined;
+  async function beforeStep(step: Step): Promise<{ why?: string; amount?: number; at?: Point } | undefined> {
+    doing(DOING[step.do] ?? "");
+    const way = asksForAnswers() ? await onPage(step) : undefined;
+    if (way?.why || !checked()) return way;
+    const why = await checks.before(step);
+    return why ? { why } : way;
+  }
+  async function afterStep(step: Step): Promise<string | undefined> {
+    if (leaves(step)) answered = held = 0; else if (answers(step)) answered++;
+    if (!checked()) return undefined;
+    doing(step.do === "scroll" ? "Looking at the next part" : "Checking what it did");
+    return (await checks.after(step)).say;
+  }
+  async function onPage(step: Step): Promise<{ why?: string; amount?: number; at?: Point } | undefined> {
     if (step.do === "open" && !/calc/i.test(step.text ?? "") && !words().toLowerCase().includes((step.text ?? "").toLowerCase().replace(/^https?:\/\/|\.exe$/g, "").trim())) return { why: "No other program is needed for this: the questions are on the page in front. Read them in the picture, work the answer out yourself and click it there." };
     if (byKeys(step)) return { why: "These keys jump over questions. Use scroll with amount 4, after everything in view has its answer." };
     if (!leaves(step)) return undefined;
@@ -881,9 +920,13 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         : "Nothing was answered in this part of the page. Look at the newest picture: is there a question without an answer? Then answer it first. Only if there is none, do this step again." };
       if (view) skipped++;
     }
-    return step.do === "scroll" && (step.amount ?? 3) > MOST_NOTCHES ? { amount: MOST_NOTCHES } : undefined;
+    // Handing in is the last moment: what is further up counts too.
+    const left = step.do === "click" && !/\bnext\b/i.test(step.target ?? "") ? sheet.open() : [];
+    if (left.length && handed++ < 2) return { why: `Before this: of ${sheet.found} questions found, ${left.length} had no answer when they were last seen: ${numbers(left)}, counted from the top. Go back up in small steps and answer them first. If one cannot be answered, say so and do this step again.` };
+    if (step.do !== "scroll") return undefined;
+    const at = step.x === undefined && step.control === undefined ? onThem : undefined;
+    return { ...((step.amount ?? 3) > MOST_NOTCHES ? { amount: MOST_NOTCHES } : {}), ...(at ? { at } : {}) };
   }
-  function afterStep(step: Step): void { if (leaves(step)) answered = held = 0; else if (answers(step)) { answered++; } }
 
   async function controls(find?: string): Promise<Record<string, unknown>> {
     await untilUp();
@@ -1033,6 +1076,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     for (const what of m.refused ?? []) refused.add(what);
     deeds = { for: wished(), list: [...m.did] };
     ownTry = pickedUp = true;
+    if (goal.on) { tellJob(); sheet.start(m.asked); }
     tellJob();
   }
   const goOn = setInterval(() => {

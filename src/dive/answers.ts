@@ -5,7 +5,7 @@ import type { Listed } from "./hands.ts";
 import type { Step } from "./actions.ts";
 
 /** What the fields in view say. `open`: places in the list of those without an answer; undefined when the window names no fields at all. */
-export interface View { fields: number; open: number[] }
+export interface View { fields: number; open: number[]; /** The places in the list that belong together: one question each. */ questions: number[][] }
 
 const NOT_ANSWERS = /address|search|url|e-?mail|password|find in page|zoom/i;
 const ROW = 12;
@@ -34,9 +34,56 @@ export function inView(items: readonly Listed[]): View {
   const radios = known.filter(({ f }) => f.type === "RadioButton"), written = known.filter(({ f }) => f.type === "Edit" || f.type === "ComboBox");
   // One box alone is "remember me"; several together are answers.
   const boxes = groups(known.filter(({ f }) => f.type === "CheckBox")).filter((g) => g.length > 1);
-  const open = [...groups(radios), ...boxes].filter((g) => g.every((i) => !items[i]!.set)).flat();
-  open.push(...written.filter(({ f }) => !f.set).map(({ i }) => i));
-  return { fields: radios.length + written.length + boxes.flat().length, open: open.sort((a, b) => a - b) };
+  const questions = [...groups(radios), ...boxes, ...written.map(({ i }) => [i])].sort((a, b) => a[0]! - b[0]!);
+  const open = questions.filter((g) => g.every((i) => !items[i]!.set)).flat();
+  return { fields: radios.length + written.length + boxes.flat().length, open: open.sort((a, b) => a - b), questions };
+}
+
+/** One question of the list: the names the computer itself gives its fields, and which of them are chosen or written in. */
+export interface Asked { ids: string[]; set: string[] }
+/** All questions found so far (owner, 2026-12-30: "Maintain a persistent list of discovered questions"). It outlives scrolling: a field keeps
+ *  its name while its page is open, so one seen twice counts once, and an answer above the edge of the picture is still known. */
+export interface Sheet {
+  /** What is in view now. Returns the number of each question in view (from 1, as they were found) and which fields are really open. */
+  see(items: readonly Listed[]): View & { numbers: number[] };
+  readonly found: number;
+  readonly answered: number;
+  /** The numbers of those without an answer when they were last seen. */
+  open(): number[];
+  readonly list: Asked[];
+  start(list?: readonly Asked[]): void;
+}
+const MOST = 2000;
+
+export function createSheet(): Sheet {
+  let all: Asked[] = [], of = new Map<string, number>();
+  const start = (list: readonly Asked[] = []) => { all = list.map((q) => ({ ids: [...q.ids], set: [...q.set] })); of = new Map(all.flatMap((q, n) => q.ids.map((id) => [id, n] as const))); };
+  return {
+    see(items) {
+      const view = inView(items), numbers: number[] = [], done = new Set<number>();
+      for (const q of view.questions) {
+        const ids = q.flatMap((i) => items[i]!.id ?? []);
+        if (ids.length < q.length) continue; // this computer names no fields: only what is in view can be known
+        let n = ids.map((id) => of.get(id)).find((x) => x !== undefined);
+        if (n === undefined) { if (all.length >= MOST) continue; n = all.push({ ids: [], set: [] }) - 1; }
+        const one = all[n]!;
+        for (const i of q) {
+          const { id, set } = items[i]!;
+          if (!of.has(id!)) { of.set(id!, n); one.ids.push(id!); }
+          one.set = one.set.filter((x) => x !== id);
+          if (set) one.set.push(id!);
+        }
+        numbers.push(n + 1);
+        if (one.set.length) for (const i of q) done.add(i);
+      }
+      return { ...view, open: view.open.filter((i) => !done.has(i)), numbers };
+    },
+    get found() { return all.length; },
+    get answered() { return all.filter((q) => q.set.length).length; },
+    open: () => all.flatMap((q, i) => (q.set.length ? [] : [i + 1])),
+    get list() { return all; },
+    start,
+  };
 }
 
 const DOWN_KEYS = /(?:^|[\s,])(?:page_?down|pgdn|end|ctrl\+end|control\+end|cmd\+down|command\+down)(?=$|[\s,])/i;

@@ -874,6 +874,7 @@ enum AX {
                 // Whether it holds an answer: only yes or no goes out, never what stands in it.
                 if k == "RadioButton" || k == "CheckBox" { if let v = n.value as? NSNumber { one["set"] = v.intValue != 0 } }
                 else if (k == "Edit" || k == "ComboBox") && n.subrole != "AXSecureTextField" { if let v = n.value as? String { one["set"] = !v.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } }
+                if one["set"] != nil { one["id"] = String(h) }
                 items.append(one)
             }
         }

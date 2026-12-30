@@ -72,8 +72,9 @@ export interface StepWorld {
   signal: AbortSignal;
   sleep?(ms: number): Promise<void>;
   /** Asked before a step: why it must wait (questions in view have no answer yet), or a smaller amount for it. */
-  before?(step: Step): Promise<{ why?: string; amount?: number } | undefined>;
-  after?(step: Step): void;
+  before?(step: Step): Promise<{ why?: string; amount?: number; at?: Point } | undefined>;
+  /** What was seen after it, for the model. */
+  after?(step: Step): Promise<string | undefined>;
   /** Makes a picture of these words to draw after. */
   picture?: PictureMaker;
 }
@@ -152,10 +153,10 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
       const wait = await w.before?.(step);
       if (wait?.why) return stopHere(wait.why);
       still();
-      const said = await one(wait?.amount === undefined ? step : { ...step, amount: wait.amount });
-      if (typeof said === "string") w.after?.(step);
+      const said = await one({ ...step, ...(wait?.amount === undefined ? {} : { amount: wait.amount }), ...(wait?.at ?? {}) });
+      const seen = typeof said === "string" ? await w.after?.(step) : undefined;
       if (movesPage(step)) { moved = true; w.listed.clear(); }
-      if (typeof said === "string") { lines.push(`${label}${clean(said)}`); done++; } else return stopHere(said.why);
+      if (typeof said === "string") { lines.push(`${label}${clean(said)}${seen ? ` ${seen}` : ""}`); done++; } else return stopHere(said.why);
     } catch (e) {
       if (e instanceof HandsError && e.code === "taken") {
         const back = await w.untilIdle();
@@ -392,7 +393,14 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
       }
       rest = rest.slice(piece.length);
     }
-    return `${into ? ` into ${quoted(into)}` : ""}: done (${typed} characters).`;
+    return `${into ? ` into ${quoted(into)}` : ""}: done (${typed} characters).${await arrived_(text, into)}`;
+  }
+  /** What was typed is in the field, as far as the computer can say what stands in it. */
+  async function arrived_(text: string, into: string): Promise<string> {
+    const bare = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+    const now = into && !text.includes("\n") ? (await focus().catch(() => undefined))?.control : undefined;
+    if (now?.name !== into || now.password || now.value === undefined || now.value.length > 1900 || bare(now.value).includes(bare(text).slice(-200))) return "";
+    return " But the field does not hold all of it now: look at it, and write what is missing or write it anew.";
   }
 
   /** A drawing with the mouse (ADR-0444): only on empty paper in the one window that was looked at, and what arrived there is measured, not believed. */
