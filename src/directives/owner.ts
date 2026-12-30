@@ -6,7 +6,7 @@ import { ownerName } from "../shared/owner.ts";
 import { refusesIt, takesBackAtEnd } from "../playbooks/take-back.ts";
 
 /** He forbids something. "Never mind" takes back one request and forbids nothing (E-2213). */
-export const FORBIDS = /\b(?:don'?t|dont|do not|never(?![ -]*mind\b)|stop|no more|hold off|quit|pause|not allowed to|must not|mustn'?t|no (?:bulk |cold |mass )?(?:e-?mails?|e-?mailing|texts?|texting|messages?|sms|posts?|posting|spending|purchases?|outreach|campaigns?))\b/i;
+export const FORBIDS = /\b(?:don['’]?t|do not|never(?![ -]*mind\b)|stop|no more|hold off|quit|pause|not allowed to|must not|mustn['’]?t|no (?:bulk |cold |mass )?(?:e-?mails?|e-?mailing|texts?|texting|messages?|sms|posts?|posting|spending|purchases?|outreach|campaigns?))\b/i;
 /** ...and means it to last: one-off instructions ("don't email Bob that") are not rules. */
 const STANDING = /\b(?:until (?:i|you hear|further notice|i'?ve|we)\b|until (?:tomorrow|tonight|next week|next month|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b|for (?:now|the time being|\d+ (?:days?|weeks?))\b|from now on|going forward|anymore|any more|no more|never(?![ -]*mind\b)|hold off|until (?:it'?s|everything is) (?:ready|fixed|done))/i;
 /** He allows it again, naming what. */
@@ -52,6 +52,42 @@ export const saidToImpex = (text: string, businesses: readonly string[] = []): s
   DICTATED.reduce((t, re) => without(t, re, businesses), text);
 /** For lifting a rule the doubt goes the other way: whatever may be said to somebody ("tell bob you can email me again") lifts nothing. The order to write stays: "you can email my wife that im late". */
 const MAYBE_DICTATED = /(\b(?:tell|ask|remind|inform|let|e-?mail|text|message|write(?: to)?) (?!me\b|us\b|you\b|(?:whoever|any(?:one|body)|every(?:one|body)) you (?:want|like|need)\b)[\w@.'’+-]{1,60}(?: [\w'’-]{1,40})?)[,;–—-]? ?(?:\b(?:know|that|to|you|he|she|they)\b|["“'‘:])[^.!?;\n]*?(?=[.!?;\n]|$| (?:and|so) you (?:can|may)\b)/gi;
+
+// "Build a tip splitter. It must never show NaN: show a short message instead" describes the app (E-2650): saved as "never send messages", it stood in every
+// prompt, and Dive built the app again at every start. So in an order to make something a bare "never" about that thing, or about how it looks, is no rule.
+// Everything else stays one: a rule missed lets something out. A time of his ("until I say so") makes it a rule whatever it is about.
+const THING = "(?:app|application|web ?site|site|web ?page|page|game|tool|script|program|software|widget|extension|plug-?in|dashboard|calculator|form|bot|prototype|component|api|spreadsheet|sheet|presentation|slide|tracker|poster|document|chart|table|field|screen|menu|[\\w-]{1,60}\\.(?:html?|jsx?|tsx?|py|css|exe))s?";
+const MAKES = new RegExp("(?<!(?:n['’]?t|\\bnot|\\bnever|\\bstop|\\bno) )\\b(?:(?:re)?build|create|make(?! sure)|code|program|design|develop|generate|write|draw) (?=\\w)"
+  + `|(?<!(?:n['’]?t|\\bnot|\\bnever|\\bstop|\\bno) )\\b(?:fix|improve|update|change|redo|finish) [^.!?\\n]{0,120}?\\b${THING}\\b`, "i");
+const TIMED = /\buntil (?:i|you hear|further notice|we)\b|\buntil (?:i['’]?ve|tomorrow|tonight|next (?:week|month)|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b|\bfor (?:now|the time being)\b|\bfrom now on\b|\bgoing forward\b/i;
+const EACH_BAN = new RegExp(FORBIDS.source, "gi");
+/** "It must never ...", "the page should not ...", "an app that never ...": about the thing he wants made. */
+const OF_THE_THING = new RegExp(`\\b(?:it|they|this|that|which|users?|buttons?|${THING})(?: (?:must|should|shall|can|may|will|would|does|do|has to|needs to|also)){0,3} $`, "i");
+/** "Never show ...", "never overlap ...", "no more than 3 messages", "a stop button": how it looks and works, whoever is meant. */
+const OF_LOOKS = /^ (?:(?:ever|again|just|even) ){0,2}(?:show|display|print|overlap|cut|crash|freez|lag|break|hid|los|repeat|clip|contain|look|forget|miss|skip|render|flash|cover|wrap|truncat|round|fail|than\b|buttons?\b|signs?\b)/i;
+/** "Don't stop until it's done" keeps him working and forbids nothing. */
+const GO_ON = /^ (?:ever )?stop(?:ping)?\b/i;
+/** `orders`: the words that forbid IMPEX something, up to the end of the sentence. `kinds`: where they name what. `rest`: his message without what he says about the thing. */
+interface Forbidding { orders: string; kinds: string; rest: string }
+function forbidding(text: string): Forbidding {
+  if (!MAKES.test(text)) return { orders: text, kinds: text, rest: text };
+  const orders: string[] = [], kinds: string[] = [], rest: string[] = [];
+  for (const sentence of text.split(/(?<=[.!?])\s+|\n+/)) {
+    const bans = [...sentence.matchAll(EACH_BAN)].filter((m, i, all) => {
+      const after = sentence.slice(m.index + m[0].length, m.index + m[0].length + 40), before = sentence.slice(Math.max(0, m.index - 80), m.index);
+      if (GO_ON.test(after) || (i > 0 && GO_ON.test(sentence.slice(all[i - 1]!.index + all[i - 1]![0].length, m.index + m[0].length)))) return false;
+      return TIMED.test(sentence) || !(OF_THE_THING.test(before) || OF_LOOKS.test(after));
+    });
+    if (!bans.length) { if (!FORBIDS.test(sentence)) rest.push(sentence); continue; }
+    const order = MAKES.test(sentence.slice(0, bans[0]!.index)) ? sentence.slice(bans[0]!.index) : sentence;
+    orders.push(order.trim());
+    rest.push(sentence);
+    kinds.push(actionsIn(order).length ? order : sentence);
+  }
+  return { orders: orders.join(" "), kinds: kinds.join(" "), rest: rest.join(" ") };
+}
+/** The words of his message that are the rule: all of it, or only the order to IMPEX in a message that also asks for an app or a page. */
+export const ruleWords = (text: string): string => forbidding(text).orders;
 
 /** The actions his words name. "Bulk email" is bulk email, not all email. */
 export function actionsIn(text: string): DirectiveAction[] {
@@ -218,7 +254,7 @@ export const sparedIn = (text: string, businesses: readonly string[]): string[] 
 
 /** Do these words set a rule (the tool's check: he forbade something, about this business if one is named)? */
 export function setsRule(text: string, business?: string): boolean {
-  return FORBIDS.test(saidToImpex(text, business ? [business] : [])) && (!business || nameOf(business).test(plain(text)));
+  return FORBIDS.test(forbidding(saidToImpex(text, business ? [business] : [])).orders) && (!business || nameOf(business).test(plain(text)));
 }
 
 export type OwnerChange =
@@ -259,17 +295,18 @@ export function applyOwnerMessage(store: DirectiveStore, text: string, o: { busi
   if (rules.length || opened.length || narrowed.length || once.length) {
     return { kind: "lift", rules, ...(opened.length ? { opened } : {}), ...(narrowed.length ? { narrowed } : {}), ...(once.length ? { once } : {}) };
   }
-  const own = saidToImpex(words, o.businesses);
-  if (!(FORBIDS.test(own) && STANDING.test(own)) && !shutsAgain(own, o.businesses, active)) return undefined;
-  const actions = actionsIn(own);
+  const { orders, kinds, rest: own } = forbidding(saidToImpex(words, o.businesses));
+  if (!(FORBIDS.test(orders) && STANDING.test(own)) && !shutsAgain(own, o.businesses, active)) return undefined;
+  const making = orders !== own; // the rule is a part of his message: the rest of it is no rule
+  const actions = actionsIn(kinds);
   if (!actions.length) return undefined; // the rule tools can still record it with the model's help
-  const spared = sparedIn(own, o.businesses), business = businessIn(words, o.businesses.filter((b) => !spared.includes(b)));
+  const spared = sparedIn(making ? orders : own, o.businesses), business = businessIn(making ? orders : words, o.businesses.filter((b) => !spared.includes(b)));
   const allow = (d: Directive, but: string[]): Directive => store.allow(d.id, but) ?? d;
   const until = untilIn(own, o.now);
   const same = active.find((d) => d.business === business && d.actions.length === actions.length && actions.every((a) => d.actions.includes(a)));
   if (same?.once) store.allowOnce(same.id, [], ""); // he says it once more: no mail waits behind it
   if (same) { const shut = same.allows?.length ? allow(same, []) : same; return { kind: "set", rule: business || !spared.length ? shut : allow(shut, spared) }; }
-  const rule = store.add({ said: words, actions, ...(business ? { business } : {}), ...(until ? { until } : {}) });
+  const rule = store.add({ said: making && orders ? orders : words, actions, ...(business ? { business } : {}), ...(until ? { until } : {}) });
   return { kind: "set", rule: business || !spared.length ? rule : allow(rule, spared) };
 }
 
