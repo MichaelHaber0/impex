@@ -2517,10 +2517,11 @@ test("careful: the questions further down are thought about too, each part once 
   await think();
   for (const q of [0, 1]) await d.act({ do: "click", x: 100, y: Math.round((q * 230 + 60) / 0.5), target: "1" }); // the two in view: thought about
   assert.deepEqual([s.chosen.get(0), s.chosen.get(1)], [0, 0]);
-  await d.act({ do: "scroll", amount: 4 });
-  const chosen = s.chosen.size, r = JSON.stringify(await d.act({ do: "click", x: 100, y: 400, target: "1" }));
+  await d.act({ do: "scroll", amount: 2 }); // the second question stays in view, the third is new
+  const chosen = s.chosen.size, r = JSON.stringify(await d.act({ do: "click", x: 100, y: 639, target: "1" }));
   assert.match(r, /First call think/, r.slice(0, 400));
   assert.equal(s.chosen.size, chosen, "nothing is pressed before it thought about this part");
   await think();
-  assert.doesNotMatch(JSON.stringify(await d.act({ do: "click", x: 100, y: 400, target: "1" })), /First call think/);
+  assert.doesNotMatch(JSON.stringify(await d.act({ do: "click", x: 100, y: 639, target: "1" })), /First call think/);
+  assert.equal(s.chosen.get(2), 0);
 });
