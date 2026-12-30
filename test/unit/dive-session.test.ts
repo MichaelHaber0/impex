@@ -2637,11 +2637,14 @@ test("Live chosen without a key, then the key comes: pressing Live again brings 
   assert.equal(d.brains.length, before + 1);
 });
 
-test("a click at a place from the picture that changes nothing answered nothing (E-2690)", async (t) => {
-  const s = site(2), d = begin(t, s);
-  const r = JSON.stringify(await d.act({ do: "click", x: 700, y: 620, target: "the right answer" }));
-  assert.match(r, /NOT done\. .*it chose nothing/);
+test("a click at a place from the picture beside the answers that changes nothing answered nothing; into a nameless writing place it is no fault (E-2690)", async (t) => {
+  const s = site(2), d = begin(t, s), beside = { do: "click", x: 160, y: 150, target: "the right answer" };
+  await d.act(beside); // told once that nothing by this name is there
+  assert.match(JSON.stringify(await d.act(beside)), /NOT done\. .*it chose nothing/);
   assert.equal(s.chosen.size, 0);
+  // Far from every answer (the page of an essay, a canvas): the click may have put the keyboard there, and the typing after it is tried.
+  const r = JSON.stringify(await d.act({ do: "click", x: 700, y: 900, target: "the page" }, { do: "type", text: "hi" }));
+  assert.doesNotMatch(r, /it chose nothing|not tried/);
 });
 
 test("the web can be asked for a fact: the answer is only to read, Private sends general words only", async (t) => {
@@ -2656,8 +2659,16 @@ test("the web can be asked for a fact: the answer is only to read, Private sends
   const p = start(t, { settings: { mode: "private", asks: false }, parts: { find } });
   p.brains[0]!.ev.ready();
   p.session.from({ t: "text", text: "how far is the moon" });
-  await ask(p, "how far is the moon for Anna Weber 4711");
-  assert.deepEqual(asked.at(-1), ["how far is the moon for", true], "the name and the number stay here");
+  const before = asked.length;
+  assert.match(String((await ask(p, "how far is the moon for Anna Weber 4711")).error), /only general words/);
+  assert.match(String((await ask(p, "What is the capital of Australia?")).error), /only general words/, "half a question is another question");
+  assert.equal(asked.length, before, "nothing went out");
+  await ask(p, "how far is the moon");
+  assert.deepEqual(asked.at(-1), ["how far is the moon", true]);
+  // Live, and no test is the job: what stands on the screen does not go to a search service.
+  for (const q of ["Is lisinopril 20 mg for Tom Becker born 3 May 1961 safe", "whose account is DE89370400440532013000", "what is hunter2 Winter2026!"]) assert.ok((await ask(d, q)).error, q);
+  assert.equal(asked.length, before + 1);
+  assert.ok((await ask(d, "When did Napoleon die?")).result);
   const none = start(t, { settings: { asks: false } });
   none.brains[0]!.ev.ready();
   assert.ok((await ask(none, "how far is the moon")).error);

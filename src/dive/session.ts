@@ -893,7 +893,19 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     quiet.works();
     const mine = (studying = new AbortController());
     try {
-      const secret = settings.mode !== "live", question = secret ? general(q.question, words()) : q.question;
+      // What goes to a search service (review of PR 439): never a long number or something like a password; in Private only general words, and a question
+      // that lost a word is not asked at all (the rest would be another question); in Live a name of two words at most, and no number the user did not
+      // say, unless a test is the job: its questions are what has to be looked up.
+      const secret = settings.mode !== "live", said = words(), count = (s: string) => s.split(/\s+/).filter(Boolean).length;
+      const theirs = new Set(said.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []), parts_ = q.question.split(/\s+/).filter(Boolean);
+      const own = (w: string) => (w.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).every((x) => theirs.has(x));
+      if (parts_.some((w) => /\d{6,}/.test(w.replace(/[\s.,-]/g, "")) || (w.length >= 6 && /\p{L}/u.test(w) && /\d/.test(w) && !own(w)))) return { error: "A long number or something like a password is in it, so nothing was looked up. Ask in general words." };
+      const question = secret ? general(q.question, said) : q.question;
+      if (secret && count(question) < count(q.question)) return { error: "In Private only general words go to the web, and this question holds a name or a number that the user did not say, so nothing was looked up. Ask it without them, or search in the browser yourself." };
+      if (!secret && !asksForAnswers()) {
+        const names = parts_.slice(1).filter((w) => /^\p{Lu}/u.test(w) && !own(w)).length, numbers = parts_.filter((w) => /\d/.test(w) && !own(w)).length;
+        if (names > 2 || numbers > 0) return { error: "This question holds names or numbers from the screen that the user did not say, so nothing was looked up. Ask it in general words, or search in the browser yourself." };
+      }
       if (question.length < 3) return { error: "Ask in general words, without names or numbers from the screen." };
       let found = "";
       try { found = await parts.find(question, mine.signal, secret); } catch (e) { if (!stopped && !closed) return { error: `${e instanceof Error ? e.message : String(e)} Go on without it, or search in the browser yourself.`.slice(0, 300) }; }
@@ -1218,11 +1230,14 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const got = await readList(2000);
     if (got && isPasswordWindow(got.front)) return undefined;
     const named = got?.items.filter((c) => c.w && c.h && sameName(c.name, target)).sort((a, b) => far(a, raw) - far(b, raw))[0];
-    if (named && far(named, raw) < 400) return { at: { x: named.x, y: named.y }, by: "window", name: named.name, box: { x: named.x - named.w! / 2, y: named.y - named.h! / 2, w: named.w!, h: named.h! } };
-    if (!hands.read) return undefined;
+    const listed_ = named && far(named, raw) < 400 ? { at: { x: named.x, y: named.y }, by: "window" as const, name: named.name, box: { x: named.x - named.w! / 2, y: named.y - named.h! / 2, w: named.w!, h: named.h! } } : undefined;
+    // A button "Save" further away is not the word "Save" where the model pointed: only one right there is taken at once, else the nearer of the two.
+    if (listed_ && far(listed_.at, raw) < 60) return listed_;
+    if (!hands.read) return listed_;
     const w = Math.min(1400, screen.w), h = Math.min(520, screen.h), x = Math.min(screen.x + screen.w - w, Math.max(screen.x, raw.x - Math.round(w / 2))), y = Math.min(screen.y + screen.h - h, Math.max(screen.y, raw.y - Math.round(h / 2)));
     const lines = await Promise.race([hands.read({ x, y, w, h }).then((l) => { readOnce = true; return l; }, () => []), sleep(readOnce ? 2500 : 7000).then(() => [])]);
-    return inLine(lines, target, raw);
+    const read = inLine(lines, target, raw);
+    return read && (!listed_ || far(read.at, raw) <= far(listed_.at, raw)) ? read : listed_ ?? read;
   }
   // ---------- what it sees and where it aims, for the user (ADR-0484): stays on this computer ----------
   const part = (p: Point) => ({ x: (p.x - screen.x) / screen.w * 1000, y: (p.y - screen.y) / screen.h * 1000 });
@@ -1285,7 +1300,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (handsIn && seen.still) { unsent?.(); seen.say = "Nothing on the screen is different after it, so nothing was handed in or turned over. Find the button in the new picture (controls lists it) and press it there."; }
     // The click was made and the page shows nothing of it: that is no answer, whatever the model believes (tests.com, E-2690).
     const nothing = step.do === "click" && !handsIn && seen.still && asksForAnswers() && (chosen === false && pressed?.type === "RadioButton" ? `The click was made, and "${pressed.name.slice(0, 80)}" is still not chosen: the window says so and the screen looks as before. This question has NO answer yet. Read the newest list (controls) and click the answer by its number; if a window or a banner lies over it, close that first.`
-      : aimed?.by === "picture" && chosen === undefined ? `The click was made at a place taken from the picture only, and nothing on the screen is different: it chose nothing. Nothing is answered by it. Take the answer's number from the newest list (controls) and click that.` : undefined);
+      : aimed?.by === "picture" && chosen === undefined && byAnswers(before_, aimed.at) ? `The click was made at a place taken from the picture only, and nothing on the screen is different: it chose nothing. Nothing is answered by it. Take the answer's number from the newest list (controls) and click that.` : undefined);
     if (nothing) { if (answers(step) && answered) answered--; say({ t: "did", text: "The click chose nothing" }); return { failed: nothing }; }
     if (aimed?.by === "picture" && !handsIn && chosen === undefined) seen.say = `${seen.say ? `${seen.say} ` : ""}Neither the window nor the words on it name "${aimed.name.slice(0, 80)}": the place came from the picture only. Look whether it did what you wanted.`;
     say({ t: "did", text: (seen.say || (seen.still ? "Nothing on the screen is different after it" : "The screen changed after it")).slice(0, 200) });
