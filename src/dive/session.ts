@@ -169,6 +169,8 @@ const LONG_JOB = 3;
 const DEAD_MS = 5 * 60_000;
 /** The live model answers within seconds. Once it said nothing for 70 s in the middle of a job (his PC, 2026-12-30), and nobody asked it to go on. */
 const DEAD_LIVE_MS = 60_000;
+/** After an answer to one of its calls the next step is due: its real model said nothing at all for a minute, twice in a test of two (2026-12-30, E-2687). */
+const DEAD_OWED_MS = 20_000;
 /** Google's connection broke while nothing ran: the first try to have it back. */
 const BROKEN_MS = 10_000;
 /** Only a line that had worked for so long is asked for again that soon; one that drops at once is asked more and more slowly. */
@@ -1301,6 +1303,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
 
   // ---------- the brain ----------
   let alive = now(); // when a model last gave a sign of life
+  let owedSince = 0; // when a call of its was answered last: equal to alive while nothing came since
   let deafFor = DEAF_MS; // longer each time, until it gives a sign again
   let nudgedAt = 0; // since when it was told to go on and gave none
   let backMs = BACK_MS, back: NodeJS.Timeout | undefined;
@@ -1381,7 +1384,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         const text = `The free models do not answer right now (${why.slice(0, 160)}).${goal.on ? " I go on by myself as soon as one does." : ""}`;
         if (noted !== text || !ownTry) say({ t: "note", text });
       },
-      call: (c) => (current() ? call(c) : Promise.resolve({ error: "It is closed." })),
+      call: (c) => (current() ? call(c).finally(() => { owedSince = alive = now(); }) : Promise.resolve({ error: "It is closed." })),
       cancelled() { // what it asked for is void there, so it must not happen here either
         if (!current()) return;
         fresh = true;
@@ -1442,7 +1445,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     tellJob();
   }
   const goOn = setInterval(() => {
-    if (goal.on && thinking && !acting && !studying && !reviews.size && now() - alive > (brain?.kind === "live" ? DEAD_LIVE_MS : DEAD_MS)) { thinking = false; alive = now(); rest(); }
+    if (goal.on && thinking && !acting && !studying && !reviews.size && now() - alive > (brain?.kind === "live" ? (owedSince === alive ? DEAD_OWED_MS : DEAD_LIVE_MS) : DEAD_MS)) { thinking = false; alive = now(); rest(); }
     // A job whose first step never came ("Let me handle this test for you", and nothing in five minutes: Google's real model, 2026-12-30). A question is no job.
     if (!(stopped || resting || acting || thinking || studying || reviews.size || forWish || !hands || handsGone) && now() - Math.max(lastWords, alive) >= DEAF_MS) begin(unbegun());
     // It hears nothing any more ("A system error occurred", then silence for minutes: Google's real model, 2026-12-30).

@@ -2543,3 +2543,20 @@ test("a box that asks before it hands in: its buttons are named after the press 
   for (let i = 0; i < 3 && !/New on the screen/.test(r); i++) r = JSON.stringify(await d.act({ do: "click", x: 300, y: 600, target: "Submit quiz", effect: "sends" }));
   assert.match(r, /New on the screen since the press: Button \\"Cancel\\", Button \\"Submit\\"/, r.slice(0, 600));
 });
+
+test("silent after an answer to its own call: it is asked to go on after 20 seconds, not after a minute (E-2687)", async (t) => {
+  let clock = 1_000_000;
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const on = async (ms: number) => { for (let i = 0; i < ms / 1000; i++) { clock += 1000; t.mock.timers.tick(1000); await sleep(1); } };
+  const d = start(t, { settings: { asks: false }, parts: { now: () => clock } });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "/goal sort these pictures" });
+  await sleep(20);
+  d.brains[0]!.ev.thinking(true);
+  await d.brains[0]!.ev.call({ id: "g", name: "goal", args: { state: "reached", why: "done" } });
+  const before = d.brains[0]!.told.length;
+  await on(15_000);
+  assert.equal(d.brains[0]!.told.length, before, "a moment is its own");
+  await on(15_000);
+  assert.ok(d.brains[0]!.told.length > before, "the next step was due");
+});
