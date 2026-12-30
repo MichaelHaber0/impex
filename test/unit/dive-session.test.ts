@@ -2207,3 +2207,20 @@ test("a new talk in the middle of a job hears what counts: the wish, what was sa
   idle.brains[0]!.ev.ready();
   assert.equal(await idle.brains[0]!.ev.ready(undefined, true), undefined, "nothing was asked for");
 });
+
+test("only humanized text: what Dive writes is humanized before anything judges or types it, the model is told, and off means off (ADR-0487)", async (t) => {
+  const own = "Furthermore, the new schedule ensures that every member of the team can enjoy a balanced week with plenty of rest.", human = "The new schedule gives everyone on the team a calmer week, with real time to rest.";
+  const field = { front: { app: "notepad", title: "Notes" }, focus: { name: "Text", type: "Document", h: 400, lines: true } };
+  const got: Array<[string, boolean]> = [];
+  const parts: Partial<DiveParts> = { humanize: async (text, _s, secret) => { got.push([text, secret]); return { text: human, lost: [], added: [] }; } };
+  for (const on of [true, false]) {
+    const d = start(t, { settings: { asks: false, human: on }, world: field, parts });
+    d.brains[0]!.ev.ready();
+    d.session.from({ t: "text", text: "write a note about the new schedule" });
+    const r = await d.act({ do: "type", text: own });
+    assert.ok(d.world.did.some((x) => x.includes(on ? human : own)), JSON.stringify(d.world.did));
+    assert.equal(d.world.did.some((x) => x.includes(on ? own : human)), false);
+    assert.equal(/on purpose: leave it/.test(JSON.stringify(r)), on);
+  }
+  assert.deepEqual(got, [[own, false]]);
+});

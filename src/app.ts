@@ -183,6 +183,8 @@ import { createWritingStyle, createWritingStyleDesk } from "./email/writing-styl
 import { createSentLedger } from "./email/sent-ledger.ts";
 import { createDirectiveStore, shortRules, type DirectiveStore } from "./directives/store.ts";
 import { createDive, type Dive } from "./dive/dive.ts";
+import { humanize, type Ask } from "./humanize/humanize.ts";
+import { humanizeTool, WRITING_DESCRIPTION, WRITING_GROUP } from "./humanize/tool.ts";
 import { startHands, type HandsEvent } from "./dive/hands.ts";
 import { createLiveBrain } from "./dive/live.ts";
 import { standingRule } from "./dive/policy.ts";
@@ -1540,6 +1542,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const guardFolder = (t: Tool<any>): Tool<any> => guardEngineFolder(t, { selfRoot, unattended: () => currentTaskOrigin()?.unattended, goalRun: GOAL_RUN });
   // What he wrote for the task that runs now (a program works on it, ADR-0400).
+  /** A text to write again (ADR-0486): free models only, the better ones first. */
+  const humanAsk = (sessionId: string, secret = false): Ask => (system, text, maxTokens, signal) => router.complete({
+    system, messages: [{ role: "user", text, untrusted: true, ...(secret ? { privateData: true } : {}) }], tools: [], maxTokens, sessionId, signal, strongFirst: true, freeOnly: true,
+    maxRateLimitWaitMs: 15_000, ...(secret ? { privateData: true, privateAlways: true } : {}),
+  });
   const hisWords = (): string => { const o = currentTaskOrigin(); return withoutSteer(o?.unattended ? o.objective ?? "" : o?.said[0] ?? ""); };
   // Research ledger (ADR-0256): sources read, claims checked against their quotes, one ledger per conversation.
   const research = researchTools({ cache: createResearchCache({ file: path.join(config.dataDir, "research-cache.json"), now, warn: (detail) => logger.warn("research_cache", { detail }) }), now });
@@ -1573,7 +1580,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...authzTools(standing, { now, knows: (kind, id) => (kind === "mission" ? goalsRef?.get(id)?.title : kind === "job" && id.startsWith("maint-") ? maintenance.get(id.slice(6))?.name : schedule.list().find((j) => j.id === id)?.objective) }),
     ...muteTools(mutes, RULES_GROUP),
     ...businessTools(businessOs, { origin: () => (currentTaskOrigin()?.unattended ? "agent" : "owner") }),
-    getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), ...ownerMakers({ dataDir: config.dataDir, said: hisWords }), ...bringMemoryTools({ memory, said: hisWords }), getWeather, createWebSearch({ agentSearch: true, encyclopedia: true, ...searchService }), fetchUrl,
+    getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), ...ownerMakers({ dataDir: config.dataDir, said: hisWords }), humanizeTool({ ask: humanAsk("humanize"), said: hisWords, group: WRITING_GROUP }), ...bringMemoryTools({ memory, said: hisWords }), getWeather, createWebSearch({ agentSearch: true, encyclopedia: true, ...searchService }), fetchUrl,
     ...memoryTools(memory, undefined, { crossProject: () => config.crossProjectLinks, talk, privateOpen: () => settings.get().privateRouting === "off" }), ...contactTools(contacts), ...ownerPeopleTools(people, contacts).map(restrain),
     ...contactFileTools({ store: contacts, people, workspace: path.resolve("workspace"), keep(f) {
       const name = artifactName(f.name), kept = storeArtifact(config.dataDir, { name, bytes: f.bytes, contentType: f.mime, tenant: "owner" });
@@ -1651,6 +1658,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(PROGRAM_GROUP, PROGRAM_DESCRIPTION);
   tools.describeGroup(MOVING_GROUP, MOVING_DESCRIPTION);
   tools.describeGroup(CARDS_GROUP, CARDS_DESCRIPTION);
+  tools.describeGroup(WRITING_GROUP, WRITING_DESCRIPTION);
   tools.describeGroup(CONTACTS_GROUP, CONTACTS_DESCRIPTION);
   tools.describeGroup(MEETINGS_GROUP, MEETINGS_DESCRIPTION);
   tools.describeGroup(BILLS_GROUP, BILLS_DESCRIPTION);
@@ -2259,6 +2267,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       complete: (req) => router.complete(req),
     }),
     picture: createPictureMaker({ fetch: overrides.fetch ?? fetch }),
+    humanize: (text, signal, secret) => humanize(humanAsk("dive", secret), text, { signal }),
     hands: (onEvent) => noHands ?? startHands({ onEvent }),
     // Computer control off is about the mouse and keyboard; whether passwords are on the screen has to be known all the same.
     ...(diveHere ? { eyes: (onEvent: (e: HandsEvent) => void) => startHands({ onEvent, eyesOnly: true }) } : {}),

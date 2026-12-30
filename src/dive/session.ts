@@ -15,6 +15,7 @@ import { type Asked, answers, byKeys, createSheet, leaves, MOST_NOTCHES } from "
 import { createChecks } from "./checks.ts";
 import { createGoal, endOf, hasQuestions, manyAnswers, pursues, type So } from "./goal.ts";
 import { createQuiet, givesUp } from "./quiet.ts";
+import { humanSteps, wantsHuman, type Humanizer } from "./human.ts";
 import { general, type Teacher, NOTHING_FOUND } from "./learn.ts";
 import type { PictureMaker } from "./picture.ts";
 import { newDraft, runSteps, type Answer, type Review } from "./steps.ts";
@@ -123,6 +124,8 @@ export interface DiveParts {
   eyes?(onEvent: (e: HandsEvent) => void): Eyes | undefined;
   /** Makes a picture of a few words to draw after, and looks up how something is done (ADR-0444). */
   picture?: PictureMaker;
+  /** Writes a text again so that it sounds human (ADR-0487). */
+  humanize?: Humanizer;
   teach?: Teacher;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -852,7 +855,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (!hands || handsGone) return { error: "The mouse and keyboard cannot be used here. Point with show instead." };
     if (resting) return { error: PAUSED };
     if (acting) return { error: "The last steps are still running." };
-    const { steps: wanted } = Act.parse(args);
+    let { steps: wanted } = Act.parse(args);
     const rule = parts.rule?.("any", undefined);
     if (rule) return { error: rule };
     const asked_ = wish();
@@ -865,6 +868,14 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     try {
       await untilUp();
       if (handsGone) return { error: "The mouse and keyboard cannot be used here. Point with show instead." };
+      let written: string | undefined;
+      if (parts.humanize && wanted.some((s) => s.do === "type") && wantsHuman(parts.store.settings().human, words())) {
+        doing("Making the text sound human");
+        const h = await humanSteps(wanted, { words: words(), answers: asksForAnswers(), secret: brain?.kind === "private", signal: mine.signal, humanize: parts.humanize });
+        wanted = h.steps;
+        if (h.changed) written = "IMPEX wrote your text again so that it sounds human, and typed that. It differs from yours on purpose: leave it as it stands.";
+        if (h.failed) say({ t: "note", text: "I could not humanize a text just now, so it stands as I first wrote it." });
+      }
       await untilIdle(); // they are using the mouse this moment: after them
       const out = await runSteps(wanted, {
         hands, before: beforeStep, after: afterStep, screen: () => screen, listed, words, used, untilWritten, autonomy: parts.autonomy, unasked, draft, review, again: twice, answers: () => goal.on && manyAnswers(goal.words), halted: parts.halted, signal: mine.signal, sleep,
@@ -888,7 +899,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       if (resting) return { error: PAUSED };
       parts.logger.info("dive_act", { steps: wanted.map((s) => s.do).join(" ").slice(0, 200), done: out.done, all: out.all, goal: goal.on ? (goal.byItself ? "own" : "asked") : "none", brain: brain?.kind ?? "none", tokens: perMinute() });
       await sleep(350); // what a click opens needs a moment to be there
-      const lines = [...out.lines];
+      const lines = [...out.lines, ...(written ? [written] : [])];
       if (out.front?.title && !isPasswordWindow(out.front)) lines.push(`In front: ${out.front.title.slice(0, 120)}.${where(out.front)}`);
       const none = brain?.kind === "private" ? undefined : await look(undefined, wanted.some((s) => s.do === "open")); // it may open on any screen
       const was = meanwhile();
