@@ -1174,8 +1174,12 @@ public static class ImpexHands
         if (type == "RadioButton") { object on = e.GetCachedPropertyValue(SelectionItemPattern.IsSelectedProperty, true); return on is bool ? on : null; }
         if (type == "CheckBox") { object how = e.GetCachedPropertyValue(TogglePattern.ToggleStateProperty, true); return how is ToggleState ? (object)((ToggleState)how != ToggleState.Off) : null; }
         if (type != "Edit" && type != "ComboBox") return null;
-        object secret = e.GetCachedPropertyValue(AutomationElement.IsPasswordProperty, true), only = e.GetCachedPropertyValue(ValuePattern.IsReadOnlyProperty, true), value = e.GetCachedPropertyValue(ValuePattern.ValueProperty, true);
-        if ((secret is bool && (bool)secret) || !(value is string) || (type == "Edit" && only is bool && (bool)only)) return null;
+        object secret = e.GetCachedPropertyValue(AutomationElement.IsPasswordProperty, true);
+        if (secret is bool && (bool)secret) return null;
+        object only, value;
+        // Asked one by one: an old program refuses to say what stands in its password field, and in one question for all that would lose the whole list.
+        try { only = e.GetCurrentPropertyValue(ValuePattern.IsReadOnlyProperty, true); value = e.GetCurrentPropertyValue(ValuePattern.ValueProperty, true); } catch (Exception) { return null; }
+        if (!(value is string) || (type == "Edit" && only is bool && (bool)only)) return null;
         string v = ((string)value).Trim();
         return v.Length > 0 && !(type == "ComboBox" && Regex.IsMatch(v, @"^(?:[-\u2013\u2026. ]+|(?:please )?(?:select|choose|pick)\b.*)$", RegexOptions.IgnoreCase));
     }
@@ -1185,7 +1189,7 @@ public static class ImpexHands
         var items = Within(9000, delegate()
         {
             var cache = new CacheRequest { TreeScope = TreeScope.Element };
-            foreach (var p in new[] { AutomationElement.NameProperty, AutomationElement.ControlTypeProperty, AutomationElement.BoundingRectangleProperty, AutomationElement.IsEnabledProperty, AutomationElement.IsPasswordProperty, AutomationElement.RuntimeIdProperty, SelectionItemPattern.IsSelectedProperty, TogglePattern.ToggleStateProperty, ValuePattern.ValueProperty, ValuePattern.IsReadOnlyProperty }) cache.Add(p);
+            foreach (var p in new[] { AutomationElement.NameProperty, AutomationElement.ControlTypeProperty, AutomationElement.BoundingRectangleProperty, AutomationElement.IsEnabledProperty, AutomationElement.IsPasswordProperty, AutomationElement.RuntimeIdProperty, SelectionItemPattern.IsSelectedProperty, TogglePattern.ToggleStateProperty }) cache.Add(p);
             var kinds = new OrCondition(worthListing.Select(delegate(ControlType t) { return (Condition)new PropertyCondition(AutomationElement.ControlTypeProperty, t); }).ToArray());
             var seen = new AndCondition(kinds, new PropertyCondition(AutomationElement.IsOffscreenProperty, false));
             AutomationElementCollection all;

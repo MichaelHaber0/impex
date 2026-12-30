@@ -2137,3 +2137,20 @@ test("scenario 12: what never works is not tried for ever, and the end says so",
   assert.ok(s.log.filter((x) => x === "click").length <= 12, `${s.log.length} steps, ${r.calls} calls`);
   assert.match(d.of("note").at(-1)!.text, /2 of the 2 questions I found had no answer/);
 });
+
+test("a picture from before the step that changed the screen is not taken for what is there now: a new film is asked for once, and the eye says it", async (t) => {
+  let frames = 0, fresh = false;
+  const s = site(3), d = start(t, { settings: { asks: false }, world: s.world, page: s.page, answerLooks: false });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "take this math test" });
+  const old = Date.now() - 60_000, serve = setInterval(() => { for (const m of d.of("look").slice(frames)) { frames++; d.session.from({ t: "frame", d: "AAAA", look: m.look, at: m.anew && fresh ? Date.now() : old }); } }, 2);
+  t.after(() => clearInterval(serve));
+  await d.act({ do: "click", x: 100, y: 120, target: "1" });
+  assert.ok(d.of("look").some((m) => m.anew), "a new film");
+  assert.equal(d.of("sees").at(-1)!.sees, "old");
+  fresh = true;
+  const seen = d.brains[0]!.seen;
+  await d.act({ do: "click", x: 100, y: 180, target: "2" });
+  assert.equal(d.brains[0]!.seen, seen + 1, "the new one goes to the model");
+  assert.equal(d.of("sees").at(-1)!.sees, "live");
+});

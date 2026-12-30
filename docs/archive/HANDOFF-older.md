@@ -3,6 +3,12 @@
 Entries moved out of `docs/engineering/HANDOFF.md`, which keeps the newest 15. Newest first; history, not current state
 (some name files at the paths they had then).
 
+## 2026-12-25: IMPEX for Windows is live (Claude Code, PRs 277, 278; ADR-0412)
+Release 1.0.9 (main 89ecaccf) is on GitHub and the button is on theimpex.duckdns.org. Checked from outside: page on computer and phone
+size, the button gives the published file, a fresh Windows installs and starts it. Not checked: a person's own PC, a model's answer there.
+Next release: name a green commit of main in `deploy/live-pc.json`; do it after every approved release, or the download falls behind.
+1.0.23 (main 4c88a41c) followed on 2026-12-26. The job `try` now also puts the release before it on that Windows and lets it update itself, from the public address.
+
 ## 2026-12-25: public iMessage line on the big release and on df7c4370, and scripts for its moves (Claude Code, branch claude/project-thread-m89wzj, PR #281; E-1306)
 - Changed: `deploy/public-line/` (prepare, try, switch, way back; `README.md`), and `src/public/index.ts`: the line ends when it is asked to stop (E-1306, not on the server yet).
   On the server, on the owner's word each time: 58890260 to 8815500c at 05:17Z, then df7c4370 at 18:45Z. Both units, the broker first.

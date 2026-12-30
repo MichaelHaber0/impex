@@ -31,9 +31,19 @@ The owner's first real try. His PC's log held no line about it, so the causes co
   because three answers used up Google's free minute.
 - The log now has `dive_act` (kinds of steps, how many were done, tokens a minute) and `dive_goal`, without any word of the screen or of the user.
 
+## Changed 2026-12-30: it scrolled past questions
+Seen in his PC's log: three clicks, then nine scrolls in a row, two seconds apart, and no answer. Causes: Google's live model ran in its fast mode, which does
+not think; nothing but its own word said whether a question was answered; and IMPEX's text of 12-29 told it to scroll to the end.
+- `src/dive/answers.ts`: the helpers now say of each radio button, box and field whether it holds an answer (yes or no, never what). While one in view is open,
+  a scroll down, "Next" and "Submit" are refused with the list of open fields, three times; then it may go on (a field can be optional) and the part counts as skipped:
+  "reached" sends it back at most twice. A window that names no fields is asked about once. One scroll is at most five notches; End and Page Down are refused.
+- Such a job switches the live model to thinking (`deep`, level MEDIUM) by renewing the connection with its memory; other jobs stay fast.
+- It opens no other program during a test unless the user named it, except a calculator.
+- `scripts/probe-dive-test.ts`: Google's real model takes a made-up test in a hidden window with Dive's own session.
+
 ## Limits
 - Not measured: how well Google's real model remembers with the smaller memory. The goal is repeated for that reason.
 - The record knows that something was sent, not what. One answer sent in a quiz counts as a send; the model still has to see the page say so twice.
 - One picture a second and a second or more of thinking: card, board, puzzle, trivia and turn-based games. Not shooters such as Fortnite.
 - Dive does nothing to get around or hide from a game's protection against automatic play, and tells the model not to.
-- Tested with a pretend model only.
+- Tested with a pretend model only, except where the probe above was run: its result is in `docs/engineering/HANDOFF.md`.

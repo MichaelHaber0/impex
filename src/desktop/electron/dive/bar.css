@@ -25,7 +25,7 @@ button:hover:not(:disabled) { border-color: var(--accent); }
 #eye .off, #mic .off { display: none; }
 #eye i { position: absolute; right: 3px; top: 3px; width: 9px; height: 9px; border-radius: 50%; display: none; }
 #eye[data-eye="live"] i, #eye[data-eye="slow"] i { display: block; background: #ff3b30; box-shadow: 0 0 8px rgba(255, 59, 48, .9); animation: beat 1.2s ease-in-out infinite alternate; }
-#eye[data-eye="hidden"] i, #eye[data-eye="lost"] i { display: block; background: #ff9d2e; }
+#eye[data-eye="hidden"] i, #eye[data-eye="lost"] i, #eye[data-eye="old"] i { display: block; background: #ff9d2e; }
 #eye[data-eye="off"], #eye[data-eye="none"] { color: var(--bad); }
 #eye[data-eye="off"] .off, #eye[data-eye="none"] .off { display: inline; }
 #mic[aria-pressed="false"] { color: var(--bad); }

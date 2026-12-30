@@ -143,16 +143,16 @@ small.width = 96; small.height = 54;
 const pen = canvas.getContext("2d", { alpha: false }), smallPen = small.getContext("2d", { alpha: false, willReadFrequently: true });
 const shape = document.createElement("canvas"), shapePen = shape.getContext("2d", { alpha: false, willReadFrequently: true });
 shape.width = MOTION.W; shape.height = MOTION.H;
-let watching = 0, before = null, wanted = [];
+let watchedAt = 0, watching = 0, before = null, wanted = [];
 let filmedAt, source; // when the last picture came onto the film; what is filmed
 /** Looked at here up to ten times a second; Google's live model takes one picture a second, so what lies between goes along as small ones. */
 const GLANCE_MS = 100, SEND_MS = 1000, SHEET_MS = 6000, MOMENT_MS = 350, MOMENTS = 6;
 let gap = GLANCE_MS, glancedAt = 0, later, sender, sentAt = 0, unsent = false, last = null, movedAt = 0;
 let moments = [], sheetAt = 0, happened = []; // happened: what IMPEX's helper and this page noticed, in words
-let eye = "off", failures = 0, again_;
+let eye = "off", failures = 0, saidLost = false, again_;
 
 /** A screen that stands still gives no new pictures, so the time of the last one says from when on this is what the screen shows. */
-function film_(mine) { film.requestVideoFrameCallback(() => { if (mine !== watching) return; filmedAt = Date.now(); film_(mine); glance(); }); }
+function film_(mine) { film.requestVideoFrameCallback(() => { if (mine !== watching) return; filmedAt = Date.now(); failures = 0; film_(mine); glance(); }); }
 function forget() { moments = []; happened = []; last = null; }
 async function watchScreen(m) {
   const mine = ++watching;
@@ -165,19 +165,20 @@ async function watchScreen(m) {
   forget();
   source = m.source ? m : undefined;
   if (m.look !== undefined) wanted.push(m.look);
-  if (!m.source) { wanted = []; failures = 0; return eyeIs(); }
+  if (!m.source) { wanted = []; failures = 0; saidLost = false; return eyeIs(); }
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { mandatory: { chromeMediaSource: "desktop", chromeMediaSourceId: m.source, maxWidth: m.w, maxHeight: m.h, maxFrameRate: 10 } } });
     if (mine !== watching) { for (const t of stream.getTracks()) t.stop(); return; }
     film.srcObject = stream;
+    watchedAt = Date.now();
     for (const t of stream.getTracks()) t.onended = () => { if (mine === watching) lostSight(); };
     film_(mine);
     await film.play();
     const k = Math.min(1, 1600 / Math.max(film.videoWidth, film.videoHeight));
     canvas.width = Math.round(film.videoWidth * k);
     canvas.height = Math.round(film.videoHeight * k);
-    if (failures) words("note", "I can see the screen again.");
-    failures = 0;
+    if (saidLost) words("note", "I can see the screen again.");
+    saidLost = false;
     eyeIs();
     for (const look of wanted.splice(0)) picture(look);
   } catch { if (mine === watching) lostSight(); }
@@ -186,7 +187,8 @@ async function watchScreen(m) {
 function lostSight(quiet = false) { // quiet: macOS has not allowed it yet, and what is missing is said elsewhere
   watching++;
   film.srcObject = null;
-  if (!failures++ && !quiet) note("I can't see the screen right now: this computer gives no picture of it. I keep trying.");
+  failures++;
+  if (!saidLost && !quiet) saidLost = true, note("I can't see the screen right now: this computer gives no picture of it. I keep trying.");
   eyeIs();
   clearTimeout(again_);
   again_ = setTimeout(() => send({ t: "watch-again" }), Math.min(30_000, 2000 * 2 ** (failures - 1)));
@@ -284,6 +286,7 @@ function course() {
 /** The sign that somebody looks: always true, also when it cannot be. */
 const EYE = {
   live: "I see your screen live. Press to switch it off", slow: "I see your screen, but only every few seconds: Google's free minute is nearly used up. Press to switch it off",
+  old: "The picture I get of your screen is old. I ask for a new one and don't go by this one",
   hidden: "I'm not looking: passwords can be seen, or I can't tell whether some can", lost: "I can't see the screen right now. I keep trying", off: "I don't see your screen. Press to let me see it",
   none: "Nobody looks at your screen: Private is chosen, or Google does not answer",
 };
@@ -317,6 +320,7 @@ setInterval(() => {
   eyeIs();
   if (!open || !film.srcObject) return;
   if (film.srcObject.getVideoTracks()[0]?.readyState !== "live") return lostSight();
+  if (filmedAt === undefined && Date.now() - watchedAt > 6000) return lostSight(!failures); // a film without a first picture: begun anew
   if (wanted.length && ready_()) for (const look of wanted.splice(0)) picture(look);
   else glance(); // a last change that no newer picture followed
 }, 1000);

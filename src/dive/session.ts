@@ -91,7 +91,7 @@ export type ToWindow =
   | { t: "settings"; settings: DiveSettings }
   | { t: "ping" }
   /** Whether the model gets pictures now: "slow" when the free minute is nearly used up, "hidden" while passwords can be seen, "none" with the private brain. */
-  | { t: "sees"; sees: "live" | "slow" | "hidden" | "none" }
+  | { t: "sees"; sees: "live" | "slow" | "hidden" | "none" | "old" }
   /** Noticed on the screen; for the picture of the last seconds. */
   | { t: "happened"; at: number; text: string; click?: true }
   /** A long job runs: the computer stays awake, and the window says it again to an IMPEX that was started anew. No words: none runs. */
@@ -308,6 +308,9 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   let eyes: Eyes | undefined = hands;
   let allowed = { control: true, screen: true }; // by macOS; elsewhere nobody asks
   let up = !hands;
+  let changedAt = 0; // a step changed the screen after this: a picture that is older shows what is gone
+  let old = false; // and there is no newer one
+  const askedAnew = new Set<number>();
   let anew = false; // the film that runs is older than what the helper knows
   let sees = true; // it has looked long enough to know what a picture taken now shows
   const waitingForIt: Array<() => void> = [], waitingToSee: Array<() => void> = [];
@@ -628,7 +631,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   const watches = () => settings.watch !== false;
   let seesNow = "";
   function tellSees(): void {
-    const sees = brain?.kind !== "live" ? "none" : passwords ? "hidden" : perMinute() > EASY ? "slow" : "live";
+    const sees = brain?.kind !== "live" ? "none" : passwords ? "hidden" : old ? "old" : perMinute() > EASY ? "slow" : "live";
     if (sees !== seesNow) { seesNow = sees; say({ t: "sees", sees }); }
   }
   const NOT_WATCHED = "The user has switched off that you see the screen (the eye in the bar). Go on without pictures: controls lists what is there.";
@@ -664,6 +667,14 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const answer = (ok: boolean) => { if (m.look !== undefined) looks.get(m.look)?.(ok); };
     const mayGo = () => !closed && !stopped && sees && watches() && brain?.kind === "live" && !parts.halted();
     if (!mayGo()) return answer(false);
+    const behind = m.at !== undefined && m.at < changedAt;
+    if (behind && m.look !== undefined && looks.has(m.look) && !askedAnew.has(m.look)) { // the film stands still although the screen does not: it is started anew
+      askedAnew.add(m.look);
+      parts.logger.warn("dive_picture_old", { seconds: Math.round((changedAt - m.at!) / 1000) });
+      return say({ t: "look", look: m.look, anew: true });
+    }
+    if (behind !== old) { old = behind; tellSees(); }
+    if (behind) return answer(false); // never shown as if it were now
     if (m.look === undefined && !m.all) {
       const used = perMinute();
       // As fast as Google takes them while they or IMPEX do something; slower for a film that plays while nobody is there.
@@ -910,7 +921,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   const numbers = (n: readonly number[]) => n.slice(0, 20).join(", ") + (n.length > 20 ? ` and ${n.length - 20} more` : "");
   let doingNow = "";
   const doing = (what: string) => { const text = what && asksForAnswers() && sheet.found ? `${what}. ${sheet.answered} of ${sheet.found} questions found so far have an answer` : what; if (text !== doingNow) { doingNow = text; say({ t: "doing", text }); } };
-  const checks = createChecks({ shot: (cols, rows) => hands!.grey(screen, cols, rows), sleep, stopped: () => stopped || closed || !acting || acting.signal.aborted, waits: () => doing("Waiting for the page") });
+  const checks = createChecks({ now, shot: (cols, rows) => hands!.grey(screen, cols, rows), sleep, stopped: () => stopped || closed || !acting || acting.signal.aborted, waits: () => doing("Waiting for the page") });
   /** A game's picture never stands still, and there a second is a lot. With the eye closed nothing is looked at. */
   const checked = () => Boolean(hands) && !handsGone && watches() && !(goal.on && endOf(goal.words).kind === "game");
   const asksForAnswers = () => goal.on && [goal.words, ...goal.later].some(hasQuestions);
@@ -940,6 +951,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (!checked()) return undefined;
     doing(step.do === "scroll" ? "Looking at the next part" : "Checking what it did");
     const seen = await checks.after(step);
+    if (seen.since !== undefined) changedAt = seen.since;
     atEnd = step.do === "scroll" && (step.amount ?? 3) > 0 && Boolean(seen.still);
     return seen.say;
   }

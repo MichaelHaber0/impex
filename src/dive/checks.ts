@@ -22,6 +22,7 @@ export interface ChecksWorld {
   /** The screen now, small and grey. */
   shot(cols: number, rows: number): Promise<Grey>;
   sleep(ms: number): Promise<unknown>;
+  now?(): number;
   /** The steps were stopped: nothing is waited for any more. */
   stopped?(): boolean;
   /** Said to the user while a slow page is waited for. */
@@ -32,7 +33,7 @@ export interface Checks {
   /** Before a step. A text: the step leads nowhere and is not done again. */
   before(step: Step): Promise<string | undefined>;
   /** After it. `still`: nothing on the screen is different; `say`: what the model has to know. */
-  after(step: Step): Promise<{ still?: true; say?: string }>;
+  after(step: Step): Promise<{ still?: true; say?: string; /** Something is different, and it was not yet at this time (now()). */ since?: number }>;
   /** Something new was asked for: what was tried before counts no more. */
   forget(): void;
 }
@@ -41,13 +42,15 @@ export function createChecks(w: ChecksWorld): Checks {
   const shot = async (): Promise<Grey | undefined> => Promise.race([w.shot(COLS, ROWS).catch(() => undefined), w.sleep(1500).then(() => undefined)]);
   /** Steps and the pictures they ended in: a menu opened and closed for ever ends in the same two. */
   let tried: Array<{ key: string; end: Grey }> = [];
-  let first: Grey | undefined;
+  let first: Grey | undefined, firstAt = 0;
+  const clock = w.now ?? Date.now;
   const round = (n: number | undefined) => (n === undefined ? "" : Math.round(n / 15));
   const keyOf = (s: Step) => [s.do, round(s.x), round(s.y), s.control ?? "", s.keys ?? "", s.text ?? "", s.do === "scroll" ? Math.sign(s.amount ?? 3) : ""].join("|");
   return {
     async before(step) {
       first = undefined;
       if (!LOOKED_AT.has(step.do)) return undefined;
+      firstAt = clock();
       first = await shot();
       if (!first) return undefined;
       const now = first, key = keyOf(step);
@@ -78,7 +81,7 @@ export function createChecks(w: ChecksWorld): Checks {
       if (!now) return {};
       const end = now;
       tried = [...tried, { key: keyOf(step), end }].slice(-40);
-      if (enough(share)) return {};
+      if (enough(share)) return { since: firstAt };
       if (step.do === "scroll") return { still: true, say: `The page did not move: this is its ${(step.amount ?? 3) > 0 ? "end" : "beginning"}, or another part of the window has to be scrolled (put x and y on it), or it is still loading. Look which it is; do not just scroll again.` };
       if (step.do === "type" || step.do === "keys") return { still: true, say: "Nothing on the screen is different after it. Check where the keyboard is before you go on." };
       return { still: true, say: "Nothing on the screen is different after it: it may not have worked. Check in the picture before you go on." };
