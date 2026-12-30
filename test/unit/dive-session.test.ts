@@ -2525,3 +2525,21 @@ test("careful: the questions further down are thought about too, each part once 
   assert.doesNotMatch(JSON.stringify(await d.act({ do: "click", x: 100, y: 639, target: "1" })), /First call think/);
   assert.equal(s.chosen.get(2), 0);
 });
+
+test("a box that is ticked is not unticked by a second press, and each press says what the box shows (E-2685)", async (t) => {
+  const s = btns([{ name: "2", type: "CheckBox", x: 300, y: 100, id: "a", set: false }, { name: "11", type: "CheckBox", x: 300, y: 130, id: "b", set: false }], { on: (f: any) => { f.set = !f.set; } }), d = go5(t, s, "take this quiz");
+  const press = async () => JSON.stringify(await d.act({ do: "click", x: 300, y: 200, target: "2" }));
+  assert.match(await press(), /It is ticked now/);
+  const again = await press();
+  assert.match(again, /ticked already/, again.slice(0, 300));
+  assert.equal(s.all[0].set, true, "the answer stays");
+  assert.match(await press(), /NO tick now/, "asked for twice: it is their wish");
+});
+
+test("a box that asks before it hands in: its buttons are named after the press (E-2686)", async (t) => {
+  const s = btns([{ name: "Paris", type: "RadioButton", x: 300, y: 100, id: "a", set: true, pos: 1, size: 2 }, { name: "Rome", type: "RadioButton", x: 300, y: 130, id: "b", set: false, pos: 2, size: 2 }, { name: "Submit quiz", x: 300, y: 300, id: "s" }],
+    { on: (f: any, all: any[]) => { if (f.id === "s") all.push({ name: "Cancel", type: "Button", x: 500, y: 200, w: 80, h: 20, on: true, id: "c" }, { name: "Submit", type: "Button", x: 600, y: 200, w: 80, h: 20, on: true, id: "y" }); } }), d = go5(t, s, "take this quiz");
+  let r = "";
+  for (let i = 0; i < 3 && !/New on the screen/.test(r); i++) r = JSON.stringify(await d.act({ do: "click", x: 300, y: 600, target: "Submit quiz", effect: "sends" }));
+  assert.match(r, /New on the screen since the press: Button \\"Cancel\\", Button \\"Submit\\"/, r.slice(0, 600));
+});

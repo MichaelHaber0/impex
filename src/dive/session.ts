@@ -1082,6 +1082,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   /** What the click of this step is for, as the window lists it. */
   let pressed: Listed | undefined;
   let aimed: Aim | undefined;
+  /** The window's list just before the last press. */
+  let before_: readonly Listed[] = [];
   /** The words on the screen were read once: the reader is running. */
   let readOnce = false;
   /** The window as it was before the first step of an act: the places the model gives belong to this. */
@@ -1097,6 +1099,9 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       const g = inView(items).questions.find((x) => x.some((n) => items[n] === it)), key = `cut ${g?.map((n) => items[n]!.id).join()}`, amount = g && cutOff(items, g, "", false, screen, atEnd);
       if (amount !== undefined && !pointedOut.has(key)) { pointedOut.add(key); return { why: `Only ${g!.length} of the ${items[g![0]!]!.size} choices of this question are in view, so nothing was pressed: the right one may be cut off. Scroll with amount ${amount}, read all of them, then answer.` }; }
     }
+    // A box with its tick: a second press takes the answer away again (its real model on a school-like page, 2026-12-30, E-2685).
+    const ticked = `ticked ${it.id ?? `${it.name}@${it.y}`}`;
+    if (it.type === "CheckBox" && it.set && asksForAnswers() && !pointedOut.has(ticked)) { pointedOut.add(ticked); return { why: `"${it.name.slice(0, 80)}" is ticked already: a press takes its tick away, so nothing was pressed. Leave it if it is right; only if the tick is wrong, do this step again.` }; }
     pressed = it;
     return undefined;
   }
@@ -1115,6 +1120,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const from_ = now(), got = await readList(1500), items = got?.items ?? [];
     slowIn = got && now() - from_ < 700 ? "" : got?.front.app ?? app;
     if (got) showSight(items, got.front);
+    before_ = items;
     if (old) {
       if (!items.length) return undefined;
       let it = whereNow(items, old);
@@ -1196,13 +1202,13 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   /** Whether the answer that was clicked is chosen now, from the window itself: a click is no proof. Undefined: it does not say. */
   async function chosenNow(step: Step): Promise<boolean | undefined> {
     const it = pressed;
-    if (step.do !== "click" || it?.type !== "RadioButton") return undefined;
+    if (step.do !== "click" || (it?.type !== "RadioButton" && it?.type !== "CheckBox")) return undefined;
     let set: boolean | undefined;
     for (let i = 0; i < 4; i++) {
       if (i) await sleep(100);
       const all = (await fieldsNow()).filter((c) => c.type === it.type && c.name === it.name && (it.id !== undefined ? c.id === it.id : Math.abs(c.x - it.x) < 12 && Math.abs(c.y - it.y) < 12));
       set = all.length === 1 ? all[0]!.set : undefined;
-      if (set !== false) break;
+      if (set !== false || it.type === "CheckBox") break; // a box says at once what it is; an answer can take a moment
     }
     return set;
   }
@@ -1214,7 +1220,13 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const handsIn = step.do === "click" && leaves(step) && asksForAnswers();
     const chosen = await chosenNow(step);
     const seen = await checks.after(step, handsIn ? 5000 : chosen ? 0 : undefined);
-    if (chosen !== undefined) seen.say = chosen ? "It is chosen." : "The window does not show it as chosen. Look at the picture: if the page went on to another question by itself, answer that one; if it is still the same question, choose it again.";
+    if (chosen !== undefined) seen.say = pressed?.type === "CheckBox" ? (chosen ? "It is ticked now." : "It has NO tick now: the press took it away, or did not take. Look at the picture, and press it once more only if it should be ticked.")
+      : chosen ? "It is chosen." : "The window does not show it as chosen. Look at the picture: if the page went on to another question by itself, answer that one; if it is still the same question, choose it again.";
+    // A box that asks "Submit quiz?" lies over the page now: its buttons are named, so that nobody takes the press for the handing in (E-2686).
+    if (handsIn && !seen.still && before_.length) {
+      const fresh = (await fieldsNow()).filter((c) => c.on && c.type === "Button" && c.name.trim() && !before_.some((b) => b.type === c.type && b.name === c.name));
+      if (fresh.length && fresh.length <= 6) seen.say = `${seen.say ? `${seen.say} ` : ""}New on the screen since the press: ${fresh.map((c) => `Button "${c.name.slice(0, 40)}"`).join(", ")}. If the page asks there whether to hand in, answer it (controls gives their numbers).`;
+    }
     // A press that changed nothing handed nothing in (Google's real model, 2026-12-30: "submitted", and the test was still there).
     if (handsIn && seen.still) { unsent?.(); seen.say = "Nothing on the screen is different after it, so nothing was handed in or turned over. Find the button in the new picture (controls lists it) and press it there."; }
     if (aimed?.by === "picture" && !handsIn && chosen === undefined) seen.say = `${seen.say ? `${seen.say} ` : ""}Neither the window nor the words on it name "${aimed.name.slice(0, 80)}": the place came from the picture only. Look whether it did what you wanted.`;
