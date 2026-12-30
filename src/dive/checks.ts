@@ -3,7 +3,10 @@
 import type { Grey } from "./sketch.ts";
 import type { Step } from "./actions.ts";
 
-const COLS = 96, ROWS = 54;
+/** Five points of a usual screen become one: a single digit that changes is still seen (at 96 by 54 it was not). */
+const COLS = 384, ROWS = 216;
+/** Their work is heard and not seen. */
+const HEARD = /track|play|pause|volume|mute|media/i;
 /** Over this many levels of 255 a part of the picture is another one. */
 const LEVEL = 4;
 /** The same step on the same picture with the same outcome so often leads nowhere. */
@@ -30,8 +33,8 @@ export interface ChecksWorld {
 }
 
 export interface Checks {
-  /** Before a step. A text: the step leads nowhere and is not done again. */
-  before(step: Step): Promise<string | undefined>;
+  /** Before a step. `own`: IMPEX goes on by itself (a job), so nobody else ends a circle. A text: the step leads nowhere and is not done again. */
+  before(step: Step, own?: boolean): Promise<string | undefined>;
   /** After it. `still`: nothing on the screen is different; `say`: what the model has to know. */
   after(step: Step): Promise<{ still?: true; say?: string; /** Something is different, and it was not yet at this time (now()). */ since?: number }>;
   /** Something new was asked for: what was tried before counts no more. */
@@ -47,12 +50,12 @@ export function createChecks(w: ChecksWorld): Checks {
   const round = (n: number | undefined) => (n === undefined ? "" : Math.round(n / 15));
   const keyOf = (s: Step) => [s.do, round(s.x), round(s.y), s.control ?? "", s.keys ?? "", s.text ?? "", s.do === "scroll" ? Math.sign(s.amount ?? 3) : ""].join("|");
   return {
-    async before(step) {
+    async before(step, own = true) {
       first = undefined;
-      if (!LOOKED_AT.has(step.do)) return undefined;
+      if (!LOOKED_AT.has(step.do) || (step.do === "keys" && HEARD.test(step.keys ?? ""))) return undefined;
       firstAt = clock();
       first = await shot();
-      if (!first) return undefined;
+      if (!first || !own) return undefined;
       const now = first, key = keyOf(step);
       // It is as before, and this very step has brought it back here each time.
       if (tried.filter((t) => t.key === key && changed(t.end, now) === 0).length < SAME) return undefined;

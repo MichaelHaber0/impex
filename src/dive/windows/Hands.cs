@@ -1183,6 +1183,18 @@ public static class ImpexHands
         string v = ((string)value).Trim();
         return v.Length > 0 && !(type == "ComboBox" && Regex.IsMatch(v, @"^(?:[-\u2013\u2026. ]+|(?:please )?(?:select|choose|pick)\b.*)$", RegexOptions.IgnoreCase));
     }
+    /** Which radio buttons belong together: "the 2nd of 4", as a browser and most programs say it. Without it only the distances are left. */
+    static readonly AutomationProperty inSet = AutomationProperty.LookupById(30152), ofSet = AutomationProperty.LookupById(30153);
+    static void Placed(AutomationElement e, Dictionary<string, object> one)
+    {
+        if (inSet == null || ofSet == null) return;
+        try
+        {
+            object at = e.GetCurrentPropertyValue(inSet, true), of = e.GetCurrentPropertyValue(ofSet, true);
+            if (at is int && of is int && (int)at > 0 && (int)of >= (int)at) { one["pos"] = at; one["size"] = of; }
+        }
+        catch (Exception) { }
+    }
     static Dictionary<string, object> List(int sx, int sy, int sw, int sh, string find)
     {
         IntPtr f = Outside();
@@ -1207,6 +1219,7 @@ public static class ImpexHands
                 var one = Map("name", Cut(name, 90), "type", type, "x", (int)cx, "y", (int)cy, "on", e.Cached.IsEnabled);
                 object set = Answered(e, type);
                 if (set != null) { one["set"] = set; int[] id = e.GetRuntimeId(); if (id != null) one["id"] = string.Join(".", id.Select(delegate(int n) { return n.ToString(); }).ToArray()); }
+                if (set != null && type == "RadioButton") Placed(e, one);
                 list.Add(one);
                 if (list.Count >= 150) break;
             }

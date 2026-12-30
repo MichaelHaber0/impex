@@ -875,6 +875,11 @@ enum AX {
                 if k == "RadioButton" || k == "CheckBox" { if let v = n.value as? NSNumber { one["set"] = v.intValue != 0 } }
                 else if (k == "Edit" || k == "ComboBox") && n.subrole != "AXSecureTextField" { if let v = n.value as? String { one["set"] = !v.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } }
                 if one["set"] != nil { one["id"] = String(h) }
+                // Which radio buttons belong together: "the 2nd of 4" where the page says it, else the ones it links with each other.
+                if k == "RadioButton" {
+                    if let at = AX.get(n.e, "AXARIAPosInSet") as? Int, let of = AX.get(n.e, "AXARIASetSize") as? Int, at > 0, of >= at { one["pos"] = at; one["size"] = of }
+                    else { let same = AX.elements(AX.get(n.e, "AXLinkedUIElements")); if let at = same.firstIndex(where: { CFEqual($0, n.e) }) { one["pos"] = at + 1; one["size"] = same.count } }
+                }
                 items.append(one)
             }
         }

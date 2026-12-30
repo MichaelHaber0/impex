@@ -37,6 +37,13 @@ test("the same step on the same picture ends after three times; a counter that g
   for (let i = 0; i < 25; i++) { assert.equal(await plus.checks.before(toggle), undefined); n++; await plus.checks.after(toggle); }
 });
 
+test("what is heard and not seen, and what they themselves ask for again, is never refused", async () => {
+  const still = world(() => 100), next = step({ do: "keys", keys: "nexttrack" }), plus = step({ do: "click", x: 500, y: 500, target: "+" });
+  for (let i = 0; i < 8; i++) { assert.equal(await still.checks.before(next), undefined); await still.checks.after(next); }
+  for (let i = 0; i < 8; i++) { assert.equal(await still.checks.before(plus, false), undefined, "no job of its own"); await still.checks.after(plus); }
+  assert.match((await still.checks.before(plus))!, /leads nowhere/);
+});
+
 test("after a scroll it waits until the page stands still, but not for ever", async () => {
   let from = Infinity;
   const slow = world((at, _x, y) => (at < from + 300 ? 0 : at < from + 900 ? (y * 5 + at) % 256 : (y * 7) % 256)), down = step({ do: "scroll", amount: 4 });

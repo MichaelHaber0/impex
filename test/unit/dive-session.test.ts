@@ -1995,7 +1995,7 @@ function questionPage(n: number) {
   const chosen = new Map<number, number>();
   let top = 0;
   const world: Partial<World> = { front: { app: "chrome", title: "Math test" }, under: { name: "", type: "RadioButton" } };
-  const list = () => Array.from({ length: n * 4 }, (_, i) => ({ q: Math.floor(i / 4), a: i % 4 })).map(({ q, a }) => ({ name: String(a + 1), type: "RadioButton", x: 100, y: q * 400 + 100 + a * 30 - top, on: true, set: chosen.get(q) === a, q, a })).filter((f) => f.y >= 0 && f.y < 500);
+  const list = () => Array.from({ length: n * 4 }, (_, i) => ({ q: Math.floor(i / 4), a: i % 4 })).map(({ q, a }) => ({ name: String(a + 1), type: "RadioButton", x: 100, y: q * 400 + 100 + a * 30 - top, on: true, set: chosen.get(q) === a, pos: a + 1, size: 4, q, a })).filter((f) => f.y >= 0 && f.y < 500);
   return { chosen, world, list, parts: (d: { hands: Hands }) => { d.hands.controls = async () => ({ front: world.front!, items: list() }); d.hands.scroll = async (_p, k) => { top = Math.max(0, Math.min(n * 400 - 500, top + k * 100)); };
     d.hands.click = async (p) => { const f = list().find((x) => Math.abs(x.y - p.y) < 12); if (f) chosen.set(f.q, f.a); }; } };
 }
@@ -2039,7 +2039,7 @@ function site(n: number, o: { late?: number; more?: number; panel?: boolean; dea
   const chosen = new Map<number, number>(), log: string[] = [], TALL = 230;
   const shownTop = () => (Date.now() - movedAt < (o.late ?? 0) ? seenTop : top);
   const items = () => (popup ? [{ name: "Got it", type: "Button", x: 500, y: 250, on: true }]
-    : Array.from({ length: count * 4 }, (_, i) => ({ q: Math.floor(i / 4), a: i % 4 })).map(({ q, a }) => ({ name: String(a + 1), type: "RadioButton", x: 100, y: q * TALL + 60 + a * 30 - shownTop(), on: true, set: chosen.get(q) === a, id: `${q}.${a}`, q, a })).filter((f) => f.y > 0 && f.y < 501));
+    : Array.from({ length: count * 4 }, (_, i) => ({ q: Math.floor(i / 4), a: i % 4 })).map(({ q, a }) => ({ name: String(a + 1), type: "RadioButton", x: 100, y: q * TALL + 60 + a * 30 - shownTop(), on: true, set: chosen.get(q) === a, id: `${q}.${a}`, pos: a + 1, size: 4, q, a })).filter((f) => f.y > 0 && f.y < 501));
   const world: Partial<World> = { front: { app: "chrome", title: "Math test" } };
   const page = ({ hands: h }: { hands: Hands }) => {
     h.controls = async () => ({ front: world.front!, items: items() });
@@ -2153,4 +2153,38 @@ test("a picture from before the step that changed the screen is not taken for wh
   await d.act({ do: "click", x: 100, y: 180, target: "2" });
   assert.equal(d.brains[0]!.seen, seen + 1, "the new one goes to the model");
   assert.equal(d.of("sees").at(-1)!.sees, "live");
+});
+
+// ---------- the review of PR 431 ----------
+test("pause without a job is the user's wish for the model; a paused job stays paused after a restart", async (t) => {
+  const idle = start(t, { settings: { asks: false }, world: { front: { app: "chrome", title: "Video" } } });
+  idle.brains[0]!.ev.ready();
+  idle.session.from({ t: "text", text: "pause it" });
+  await sleep(60);
+  assert.ok(idle.brains[0]!.told.some((x) => /pause it/.test(x)));
+  const s = site(2), d = begin(t, s);
+  await d.act({ do: "click", x: 5, y: 5, target: "page" });
+  d.session.from({ t: "pause", on: true });
+  const job = d.of("job").at(-1)! as Extract<ToWindow, { t: "job" }>, next = start(t, { settings: { asks: false }, world: s.world, page: s.page });
+  next.brains[0]!.ev.ready();
+  next.session.from(FromWindow.parse({ ...job, t: "resume" }));
+  await sleep(80);
+  assert.match(JSON.stringify(await next.act({ do: "click", x: 5, y: 5, target: "page" })), /paused/);
+  next.session.from({ t: "pause", on: false });
+  assert.equal((next.of("job").at(-1) as { rests?: true }).rests, undefined);
+});
+
+test("one empty field to write in holds Submit back once, an open question longer", async (t) => {
+  const submits = async (extra: object[]) => {
+    const s = site(1), d = start(t, { settings: { asks: false }, world: s.world, page: (x) => { s.page(x); x.hands.controls = async () => ({ front: s.world.front!, items: [...s.items(), ...extra] as never }); } });
+    d.brains[0]!.ev.ready();
+    d.session.from({ t: "text", text: "take this math test" });
+    if (extra.length) s.chosen.set(0, 1);
+    let n = 0;
+    while (n < 12 && /NOT done/.test(JSON.stringify(await d.act({ do: "click", x: 700, y: 400, target: "Submit" })))) n++;
+    return n;
+  };
+  assert.equal(await submits([{ name: "Comments (optional)", type: "Edit", x: 300, y: 300, on: true, set: false, id: "c" }]), 0);
+  assert.equal(await submits([{ name: "Nickname", type: "Edit", x: 300, y: 300, on: true, set: false, id: "c" }]), 1);
+  assert.ok(await submits([]) >= 3);
 });

@@ -21,9 +21,16 @@ asked for proof after every step, a list of questions that survives scrolling, n
    A film that never gives a first picture is begun anew after 15 seconds.
 7. A live model that says nothing for 60 seconds in the middle of a job is asked to go on (before: 5 minutes; on the owner's PC 70 seconds of silence were seen).
 
+## Changed by the review of PR 431
+- Which radio buttons belong together is asked of the computer ("2 of 4": UI Automation's position in set, on the Mac the page's own or the linked buttons). Distances alone never count as "without an answer".
+- The refusal of a repeated step holds only inside a job, never for media and volume keys, begins anew with each wish, and compares 384 by 216 points instead of 96 by 54 (a digit that goes up is seen).
+- "Pause" without a job goes to the model ("pause it" means their video). A paused job stays paused after a restart.
+- A single empty field to write in holds Submit back once; comments, chat boxes and fields without a name never do.
+
 ## Known limits
 - The list needs a window that names its fields. A test drawn as one picture, or answers that are plain boxes without a role, are known only by the picture.
 - "Nothing changed" is certain, "something changed" is not: a clock or a blinking cursor counts as a change.
-- After a page is loaded anew its fields have new ids: old questions stay on the list and are let go after two reminders.
+- A page drawn anew in place is known again by its choices (names and positions); one loaded anew after scrolling can count a question twice.
+- Where neither the browser nor the program says which radio buttons belong together, the distances are a guess and are told as one.
 - A login or a "prove you are human" page is left to the user by the instructions to the model, not by code.
 - The scenarios (`dive-session.test.ts`) and `scripts/probe-dive-test.ts --dry` (a real browser page) use a pretend model.

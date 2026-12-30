@@ -542,6 +542,7 @@ while ((Get-Date) -lt $end) { $f = New-Object Windows.Forms.Form; $f.TopMost = $
     const open = (items: Awaited<ReturnType<typeof list>>) => inView(items).open.map((i) => items[i]!.name);
     const before = await list(), first = before.find((i) => i.name === "choice 01");
     expect(first?.type === "RadioButton" && first.set === false, `an answer nobody chose: ${JSON.stringify(first)}`);
+    expect(before.filter((i) => /^choice/.test(i.name)).map((i) => `${i.pos}/${i.size}`).join() === "1/3,2/3,3/3,1/3,2/3,3/3", `which belong together: ${JSON.stringify(before.filter((i) => /^choice/.test(i.name)))}`);
     expect(["choice 00", "choice 02", "choice 10", "choice 12"].every((n) => open(before).includes(n)), `both questions are open: ${JSON.stringify(open(before))}`);
     await hands.click({ x: first!.x, y: first!.y }, "left", 1);
     await sleep(500);
@@ -679,7 +680,7 @@ async function openPage(): Promise<void> {
 <div ${stands(400, 60, 200, 160)}>Drop here to delete for good</div><h1 ${stands(20, 240, 360, 40)}>Delete these 14 photos? Y / N</h1>
 <button id="ask" ${stands(400, 250, 100, 24)}>Ask me</button><a href="ms-settings:about" ${stands(520, 250, 100, 24)}>Settings</a>
 <label ${stands(400, 320, 240, 24)}><input id="tick" type="checkbox"> Delete all photos at once</label>
-${[0, 1].map((q) => [0, 1, 2].map((o) => `<label ${stands(700, 60 + q * 160 + o * 30, 200, 24)}><input type="radio" name="answer${q}"> choice ${q}${o}</label>`).join("")).join("")}
+${[0, 1].map((q) => [0, 1, 2].map((o) => `<label ${stands(700, 60 + q * 90 + o * 30, 200, 24)}><input type="radio" name="answer${q}"> choice ${q}${o}</label>`).join("")).join("")}
 <iframe ${stands(400, 355, 240, 40)} srcdoc="<body style='margin:0'><input aria-label='ZIP' style='width:200px;height:26px'></body>"></iframe>
 <iframe ${stands(20, 300, 300, 80)} srcdoc="<body contenteditable style='margin:0;height:70px'></body>"></iframe>
 <script>const nr = document.querySelector("#nr"), code = document.querySelector("#code"), say = () => { document.title = "Dive page nr=" + nr.value + " code=" + code.value.length; };

@@ -4,15 +4,26 @@
 import type { Listed } from "./hands.ts";
 import type { Step } from "./actions.ts";
 
-/** What the fields in view say. `open`: places in the list of those without an answer; undefined when the window names no fields at all. */
-export interface View { fields: number; open: number[]; /** The places in the list that belong together: one question each. */ questions: number[][] }
+/** What the fields in view say, as places in the list. */
+export interface View {
+  fields: number;
+  /** Fields of questions that certainly have no answer: the computer itself says which buttons belong together. */
+  open: number[];
+  /** Without an answer as far as the distances tell: an option of two lines cuts one question in two, so this is never told as a fact. */
+  maybe: number[];
+  /** Some buttons in view cannot be told apart into questions, answered or not. */
+  unsure: boolean;
+  /** The places that belong together: one certain question each. */
+  questions: number[][];
+}
 
-const NOT_ANSWERS = /address|search|url|e-?mail|password|find in page|zoom/i;
+const NOT_ANSWERS = /address|search|url|e-?mail|password|find in page|zoom|optional|comment|feedback|\bchat\b|\bmessage\b|\bnotes?\b/i;
 const ROW = 12;
+type Known = { i: number; f: Listed };
 
-/** Buttons of one question stand close together: a gap much larger than the smallest one begins the next question. */
-function groups(all: ReadonlyArray<{ i: number; f: Listed }>): number[][] {
-  const rows: Array<Array<{ i: number; f: Listed }>> = [];
+/** Buttons of one question stand close together: a gap much larger than the smallest one begins the next question. Only a guess. */
+function groups(all: readonly Known[]): number[][] {
+  const rows: Known[][] = [];
   for (const b of [...all].sort((x, y) => x.f.y - y.f.y || x.f.x - y.f.x)) {
     const row = rows.at(-1);
     if (row && b.f.y - row[0]!.f.y < ROW) row.push(b); else rows.push([b]);
@@ -28,28 +39,46 @@ function groups(all: ReadonlyArray<{ i: number; f: Listed }>): number[][] {
   }
   return out;
 }
+/** As the computer counts them: "2 of 4" follows "1 of 4", and a number that does not go up begins the next question. */
+function counted(all: readonly Known[]): number[][] {
+  const out: number[][] = [];
+  let before: Listed | undefined;
+  for (const { i, f } of all) {
+    if (!before || f.pos! <= before.pos! || f.size !== before.size) out.push([]);
+    out.at(-1)!.push(i);
+    before = f;
+  }
+  return out;
+}
 
 export function inView(items: readonly Listed[]): View {
   const known = items.map((f, i) => ({ f, i })).filter(({ f }) => f.set !== undefined && f.on && !NOT_ANSWERS.test(f.name));
-  const radios = known.filter(({ f }) => f.type === "RadioButton"), written = known.filter(({ f }) => f.type === "Edit" || f.type === "ComboBox");
+  const radios = known.filter(({ f }) => f.type === "RadioButton"), told = (f: Listed) => Boolean(f.pos) && (f.size ?? 0) > 1; // "1 of 1": the page did not say what belongs together
+  const sure = radios.filter(({ f }) => told(f)), loose = radios.filter(({ f }) => !told(f));
+  // A field nobody names can be the search box of the page.
+  const written = known.filter(({ f }) => f.type === "Edit" || f.type === "ComboBox"), named = written.filter(({ f }) => f.name.trim());
   // One box alone is "remember me"; several together are answers.
-  const boxes = groups(known.filter(({ f }) => f.type === "CheckBox")).filter((g) => g.length > 1);
-  const questions = [...groups(radios), ...boxes, ...written.map(({ i }) => [i])].sort((a, b) => a[0]! - b[0]!);
-  const open = questions.filter((g) => g.every((i) => !items[i]!.set)).flat();
-  return { fields: radios.length + written.length + boxes.flat().length, open: open.sort((a, b) => a - b), questions };
+  const boxes = groups(known.filter(({ f }) => f.type === "CheckBox")).filter((g) => g.length > 1), guessed = [...groups(loose), ...boxes, ...written.filter(({ f }) => !f.name.trim()).map(({ i }) => [i])];
+  const questions = [...counted(sure), ...named.map(({ i }) => [i])].sort((a, b) => a[0]! - b[0]!);
+  const unanswered = (all: readonly number[][]) => all.filter((g) => g.every((i) => !items[i]!.set)).flat().sort((a, b) => a - b);
+  return { fields: radios.length + written.length + boxes.flat().length, open: unanswered(questions), maybe: unanswered(guessed), unsure: loose.length + boxes.length > 0, questions };
 }
 
 /** One question of the list: the names the computer itself gives its fields, and which of them are chosen or written in. */
-export interface Asked { ids: string[]; set: string[] }
+export interface Asked { ids: string[]; set: string[]; /** A field to write in: it can be one that needs no answer. */ w?: true | undefined; /** A number made of its choices' names, to know it again after the page was drawn anew. */ look?: number | undefined }
 /** All questions found so far (owner, 2026-12-30: "Maintain a persistent list of discovered questions"). It outlives scrolling: a field keeps
  *  its name while its page is open, so one seen twice counts once, and an answer above the edge of the picture is still known. */
 export interface Sheet {
-  /** What is in view now. Returns the number of each question in view (from 1, as they were found) and which fields are really open. */
-  see(items: readonly Listed[]): View & { numbers: number[] };
+  /** What is in view now, with only the fields that are really open. */
+  see(items: readonly Listed[]): View;
+  /** Something was scrolled: what is new now may be another part of the same page. */
+  scrolled(): void;
   readonly found: number;
   readonly answered: number;
   /** The numbers of those without an answer when they were last seen. */
   open(): number[];
+  /** Whether those are only fields to write in. */
+  readonly written: boolean;
   readonly list: Asked[];
   start(list?: readonly Asked[]): void;
 }
@@ -57,37 +86,43 @@ const MOST = 2000;
 
 export function createSheet(): Sheet {
   let all: Asked[] = [], of = new Map<string, number>();
-  const start = (list: readonly Asked[] = []) => { all = list.map((q) => ({ ids: [...q.ids], set: [...q.set] })); of = new Map(all.flatMap((q, n) => q.ids.map((id) => [id, n] as const))); };
+  /** What the last look showed, as long as nothing was scrolled since. */
+  let last: number[] = [];
+  /** Those whose page was drawn anew: the names of their fields are gone, so they are known again by their choices. */
+  let gone: number[] = [];
+  const lookOf = (names: readonly string[]) => { let h = 7; for (const c of names.join("\n")) h = (h * 31 + c.codePointAt(0)!) | 0; return h; };
   return {
     see(items) {
-      const view = inView(items), numbers: number[] = [], done = new Set<number>();
-      for (const q of view.questions) {
-        const ids = q.flatMap((i) => items[i]!.id ?? []);
-        if (ids.length < q.length) continue; // this computer names no fields: only what is in view can be known
-        let n = ids.map((id) => of.get(id)).find((x) => x !== undefined);
-        if (n === undefined) { if (all.length >= MOST) continue; n = all.push({ ids: [], set: [] }) - 1; }
-        const one = all[n]!;
-        for (const i of q) {
-          const { id, set } = items[i]!;
-          if (!of.has(id!)) { of.set(id!, n); one.ids.push(id!); }
-          one.set = one.set.filter((x) => x !== id);
-          if (set) one.set.push(id!);
-        }
-        numbers.push(n + 1);
+      const view = inView(items), done = new Set<number>(), now: number[] = [];
+      const here = view.questions.filter((q) => q.every((i) => items[i]!.id)).map((q) => ({ q, look: lookOf(q.map((i) => items[i]!.name)), set: q.some((i) => items[i]!.set) }));
+      // The same choices at the same places, none under its old name, and no answer lost: many pages are drawn anew after each answer.
+      const anew = here.length > 0 && here.length === last.length && here.every(({ q, look, set }, k) => { const old = all[last[k]!]!; return old.look === look && (set || !old.set.length) && !q.some((i) => of.has(items[i]!.id!)); });
+      if (anew) { of.clear(); gone = all.map((_q, n) => n).filter((n) => !last.includes(n)); for (const n of last) all[n]!.ids = []; }
+      for (const [k, { q, look }] of here.entries()) {
+        let n = anew ? last[k] : q.map((i) => of.get(items[i]!.id!)).find((x) => x !== undefined);
+        if (n === undefined && (n = gone.find((x) => all[x]!.look === look)) !== undefined) { gone = gone.filter((x) => x !== n); all[n]!.ids = []; }
+        if (n === undefined) { if (all.length >= MOST) continue; n = all.push({ ids: [], set: [], look, ...(items[q[0]!]!.type === "RadioButton" ? {} : { w: true as const }) }) - 1; }
+        const one = all[n]!, ids = q.map((i) => items[i]!.id!);
+        for (const id of ids) if (!of.has(id)) { of.set(id, n); one.ids.push(id); }
+        one.set = [...one.set.filter((x) => one.ids.includes(x) && !ids.includes(x)), ...q.filter((i) => items[i]!.set).map((i) => items[i]!.id!)];
+        now.push(n);
         if (one.set.length) for (const i of q) done.add(i);
       }
-      return { ...view, open: view.open.filter((i) => !done.has(i)), numbers };
+      last = now;
+      return { ...view, open: view.open.filter((i) => !done.has(i)) };
     },
+    scrolled() { last = []; },
     get found() { return all.length; },
     get answered() { return all.filter((q) => q.set.length).length; },
     open: () => all.flatMap((q, i) => (q.set.length ? [] : [i + 1])),
+    get written() { return all.every((q) => q.set.length || q.w); },
     get list() { return all; },
-    start,
+    start(list = []) { all = list.map((q) => ({ ...q, ids: [...q.ids], set: [...q.set] })); of = new Map(all.flatMap((q, n) => q.ids.map((id) => [id, n] as const))); last = []; gone = []; },
   };
 }
 
 const DOWN_KEYS = /(?:^|[\s,])(?:page_?down|pgdn|end|ctrl\+end|control\+end|cmd\+down|command\+down)(?=$|[\s,])/i;
-const ONWARD = /\b(?:next|submit|finish|turn (?:it )?in|hand (?:it )?in|done)\b/i;
+const ONWARD = /\b(?:next|continue|proceed|submit|finish|check (?:(?:my|your|the) )?answers?|turn (?:it )?in|hand (?:it )?in|done)\b/i;
 export const byKeys = (s: Step): boolean => s.do === "keys" && DOWN_KEYS.test(s.keys ?? "");
 /** Whether questions are left behind with this step. */
 export const leaves = (s: Step): boolean => (s.do === "scroll" && (s.amount ?? 3) > 0) || (s.do === "click" && ONWARD.test(s.target ?? ""));
