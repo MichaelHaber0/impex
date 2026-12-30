@@ -1820,6 +1820,28 @@
    "gaps": "Seen with the real window and real kills in a Linux container and on a Windows runner (npm run check:window), not on the owner's PC. Nothing keeps the window itself running, and Start with Windows is switched off on that PC. An IMPEX that hangs is ended only when this window started it."
   },
   {
+   "id": "humanizer",
+   "area": "tools",
+   "name": "Rewrites a text so it sounds like a person, on both lines and as a setting in Dive (ADR-0486, ADR-0487)",
+   "status": "partially-verified",
+   "paths": [
+    "src/humanize/humanize.ts",
+    "src/humanize/tool.ts",
+    "src/dive/human.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/humanize.test.ts",
+     "test/unit/dive-human.test.ts"
+    ]
+   },
+   "issues": [
+    "E-2660",
+    "E-2661"
+   ],
+   "gaps": "AI detectors still call most rewrites AI (27 of 29 and 18 of 29 with two open ones); GPTZero, ZeroGPT and Turnitin were not run. Rewritten with two real free models on made-up English texts; in Dive only with a pretend model."
+  },
+  {
    "id": "dive",
    "area": "channels",
    "name": "IMPEX Dive: live voice and typed control of the Windows PC or Mac with drawings on the screen, like ChatGPT's Skydive (ADR-0393)",

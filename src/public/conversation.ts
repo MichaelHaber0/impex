@@ -21,6 +21,8 @@ import { newsTool } from "./news.ts";
 import { placeTools, rateTool } from "./places.ts";
 import type { JobQueue } from "./jobs.ts";
 import { compareFilesTool } from "./compare.ts";
+import type { Ask } from "../humanize/humanize.ts";
+import { humanizeTool } from "../humanize/tool.ts";
 import { FILES_SYSTEM, firstLook, keptFileTools, NO_FILES_NOW, PICTURE_GONE, plainName } from "./kept-files.ts";
 import { documentText, pdfPages, isDocument, MEDIA_LIMITS, picture, textFile, transcribe, type Speech, type TurnAttachment } from "./media.ts";
 import { isPhantom } from "../voice/voice.ts";
@@ -169,15 +171,15 @@ const PLAN_SYSTEM = "Turn the research question into 2 to 4 short web search que
 
 /** What each public tool may touch, what it costs and how often an account may use it a day (ADR-0170). */
 export const ALLOWANCES = { web_search: 40, read_page: 60, find_song: 60, get_weather: 40, research: 8, make_document: 15, make_spreadsheet: 15, make_file: 20, make_slides: 15, make_event: 20, make_contact: 20, make_qr: 20, make_chart: 15, make_animation: 10, make_sound: 10, make_picture: 10, edit_pdf: 40, edit_photo: 40, watch_video: 10, bring_memory: 5, run_program: 40, find_places: 30, directions: 20, one_tap_link: 40, news: 30, exchange_rate: 40, remember: 50, search_memory: 200, set_reminder: 10, list_reminders: 100, cancel_reminder: 50, transcribe: 20, see_image: 20, read_document: 30, submit_feedback: 10, call_listen: 150, call_speak: 300,
-  set_timezone: 10, iphone_setup: 15, iphone_do: 60, iphone_send_text: 15, start_job: 5, schedule_job: 10, list_jobs: 60, cancel_job: 30, move_reminder: 40, owed: 80, spending: 120, habit: 120, time_log: 120, saved_links: 80, journal: 60, todo: 80, calendar: 60, find_free_time: 40, important_dates: 80, keep_in_touch: 80, leave_by: 20, meeting_keep: 30, meeting_notes: 60, read_file: 100, compare_files: 40, flashcards: 60, quiz: 400, forget_file: 30, forget_memory: 20, stress_test_models: 10, make_shortcut: 30, read_shortcut: 40 } as const;
+  set_timezone: 10, iphone_setup: 15, iphone_do: 60, iphone_send_text: 15, start_job: 5, schedule_job: 10, list_jobs: 60, cancel_job: 30, move_reminder: 40, owed: 80, spending: 120, habit: 120, time_log: 120, saved_links: 80, journal: 60, todo: 80, calendar: 60, find_free_time: 40, important_dates: 80, keep_in_touch: 80, leave_by: 20, meeting_keep: 30, meeting_notes: 60, read_file: 100, compare_files: 40, humanize_text: 25, flashcards: 60, quiz: 400, forget_file: 30, forget_memory: 20, stress_test_models: 10, make_shortcut: 30, read_shortcut: 40 } as const;
 /** A failure's words come from tools the owner's own line shares ("tell Michael plainly ..."): here the person is this user (E-1484). */
 const forThisUser = (text: string) => text.replace(/\bMichael(?: Haber)?\b/g, "the user");
 const SUSPENDED = "This account is suspended. Contact support.";
 /** So much of one message is read. iMessage lets a person send 250,000 characters, and while one is read nobody else's is (E-1748). */
 const TYPED_CHARS = 40_000;
 /** How long one tool may take; 5 seconds for the rest. The iPhone has half a minute to answer. */
-const TOOL_MS: Record<string, number> = { research: 130_000, forget_memory: 60_000, read_page: 25_000, web_search: 25_000, get_weather: 15_000, find_song: 25_000, calendar: 25_000, find_free_time: 25_000, make_chart: 40_000, make_animation: 100_000, make_sound: 60_000, make_picture: 130_000, edit_pdf: 60_000, edit_photo: 130_000, run_program: 45_000, find_places: 50_000, directions: 50_000, leave_by: 60_000, one_tap_link: 45_000, news: 30_000, exchange_rate: 15_000, iphone_do: 40_000, iphone_setup: 40_000, iphone_send_text: 40_000, make_shortcut: 90_000, read_shortcut: 45_000 };
-const OUTPUT_CHARS: Record<string, number> = { research: 16_000, read_page: 9_600, web_search: 4_000, read_file: 9_600, compare_files: 9_600, edit_pdf: 15_000, stress_test_models: 8_000, run_program: 6_000, news: 7_000, read_shortcut: 9_600 };
+const TOOL_MS: Record<string, number> = { research: 130_000, humanize_text: 130_000, forget_memory: 60_000, read_page: 25_000, web_search: 25_000, get_weather: 15_000, find_song: 25_000, calendar: 25_000, find_free_time: 25_000, make_chart: 40_000, make_animation: 100_000, make_sound: 60_000, make_picture: 130_000, edit_pdf: 60_000, edit_photo: 130_000, run_program: 45_000, find_places: 50_000, directions: 50_000, leave_by: 60_000, one_tap_link: 45_000, news: 30_000, exchange_rate: 15_000, iphone_do: 40_000, iphone_setup: 40_000, iphone_send_text: 40_000, make_shortcut: 90_000, read_shortcut: 45_000 };
+const OUTPUT_CHARS: Record<string, number> = { research: 16_000, read_page: 9_600, web_search: 4_000, read_file: 9_600, compare_files: 9_600, humanize_text: 9_600, edit_pdf: 15_000, stress_test_models: 8_000, run_program: 6_000, news: 7_000, read_shortcut: 9_600 };
 /** The memory of a public user's program; the owner's may use twice that (PROGRAM_LIMITS). */
 const PROGRAM_BYTES = 16 * 1024 * 1024;
 /** Chats whose last web pages are held in memory: a few hundred kilobytes at most. */
@@ -284,26 +286,34 @@ export class PlatformChat {
     this.news = new NewsDesk({ fetch: this.fetch });
   }
 
-  /** One planning call for research: only the question goes out (no saved memory, no tools), through the $0 gate. */
-  private async plan(account: string, privateRequest: boolean, question: string, signal: AbortSignal): Promise<string> {
-    const choice = this.gate.choose({ account, text: question, estTokens: Math.ceil((PLAN_SYSTEM.length + question.length) / 3.5) + 250, needsTools: false, private: privateRequest, countsRequest: false });
-    if (!choice.ok) throw new Error(choice.message);
-    const adapter = this.providers(choice.candidate.provider);
-    if (!adapter) { choice.settle({ tokens: 0, outcome: "caller" }); throw new Error("No provider."); }
-    try {
-      const res = await adapter.complete({
-        model: { provider: choice.candidate.provider as ProviderId, id: choice.candidate.model, maxOutputTokens: PLAN_OUT, priceUsdPerMTok: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, pricesCheckedOn: "gate" },
-        system: PLAN_SYSTEM, messages: [{ role: "user", text: question }], maxTokens: PLAN_OUT, signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
-      });
-      choice.settle({ tokens: (res.tokens?.input ?? 0) + (res.tokens?.output ?? 0) || 300, outcome: "ok" });
-      return res.text;
-    } catch (e) {
-      const { outcome, rest, crowded } = failure(e, signal.aborted);
-      choice.settle({ tokens: 300, outcome });
-      if (crowded) this.gate.crowded(choice.candidate.provider, this.now() + crowded);
-      if (rest) this.gate.coolDown(choice.candidate.provider, choice.candidate.model, this.now() + rest);
-      throw e;
+  /** One call beside the talk: only `text` goes out (no saved memory, no tools), through the $0 gate. `tries`: with another model when one fails. */
+  private async aside(account: string, privateRequest: boolean, system: string, text: string, o: { maxTokens: number; ms: number; signal: AbortSignal; tries?: number }): Promise<string> {
+    for (let left = (o.tries ?? 1) - 1; ; left--) {
+      const choice = this.gate.choose({ account, text, estTokens: Math.ceil((system.length + text.length) / 3.5) + Math.min(o.maxTokens, Math.ceil(text.length / 3) + 250), needsTools: false, private: privateRequest, countsRequest: false });
+      if (!choice.ok) throw new Error(choice.message);
+      const adapter = this.providers(choice.candidate.provider);
+      if (!adapter) { choice.settle({ tokens: 0, outcome: "caller" }); throw new Error("No provider."); }
+      try {
+        const res = await adapter.complete({
+          model: { provider: choice.candidate.provider as ProviderId, id: choice.candidate.model, maxOutputTokens: o.maxTokens, priceUsdPerMTok: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, pricesCheckedOn: "gate" },
+          system, messages: [{ role: "user", text }], maxTokens: o.maxTokens, signal: AbortSignal.any([o.signal, AbortSignal.timeout(o.ms)]),
+        });
+        choice.settle({ tokens: (res.tokens?.input ?? 0) + (res.tokens?.output ?? 0) || 300, outcome: "ok" });
+        return res.text;
+      } catch (e) {
+        const { outcome, rest, crowded } = failure(e, o.signal.aborted);
+        choice.settle({ tokens: 300, outcome });
+        if (crowded) this.gate.crowded(choice.candidate.provider, this.now() + crowded);
+        // Another try must not meet the same model again.
+        if (rest || left > 0) this.gate.coolDown(choice.candidate.provider, choice.candidate.model, this.now() + (rest ?? 60_000));
+        if (left <= 0 || o.signal.aborted) throw e;
+      }
     }
+  }
+
+  /** One planning call for research: only the question goes out. */
+  private plan(account: string, privateRequest: boolean, question: string, signal: AbortSignal): Promise<string> {
+    return this.aside(account, privateRequest, PLAN_SYSTEM, question, { maxTokens: PLAN_OUT, ms: 20_000, signal });
   }
 
   /** What "snooze" works with in this turn (ADR-0421). */
@@ -311,7 +321,7 @@ export class PlatformChat {
     return this.jobs && this.plans && { account, jobs: this.jobs, desk: this.plans, work: this.work, userText, tainted, now: this.now, zone: () => this.state?.zone(account), ...(sentAt === undefined ? {} : { sentAt }), ...(quoted?.length ? { quoted: quoted.join("\n") } : {}) };
   }
 
-  private tools(t: Tenant, conversation: string, userText: string, saved: string[], web: WebTurn, files: TurnFiles, mailCtx: { uploads: { name: string; type: string; bytes: Buffer }[]; previews: string[]; turnStart: number; lastReply: string | undefined }, plan: (q: string, s: AbortSignal) => Promise<string>, wish: { result?: SubmitResult }, said: readonly Said[], only: ReadonlySet<string> | undefined, filesOf: string | undefined, sentAt: number | undefined, asks: string[], forgot: Forgot, request: string, quoted: readonly string[] | undefined,
+  private tools(t: Tenant, conversation: string, userText: string, saved: string[], web: WebTurn, files: TurnFiles, mailCtx: { uploads: { name: string; type: string; bytes: Buffer }[]; previews: string[]; turnStart: number; lastReply: string | undefined }, plan: (q: string, s: AbortSignal) => Promise<string>, write: Ask, wish: { result?: SubmitResult }, said: readonly Said[], only: ReadonlySet<string> | undefined, filesOf: string | undefined, sentAt: number | undefined, asks: string[], forgot: Forgot, request: string, quoted: readonly string[] | undefined,
     cut: { making: boolean; private: boolean; words: boolean; wish?: string; kept: readonly KeptShortcut[]; hidden: ReadonlySet<string>; made: MadeShortcut[] }) {
     const clock = this.now, state = this.state, dayZone = () => this.state?.zone(t.account) ?? this.likelyZone(t.account); // `this` inside a tool object is the tool, not the conversation
     const rememberTool: Tool<z.infer<typeof remember>> = {
@@ -396,6 +406,7 @@ export class PlatformChat {
       stays: () => { const n = this.jobs?.waiting(t.account, REMINDER_KIND, 200).length ?? 0, w = this.work?.status(t.account) ? 1 : 0, kept = this.plans?.read(t.account); return [...(n ? [`${n} reminder${n > 1 ? "s" : ""}`] : []), ...(w ? ["your background jobs"] : []), ...(kept?.todos.some((x) => !x.done) ? ["your to-do list"] : []), ...(kept?.events.length ? ["your calendar"] : []), ...((k) => (k && k.dates.length + k.touch.length ? ["your yearly days and keep-in-touch list"] : []))(this.plans?.people(t.account)), ...(this.plans?.hasMeetings(t.account) ? ["your meeting notes"] : []), ...(Object.keys(this.plans?.places(t.account) ?? {}).length ? ["your home and work address"] : []), ...keptIn(() => this.plans?.book(t.account)), ...(this.plans?.hasCards(t.account) ? ["your flashcards"] : [])]; },
     }), permissions: ["tenant.memory.write"], cost: "$0", perDay: ALLOWANCES.forget_memory }));
     abilities.push(declare({ tool: compareFilesTool({ tenant: t, conversation: filesOf, web, files, hidden: cut.hidden }), permissions: ["tenant.files"], cost: "$0", perDay: ALLOWANCES.compare_files })); // pasted texts need no file
+    abilities.push(declare({ tool: humanizeTool({ ask: write, said: () => userText, most: 7_000 }), permissions: ["model.gate"], cost: "$0", perDay: ALLOWANCES.humanize_text, concurrent: 2 }));
     if (filesOf) {
       const k = keptFileTools({ tenant: t, conversation: filesOf, web, userText, hidden: cut.hidden, gone: (name) => this.recent.forgetOne(chat, name) });
       abilities.push(
@@ -850,7 +861,8 @@ export class PlatformChat {
       // is asked, so it counts even when the model is unavailable; a vague one only adds a sentence to this turn's prompt.
       const found = this.feedback && !bg && !making ? detectWish(text) : { signal: "none" as const, excerpt: "" };
       if (this.feedback && found.signal === "explicit" && !o.waited) wish.result = this.feedback.submit(account, found.excerpt, "rule");
-      const tools = this.tools(t, conversation, text, saved, web, files, { uploads, previews, turnStart, lastReply: answeredBefore }, (q, s) => this.plan(account, privateRequest, q, AbortSignal.any([s, ...(o.signal ? [o.signal] : [])])), wish,
+      const tools = this.tools(t, conversation, text, saved, web, files, { uploads, previews, turnStart, lastReply: answeredBefore }, (q, s) => this.plan(account, privateRequest, q, AbortSignal.any([s, ...(o.signal ? [o.signal] : [])])),
+        async (system, words, maxTokens, s) => ({ text: await this.aside(account, privateRequest, system, words, { maxTokens, ms: 45_000, signal: AbortSignal.any([s, ...(o.signal ? [o.signal] : [])]), tries: 3 }) }), wish,
         [{ text, at: o.waited?.since ?? turnStart }, ...history.filter((m) => m.role === "user").reverse().map((m) => ({ text: m.text.replace(/\[file [^[\]]*\]/g, ""), at: m.at }))], bg && (bg.files === false ? FINDING_TOOLS : BACKGROUND_TOOLS), reopen ? conversation : undefined, o.waited?.joined ? undefined : o.waited?.since, asks, forgot, request, o.quoted, // a file's name is not what the person typed (E-1511)
         { making, private: privateRequest, words: wantsWords(cut, text, history), ...(cut === "make" ? { wish: text } : {}), kept: cuts, hidden, made });
       // The time is IMPEX's own text, not the user's: reminders need it.
