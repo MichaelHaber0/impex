@@ -572,9 +572,10 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
         if (!text) return { why: "Give the words in text." };
         const at = place(step); // "type this there": into the field, then
         if (at) { const clicked = await press({ ...step, do: "click", effect: "nothing" }, at, true); if (typeof clicked !== "string") return clicked; }
+        // Only a short one in a field that surely has one line: a paragraph of an essay is written on.
         // A second answer takes the place of the first: "10" and then "6" stood there as "106" (Google's real model, 2026-12-30).
         const there = at && w.answers?.() ? (await focus()).control : undefined;
-        if (there && /^(?:Edit|ComboBox)$/.test(there.type) && !there.lines && !there.password && there.value?.trim()) { const why = await keys({ ...step, do: "keys" }, await asked({ ...step, do: "keys", keys: "ctrl+a" })); if (why) return { why }; }
+        if (there && /^(?:Edit|ComboBox)$/.test(there.type) && there.lines === false && !there.password && there.value?.trim() && there.value.length <= 60) { const why = await keys({ ...step, do: "keys" }, await asked({ ...step, do: "keys", keys: "ctrl+a" })); if (why) return { why }; }
         return type({ ...step, x: undefined, y: undefined, control: undefined }, text);
       }
       case "keys": {

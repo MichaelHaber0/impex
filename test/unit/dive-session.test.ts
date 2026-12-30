@@ -550,7 +550,7 @@ test("when it takes long the bar says so, and takes it back", async (t) => {
   assert.deepEqual(d.of("note").map((n) => n.text).slice(1), [""]);
 });
 
-test("pictures are paced: at most one a second, fewer when the free minute is nearly used up and Google has said no before", async (t) => {
+test("pictures are paced: at most one a second, fewer when the free minute is nearly used up", async (t) => {
   let now = 1_000_000;
   const d = start(t, { answerLooks: false, parts: { now: () => now } });
   await sleep(5);
@@ -559,9 +559,14 @@ test("pictures are paced: at most one a second, fewer when the free minute is ne
   assert.equal(await frame(1), 1);
   assert.equal(await frame(300), 1);
   assert.equal(await frame(700), 2);
-  d.brains[0]!.ev.used(540_000);
-  assert.equal(await frame(1000), 3, "Google let that many through: nothing is slowed down");
-  d.brains[0]!.ev.ended("You exceeded your current quota", true);
+  d.brains[0]!.ev.used(40_000);
+  assert.equal(await frame(1000), 2);
+  assert.equal(await frame(2100), 3);
+  d.brains[0]!.ev.used(20_000);
+  assert.equal(await frame(5000), 3);
+  assert.equal(await frame(61_000), 4, "a minute later it is free again");
+  assert.equal(await frame(1000), 4, "quiet for a while: one every five seconds is enough");
+  assert.equal(await frame(4100), 5);
 });
 
 test("the last picture of a change is never left out: one that came too soon goes when its time has come", async (t) => {
@@ -2247,12 +2252,16 @@ test("a number of a list means the same in the next act, whatever IMPEX looked u
   assert.match(JSON.stringify(await d.act({ do: "scroll", control: 0, x: 500, y: 500, amount: -4 })), /scroll: done/, "0 is what Google puts where nothing is meant");
 });
 
-test("a second answer in a field takes the place of the first", async (t) => {
-  const d = start(t, { settings: { asks: false }, world: { front: { app: "chrome", title: "Math test" }, under: { name: "Answer 12", type: "Edit" }, focus: { name: "Answer 12", type: "Edit", value: "10" }, items: [] } });
-  d.brains[0]!.ev.ready();
-  d.session.from({ t: "text", text: "take this math test" });
-  await d.act({ do: "type", x: 100, y: 100, text: "6" });
-  assert.deepEqual(d.world.did.slice(-3).map((x) => x.replace(/ \(.*/, "")), ["left1 100,50", "keys ctrl+a", "type 6"]);
+test("a second answer in a field takes the place of the first; an essay is written on", async (t) => {
+  const typed = async (field: object) => {
+    const d = start(t, { settings: { asks: false }, world: { front: { app: "chrome", title: "Test" }, under: { name: "Answer 12", type: "Edit" }, focus: { name: "Answer 12", type: "Edit", ...field }, items: [] } });
+    d.brains[0]!.ev.ready();
+    d.session.from({ t: "text", text: "take this english test" });
+    await d.act({ do: "type", x: 100, y: 100, text: "6" });
+    return d.world.did.some((x) => /ctrl\+a/.test(x));
+  };
+  assert.equal(await typed({ value: "10", lines: false }), true);
+  for (const field of [{ value: "10" }, { value: "10", lines: true }, { value: "My first paragraph. ".repeat(5), lines: false }, { value: "", lines: false }]) assert.equal(await typed(field), false, JSON.stringify(field));
 });
 
 test("a live model that never takes the first step, or gives no sign after it was told to go on, is not waited for in silence", async (t) => {
@@ -2268,15 +2277,21 @@ test("a live model that never takes the first step, or gives no sign after it wa
     await sleep(20);
     b.ev.said("Let me handle this for you.", true);
     b.ev.thinking(false);
-    b.ev.used(540_000);
-    return { b, renewed: () => renewed };
+    return { b, renewed: () => renewed, pause: () => d.session.from({ t: "pause", on: true }) };
   };
   const { b, renewed } = await begin_("take this math test");
   await pass(30);
-  assert.ok(b.told.some((x) => /Not finished yet/.test(x)), "its own count of tokens holds nothing back");
+  assert.ok(b.told.some((x) => /Not finished yet/.test(x)));
   assert.equal(renewed(), 0);
   await pass(25);
   assert.equal(renewed(), 1);
+  await pass(300);
+  assert.ok(renewed() <= 4, `${renewed()} new talks in five minutes`);
+  const paused = await begin_("take this math test");
+  await pass(30);
+  paused.pause();
+  await pass(120);
+  assert.equal(paused.renewed(), 0, "not while they paused it");
   const asks = await begin_("is this math test hard?");
   await pass(60);
   assert.deepEqual([asks.b.told, asks.renewed()], [["is this math test hard?"], 0]);

@@ -58,7 +58,7 @@ const hands = {
   guard() {}, stop() {}, watch() {}, close() {}, arm: async () => {}, secret: async () => "", files: async () => [], options: async () => undefined, box: async () => ({ texts: [], buttons: [] }),
   click: async (p) => { field = await control(p.x, p.y); await ask("click", p); }, move: async () => {}, drag: never("Dragging"), strokes: never("Drawing"), grey: async (_p, cols, rows) => ({ w: cols, h: rows, d: Uint8Array.from(await ask("grey", { cols, rows }) as number[]) }), picture: never("Drawing"), hold: never("Holding a key"), turn: never("Turning"),
   open: never("Another program"), cursor: async () => ({ x: 0, y: 0 }), keys: async (chords) => { if (chords.some((c) => c.join("+") === "ctrl+a")) await ask("all"); }, type: async (text) => { await ask("text", { text }); return text.length; },
-  scroll: async (_at, n) => void (await ask("scroll", { by: n * 100 })), at: async (p) => ({ ...(await control(p.x, p.y)), ...p, front }), focus: async () => ({ ...(field ? { control: { ...field, ...(field.type === "Edit" ? { value: String(await ask("value") ?? "") } : {}) } } : {}), front }), front: async () => front,
+  scroll: async (_at, n) => void (await ask("scroll", { by: n * 100 })), at: async (p) => ({ ...(await control(p.x, p.y)), ...p, front }), focus: async () => ({ ...(field ? { control: { ...field, ...(field.type === "Edit" ? { value: String(await ask("value") ?? ""), lines: false } : {}) } } : {}), front }), front: async () => front,
   controls: async (_s, find) => ({ front, items: ((await ask("list")) as Listed[]).filter((i) => !find || i.name.toLowerCase().includes(find.toLowerCase())) }),
 } as Hands;
 
@@ -67,7 +67,9 @@ const print = (...what: unknown[]) => console.log(at(), ...what);
 const logger = { info: (e: string, d: unknown) => print(e, JSON.stringify(d)), warn: (e: string, d: unknown) => print("WARN", e, JSON.stringify(d)), error() {}, debug() {}, redact: (s: string) => (key ? s.split(key).join("[key]") : s) } as unknown as DiveParts["logger"];
 const kinds = new Map<string, number>();
 /** Which kinds of messages Google sends, never what is in them, except the numbers it counts tokens with. */
+let lines_ = 0;
 function listen(url: string): Socket {
+  if (++lines_ > 6) { why = "six connections"; over = true; throw new Error("Six connections were made."); }
   const ws = new WebSocket(url);
   ws.addEventListener("message", (e) => void (async () => {
     const text = typeof e.data === "string" ? e.data : Buffer.from(e.data instanceof Blob ? await e.data.arrayBuffer() : e.data as ArrayBuffer).toString("utf8");

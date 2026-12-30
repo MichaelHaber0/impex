@@ -136,7 +136,7 @@ export interface DiveSession {
 
 /** Of the 65,000 tokens a minute the free live model takes; above the first share pictures come more slowly, above the second only after a step. */
 /** Told to go on, and not a sign for this long: the talk is begun anew. */
-const DEAF_MS = 20_000;
+const DEAF_MS = 20_000, DEAF_MOST_MS = 30 * 60_000;
 const EASY = 35_000, TIGHT = 50_000;
 const QUIET_END_MS = 15 * 60_000;
 /** The same for somebody who wants no limits; a goal has no end at all. Never none: an open microphone goes to Google. */
@@ -223,7 +223,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   let ownTry = false; // IMPEX, not the user, asked the model to go on
   let forWish = 0; // steps done since they last asked for something
   const goal = createGoal({
-    now, free: () => !closed && !stopped && !acting && !studying && !thinking && !reviews.size && !writing && !taken && !resting && brain !== undefined && up && pressed() < TIGHT,
+    now, free: () => !closed && !stopped && !acting && !studying && !thinking && !reviews.size && !writing && !taken && !resting && brain !== undefined && up && perMinute() < TIGHT,
     nudge: (text) => void look().then(() => { if (closed || stopped || !goal.on) return; quiet.works(); ownTry = true; nudgedAt ||= now(); brain?.tell(text); }),
     did: () => done(),
     passed: () => {
@@ -281,6 +281,9 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   }
   const twice = (kind: Kind, talks = false) => ownTry && (goal.byItself || pickedUp) && deeds.list.includes(kind) && !meansMany(goal.words || wish()) && !(kind === "send" && !talks && goal.on && manyAnswers(goal.words));
   function pursue(text: string, byItself = false): void { const mine = wished(); if (deeds.for !== mine) deeds = { for: mine, list: [] }; goal.set(text, byItself); tellJob(); }
+  /** The job they asked for that is no goal yet, because no step was done for it. */
+  const unbegun = (): string => { const w = goal.on ? "" : wish(); return w && !forWish && isJob(w) && pursues(w) && !takesBack(w) && !from.has(w) ? w : ""; };
+  function begin(text: string): void { if (text) { from.add(text); refused.clear(); pursue(text); } }
   function drop(): void { goal.clear(); tellJob(); }
   let pickedUp = false; // a job went on over a new connection
   const refused = new Set<string>(); // what they said no to since the goal began
@@ -451,8 +454,10 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   const PAUSED = "The user paused you. Do nothing and say nothing until IMPEX tells you that they let you go on.";
   function pause(on: boolean): void {
     if (closed || stopped || resting === on) return;
+    if (on) begin(unbegun());
     if (on && !goal.on && !acting) return say({ t: "note", text: "There is nothing to pause: I'm not working on anything." });
     resting = on;
+    nudgedAt = 0;
     if (on) {
       if (acting) { hands?.stop(); acting.abort(); }
       studying?.abort();
@@ -516,7 +521,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     say({ t: "heard", text: utterance, done: !more });
     // "Stop" halts at the first word; if it goes on as "stop the music" the next words wake it again.
     if (saysStop(utterance)) { if (sentence) said.splice(said.indexOf(sentence), 1); sentence = undefined; return stop(); }
-    if ((saysPause(utterance) && (goal.on || acting)) || (resting && saysResume(utterance))) { if (sentence) said.splice(said.indexOf(sentence), 1); sentence = undefined; return pause(!saysResume(utterance)); }
+    if ((saysPause(utterance) && (goal.on || acting || unbegun())) || (resting && saysResume(utterance))) { if (sentence) said.splice(said.indexOf(sentence), 1); sentence = undefined; return pause(!saysResume(utterance)); }
     if (!utterance.trim()) return;
     if (reviews.size) return overheard(more);
     quiet.asked(utterance, early);
@@ -596,7 +601,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     utterance = "";
     sentence = undefined;
     if (saysStop(text)) return stop();
-    if ((saysPause(text) && (goal.on || acting)) || (resting && saysResume(text))) return pause(!saysResume(text));
+    if ((saysPause(text) && (goal.on || acting || unbegun())) || (resting && saysResume(text))) return pause(!saysResume(text));
     lastWords = now();
     if (reviews.size && yes(text)) {
       // Money, and whatever else waits for a click, is never let go from afar: a yes there needs somebody at the computer.
@@ -639,15 +644,12 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   const watches = () => settings.watch !== false;
   let seesNow = "";
   function tellSees(): void {
-    const sees = brain?.kind !== "live" ? "none" : passwords ? "hidden" : old ? "old" : pressed() > EASY ? "slow" : "live";
+    const sees = brain?.kind !== "live" ? "none" : passwords ? "hidden" : old ? "old" : perMinute() > EASY ? "slow" : "live";
     if (sees !== seesNow) { seesNow = sees; say({ t: "sees", sees }); }
   }
   const NOT_WATCHED = "The user has switched off that you see the screen (the eye in the bar). Go on without pictures: controls lists what is there.";
   /** The newest picture that came too soon after the last one: it goes when its time has come, so the last state of the screen is never missing. */
   let late: Parameters<typeof frame>[0] | undefined, lateTimer: NodeJS.Timeout | undefined;
-  /** Google counts every look back at the talk: 540,000 in a minute were let through (2026-12-30). So its count slows nothing down until it has once said no. */
-  let refusedOnce = false;
-  const pressed = () => (refusedOnce ? perMinute() : 0);
   const perMinute = () => { spent = spent.filter((s) => now() - s.at < 60_000); return spent.reduce((a, s) => a + s.tokens, 0); };
 
   /** What stands in a password manager is not sent to anyone. A picture shows every window that can be seen, not only the one in front, and
@@ -687,7 +689,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (behind !== old) { old = behind; tellSees(); }
     if (behind) return answer(false); // never shown as if it were now
     if (m.look === undefined && !m.all) {
-      const used = pressed();
+      const used = perMinute();
       // As fast as Google takes them while they or IMPEX do something; slower for a film that plays while nobody is there.
       const busy = acting || thinking || now() - lastWords < 20_000 || !helperSees || now() - activeAt < 60_000;
       const wait = frameAt + (used > TIGHT ? 15_000 : used > EASY ? 3000 : busy ? 950 : 5000) - now();
@@ -1041,6 +1043,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
 
   // ---------- the brain ----------
   let alive = now(); // when a model last gave a sign of life
+  let deafFor = DEAF_MS; // longer each time, until it gives a sign again
   let nudgedAt = 0; // since when it was told to go on and gave none
   let backMs = BACK_MS, back: NodeJS.Timeout | undefined;
   /** Google's allowance comes back each minute and each day: then the live model takes over again, between two steps. */
@@ -1130,13 +1133,12 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         quiet.drop();
         say({ t: "hush" });
       },
-      thinking(on) { alive = now(); if (!current()) return; thinking = on; goal.busy(); if (!on && !acting && refuses) { pushOn(); return rest(); } if (!on && !acting) quiet.rests(goal.on && !goal.byItself); rest(); },
+      thinking(on) { alive = now(); if (!current()) return; deafFor = DEAF_MS; thinking = on; goal.busy(); if (!on && !acting && refuses) { pushOn(); return rest(); } if (!on && !acting) quiet.rests(goal.on && !goal.byItself); rest(); },
       used(tokens) { spent.push({ at: now(), tokens }); },
       ended(reason, gone) {
         if (!current()) return;
         brain = undefined;
         if (worked && now() - worked > WORKED_MS) backMs = gone ? BACK_MS : BROKEN_MS;
-        refusedOnce ||= /quota|exhausted|rate.?limit/i.test(reason);
         parts.logger.warn("dive_brain_ended", { mode, detail: reason.slice(0, 200) });
         cut ||= thinking || acting !== undefined;
         // Also when nothing ran: the network was away for a moment, and whoever comes back finds it open (2026-12-28: it closed itself there).
@@ -1184,10 +1186,9 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   const goOn = setInterval(() => {
     if (goal.on && thinking && !acting && !studying && !reviews.size && now() - alive > (brain?.kind === "live" ? DEAD_LIVE_MS : DEAD_MS)) { thinking = false; alive = now(); rest(); }
     // A job whose first step never came ("Let me handle this test for you", and nothing in five minutes: Google's real model, 2026-12-30). A question is no job.
-    const first = goal.on || stopped || resting || acting || thinking || studying || reviews.size || forWish || !hands || handsGone || now() - Math.max(lastWords, alive) < DEAF_MS ? "" : wish();
-    if (first && isJob(first) && pursues(first) && !takesBack(first) && !from.has(first)) { from.add(first); refused.clear(); pursue(first); }
+    if (!(stopped || resting || acting || thinking || studying || reviews.size || forWish || !hands || handsGone) && now() - Math.max(lastWords, alive) >= DEAF_MS) begin(unbegun());
     // It hears nothing any more ("A system error occurred", then silence for minutes: Google's real model, 2026-12-30).
-    if (alive > nudgedAt) nudgedAt = 0; else if (nudgedAt && goal.on && !acting && now() - nudgedAt > DEAF_MS) { nudgedAt = 0; alive = now(); parts.logger.warn("dive_deaf", {}); brain?.renew?.(); }
+    if (alive > nudgedAt) nudgedAt = 0; else if (nudgedAt && goal.on && !acting && !resting && now() - nudgedAt > deafFor) { nudgedAt = 0; alive = now(); deafFor = Math.min(DEAF_MOST_MS, deafFor * 3); parts.logger.warn("dive_deaf", {}); brain?.renew?.(); }
     goal.tick();
     tellJob();
   }, 1000);
