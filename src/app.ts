@@ -2251,7 +2251,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     logger, now, autonomy, halted: () => halt.refusal("tool"), unsaid: (text) => safeword.clean(text),
     rules: () => shortRules(directives.active()),
     rule: standingRule({ gate, directives }),
-    noLive: () => (liveKey() ? undefined : "there is no Gemini key (free at aistudio.google.com/apikey; paste it on the Models page)"),
+    noLive: () => (liveKey() ? undefined : "it needs a free key from Google, once (aistudio.google.com/apikey)"),
     noHands, hears: voice.canTranscribe(),
     live(setup, tools, events) {
       const on = liveKey();

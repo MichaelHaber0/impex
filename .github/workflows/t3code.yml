@@ -1,0 +1,55 @@
+# T3 Code inside IMPEX (ADR-0491): the real Electron, T3 Code's real release from GitHub, its real server and page, on GitHub's Windows,
+# Mac (Apple chip) and Linux. It measures the memory too; the numbers are in the job's output and in the file it uploads.
+# Offline but for that download and npm: no secrets, no model, no coding agent signed in, no deploy.
+name: t3code
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/t3code.yml"
+      - "src/desktop/electron/t3code/**"
+      - "scripts/check-t3code.cjs"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: t3code-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  window:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: node --import ./test/temp-sandbox.ts --test test/unit/t3code.test.ts
+      - name: The real window with the real T3 Code
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a npx electron --no-sandbox scripts/check-t3code.cjs --out=t3code-numbers.json
+          else
+            npx electron scripts/check-t3code.cjs --out=t3code-numbers.json
+          fi
+      - name: The numbers
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cat t3code-numbers.json || true
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: t3code-numbers-${{ matrix.os }}
+          path: t3code-numbers.json
+          if-no-files-found: ignore
+          retention-days: 14

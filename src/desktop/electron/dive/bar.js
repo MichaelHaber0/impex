@@ -390,7 +390,23 @@ $("phone").onclick = () => { gear(false); send({ t: "phone" }); };
 $("forget").onclick = () => send({ t: "forget" });
 $("live").onclick = () => choose("live");
 $("private").onclick = () => choose("private");
-function choose(mode) { $("choose").hidden = true; show("connecting"); send({ t: "settings", change: { mode } }); }
+$("key-page").onclick = () => send({ t: "key-page" });
+function useKey() { const key = $("key").value.trim(); if (key) send({ t: "key", key }); }
+$("key-use").onclick = useKey;
+$("key").onkeydown = (e) => { if (e.key === "Enter") useKey(); };
+$("live-set").onclick = () => { gear(false); $("choose").hidden = false; $("key").focus(); };
+/** What became of the pasted key. The key itself leaves the field as soon as IMPEX has it. */
+function keySaid(m) {
+  $("key-said").hidden = false;
+  $("key-said").textContent = `${m.text}.`.replace(/\.\.$/, ".");
+  $("key-said").className = m.ok ? "good" : m.ok === false ? "bad" : "";
+  $("key-use").disabled = m.ok === null;
+  if (m.ok) $("key").value = "";
+}
+const modeNow = () => settings?.mode ?? status?.settings?.mode;
+let works = ""; // the brain at work: "private" also while Live is chosen and cannot be had
+/** Opened again from the settings while a mode works: the same choice only closes the card, the session goes on as it is. Live that is not at work (no key then) is asked for again. */
+function choose(mode) { $("choose").hidden = true; if (modeNow() === mode && (mode === "live" ? works === "live" : !works || works === mode)) return; show("connecting"); send({ t: "settings", change: { mode } }); }
 /** Another program can hold the keys: said here, because a notification is easily missed. */
 function keysWork(keys) {
   status.keys = keys;
@@ -405,6 +421,9 @@ function know(s) {
   $("live").disabled = !s.live;
   $("live-why").hidden = s.live;
   $("live-why").textContent = s.live ? "" : `Not possible yet: ${s.liveWhy}.`;
+  $("key-box").hidden = s.live && $("key-said").className !== "good";
+  $("key-box").classList.toggle("done", s.live);
+  $("live-setup").hidden = s.live;
   keysWork(s.keys);
   const skills = s.skills ?? [];
   $("notes").hidden = !s.notes.length && !skills.length;
@@ -451,12 +470,14 @@ addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   if (asked) reviewed(false);
   else if (!$("settings").hidden) gear(false);
+  else if (!$("choose").hidden && modeNow()) $("choose").hidden = true; // opened from the settings: Escape closes it and stops nothing
   else if (!$("stop").hidden) halt();
 });
 
 window.dive.on((m) => {
   switch (m.t) {
     case "status": know(m.status); break;
+    case "key-said": keySaid(m); break;
     case "open":
       open = true;
       writes = false; // a new session knows nothing of it
@@ -469,7 +490,7 @@ window.dive.on((m) => {
       break;
     case "sees": if (m.sees === "hidden") forget(); eyeIs(m.sees); break;
     case "happened": happened = [...happened, { at: m.at, text: m.text }].slice(-20); break;
-    case "mode": hears = m.mode === "live" || status.hears !== false; if (settings.mic && hears && !ears) void micOn(); if (!hears && ears) micOff(); break;
+    case "mode": works = m.mode; hears = m.mode === "live" || status.hears !== false; if (settings.mic && hears && !ears) void micOn(); if (!hears && ears) micOff(); break;
     case "state": if (m.state !== "connecting") held = false; show(m.state); break;
     case "sight": case "aim": case "did": case "mouse": sight.hear(m); break;
     case "doing": doing = m.text; if (state === "working" || state === "paused") show(state); break;

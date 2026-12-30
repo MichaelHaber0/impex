@@ -12,6 +12,7 @@ is kept as an idea for the day the owner asks for more.
 ## Done, newest first (nothing is in progress)
 | Task | Owner | Status | Evidence / next |
 |-|-|-|-|
+| T3 Code inside the IMPEX app for Windows and Mac, with low memory use (ADR-0491, E-2700..E-2703; owner's ask of 2026-12-30) | Claude (T3 Code thread) | done | branch `claude/project-thread-u9pt2h`; `t3code.test.ts`, `scripts/check-t3code.cjs`, `t3code.yml` on Windows, Mac and Linux |
 | "Humanize this" on both lines and Dive's setting "Only humanized text" (ADR-0486, ADR-0487, E-2660, E-2661; owner's ask of 2026-12-30) | Claude | review | branch `claude/project-thread-gfcewf`; `docs/evals/humanizer-2026-12-30.md`: 0% on detectors is not reached |
 | IMPEX Dive in the Mac app: mouse, keyboard, eyes and voice as on Windows (ADR-0463, E-2520..E-2539) | Claude (Mac Dive thread) | done | branch `claude/project-thread-m5cpmp`; `dive-mac.test.ts`, `scripts/dive-hands-check-mac.ts` on GitHub's Macs (`mac.yml`) |
 | The Windows download signed for free by the SignPath Foundation (ADR-0461, E-2501; owner's ask of 2026-12-29) | Claude | waiting | licence and policy done; SignPath declined on 2026-12-29; waits for Microsoft's verdict on the file (the owner sends it) |

@@ -59,6 +59,14 @@ button:hover:not(:disabled) { border-color: var(--accent); }
 .pick span, .pick em { color: var(--dim); font-size: 12.5px; font-style: normal; }
 .pick em { color: #ffcf7a; }
 .pick:disabled { opacity: .55; cursor: default; }
+#key-box { display: grid; gap: 7px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; font-size: 12.5px; }
+#key-box ol { margin: 0; padding-left: 18px; display: grid; gap: 7px; }
+#key-box .row { display: flex; gap: 8px; margin-top: 5px; }
+#key-box.done ol, #key-box.done > p:first-child { display: none; }
+#key { flex: 1; min-width: 0; background: #15150c; border: 1px solid var(--line); border-radius: 9px; padding: 5px 9px; }
+#key-said { color: var(--dim); } #key-said.good { color: #9be28f; } #key-said.bad { color: #ffcf7a; }
+#live-setup { color: var(--dim); font-size: 12.5px; }
+#live-setup button { padding: 3px 10px; margin-left: 6px; }
 #settings { max-height: 520px; overflow-y: auto; gap: 8px; }
 #settings label, #settings .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; }
 #settings label.wide { flex-direction: column; align-items: stretch; gap: 5px; }

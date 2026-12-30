@@ -43,7 +43,7 @@ test("status, settings and forgetting", async (t) => {
   assert.equal(status.hands, false);
   assert.equal(JSON.stringify(status).includes(FAKE_GEMINI_KEY), false);
   const bare = await start(t, { GEMINI_API_KEY: "" });
-  assert.match(bare.ta.app.dive.status().liveWhy!, /no Gemini key/);
+  assert.match(bare.ta.app.dive.status().liveWhy!, /free key from Google/);
   ta.app.dive.store.remember("likes blue");
   const changed = await (await post("/v1/dive/settings", { mode: "private", mouseSpeed: "fast" })).json() as Record<string, any>;
   assert.deepEqual([changed.settings.mode, changed.settings.mouseSpeed, changed.notes], ["private", "fast", ["likes blue"]]);

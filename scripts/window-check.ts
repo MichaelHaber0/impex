@@ -223,6 +223,26 @@ const steps: Array<[string, () => Promise<string>]> = [
     await ask('electron.BrowserWindow.getAllWindows().filter((w) => w.webContents.getURL().includes("/sites/")).forEach((w) => w.destroy()); electron.session.defaultSession.webRequest.onSendHeaders(null);');
     return "it has no key, the app's own page has";
   }],
+  ["T3 Code: the tray names it, the button in the app's page opens its window, and without the internet the window says so", async () => {
+    // T3 Code's real release in this window: scripts/check-t3code.cjs. Here the app itself is looked at, and nothing is downloaded.
+    await ask('globalThis.realFetch = electron.net.fetch; electron.net.fetch = async () => { throw new Error("offline"); };');
+    const t3 = "electron.BrowserWindow.getAllWindows().find((w) => w.getTitle().startsWith(\"T3 Code\"))";
+    try {
+      const entries = (await ask('return menus.flatMap((m) => m.items).find((i) => i.label === "T3 Code")?.submenu?.items.map((i) => i.label) ?? [];')) as string[];
+      expect(entries.join(", ") === "Open T3 Code, Keep running in the background, Stop T3 Code now", `the tray's T3 Code menu has: ${entries.join(", ")}`);
+      await until("the app's page shows the button", 30, async () => Boolean(await ask(`return electron.BrowserWindow.getAllWindows()[0].webContents.executeJavaScript('document.getElementById("t3code-btn")?.hidden === false');`).catch(() => false)));
+      await ask(`return electron.BrowserWindow.getAllWindows()[0].webContents.executeJavaScript('document.getElementById("t3code-btn").click(); 0', true);`);
+      await until("T3 Code's window is open", 20, async () => Boolean(await ask(`return Boolean(${t3});`)));
+      const said = async () => String(await ask(`return ${t3}.webContents.executeJavaScript('document.getElementById("say")?.textContent ?? ""');`).catch(() => ""));
+      await until("the window says that the download failed", 30, async () => /could not be downloaded\. Check the internet connection/.test(await said()));
+      expect(Boolean(await ask(`return ${t3}.webContents.session !== electron.session.defaultSession;`)), "T3 Code's window uses IMPEX's own store");
+      await ask(`${t3}.close();`);
+      await until("its window is gone when closed, not hidden", 10, async () => !(await ask(`return Boolean(${t3});`)));
+      return "no download, and the window says why";
+    } finally {
+      await ask(`${t3}?.destroy(); electron.net.fetch = globalThis.realFetch;`);
+    }
+  }],
   ["a wrong setting", async () => {
     settings("IMPEX_AUTONOMY=sometimes\n");
     kill();
