@@ -4,8 +4,9 @@ export interface BrainCall { id: string; name: string; args: unknown }
 
 /** What a brain tells the session. */
 export interface BrainEvents {
-  /** It listens now. `note`: something the user should know, for example that another model took over. */
-  ready(note?: string): void;
+  /** It listens now. `note`: something the user should know, for example that another model took over. `anew`: it remembers nothing of the talk so far;
+   *  what comes back is told to it first, before anything the user said meanwhile. */
+  ready(note?: string, anew?: boolean): void | Promise<string | undefined>;
   /** What the user said, as it is understood. `more`: add it to the words before. */
   heard(text: string, more: boolean): void;
   /** What it answers. `done`: the answer is complete. */
@@ -32,12 +33,14 @@ export interface Brain {
   see(jpeg: Buffer): void;
   /** Words the user typed, or a note from IMPEX itself. */
   tell(text: string, from?: "user" | "impex"): void;
+  /** It answers nothing any more though the line is open: a new talk, told what counts (`ready` with `anew`). */
+  renew?(): void;
   close(): void;
 }
 
 export interface BrainSetup {
   instructions: string;
   hands: boolean;
-  /** "careful" thinks longer before it acts. */
+  /** "careful" thinks longer before it acts: the private brain itself, the live one with the tool `think`. */
   speed: "fast" | "careful";
 }

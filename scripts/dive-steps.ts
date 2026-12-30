@@ -233,6 +233,20 @@ export function diveSteps(h: Harness): Step[] {
       h.expect(dark < total * 0.9, `the picture is black (${dark} of ${total} dots)`);
       return "words in the bar, the drawings on the pane, and neither in the picture it looks at";
     }],
+    ["what Dive sees can be watched: the film with its time, and it is off again at a click", async () => {
+      const set = (on: boolean) => inside("bar", `const a = document.querySelector("[data-key=preview]"); if (a.checked !== ${on}) a.click(); return a.checked;`);
+      const line = async () => String(await inside("bar", 'return document.getElementById("sight").hidden ? "" : document.getElementById("seen-when").textContent;'));
+      h.expect(await line() === "", "it is there without being asked for");
+      await set(true);
+      await h.until("the film", 15, async () => /^Picture \d+/.test(await line()));
+      const light = Number(await inside("bar", 'const c = document.getElementById("seen"), d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 60) n++; return n / (d.length / 4);'));
+      await shot("3-what-dive-sees");
+      const said = await line();
+      await set(false);
+      await h.until("it is gone", 10, async () => await line() === "");
+      h.expect(light > 0.005, `the film is black (${light})`);
+      return said;
+    }],
     ["with two monitors: one picture of both, and it goes to the other one", async () => {
       const n = Number(await h.ask("return electron.screen.getAllDisplays().length;"));
       if (n < 2) return "one monitor here: not checked";

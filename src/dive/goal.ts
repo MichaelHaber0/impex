@@ -39,6 +39,8 @@ const HAND_IN = /\b(?:turn(?:ed)?|hand(?:ed)?|send) (?:(?:it|them|this|that|ever
 const APPROVES = /^\W*(?:(?:ok(?:ay)?|yes|yep|yeah|sure|it['’]?s (?:fine|good|ok(?:ay)?|right)|(?:it |that )?looks (?:good|fine|great|right)|all good|perfect|great|go ahead|do it|go for it|now|please)\W*)+$/i;
 /** They want it to stop with the work itself. */
 const ENDS_THERE = /^\W*(?:(?:no|wait|stop|ok|please|actually)\W+)*(?:wait|don['’]?t|not yet|hold on|stop)(?: yet)?\W*$|\bnothing (?:else|more)\b|\bleave it (?:open|there|like that|for me)\b|\bstop (?:there|then|after(?:wards)?|when|once)\b|\bi(?:['’]?ll| will) (?:do|take care of|handle) the rest\b/i;
+/** Questions on a page are to be answered, one part of the page after the other. */
+export const hasQuestions = (words: string): boolean => isSchool(words) || isQuestions(words);
 export const pursues = (words: string): boolean => PURSUES.test(words) || isSchool(words) || isQuestions(words);
 /** One answer goes out after the other: after a restart the next one is no second time (not in a mail or chat program, `front`). */
 export const manyAnswers = (words: string): boolean => !MESSAGE.test(words) && (isSchool(words) ? /\b(?:quiz(?:zes)?|tests?|exams?)\b/i.test(words) : isGame(words));
@@ -53,12 +55,12 @@ export function endOf(words: string, since: readonly string[] = []): { kind: "ga
       else if (HAND_IN.test(w) && handIn !== "no") handIn = "asked";
     }
     const kept = handIn === "no";
-    return { kind: "work", handIn, say: "It is finished when every question and every part of the instructions is really answered (scroll to the end, look at each page), read through once and saved"
+    return { kind: "work", handIn, say: "It is finished when every question and every part of the instructions is really answered. Work from the top down: answer all that is in view, see in the picture that each answer is marked, only then scroll on (amount 4), and so on to the last question and each further page. Work each answer out before you click it. Then read it through once and save it"
       + (kept ? ". Do not hand it in: they want to do that themselves." : `, and then${handIn === "asked" ? "" : ", if the page has a button for it,"} handed in there, and the page itself says so (turned in, submitted, a receipt). Handing it in is part of what they want: do not ask. Once the page says it is handed in, press nothing more there, and never Unsubmit.`) };
   }
   if (isGame(words)) return { kind: "game", handIn: "no", say: "A game is finished when the game itself shows its end: the final score, the result of the match or the credits, after all its rounds, levels or questions. A menu, a queue, a loading screen, a lost life or one round is not the end: wait or go on. "
     + "When a clock runs, put all steps of one answer or move into one act. If its protection against automatic play blocks you, never get around it: say so." };
-  if (isQuestions(words)) return { kind: "other", handIn: "no", say: "It is finished when every question they mean has an answer: scroll to the very end and open each further page. If the page is a school test or homework, that goes on through its pages (Next) until it is handed in, unless they said otherwise. A form, an application or a survey is not sent by you on their words so far: say that it is filled in and ready." };
+  if (isQuestions(words)) return { kind: "other", handIn: "no", say: "It is finished when every question they mean has an answer. Work from the top down: answer all that is in view, see in the picture that each answer is marked, only then scroll on (amount 4), and so on to the last question and each further page. If the page is a school test or homework, that goes on through its pages (Next) until it is handed in, unless they said otherwise. A form, an application or a survey is not sent by you on their words so far: say that it is filled in and ready." };
   return { kind: "other", handIn: "no", say: "" };
 }
 
@@ -97,6 +99,8 @@ export interface GoalParts {
   nudge(text: string): void;
   /** What was sent, deleted or paid for this already, in words; "": nothing. */
   did?(): string;
+  /** Questions that were scrolled past without an answer, in words, said once. */
+  passed?(): string | undefined;
   /** How many things were sent or handed in for this, by IMPEX's own record. */
   sent?(): number;
   ended(how: "reached" | "stuck" | "given up", why: string, o: { minutes: number; steps: number; nudges: number; /** Nobody asked for a goal, and it was a small job. */ small: boolean }): void;
@@ -183,6 +187,8 @@ export function createGoal(p: GoalParts): Goal {
     claim(state, why) {
       last = p.now();
       if (state === "reached") {
+        const passed = p.passed?.();
+        if (passed) { claimed = undefined; return { ends: false, say: passed }; }
         if (left()) return { ends: false, say: `The user wants this to go on for ${left()} more minutes. Go on with act: the next round, or make what is there better.` };
         const end_ = endOf(words, since);
         // Its own record, not the model's word: nothing went out, so nothing was handed in.
@@ -194,7 +200,7 @@ export function createGoal(p: GoalParts): Goal {
         if (end_.kind === "work" && end_.handIn === "if it can be" && p.sent && !p.sent() && !doubted) {
           doubted = true;
           claimed = undefined;
-          return { ends: false, say: "IMPEX has no record of a step that handed anything in, so this is probably not the end. Scroll to the very end of the page and back over all of it, and open each further page: answer every question that has no answer yet, then press its button (Submit, Finish, Next) with act. Only if everything is answered and there is no such button, call goal with reached again." };
+          return { ends: false, say: "IMPEX has no record of a step that handed anything in, so this is probably not the end. Go back to the top of the page and down again in small steps (scroll, amount 4): in each part answer every question that has no answer yet before you scroll on. Do the same on each further page. Then press its button (Submit, Finish, Next) with act. Only if everything is answered and there is no such button, call goal with reached again." };
         }
         // Once can be a hope: it has to say it again after a look, with nothing done in between. A few steps nobody called a goal, or a send on the record, are believed at once.
         if ((byItself && (steps < BELIEVED || p.sent?.())) || (claimed?.state === "reached" && claimed.steps === steps)) { const told = small(); end("reached", why); return { ends: true, say: told ? "Good. If you have not told the user yet, say in a few words that it is done; otherwise say nothing." : "Good. Tell the user in one short sentence what was reached." }; }

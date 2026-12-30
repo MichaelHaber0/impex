@@ -717,6 +717,20 @@ public static class ImpexHands
         Go(x, y);
         Thread.Sleep(speed == 0 ? 120 : 25);
     }
+    /** The mouse is where it was sent. Something can hold it back: a game that has caught it, another program, a screen that has just changed. */
+    static void Arrived(int x, int y)
+    {
+        POINT p = new POINT();
+        for (int i = 0; i < 4; i++)
+        {
+            if (GetCursorPos(out p) && Math.Abs(p.X - x) <= 1 && Math.Abs(p.Y - y) <= 1) return;
+            Thread.Sleep(15);
+            Check();
+            Go(x, y);
+        }
+        GetCursorPos(out p);
+        if (Math.Abs(p.X - x) > 1 || Math.Abs(p.Y - y) > 1) throw new HandsProblem("The mouse did not get there (it is at " + p.X + ", " + p.Y + " instead of " + x + ", " + y + "), so nothing was pressed. Look again.", "changed");
+    }
     /** The last look before a button goes down: nothing of IMPEX's own, and nothing Windows would swallow. */
     static void Allowed(int x, int y)
     {
@@ -1168,14 +1182,35 @@ public static class ImpexHands
         return m;
     }
 
-    static Dictionary<string, object> List(int sx, int sy, int sw, int sh, string find)
+    /** Whether this field holds an answer; null: it takes none. Only yes or no goes out, never what stands in it. */
+    static object Answered(AutomationElement e, string type)
+    {
+        if (type == "RadioButton") { object on = e.GetCachedPropertyValue(SelectionItemPattern.IsSelectedProperty, true); return on is bool ? on : null; }
+        if (type == "CheckBox") { object how = e.GetCachedPropertyValue(TogglePattern.ToggleStateProperty, true); return how is ToggleState ? (object)((ToggleState)how != ToggleState.Off) : null; }
+        if (type != "Edit" && type != "ComboBox") return null;
+        object secret = e.GetCachedPropertyValue(AutomationElement.IsPasswordProperty, true);
+        if (secret is bool && (bool)secret) return null;
+        object only, value;
+        // Asked one by one: an old program refuses to say what stands in its password field, and in one question for all that would lose the whole list.
+        try { only = e.GetCurrentPropertyValue(ValuePattern.IsReadOnlyProperty, true); value = e.GetCurrentPropertyValue(ValuePattern.ValueProperty, true); } catch (Exception) { return null; }
+        if (!(value is string) || (type == "Edit" && only is bool && (bool)only)) return null;
+        string v = ((string)value).Trim();
+        return v.Length > 0 && !(type == "ComboBox" && Regex.IsMatch(v, @"^(?:[-\u2013\u2026. ]+|(?:please )?(?:select|choose|pick)\b.*)$", RegexOptions.IgnoreCase));
+    }
+    /** Which radio buttons belong together: "the 2nd of 4", as a browser and most programs say it. Without it only the distances are left. */
+    static void Placed(AutomationElement e, Dictionary<string, object> one)
+    {
+        object at = Property(e, 30152), of = Property(e, 30153); // position in set, size of set
+        if (at is int && of is int && (int)at > 0 && (int)of >= (int)at) { one["pos"] = at; one["size"] = of; }
+    }
+    static Dictionary<string, object> List(int sx, int sy, int sw, int sh, string find, bool words)
     {
         IntPtr f = Outside();
         var items = Within(9000, delegate()
         {
             var cache = new CacheRequest { TreeScope = TreeScope.Element };
-            foreach (var p in new[] { AutomationElement.NameProperty, AutomationElement.ControlTypeProperty, AutomationElement.BoundingRectangleProperty, AutomationElement.IsEnabledProperty }) cache.Add(p);
-            var kinds = new OrCondition(worthListing.Select(delegate(ControlType t) { return (Condition)new PropertyCondition(AutomationElement.ControlTypeProperty, t); }).ToArray());
+            foreach (var p in new[] { AutomationElement.NameProperty, AutomationElement.ControlTypeProperty, AutomationElement.BoundingRectangleProperty, AutomationElement.IsEnabledProperty, AutomationElement.IsPasswordProperty, AutomationElement.RuntimeIdProperty, SelectionItemPattern.IsSelectedProperty, TogglePattern.ToggleStateProperty }) cache.Add(p);
+            var kinds = new OrCondition((words ? worthListing.Concat(new[] { ControlType.Text }) : worthListing).Select(delegate(ControlType t) { return (Condition)new PropertyCondition(AutomationElement.ControlTypeProperty, t); }).ToArray());
             var seen = new AndCondition(kinds, new PropertyCondition(AutomationElement.IsOffscreenProperty, false));
             AutomationElementCollection all;
             using (cache.Activate()) all = AutomationElement.FromHandle(f).FindAll(TreeScope.Descendants, seen);
@@ -1187,10 +1222,15 @@ public static class ImpexHands
                 double cx = r.X + r.Width / 2, cy = r.Y + r.Height / 2;
                 if (cx < sx || cy < sy || cx >= sx + sw || cy >= sy + sh) continue;
                 string name = Clean(e.Cached.Name), type = TypeName(e.Cached.ControlType);
-                if (name.Length == 0 && type != "Edit" && type != "ComboBox") continue;
+                if (name.Length == 0 && type != "Edit" && type != "ComboBox" && type != "RadioButton" && type != "CheckBox") continue;
                 if (!string.IsNullOrEmpty(find) && !Alike(name, find)) continue;
-                list.Add(Map("name", Cut(name, 90), "type", type, "x", (int)cx, "y", (int)cy, "on", e.Cached.IsEnabled));
-                if (list.Count >= 150) break;
+                var one = Map("name", Cut(name, 90), "type", type, "x", (int)cx, "y", (int)cy, "w", (int)r.Width, "h", (int)r.Height, "on", e.Cached.IsEnabled);
+                if (type == "Text") { one["name"] = Cut(name, 300); list.Add(one); if (list.Count >= 400) break; continue; }
+                object set = Answered(e, type);
+                if (set != null) { one["set"] = set; int[] id = e.GetRuntimeId(); if (id != null) one["id"] = string.Join(".", id.Select(delegate(int n) { return n.ToString(); }).ToArray()); }
+                if (set != null && type == "RadioButton") Placed(e, one);
+                list.Add(one);
+                if (list.Count >= (words ? 400 : 150)) break;
             }
             return list;
         });
@@ -1198,6 +1238,54 @@ public static class ImpexHands
         var m = Map("items", items);
         Describe(m, f);
         return m;
+    }
+
+    // ---------- words on the screen ----------
+    /** Windows' own reader of words in pictures (Windows 10 and later). It is asked by the names of its parts, so that an older Windows still compiles this. */
+    static List<Dictionary<string, object>> ReadWords(int x, int y, int w, int h)
+    {
+        try
+        {
+            if (w < 8 || h < 8) return new List<Dictionary<string, object>>();
+            int k = Math.Max(w, h) <= 1200 ? 2 : 1; // small letters are read better when they are larger
+            var bytes = new byte[w * k * h * k * 4];
+            using (var shot = new Bitmap(w, h, PixelFormat.Format32bppArgb))
+            using (var big = new Bitmap(w * k, h * k, PixelFormat.Format32bppArgb))
+            {
+                using (var g = Graphics.FromImage(shot)) g.CopyFromScreen(x, y, 0, 0, shot.Size);
+                using (var g = Graphics.FromImage(big)) { g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.DrawImage(shot, 0, 0, w * k, h * k); }
+                var lockedBits = big.LockBits(new Rectangle(0, 0, w * k, h * k), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+                try { for (int row = 0; row < h * k; row++) Marshal.Copy(new IntPtr(lockedBits.Scan0.ToInt64() + (long)row * lockedBits.Stride), bytes, row * w * k * 4, w * k * 4); } finally { big.UnlockBits(lockedBits); }
+            }
+            const string from = ", Windows.Foundation, ContentType=WindowsRuntime";
+            var net = System.Reflection.Assembly.Load("System.Runtime.WindowsRuntime, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089");
+            Type engine = Type.GetType("Windows.Media.Ocr.OcrEngine" + from, true), picture = Type.GetType("Windows.Graphics.Imaging.SoftwareBitmap" + from, true), format = Type.GetType("Windows.Graphics.Imaging.BitmapPixelFormat" + from, true), result = Type.GetType("Windows.Media.Ocr.OcrResult" + from, true);
+            Type aLine = Type.GetType("Windows.Media.Ocr.OcrLine" + from, true), aWord = Type.GetType("Windows.Media.Ocr.OcrWord" + from, true);
+            object reader = engine.GetMethod("TryCreateFromUserProfileLanguages").Invoke(null, null);
+            if (reader == null) throw new HandsProblem("Windows has no reader for the language of this computer.", "failed");
+            object buffer = net.GetType("System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions", true).GetMethod("AsBuffer", new[] { typeof(byte[]) }).Invoke(null, new object[] { bytes });
+            object bitmap = picture.GetMethods().First(delegate(System.Reflection.MethodInfo i) { return i.Name == "CreateCopyFromBuffer" && i.GetParameters().Length == 4; }).Invoke(null, new object[] { buffer, Enum.ToObject(format, 87), w * k, h * k });
+            object asked = engine.GetMethod("RecognizeAsync").Invoke(reader, new[] { bitmap });
+            var asTask = net.GetType("System.WindowsRuntimeSystemExtensions", true).GetMethods().First(delegate(System.Reflection.MethodInfo i) { return i.Name == "AsTask" && i.GetParameters().Length == 1 && i.GetParameters()[0].ParameterType.Name == "IAsyncOperation`1"; }).MakeGenericMethod(result);
+            var task = (Task)asTask.Invoke(null, new[] { asked });
+            if (!task.Wait(5000)) throw new HandsProblem("Reading the words took too long.", "failed");
+            object read = task.GetType().GetProperty("Result").GetValue(task, null);
+            var list = new List<Dictionary<string, object>>();
+            foreach (object l in (IEnumerable)result.GetProperty("Lines").GetValue(read, null))
+            {
+                double left = double.MaxValue, top = double.MaxValue, right = 0, bottom = 0;
+                foreach (object word in (IEnumerable)aLine.GetProperty("Words").GetValue(l, null))
+                {
+                    object r = aWord.GetProperty("BoundingRect").GetValue(word, null);
+                    Func<string, double> of = delegate(string n) { return Convert.ToDouble(r.GetType().GetProperty(n).GetValue(r, null)); };
+                    left = Math.Min(left, of("X")); top = Math.Min(top, of("Y")); right = Math.Max(right, of("X") + of("Width")); bottom = Math.Max(bottom, of("Y") + of("Height"));
+                }
+                if (right > left) list.Add(Map("text", Cut(Clean((string)aLine.GetProperty("Text").GetValue(l, null)), 300), "x", x + (int)(left / k), "y", y + (int)(top / k), "w", (int)((right - left) / k), "h", (int)((bottom - top) / k)));
+            }
+            return list;
+        }
+        catch (HandsProblem) { throw; }
+        catch (Exception e) { throw new HandsProblem("Windows cannot read the words here: " + (e.InnerException ?? e).Message, "failed"); }
     }
 
     // ---------- what lies in a folder ----------
@@ -1482,12 +1570,14 @@ public static class ImpexHands
                 return list == null ? null : Map("options", list);
             }
             case "files": return Map("files", Files(new IntPtr(Convert.ToInt64(m["win"])), Str(m, "name")));
-            case "controls": return List(x, y, Int(m, "w"), Int(m, "h"), Str(m, "find"));
+            case "controls": return List(x, y, Int(m, "w"), Int(m, "h"), Str(m, "find"), Bool(m, "words"));
+            case "read": return Map("lines", ReadWords(x, y, Int(m, "w"), Int(m, "h")));
             case "move": Glide(x, y); return null;
             case "click":
             {
                 bool right = Str(m, "button") == "right";
                 Glide(x, y);
+                Arrived(x, y);
                 StillThere(m, delegate() { return Under(x, y); }, WindowFromPoint(new POINT { X = x, Y = y }));
                 for (int i = 0; i < Math.Max(1, Math.Min(3, Int(m, "count"))); i++)
                 {

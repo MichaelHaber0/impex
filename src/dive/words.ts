@@ -9,6 +9,12 @@ const STOP = /^\W*(?:(?:ok|okay|no|hey|impex|please|wait|oh)\W+)*(?:stop|halt|ab
 /** "Stop!", "no wait, stop that": the whole sentence says stop, so "stop the music" is a wish like any other. */
 export const saysStop = (words: string): boolean => words.length < 60 && STOP.test(words);
 
+const KINDLY = String.raw`^\W*(?:(?:ok|okay|hey|impex|dive|please|now|and)\W+)*`, REST = String.raw`(?:\W+(?:it|that|this|now|please|impex|dive|working|here|again|for (?:a|one) (?:moment|minute|second|sec|bit|while)))*\W*$`;
+const PAUSE = new RegExp(`${KINDLY}(?:pause|take a break)${REST}`, "i"), RESUME = new RegExp(`${KINDLY}(?:resume|unpause|continue|go on|go ahead|carry on|keep going)${REST}`, "i");
+/** "Pause": the job stays, nothing is done until "go on" (owner, 2026-12-30). */
+export const saysPause = (words: string): boolean => words.length < 60 && PAUSE.test(words);
+export const saysResume = (words: string): boolean => words.length < 60 && RESUME.test(words);
+
 /** Whether the whole sentence is made of these and nothing else: "ok" is a yes, "ok wait" and "yes, but not to Sam" are not. */
 const only = (list: string) => { const all = new RegExp(`^\\W*(?:(?:${list})(?![\\w'’])\\W*)+$`, "i"); return (words: string): boolean => words.length < 80 && all.test(words); };
 const POLITE = "please|now|thanks?|thank you|impex|oh|well|um+|uh+|hm+";

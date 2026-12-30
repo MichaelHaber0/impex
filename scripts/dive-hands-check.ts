@@ -2,7 +2,8 @@
 // a second program that plays the user (its input is not marked as IMPEX's). In CI only: it moves the mouse.
 //
 //   node scripts/dive-hands-check.ts
-import { spawn, type ChildProcess } from "node:child_process";
+import { inView } from "../src/dive/answers.ts";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -536,6 +537,25 @@ while ((Get-Date) -lt $end) { $f = New-Object Windows.Forms.Form; $f.TopMost = $
     expect(all.typed === "moved" && / nr=1234 code=0$/.test(String(all.title).replace(/ - .*$/, "").replace(/ and .*$/, "")), `the password: ${text}`);
     return text;
   }],
+  ["the answers on that page: which question has none yet, and a click on one is seen in the list (owner, 2026-12-30)", async () => {
+    const all = { x: 0, y: 0, w: 4000, h: 3000 }, list = async () => (await hands.controls(all)).items;
+    const open = (items: Awaited<ReturnType<typeof list>>) => inView(items).open.map((i) => items[i]!.name);
+    const before = await list(), first = before.find((i) => i.name === "choice 01");
+    expect(first?.type === "RadioButton" && first.set === false, `an answer nobody chose: ${JSON.stringify(first)}`);
+    if (!before.some((i) => i.pos)) console.log(execFileSync("powershell", ["-NoProfile", "-Command", "Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes; [System.Windows.Automation.AutomationElement].GetFields() | ? Name -match 'Set|Position' | % Name; [System.Windows.Automation.AutomationElement].GetFields('Instance,NonPublic') | % { $_.Name + ' ' + $_.FieldType }"], { encoding: "utf8" }));
+    expect(before.filter((i) => /^choice/.test(i.name)).map((i) => `${i.pos}/${i.size}`).join() === "1/3,2/3,3/3,1/3,2/3,3/3", `which belong together: ${JSON.stringify(before.filter((i) => /^choice/.test(i.name)))}`);
+    const bare = before.filter((i) => /^pick/.test(i.name)), seen = inView(before);
+    console.log(`answers without a group: ${bare.map((i) => `${i.name} ${i.pos}/${i.size} ${i.set}`).join(", ")}`);
+    expect(bare.length === 8 && [...seen.open, ...seen.maybe].some((n) => before[n]!.name === "pick 11"), `the second question of those is not taken for answered: ${JSON.stringify(bare)}`);
+    expect(["choice 00", "choice 02", "choice 10", "choice 12"].every((n) => open(before).includes(n)), `both questions are open: ${JSON.stringify(open(before))}`);
+    await hands.click({ x: first!.x, y: first!.y }, "left", 1);
+    await sleep(500);
+    const after = await list(), left = open(after);
+    expect(after.find((i) => i.name === "choice 01")?.set === true, "the click is not in the list");
+    expect(!left.includes("choice 00") && left.includes("choice 11"), `only the second is open: ${JSON.stringify(left)}`);
+    const name = after.find((i) => i.name === "Your name here"), code = after.find((i) => i.name === "Secret code");
+    expect(typeof name?.set === "boolean" && code?.set === undefined, `a field says whether it is empty, a password field nothing: ${JSON.stringify([name, code])}`);
+  }],
   // The browser draws these boxes without a window of their own, and the page's window lies over them: Windows named the page there (E-1822).
   ["a box of the browser over a page: its buttons are known by their names, and so are the words beside a tick box", async () => {
     const all: Record<string, unknown> = {};
@@ -544,7 +564,7 @@ while ((Get-Date) -lt $end) { $f = New-Object Windows.Forms.Form; $f.TopMost = $
     const looked = async (at: { x: number; y: number }) => { const t = Date.now(), c = await hands.at(at), ms = Date.now() - t; return { name: c.name, type: c.type, ms, texts: (await hands.box(at)).texts, focus: (await hands.focus()).control?.name }; };
     if (edge) await arm(); else await openPage();
     all.words = await looked(on(560, 332));
-    all.blank = await looked(on(700, 420));
+    all.blank = await looked(on(700, 480));
     await hands.click(on(450, 262), "left", 1); // "Ask me": the page asks with confirm()
     const ok = await button("OK");
     all.confirm = await looked(ok);
@@ -664,6 +684,8 @@ async function openPage(): Promise<void> {
 <div ${stands(400, 60, 200, 160)}>Drop here to delete for good</div><h1 ${stands(20, 240, 360, 40)}>Delete these 14 photos? Y / N</h1>
 <button id="ask" ${stands(400, 250, 100, 24)}>Ask me</button><a href="ms-settings:about" ${stands(520, 250, 100, 24)}>Settings</a>
 <label ${stands(400, 320, 240, 24)}><input id="tick" type="checkbox"> Delete all photos at once</label>
+${[0, 1].map((q) => [0, 1, 2].map((o) => `<label ${stands(700, 60 + q * 90 + o * 30, 200, 24)}><input type="radio" name="answer${q}"> choice ${q}${o}</label>`).join("")).join("")}
+${[0, 1].map((q) => [0, 1, 2, 3].map((o) => `<div role="radio" tabindex="0" aria-checked="${q + o === 0}" ${stands(700, 250 + q * 110 + o * 20, 200, 18)}>pick ${q}${o}</div>`).join("")).join("")}
 <iframe ${stands(400, 355, 240, 40)} srcdoc="<body style='margin:0'><input aria-label='ZIP' style='width:200px;height:26px'></body>"></iframe>
 <iframe ${stands(20, 300, 300, 80)} srcdoc="<body contenteditable style='margin:0;height:70px'></body>"></iframe>
 <script>const nr = document.querySelector("#nr"), code = document.querySelector("#code"), say = () => { document.title = "Dive page nr=" + nr.value + " code=" + code.value.length; };

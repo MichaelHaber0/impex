@@ -9,7 +9,8 @@ import { COARSE, ends, isPress, overlap, paper, readLines, sheet } from "./draw.
 import { arrived, disturbed, gridFor, inked, sketch, thickness, type Grey, type Stroke } from "./sketch.ts";
 import type { PictureMaker } from "./picture.ts";
 import { macKeys } from "./mac/keys.ts";
-import { HandsError, was, type Hands, type Was } from "./hands.ts";
+import type { Aim } from "./aim.ts";
+import { HandsError, was, type Hands, type Listed, type Was } from "./hands.ts";
 import { BUTTON, changesLine, copiesHere, copiesSecret, enterSends, isLauncher, isPasswordWindow, isTerminal, judge, LOOKUP_FIELD, mayBeNamed, meant, moves, mustSay, notWritten, presses, takesLines, talks, writes, type Control, type Decision, type Front, type Kind, type Lacking, type RuleOf } from "./policy.ts";
 
 const ANSWER = /^Press “(?:submit|answer|guess|check)(?: (?:my |your |the )?(?:answer|guess|word))?”/i;
@@ -40,7 +41,7 @@ export interface StepWorld {
   hands: Hands;
   screen(): Rect;
   /** The controls listed last, by their number, in real pixels. */
-  listed: Map<number, Point & { name: string; type: string }>;
+  listed: Map<number, Listed>;
   /** What the user said lately and what of it still counts for a step of this kind. */
   words(kind: Kind): string;
   /** A wish of theirs is done by a step of this kind: said right before the press, because IMPEX can end in the middle of it. The answer takes it back. */
@@ -71,6 +72,10 @@ export interface StepWorld {
   halted(): string | undefined;
   signal: AbortSignal;
   sleep?(ms: number): Promise<void>;
+  /** Asked before a step: why it must wait (questions in view have no answer yet), or a smaller amount for it. */
+  before?(step: Step): Promise<{ why?: string; amount?: number; at?: Point; /** Where the thing it names really is. */ aim?: Aim } | undefined>;
+  /** What was seen after it, for the model. */
+  after?(step: Step): Promise<string | undefined>;
   /** Makes a picture of these words to draw after. */
   picture?: PictureMaker;
 }
@@ -124,6 +129,12 @@ const notPressed = (step: Step, e: unknown): boolean => e instanceof HandsError 
 /** Something says that nothing may move any more. */
 class Held extends Error {}
 
+const SOLID = /^(?:RadioButton|CheckBox|Button|Edit|ComboBox)$/;
+/** Something else that is pressed by itself stands at the place where the window says the control is. */
+function covered(aim: Aim, there: Control): boolean {
+  const a = aim.name.toLowerCase().trim(), b = there.name.toLowerCase().trim();
+  return aim.by === "window" && SOLID.test(aim.type ?? "") && SOLID.test(there.type) && a !== "" && b !== "" && !a.includes(b) && !b.includes(a);
+}
 const quoted = (s: string) => `"${s.replace(/\s+/g, " ").trim().slice(0, 60)}"`;
 const named = (step: Step, c?: Control) => (c?.name ? ` ${quoted(c.name)}` : step.target ? ` ${quoted(step.target)}` : "");
 const keyed = (chords: readonly string[][]) => chords.map((c) => c.join("+")).join(" ");
@@ -133,6 +144,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
   const sleep = w.sleep ?? ((ms: number) => pause(ms));
   let front: Front | undefined;
   let done = 0;
+  let aim_: Aim | undefined; // found for the step at hand
   let moved = false; // what the picture and the list showed lies elsewhere now
   for (const [i, step] of steps.entries()) {
     const label = `${i + 1}. ${step.do.replace("_", " ")}`;
@@ -145,10 +157,16 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
       await w.untilWritten?.();
       still();
       // The places all come from the picture before the first step (owner, 2026-12-29: "its mouse placement is off").
-      if (moved && PLACED.has(step.do) && (step.control !== undefined || step.x !== undefined)) return stopHere(MOVED);
-      const said = await one(step);
+      if (moved && PLACED.has(step.do) && (step.control !== undefined || step.x !== undefined) && !(step.do === "click" && step.x !== undefined && step.target)) return stopHere(MOVED);
+      const wait = await w.before?.(step);
+      if (moved && step.x !== undefined && PLACED.has(step.do) && !wait?.why && !wait?.aim?.carried) return stopHere(MOVED); // unless it was found again by itself
+      if (wait?.why) return stopHere(wait.why);
+      still();
+      aim_ = wait?.aim;
+      const said = await one({ ...step, ...(wait?.amount === undefined ? {} : { amount: wait.amount }), ...(wait?.at ?? {}) });
+      const seen = typeof said === "string" ? await w.after?.(step) : undefined;
       if (movesPage(step)) { moved = true; w.listed.clear(); }
-      if (typeof said === "string") { lines.push(`${label}${clean(said)}`); done++; } else return stopHere(said.why);
+      if (typeof said === "string") { lines.push(`${label}${clean(said)}${seen ? ` ${seen}` : ""}`); done++; } else return stopHere(said.why);
     } catch (e) {
       if (e instanceof HandsError && e.code === "taken") {
         const back = await w.untilIdle();
@@ -173,6 +191,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
 
   /** The place a step means, in real pixels. */
   function place(step: Step): Point | undefined {
+    if (aim_) return aim_.at;
     if (step.control !== undefined) {
       const c = w.listed.get(step.control);
       if (!c) throw new Error(`There is no control ${step.control} in the last list. Ask for controls again.`);
@@ -271,13 +290,15 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
     if (step.do === "drag" && (step.to_x === undefined || step.to_y === undefined)) return { why: "drag needs to_x and to_y." };
     const end = step.do === "drag" ? toPixel({ x: step.to_x!, y: step.to_y! }, w.screen()) : undefined;
     const listed = step.control === undefined ? undefined : w.listed.get(step.control);
-    let place = at, aim = listed ? undefined : step.target;
+    let place = at, aim = listed || aim_ ? undefined : step.target;
+    const meant_ = aim_;
     const look = async (): Promise<Seen> => {
       let found = await w.hands.at(place, aim);
       if (found.front.own) { await w.makeWay(toShare(place, w.screen())); found = await w.hands.at(place, aim); }
       if (toWrite && BUTTON.test(found.type)) throw new Error(`There is ${quoted(found.name || found.type)}, which is pressed and not written in. Look at the screen again and click the field.`);
       place = { x: found.x, y: found.y };
       aim = undefined; // found: from now on it is this place
+      if (meant_ && covered(meant_, found)) throw new Error(`${quoted(found.name)} (${found.type}) lies over ${quoted(meant_.name)} there, so nothing was pressed. Look what it is, close it or scroll a little, then do it again.`);
       const { front: there, x: _x, y: _y, ...control } = found;
       const over = end ? await w.hands.at(end) : undefined;
       return { control, front: there, at: place, ...(listed ? { listed: { name: listed.name, type: listed.type } } : {}), ...(over && end ? { end, to: { control: over, front: over.front } } : {}) };
@@ -385,7 +406,14 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
       }
       rest = rest.slice(piece.length);
     }
-    return `${into ? ` into ${quoted(into)}` : ""}: done (${typed} characters).`;
+    return `${into ? ` into ${quoted(into)}` : ""}: done (${typed} characters).${await arrived_(text, into)}`;
+  }
+  /** What was typed is in the field, as far as the computer can say what stands in it. */
+  async function arrived_(text: string, into: string): Promise<string> {
+    const bare = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+    const now = into && !text.includes("\n") ? (await focus().catch(() => undefined))?.control : undefined;
+    if (now?.name !== into || now.password || now.value === undefined || now.value.length > 1900 || bare(now.value).includes(bare(text).slice(-200))) return "";
+    return " But the field does not hold all of it now: look at it, and write what is missing or write it anew.";
   }
 
   /** A drawing with the mouse (ADR-0444): only on empty paper in the one window that was looked at, and what arrived there is measured, not believed. */
@@ -557,6 +585,10 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
         if (!text) return { why: "Give the words in text." };
         const at = place(step); // "type this there": into the field, then
         if (at) { const clicked = await press({ ...step, do: "click", effect: "nothing" }, at, true); if (typeof clicked !== "string") return clicked; }
+        // Only a short one in a field that surely has one line: a paragraph of an essay is written on.
+        // A second answer takes the place of the first: "10" and then "6" stood there as "106" (Google's real model, 2026-12-30).
+        const there = at && w.answers?.() ? (await focus()).control : undefined;
+        if (there && /^(?:Edit|ComboBox)$/.test(there.type) && there.lines === false && !there.password && there.value?.trim() && there.value.length <= 60) { const why = await keys({ ...step, do: "keys" }, await asked({ ...step, do: "keys", keys: "ctrl+a" })); if (why) return { why }; }
         return type({ ...step, x: undefined, y: undefined, control: undefined }, text);
       }
       case "keys": {

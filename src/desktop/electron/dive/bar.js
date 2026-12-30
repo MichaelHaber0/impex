@@ -7,7 +7,7 @@ const COLORS = { yellow: "#ffff00", red: "#ff4d4d", green: "#37e05b", blue: "#4d
 const send = (m) => window.dive.send(m);
 const MAC = /Macintosh/.test(navigator.userAgent);
 
-let state = "connecting", settings = {}, status = {}, open = false, hears = true, held = false; // held: a long job waits for IMPEX to come back
+let state = "connecting", settings = {}, status = {}, open = false, hears = true, held = false, doing = ""; // held: a long job waits for IMPEX to come back
 
 // ---------- what is going on ----------
 const SAYS = {
@@ -17,8 +17,13 @@ const SAYS = {
 function show(next) {
   state = next;
   document.body.dataset.state = next;
-  box.placeholder = next === "listening" ? (micIsOn() ? "Listening. Talk or type" : "Type what you need") : SAYS[next] ?? "";
+  box.placeholder = next === "listening" ? (micIsOn() ? "Listening. Talk or type" : "Type what you need") : next === "working" && doing ? `${doing}…  Esc twice stops me` : next === "paused" && doing ? doing : SAYS[next] ?? "";
   $("stop").hidden = !["thinking", "working", "paused", "review"].includes(next) && !(held && next === "connecting");
+  const rests = next === "paused" && Boolean(doing);
+  $("pause").hidden = !(rests || ["thinking", "working"].includes(next));
+  $("pause").dataset.rests = String(rests);
+  $("pause").title = rests ? "Go on" : "Pause";
+  $("pause").setAttribute("aria-label", $("pause").title);
   send({ t: "busy", on: ["thinking", "working", "paused", "review"].includes(next) });
 }
 
@@ -138,17 +143,17 @@ small.width = 96; small.height = 54;
 const pen = canvas.getContext("2d", { alpha: false }), smallPen = small.getContext("2d", { alpha: false, willReadFrequently: true });
 const shape = document.createElement("canvas"), shapePen = shape.getContext("2d", { alpha: false, willReadFrequently: true });
 shape.width = MOTION.W; shape.height = MOTION.H;
-let watching = 0, before = null, wanted = [];
+let watchedAt = 0, watching = 0, before = null, wanted = [];
 let filmedAt, source; // when the last picture came onto the film; what is filmed
 /** Looked at here up to ten times a second; Google's live model takes one picture a second, so what lies between goes along as small ones. */
 const GLANCE_MS = 100, SEND_MS = 1000, SHEET_MS = 6000, MOMENT_MS = 350, MOMENTS = 6;
 let gap = GLANCE_MS, glancedAt = 0, later, sender, sentAt = 0, unsent = false, last = null, movedAt = 0;
 let moments = [], sheetAt = 0, happened = []; // happened: what IMPEX's helper and this page noticed, in words
-let eye = "off", failures = 0, again_;
+let eye = "off", failures = 0, saidLost = false, again_;
 
 /** A screen that stands still gives no new pictures, so the time of the last one says from when on this is what the screen shows. */
-function film_(mine) { film.requestVideoFrameCallback(() => { if (mine !== watching) return; filmedAt = Date.now(); film_(mine); glance(); }); }
-function forget() { moments = []; happened = []; last = null; }
+function film_(mine) { film.requestVideoFrameCallback(() => { if (mine !== watching) return; filmedAt = Date.now(); failures = 0; film_(mine); glance(); }); }
+function forget() { moments = []; happened = []; last = null; sight.forget(); }
 async function watchScreen(m) {
   const mine = ++watching;
   clearTimeout(again_);
@@ -160,19 +165,20 @@ async function watchScreen(m) {
   forget();
   source = m.source ? m : undefined;
   if (m.look !== undefined) wanted.push(m.look);
-  if (!m.source) { wanted = []; failures = 0; return eyeIs(); }
+  if (!m.source) { wanted = []; failures = 0; saidLost = false; return eyeIs(); }
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { mandatory: { chromeMediaSource: "desktop", chromeMediaSourceId: m.source, maxWidth: m.w, maxHeight: m.h, maxFrameRate: 10 } } });
     if (mine !== watching) { for (const t of stream.getTracks()) t.stop(); return; }
     film.srcObject = stream;
+    watchedAt = Date.now();
     for (const t of stream.getTracks()) t.onended = () => { if (mine === watching) lostSight(); };
     film_(mine);
     await film.play();
     const k = Math.min(1, 1600 / Math.max(film.videoWidth, film.videoHeight));
     canvas.width = Math.round(film.videoWidth * k);
     canvas.height = Math.round(film.videoHeight * k);
-    if (failures) words("note", "I can see the screen again.");
-    failures = 0;
+    if (saidLost) words("note", "I can see the screen again.");
+    saidLost = false;
     eyeIs();
     for (const look of wanted.splice(0)) picture(look);
   } catch { if (mine === watching) lostSight(); }
@@ -181,7 +187,8 @@ async function watchScreen(m) {
 function lostSight(quiet = false) { // quiet: macOS has not allowed it yet, and what is missing is said elsewhere
   watching++;
   film.srcObject = null;
-  if (!failures++ && !quiet) note("I can't see the screen right now: this computer gives no picture of it. I keep trying.");
+  failures++;
+  if (!saidLost && !quiet) saidLost = true, note("I can't see the screen right now: this computer gives no picture of it. I keep trying.");
   eyeIs();
   clearTimeout(again_);
   again_ = setTimeout(() => send({ t: "watch-again" }), Math.min(30_000, 2000 * 2 ** (failures - 1)));
@@ -209,6 +216,7 @@ function glance() {
   shapePen.drawImage(film, 0, 0, MOTION.W, MOTION.H);
   const now = greyOf(shapePen.getImageData(0, 0, MOTION.W, MOTION.H).data), m = last ? motion(last, now) : { share: 0 };
   last = now;
+  sight.moved(m.share);
   if (m.share >= 0.01) {
     movedAt = glancedAt;
     const dir = direction(way, m, glancedAt);
@@ -279,9 +287,11 @@ function course() {
 /** The sign that somebody looks: always true, also when it cannot be. */
 const EYE = {
   live: "I see your screen live. Press to switch it off", slow: "I see your screen, but only every few seconds: Google's free minute is nearly used up. Press to switch it off",
+  old: "The picture I get of your screen is old. I ask for a new one and don't go by this one",
   hidden: "I'm not looking: passwords can be seen, or I can't tell whether some can", lost: "I can't see the screen right now. I keep trying", off: "I don't see your screen. Press to let me see it",
   none: "Nobody looks at your screen: Private is chosen, or Google does not answer",
 };
+const sight = createSight({ $, film, state: () => ({ on: Boolean(settings.preview) && $("settings").hidden && !away, eye: $("eye").dataset.eye, ready: ready_(), shownAt: filmedAt, sentAt, stopped: state === "stopped" }) });
 function eyeIs(next = eye) {
   eye = next;
   const is = !open ? "none" : settings.watch === false ? "off" : eye === "none" ? "none" : failures ? "lost" : eye;
@@ -312,6 +322,7 @@ setInterval(() => {
   eyeIs();
   if (!open || !film.srcObject) return;
   if (film.srcObject.getVideoTracks()[0]?.readyState !== "live") return lostSight();
+  if (filmedAt === undefined && Date.now() - watchedAt > 15_000) return lostSight(!failures); // a film without a first picture: begun anew
   if (wanted.length && ready_()) for (const look of wanted.splice(0)) picture(look);
   else glance(); // a last change that no newer picture followed
 }, 1000);
@@ -433,6 +444,7 @@ function halt() {
   note("Stopped. I won't go on with that job.");
 }
 $("stop").onclick = halt;
+$("pause").onclick = () => send({ t: "pause", on: $("pause").dataset.rests !== "true" });
 $("hide").onclick = () => send({ t: "hide" });
 $("close").onclick = () => send({ t: "close" });
 addEventListener("keydown", (e) => {
@@ -459,6 +471,8 @@ window.dive.on((m) => {
     case "happened": happened = [...happened, { at: m.at, text: m.text }].slice(-20); break;
     case "mode": hears = m.mode === "live" || status.hears !== false; if (settings.mic && hears && !ears) void micOn(); if (!hears && ears) micOff(); break;
     case "state": if (m.state !== "connecting") held = false; show(m.state); break;
+    case "sight": case "aim": case "did": case "mouse": sight.hear(m); break;
+    case "doing": doing = m.text; if (state === "working" || state === "paused") show(state); break;
     case "heard": if (!m.typed) send({ t: "spoken" }); words("said", ""); answered = true; words("heard", m.text); break;
     case "said": said(m); break;
     case "voice": speak(m.d); break;

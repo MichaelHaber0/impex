@@ -7,7 +7,8 @@
 // - a session with video ends after two minutes unless the server may shorten its memory (contextWindowCompression);
 // - a connection lasts about an hour; goAway comes before, and a session goes on with the last resumption handle;
 // - 120 seconds without a message from this side end it, so silence is sent when there is nothing else;
-// - tools either stop the conversation until they are answered (BLOCKING) or not; with a thinking level only the second is allowed.
+// - tools either stop the conversation until they are answered (BLOCKING) or not; with a thinking level only the second is allowed, and on a
+//   free key no tool is called at all then (2026-12-30). So no thinking level is ever sent: think.ts does the slow part.
 import type { ToolSpec } from "../models/types.ts";
 import { forGoogle } from "./actions.ts";
 import type { Brain, BrainEvents, BrainSetup } from "./brain.ts";
@@ -54,6 +55,9 @@ export function liveUrl(baseUrl: string, key: string): string {
   return `${local ? "ws" : "wss"}://${u.host}${PATH}?key=${encodeURIComponent(key)}`;
 }
 
+/** How long the start of a new talk waits for what the model has to know, and how much is kept of what they say meanwhile (seconds of sound). */
+const BRIEF_MS = 6_000, KEPT_SOUND = 15 * 32_000;
+
 /** Google's own words for "this key or model cannot": no other try with the same one helps. */
 const REFUSED = /quota|exhausted|rate.?limit|billing|not (?:found|supported|available|enabled)|permission|denied|api.?key|unauthenticated|leaked|invalid.?argument|location/i;
 
@@ -72,17 +76,15 @@ interface ServerMessage {
 }
 
 export function setupMessage(model: string, o: Pick<LiveOptions, "setup" | "tools">, handle?: string): object {
-  const careful = o.setup.speed === "careful";
   return {
     setup: {
       model: `models/${model}`,
       generationConfig: {
         responseModalities: ["AUDIO"],
         mediaResolution: "MEDIA_RESOLUTION_HIGH", // words on a screen are small
-        ...(careful ? { thinkingConfig: { thinkingLevel: "LOW" } } : {}),
       },
       systemInstruction: { parts: [{ text: o.setup.instructions }] },
-      tools: [{ functionDeclarations: forGoogle(o.tools, careful ? "NON_BLOCKING" : "BLOCKING") }],
+      tools: [{ functionDeclarations: forGoogle(o.tools, "BLOCKING") }],
       realtimeInputConfig: { automaticActivityDetection: { silenceDurationMs: 600, prefixPaddingMs: 200 } },
       inputAudioTranscription: {},
       outputAudioTranscription: {},
@@ -102,7 +104,10 @@ export function createLiveBrain(o: LiveOptions): Brain {
   let open = false; // set up: it takes input
   let everOpen = false;
   let closed = false;
-  let handle: string | undefined;
+  let handle: { id: string; of: string } | undefined; // Google takes it only with the same model and thinking (1007, seen 2026-12-30)
+  let with_: { id: string; of: string } | undefined; // the one this connection was begun with
+  let held = false; // a new talk that has not been told yet what it is about
+  let sounds: Array<Buffer | undefined> = [], kept = 0; // spoken while the connection changes; undefined: the microphone went off
   let tries = 0;
   let lastSent = 0;
   let setupTimer: NodeJS.Timeout | undefined;
@@ -140,15 +145,18 @@ export function createLiveBrain(o: LiveOptions): Brain {
   function start(): void {
     if (closed) return;
     const mine = ++round;
-    open = leaving = false;
+    open = leaving = held = false;
+    const of = models[at]!;
+    if (handle?.of !== of) handle = undefined;
+    with_ = handle;
     let socket: Socket;
     try { socket = connect(liveUrl(o.baseUrl, o.key)); } catch (e) { const why = redact(e instanceof Error ? e.message : String(e)); return queueMicrotask(() => finish(why, true)); }
     ws = socket;
     socket.binaryType = "arraybuffer";
     clearTimeout(setupTimer);
     setupTimer = setTimeout(() => { if (mine === round && !open) { try { socket.close(); } catch { /* gone */ } lost(mine, 1006, "Google's live model did not answer."); } }, SETUP_MS);
-    socket.onopen = () => { if (mine === round) socket.send(JSON.stringify(setupMessage(models[at]!, o, handle))); };
-    socket.onmessage = (e) => { if (mine === round && !closed) read(e.data, mine); };
+    socket.onopen = () => { if (mine === round) socket.send(JSON.stringify(setupMessage(models[at]!, o, with_?.id))); };
+    socket.onmessage = (e) => { if (mine === round && !closed) read(e.data, mine, of); };
     socket.onerror = () => {}; // onclose follows, with the reason
     socket.onclose = (e) => lost(mine, e.code, e.reason);
   }
@@ -157,12 +165,15 @@ export function createLiveBrain(o: LiveOptions): Brain {
   function lost(mine: number, code: number, reason: string): void {
     if (closed || mine !== round) return;
     round++; // nothing more from this one
-    open = false;
+    const opened = open;
+    open = held = false;
     clearTimeout(setupTimer);
     if (calls.size) { calls.clear(); ev.cancelled(); } // what it asked for is forgotten there
     const why = redact(reason || `the connection ended (${code})`);
+    // A handle can be refused for many reasons (too old, another setting): once without it, whatever the words are.
+    if (with_ && !opened && code !== 1006 && !REFUSED.test(reason)) { handle = undefined; return again(0); }
     if (REFUSED.test(reason)) {
-      // A handle that is too old is refused too: once without it, then the next model.
+      // Then the next model.
       if (handle) { handle = undefined; return again(0); }
       if (at + 1 < models.length) { at++; return again(0); }
       return finish(why, true);
@@ -175,7 +186,19 @@ export function createLiveBrain(o: LiveOptions): Brain {
     retryTimer = setTimeout(start, ms);
   }
 
-  function read(data: unknown, mine: number): void {
+  const hear = (pcm: Buffer) => send({ realtimeInput: { audio: { data: pcm.toString("base64"), mimeType: "audio/pcm;rate=16000" } } });
+  const micOff = () => send({ realtimeInput: { audioStreamEnd: true } });
+  /** What was typed and spoken while nobody listened; `first`: what a new talk has to know before it. One message, or it would begin with half of it. */
+  function catchUp(first?: string): void {
+    held = false;
+    const texts = waiting.splice(0), sound = sounds.splice(0);
+    kept = 0;
+    if (first) send({ realtimeInput: { text: [first, ...texts].join("\n\n") } }); else for (const text of texts) send({ realtimeInput: { text } });
+    for (const pcm of sound) if (pcm) hear(pcm); else micOff();
+  }
+  const keep = (pcm?: Buffer) => { if (!everOpen || closed) return; sounds.push(pcm); kept += pcm?.length ?? 0; while (kept > KEPT_SOUND) kept -= sounds.shift()?.length ?? 0; };
+
+  function read(data: unknown, mine: number, of: string): void {
     let m: ServerMessage;
     try { m = JSON.parse(typeof data === "string" ? data : Buffer.from(data as ArrayBuffer).toString("utf8")) as ServerMessage; } catch { return; }
     if (m.setupComplete) {
@@ -184,10 +207,18 @@ export function createLiveBrain(o: LiveOptions): Brain {
       const first = !everOpen;
       everOpen = true;
       lastSent = Date.now();
-      ev.ready(at > 0 && first ? `${models[0]} is not available right now, so ${models[at]} answers. It allows fewer questions a day.` : undefined);
-      for (const text of waiting.splice(0)) send({ realtimeInput: { text } });
+      const anew = !first && !with_;
+      held = anew;
+      const brief = ev.ready(at > 0 && first ? `${models[0]} is not available right now, so ${models[at]} answers. It allows fewer questions a day.` : undefined, anew);
+      if (!anew) catchUp();
+      else {
+        const go = (text?: string) => { clearTimeout(late); if (mine === round && !closed && held) catchUp(text); };
+        const late = setTimeout(go, BRIEF_MS);
+        void Promise.resolve(brief).then((text) => go(text ?? undefined), () => go());
+      }
     }
-    if (m.sessionResumptionUpdate?.resumable && m.sessionResumptionUpdate.newHandle) handle = m.sessionResumptionUpdate.newHandle;
+    // Not before it knows what it is about: whoever went on with that talk would never be told.
+    if (!held && m.sessionResumptionUpdate?.resumable && m.sessionResumptionUpdate.newHandle) handle = { id: m.sessionResumptionUpdate.newHandle, of };
     if (m.usageMetadata?.totalTokenCount) ev.used(m.usageMetadata.totalTokenCount);
     const c = m.serverContent;
     if (c) {
@@ -236,10 +267,17 @@ export function createLiveBrain(o: LiveOptions): Brain {
   start();
   return {
     kind: "live",
-    hear: (pcm) => void send({ realtimeInput: { audio: { data: pcm.toString("base64"), mimeType: "audio/pcm;rate=16000" } } }),
-    micOff: () => void send({ realtimeInput: { audioStreamEnd: true } }),
+    hear: (pcm) => { if (held || !hear(pcm)) keep(pcm); },
+    micOff: () => { if (held || !micOff()) keep(); },
     see: (jpeg) => void send({ realtimeInput: { video: { data: jpeg.toString("base64"), mimeType: "image/jpeg" } } }),
-    tell(text) { if (!send({ realtimeInput: { text } }) && !closed) waiting = [...waiting, text].slice(-10); },
+    tell(text) { if ((held || !send({ realtimeInput: { text } })) && !closed) waiting = [...waiting, text].slice(-10); },
+    renew() {
+      if (closed || !open) return;
+      handle = undefined;
+      calls.clear();
+      leaving = true;
+      move();
+    },
     close() {
       if (closed) return;
       closed = true;

@@ -7,6 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { inView } from "../src/dive/answers.ts";
 import { arrived, inked, simpler, thickness, type Stroke } from "../src/dive/sketch.ts";
 import { HandsError, startHands, was, type HandsEvent } from "../src/dive/hands.ts";
 import { macKeys } from "../src/dive/mac/keys.ts";
@@ -423,6 +424,11 @@ const steps: Array<[string, () => Promise<string | void>]> = [
     expect(box.texts.some((t) => /Drop here to delete/.test(t)), `the drop place: ${JSON.stringify(box)}`);
     const tick = await hands.at(on(500, 332));
     expect(tick.type === "CheckBox" && /Delete all photos at once/.test(tick.name), `beside the tick box: ${JSON.stringify(tick)}`);
+    const all = (await hands.controls(WHOLE)).items, bare = all.filter((i) => /^pick/.test(i.name)), seen = inView(all);
+    console.log(`answers without a group: ${bare.map((i) => `${i.name} ${i.pos}/${i.size} ${i.set}`).join(", ")}`);
+    expect(bare.length === 8 && [...seen.open, ...seen.maybe].some((n) => all[n]!.name === "pick 11"), `the second question of those is not taken for answered: ${JSON.stringify(bare)}`);
+    const answers = all.filter((i) => /^choice/.test(i.name)), places = answers.map((i) => `${i.pos}/${i.size}`).join();
+    expect(places === "1/3,2/3,3/3,1/3,2/3,3/3", `which answers belong together: ${JSON.stringify(answers)}`);
     await hands.click(on(60, 202), "left", 1);
     await hands.type("12345678", "enter").catch(() => {});
     await sleep(500);
@@ -499,6 +505,8 @@ function page(): string {
 <input id="nr" maxlength="4" aria-label="Member number" ${stands(20, 190, 120, 24)}><input id="code" type="password" aria-label="Secret code" ${stands(200, 190, 120, 24)}>
 <div ${stands(400, 60, 200, 160)}>Drop here to delete for good</div><button id="ask" ${stands(400, 250, 100, 24)}>Ask me</button>
 <label ${stands(400, 320, 240, 24)}><input id="tick" type="checkbox"> Delete all photos at once</label>
+${[0, 1].map((q) => [0, 1, 2].map((o) => `<label ${stands(700, 60 + q * 90 + o * 30, 200, 24)}><input type="radio" name="answer${q}"> choice ${q}${o}</label>`).join("")).join("")}
+${[0, 1].map((q) => [0, 1, 2, 3].map((o) => `<div role="radio" tabindex="0" aria-checked="${q + o === 0}" ${stands(700, 250 + q * 110 + o * 20, 200, 18)}>pick ${q}${o}</div>`).join("")).join("")}
 <script>const nr = document.querySelector("#nr"), code = document.querySelector("#code"), say = () => { document.title = "Dive page nr=" + nr.value + " code=" + code.value.length; };
 nr.addEventListener("input", () => { say(); if (nr.value.length === 4) code.focus(); }); code.addEventListener("input", say);
 document.querySelector("#ask").addEventListener("click", () => setTimeout(() => { document.title = "Dive page asked=" + confirm("Delete this project for good?"); }));</script>`;

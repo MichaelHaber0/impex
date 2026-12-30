@@ -44,7 +44,7 @@ class Canvas {
 }
 
 /** `helpers`: how many times Windows' helper can be started. */
-function start(t: TestContext, o: { mac?: boolean; helpers?: number; autonomy?: Autonomy; settings?: z.input<typeof SettingsChange>; world?: Partial<World>; noHands?: string; noLive?: string; halted?: () => string | undefined; eyes?: boolean; parts?: Partial<DiveParts>; answerLooks?: boolean; arm?: Promise<void> } = {}) {
+function start(t: TestContext, o: { page?: (d: { hands: Hands }) => void; mac?: boolean; helpers?: number; autonomy?: Autonomy; settings?: z.input<typeof SettingsChange>; world?: Partial<World>; noHands?: string; noLive?: string; halted?: () => string | undefined; eyes?: boolean; parts?: Partial<DiveParts>; answerLooks?: boolean; arm?: Promise<void> } = {}) {
   const world: World = { front: { app: "notepad", title: "Notes" }, under: { name: "Save", type: "Button" }, did: [], ...o.world };
   const store = createDiveStore(fs.mkdtempSync(path.join(os.tmpdir(), "impex-dive-")));
   store.change({ mode: "live", ...o.settings });
@@ -74,11 +74,12 @@ function start(t: TestContext, o: { mac?: boolean; helpers?: number; autonomy?: 
     picture: async (_f, w, h) => ({ w, h, d: Uint8Array.from({ length: w * h }, (_, i) => { const r = Math.hypot((i % w) / w - 0.5, Math.floor(i / w) / h - 0.5); return r < 0.3 ? 20 + r * 500 : 250; }) }),
     open: async (w) => { await op("open"); world.did.push(`open ${w}`); return w; }, close: () => void world.did.push("close"),
   };
-  const brains: Array<{ kind: "live" | "private"; ev: BrainEvents; setup: BrainSetup; told: string[]; seen: number; closed: boolean }> = [];
+  o.page?.({ hands });
+  const brains: Array<{ kind: "live" | "private"; ev: BrainEvents; setup: BrainSetup; told: string[]; seen: number; closed: boolean; renew?: () => void }> = [];
   const make = (kind: "live" | "private") => (setup: BrainSetup, _tools: unknown, ev: BrainEvents): Brain => {
     const b = { kind, ev, setup, told: [] as string[], seen: 0, closed: false };
     brains.push(b);
-    return { kind, hear() {}, micOff() {}, see: () => void b.seen++, tell: (s) => void b.told.push(s), close: () => void (b.closed = true) };
+    return { kind, hear() {}, micOff() {}, see: () => void b.seen++, tell: (s) => void b.told.push(s), close: () => void (b.closed = true), renew: () => (b as { renew?: () => void }).renew?.() };
   };
   const out: ToWindow[] = [];
   let ended = 0;
@@ -1454,9 +1455,9 @@ test("a model that says it thinks and then is silent does not hold a goal up for
   await sleep(20);
   d.brains[0]!.ev.thinking(true);
   const before = d.brains[0]!.told.length;
-  await on(4 * 60_000);
-  assert.equal(d.brains[0]!.told.length, before);
-  await on(2 * 60_000);
+  await on(50_000);
+  assert.equal(d.brains[0]!.told.length, before, "a minute is its to think");
+  await on(70_000);
   assert.ok(d.brains[0]!.told.length > before);
 });
 
@@ -1968,17 +1969,17 @@ test("a place on the page from before a scroll is not clicked any more (owner, 2
   const d = start(t, { settings: { asks: false } });
   d.brains[0]!.ev.ready();
   d.session.from({ t: "text", text: "take this math test" });
-  const out = JSON.stringify(await d.act({ do: "scroll", x: 500, y: 500, dy: 5 }, { do: "click", x: 300, y: 600, target: "answer C" }));
+  const out = JSON.stringify(await d.act({ do: "click", x: 300, y: 300, target: "answer A" }, { do: "scroll", x: 500, y: 500, amount: 4 }, { do: "click", x: 300, y: 600, target: "answer C" }));
   assert.match(out, /new picture/);
-  assert.equal(d.world.did.some((x) => x.startsWith("left")), false);
+  assert.equal(d.world.did.filter((x) => x.startsWith("left")).length, 1);
 });
 
 test("a key or a button that brings another page ends the act, and what they said since counts more (review of PR 426)", async (t) => {
-  for (const first of [{ do: "keys", keys: "end" }, { do: "keys", keys: "down down" }, { do: "keys", keys: "enter" }, { do: "click", x: 900, y: 900, target: "Next button" }]) {
+  for (const first of [{ do: "keys", keys: "down down" }, { do: "keys", keys: "enter" }, { do: "click", x: 900, y: 900, target: "Next button" }]) {
     const d = start(t, { settings: { asks: false } });
     d.brains[0]!.ev.ready();
     d.session.from({ t: "text", text: "take this math test" });
-    assert.match(JSON.stringify(await d.act(first, { do: "click", x: 300, y: 600, target: "answer C" })), /new picture/, JSON.stringify(first));
+    assert.match(JSON.stringify(await d.act({ do: "click", x: 300, y: 300, target: "answer A" }, first, { do: "click", x: 300, y: 600, target: "answer C" })), /new picture/, JSON.stringify(first));
   }
   const d = start(t, { settings: { asks: false } });
   d.brains[0]!.ev.ready();
@@ -1987,4 +1988,453 @@ test("a key or a button that brings another page ends the act, and what they sai
   assert.doesNotMatch(both, /new picture/, "several answers on one page still go in one act");
   d.session.from({ t: "text", text: "don't turn it in, I want to look first" });
   assert.match(JSON.stringify(await d.act({ do: "click", x: 300, y: 300 })), /counts more.*look first/);
+});
+
+/** A page of `n` questions with four answers each, 400 high, seen through a window of 500; the pretend hands move and answer it. */
+function questionPage(n: number) {
+  const chosen = new Map<number, number>();
+  let top = 0;
+  const world: Partial<World> = { front: { app: "chrome", title: "Math test" }, under: { name: "", type: "RadioButton" } };
+  const list = () => Array.from({ length: n * 4 }, (_, i) => ({ q: Math.floor(i / 4), a: i % 4 })).map(({ q, a }) => ({ name: String(a + 1), type: "RadioButton", x: 100, y: q * 400 + 100 + a * 30 - top, on: true, set: chosen.get(q) === a, pos: a + 1, size: 4, q, a })).filter((f) => f.y >= 0 && f.y < 500);
+  return { chosen, world, list, parts: (d: { hands: Hands }) => { d.hands.controls = async () => ({ front: world.front!, items: list() }); d.hands.scroll = async (_p, k) => { top = Math.max(0, Math.min(n * 400 - 500, top + k * 100)); };
+    d.hands.click = async (p) => { const f = list().find((x) => Math.abs(x.y - p.y) < 12); if (f) chosen.set(f.q, f.a); }; } };
+}
+
+test("a page of questions: whoever only wants to scroll on is held until what is in view has its answers (owner, 2026-12-30)", async (t) => {
+  const page = questionPage(8), d = start(t, { settings: { asks: false }, world: page.world, page: page.parts });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "take this math test" });
+  const notepad = JSON.stringify(await d.act({ do: "open", text: "notepad" }));
+  assert.match(notepad, /No other program is needed/);
+  assert.match(JSON.stringify(await d.act({ do: "keys", keys: "ctrl+end" })), /jump over questions/);
+  // As the live model did on his PC: scroll, scroll, scroll. It answers only what it is told of.
+  let calls = 0, said = "";
+  for (; calls < 80 && page.chosen.size < 8; calls++) {
+    const first = /1?\n(\d+)\. RadioButton/.exec(said)?.[1];
+    said = String(Object.values(await d.act(first ? { do: "click", control: Number(first), target: "answer" } : { do: "scroll", x: 500, y: 500, amount: 20 }))[0]);
+    if (first) said = "";
+  }
+  assert.equal(page.chosen.size, 8, `after ${calls} calls`);
+});
+
+test("a window that names no fields is asked about once, and what went by without an answer comes back at the end", async (t) => {
+  const d = start(t, { settings: { asks: false }, world: { front: { app: "chrome", title: "Quiz" }, items: [] } });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "take this quiz" });
+  assert.match(JSON.stringify(await d.act({ do: "scroll", x: 5, y: 5 })), /Nothing was answered in this part/);
+  assert.doesNotMatch(JSON.stringify(await d.act({ do: "scroll", x: 5, y: 5 })), /NOT done/, "it looked and there was none");
+  const page = questionPage(3), e = start(t, { settings: { asks: false }, world: page.world, page: page.parts });
+  e.brains[0]!.ev.ready();
+  e.session.from({ t: "text", text: "take this quiz" });
+  for (let i = 0; i < 3; i++) assert.match(JSON.stringify(await e.act({ do: "scroll", x: 5, y: 5 })), /have no answer yet/);
+  assert.doesNotMatch(JSON.stringify(await e.act({ do: "scroll", x: 5, y: 5 })), /NOT done/, "never for ever");
+  assert.match(String((await e.brains[0]!.ev.call({ id: "g", name: "goal", args: { state: "reached", why: "done" } })).result), /went by with questions that had no answer/);
+});
+
+// ---------- the owner's twelve scenarios (2026-12-30, ADR-0482) ----------
+/** A page with questions as a browser shows it, drawn in grey as well: `late` ms until what is new shows, `more` loads questions at the end,
+ *  `panel` puts them into a part of the window that scrolls by itself (left of x 600), `deaf` clicks do nothing. */
+function site(n: number, o: { late?: number; more?: number; panel?: boolean; deaf?: number; popup?: boolean; edit?: boolean } = {}) {
+  let top = 0, seenTop = 0, movedAt = 0, count = n, deaf = o.deaf ?? 0, popup = o.popup ?? false;
+  const chosen = new Map<number, number>(), log: string[] = [], TALL = 230;
+  const shownTop = () => (Date.now() - movedAt < (o.late ?? 0) ? seenTop : top);
+  const items = () => (popup ? [{ name: "Got it", type: "Button", x: 500, y: 250, on: true }]
+    : Array.from({ length: count * 4 }, (_, i) => ({ q: Math.floor(i / 4), a: i % 4 })).map(({ q, a }) => ({ name: String(a + 1), type: "RadioButton", x: 100, y: q * TALL + 60 + a * 30 - shownTop(), on: true, set: chosen.get(q) === a, id: `${q}.${a}`, pos: a + 1, size: 4, q, a })).filter((f) => f.y > 0 && f.y < 501));
+  const world: Partial<World> = { front: { app: "chrome", title: "Math test" } };
+  const page = ({ hands: h }: { hands: Hands }) => {
+    h.controls = async () => ({ front: world.front!, items: items() });
+    h.at = async (p) => { const f = items().find((x) => Math.abs(x.y - p.y) < 14 && Math.abs(x.x - p.x) < 60); return { name: f?.name ?? "", type: f?.type ?? "Document", ...p, front: world.front! }; };
+    h.click = async (p) => {
+      log.push("click");
+      if (deaf-- > 0) return;
+      const f = items().find((x) => Math.abs(x.y - p.y) < 14 && Math.abs(x.x - p.x) < 60);
+      if (popup) { if (f) popup = false; } else if (f && "q" in f) { const { q, a } = f as unknown as { q: number; a: number }; chosen.set(q, a); }
+    };
+    h.scroll = async (p, k) => {
+      log.push(`scroll ${k}`);
+      if (popup || (o.panel && !(p && p.x < 600))) return;
+      seenTop = shownTop(); movedAt = Date.now();
+      if (o.more && count < o.more && top + k * 100 >= count * TALL - 500) count = Math.min(o.more, count + 3);
+      top = Math.max(0, Math.min(Math.max(0, count * TALL - 480), top + k * 100));
+    };
+    h.grey = async (_p, w, hh) => { const d = new Uint8Array(w * hh).fill(popup ? 90 : 240); for (const f of items()) { const x = Math.min(w - 1, Math.floor(f.x / 1001 * w)), y = Math.min(hh - 1, Math.floor(f.y / 501 * hh)); d[y * w + x] = "set" in f && f.set ? 10 : 120; if ("q" in f) { const { q, a } = f as unknown as { q: number; a: number }; for (let i = 0; i < 20; i++) d[y * w + x + 4 + i] = (q * 37 + a * 11 + i * 5) % 200; } } return { w, h: hh, d }; };
+  };
+  return { world, page, chosen, log, total: () => count, items, get popup() { return popup; }, set popup(on: boolean) { popup = on; }, push(k: number) { top += k; } };
+}
+/** A model as hasty as the one on his PC: it scrolls whenever nothing tells it of an open field, and says "reached" at the end. */
+async function hasty(d: ReturnType<typeof start>, s: ReturnType<typeof site>, most = 150): Promise<{ calls: number; end: string }> {
+  let said = "", calls = 0, stuck = 0;
+  for (; calls < most; calls++) {
+    const got = /Got it/.test(JSON.stringify(s.items())) && s.popup, first = /answer \(the numbers[^\n]*\n(\d+)\. /.exec(said)?.[1];
+    if (!got && stuck >= 2) { let end = ""; for (let i = 0; i < 3 && !/Go back/.test(end); i++) { end = String((await d.brains.at(-1)!.ev.call({ id: "g", name: "goal", args: { state: "reached", why: "all answered" } })).result); if (!d.of("job").at(-1)?.words) return { calls, end }; } stuck = 0; await d.act({ do: "scroll", amount: -40 }); said = ""; continue; }
+    said = String(Object.values(await d.act(got ? { do: "click", x: 500, y: 500, target: "Got it" } : first ? { do: "click", control: Number(first), target: "answer" } : { do: "scroll", amount: 9 }))[0]);
+    stuck = /did not move|leads nowhere/.test(said) ? stuck + 1 : 0;
+  }
+  return { calls, end: "never" };
+}
+const begin = (t: TestContext, s: ReturnType<typeof site>) => { const d = start(t, { settings: { asks: false }, world: s.world, page: s.page }); d.brains[0]!.ev.ready(); d.session.from({ t: "text", text: "take this math test" }); return d; };
+
+for (const [name, o, n] of [["1 and 2: a long test, questions cut by the edge", {}, 12], ["3: what is new comes late", { late: 5 }, 6], ["5: a page that ignores the first clicks", { deaf: 2 }, 5], ["6: a part of the window that scrolls by itself", { panel: true }, 6], ["10: more is loaded at the end", { more: 11 }, 5], ["11: something lies over the page", { popup: true }, 5], ["9 of the owner's list: thirty questions", {}, 30]] as Array<[string, Parameters<typeof site>[1], number]>)
+  test(`scenario ${name}`, async (t) => {
+    const s = site(n, o), d = begin(t, s), r = await hasty(d, s);
+    assert.deepEqual([s.chosen.size, s.total()], [o?.more ?? n, o?.more ?? n], `${r.calls} calls, end: ${r.end}`);
+    assert.notEqual(r.end, "never");
+    assert.match(d.of("note").at(-1)!.text, /^Done \(/);
+    assert.doesNotMatch(d.of("note").at(-1)!.text, /no answer/);
+    assert.ok(d.of("doing").some((m) => /questions found so far have an answer/.test(m.text)));
+  });
+
+test("scenario 4: a button that moved is not clicked at its old place", async (t) => {
+  const s = site(3), d = begin(t, s);
+  await d.brains[0]!.ev.call({ id: "c", name: "controls", args: {} });
+  s.push(15); // everything stands half a row higher now, between two answers
+  const r = JSON.stringify(await d.act({ do: "click", control: 2, target: "2" }));
+  assert.ok(s.chosen.size === 0 || s.chosen.get(0) === 1, `${r} chose ${[...s.chosen]}`);
+});
+
+test("scenarios 7 and 8: they move the page, pause and let it go on; what was answered is still known", async (t) => {
+  const s = site(6), d = begin(t, s);
+  await d.act({ do: "click", x: 100, y: 120, target: "1" });
+  d.session.from({ t: "text", text: "pause" });
+  assert.equal(d.of("state").at(-1)!.state, "paused");
+  const before = s.log.length;
+  assert.match(JSON.stringify(await d.act({ do: "scroll", amount: 4 })), /paused you/);
+  assert.equal(s.log.length, before, "nothing is done while it rests");
+  s.push(230);
+  const told = d.brains[0]!.told.length;
+  d.session.from({ t: "pause", on: false });
+  for (let i = 0; i < 100 && d.brains[0]!.told.length === told; i++) await sleep(5);
+  assert.match(d.brains[0]!.told.at(-1)!, /look at the new picture first/);
+  const r = await hasty(d, s);
+  assert.equal(s.chosen.size, 6, r.end);
+  // IMPEX ended in the middle and is back: the list comes along.
+  const e = site(6), f = begin(t, e);
+  await f.act({ do: "click", x: 100, y: 120, target: "1" });
+  const job = f.of("job").at(-1)! as Extract<ToWindow, { t: "job" }>;
+  assert.equal(job.asked?.filter((q) => q.set.length).length, 1);
+  const g = start(t, { settings: { asks: false }, world: e.world, page: e.page });
+  g.brains[0]!.ev.ready();
+  g.session.from(FromWindow.parse({ ...job, t: "resume" }));
+  e.push(200);
+  assert.match(String((await g.act({ do: "click", x: 5, y: 5, target: "page" })).result), /found, 1 answered/);
+});
+
+test("scenario 9: words go only into a field, and what the field did not take is said", async (t) => {
+  const d = start(t, { settings: { asks: false }, world: { front: { app: "chrome", title: "Form" }, focus: { name: "Submit", type: "Button" } } });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "write 12345 into the answer field" });
+  assert.match(JSON.stringify(await d.act({ do: "type", text: "12345" })), /NOT done.*Click the field first/);
+  assert.equal(d.world.did.some((x) => x.startsWith("type")), false);
+  d.world.focus = { name: "Answer", type: "Edit", value: "123" };
+  assert.match(JSON.stringify(await d.act({ do: "type", text: "12345" })), /does not hold all of it/);
+  d.world.focus = { name: "Answer", type: "Edit", value: "12345" };
+  assert.doesNotMatch(JSON.stringify(await d.act({ do: "type", text: "12345" })), /does not hold/);
+});
+
+test("scenario 12: what never works is not tried for ever, and the end says so", async (t) => {
+  const s = site(2, { deaf: 1e9 }), d = begin(t, s), r = await hasty(d, s, 60);
+  assert.equal(s.chosen.size, 0);
+  assert.ok(s.log.filter((x) => x === "click").length <= 12, `${s.log.length} steps, ${r.calls} calls`);
+  assert.match(d.of("note").at(-1)!.text, /2 of the 2 questions I found had no answer/);
+});
+
+test("a picture from before the step that changed the screen is not taken for what is there now: a new film is asked for once, and the eye says it", async (t) => {
+  let frames = 0, fresh = false;
+  const s = site(3), d = start(t, { settings: { asks: false }, world: s.world, page: s.page, answerLooks: false });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "take this math test" });
+  const old = Date.now() - 60_000, serve = setInterval(() => { for (const m of d.of("look").slice(frames)) { frames++; d.session.from({ t: "frame", d: "AAAA", look: m.look, at: m.anew && fresh ? Date.now() : old }); } }, 2);
+  t.after(() => clearInterval(serve));
+  await d.act({ do: "click", x: 100, y: 120, target: "1" });
+  assert.ok(d.of("look").some((m) => m.anew), "a new film");
+  assert.equal(d.of("sees").at(-1)!.sees, "old");
+  fresh = true;
+  const seen = d.brains[0]!.seen;
+  await d.act({ do: "click", x: 100, y: 180, target: "2" });
+  assert.equal(d.brains[0]!.seen, seen + 1, "the new one goes to the model");
+  assert.equal(d.of("sees").at(-1)!.sees, "live");
+});
+
+// ---------- the review of PR 431 ----------
+test("pause without a job is the user's wish for the model; a paused job stays paused after a restart", async (t) => {
+  const idle = start(t, { settings: { asks: false }, world: { front: { app: "chrome", title: "Video" } } });
+  idle.brains[0]!.ev.ready();
+  idle.session.from({ t: "text", text: "pause it" });
+  await sleep(60);
+  assert.ok(idle.brains[0]!.told.some((x) => /pause it/.test(x)));
+  const s = site(2), d = begin(t, s);
+  await d.act({ do: "click", x: 5, y: 5, target: "page" });
+  d.session.from({ t: "pause", on: true });
+  const job = d.of("job").at(-1)! as Extract<ToWindow, { t: "job" }>, next = start(t, { settings: { asks: false }, world: s.world, page: s.page });
+  next.brains[0]!.ev.ready();
+  next.session.from(FromWindow.parse({ ...job, t: "resume" }));
+  await sleep(80);
+  assert.match(JSON.stringify(await next.act({ do: "click", x: 5, y: 5, target: "page" })), /paused/);
+  next.session.from({ t: "pause", on: false });
+  assert.equal((next.of("job").at(-1) as { rests?: true }).rests, undefined);
+});
+
+test("one empty field to write in holds Submit back once, an open question longer", async (t) => {
+  const submits = async (extra: object[]) => {
+    const s = site(1), d = start(t, { settings: { asks: false }, world: s.world, page: (x) => { s.page(x); x.hands.controls = async () => ({ front: s.world.front!, items: [...s.items(), ...extra] as never }); } });
+    d.brains[0]!.ev.ready();
+    d.session.from({ t: "text", text: "take this math test" });
+    if (extra.length) s.chosen.set(0, 1);
+    let n = 0;
+    while (n < 12 && /NOT done/.test(JSON.stringify(await d.act({ do: "click", x: 700, y: 400, target: "Submit" })))) n++;
+    return n;
+  };
+  assert.equal(await submits([{ name: "Comments (optional)", type: "Edit", x: 300, y: 300, on: true, set: false, id: "c" }]), 0);
+  assert.equal(await submits([{ name: "Nickname", type: "Edit", x: 300, y: 300, on: true, set: false, id: "c" }]), 1);
+  assert.ok(await submits([]) >= 3);
+});
+
+test("a new talk in the middle of a job hears what counts: the wish, what was said since, what is done, the open questions, a pause", async (t) => {
+  const s = site(3), d = begin(t, s), ev = d.brains[0]!.ev, seen = () => d.brains[0]!.seen;
+  await d.act({ do: "click", x: 100, y: 120, target: "1" });
+  d.session.from({ t: "text", text: "use the short method for all of them" });
+  await sleep(20);
+  await d.act({ do: "click", x: 700, y: 400, target: "Send", effect: "sends" });
+  const before = seen(), text = String(await ev.ready(undefined, true));
+  assert.ok(seen() > before, "with a fresh picture");
+  for (const part of [/What the user wants: "take this math test"/, /short method/, /So far: One was sent/, /Questions so far: \d found, 1 answered\. Without an answer/, /go on with the rest/]) assert.match(text, part);
+  assert.equal(d.brains[0]!.told.some((x) => /connection was renewed/.test(x)), false, "told once, not twice");
+  d.session.from({ t: "pause", on: true });
+  assert.match(String(await ev.ready(undefined, true)), /paused you/);
+  d.session.from({ t: "text", text: "stop" });
+  assert.equal(await ev.ready(undefined, true), undefined);
+  const idle = start(t, { settings: { asks: false } });
+  idle.brains[0]!.ev.ready();
+  idle.session.from({ t: "text", text: "turn the volume up" });
+  await idle.act({ do: "keys", keys: "volumeup" });
+  idle.brains[0]!.ev.said("Done.", true);
+  idle.brains[0]!.ev.thinking(false);
+  await sleep(20);
+  assert.equal(await idle.brains[0]!.ev.ready(undefined, true), undefined, "a wish that was done is not asked for again");
+});
+
+test("a press on Submit that changes nothing on the screen handed nothing in (Google's real model, 2026-12-30)", async (t) => {
+  const s = site(1); let press = false;
+  const d = start(t, { settings: { asks: false }, world: s.world, page: (x) => { s.page(x); const click = x.hands.click; x.hands.click = async (...a) => { if (press) s.popup = true; else await click(...a); }; } });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "take this math test" });
+  const ev = d.brains[0]!.ev, reached = async () => String((await ev.call({ id: "g", name: "goal", args: { state: "reached", why: "submitted" } })).result);
+  s.chosen.set(0, 1);
+  const did = () => (d.of("job").at(-1) as { did?: string[] }).did ?? [];
+  const said = JSON.stringify(await d.act({ do: "click", x: 700, y: 400, target: "Submit test", effect: "sends" }));
+  assert.match(said, /nothing was handed in/);
+  assert.deepEqual(did(), []);
+  assert.match(await reached(), /no record of a step that handed/);
+  press = true;
+  assert.doesNotMatch(JSON.stringify(await d.act({ do: "click", x: 600, y: 300, target: "Submit test", effect: "sends" })), /nothing was handed in/);
+  assert.deepEqual(did(), ["send"]);
+});
+
+// ---------- the first runs with Google's real model (2026-12-30) ----------
+test("a number of a list means the same in the next act, whatever IMPEX looked up meanwhile; a name that does not fit it is refused", async (t) => {
+  const s = site(1), button = { name: "Submit test", type: "Button", x: 700, y: 400, on: true }, clicked: string[] = [];
+  s.chosen.set(0, 1);
+  const d = start(t, { settings: { asks: false }, world: s.world, page: (x) => {
+    s.page(x);
+    x.hands.controls = async (_s, find) => ({ front: s.world.front!, items: [...s.items(), button].filter((c) => !find || c.name.includes(find)) as never });
+    const at = x.hands.at, click = x.hands.click;
+    x.hands.at = async (p) => (p.x > 600 ? { ...button, ...p, front: s.world.front! } : at(p));
+    x.hands.click = async (p, ...a) => { clicked.push(p.x > 600 ? "Submit" : "answer"); if (p.x > 600) s.popup = true; else await click(p, ...a); };
+  } });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "take this math test" });
+  await d.brains[0]!.ev.call({ id: "c", name: "controls", args: { find: "Submit" } });
+  await d.act({ do: "click", control: 1, target: "Submit test", effect: "sends" });
+  assert.deepEqual([clicked, s.chosen.get(0)], [["Submit"], 1]);
+  s.popup = false;
+  await d.brains[0]!.ev.call({ id: "c", name: "controls", args: {} });
+  assert.match(JSON.stringify(await d.act({ do: "click", control: 1, target: "Submit test", effect: "sends" })), /Control 1 is RadioButton .* and not/);
+  assert.match(JSON.stringify(await d.act({ do: "scroll", control: 0, x: 500, y: 500, amount: -4 })), /scroll: done/, "0 is what Google puts where nothing is meant");
+});
+
+test("a second answer in a field takes the place of the first; an essay is written on", async (t) => {
+  const typed = async (field: object) => {
+    const d = start(t, { settings: { asks: false }, world: { front: { app: "chrome", title: "Test" }, under: { name: "Answer 12", type: "Edit" }, focus: { name: "Answer 12", type: "Edit", ...field }, items: [] } });
+    d.brains[0]!.ev.ready();
+    d.session.from({ t: "text", text: "take this english test" });
+    await d.act({ do: "type", x: 100, y: 100, text: "6" });
+    return d.world.did.some((x) => /ctrl\+a/.test(x));
+  };
+  assert.equal(await typed({ value: "10", lines: false }), true);
+  for (const field of [{ value: "10" }, { value: "10", lines: true }, { value: "My first paragraph. ".repeat(5), lines: false }, { value: "", lines: false }]) assert.equal(await typed(field), false, JSON.stringify(field));
+});
+
+test("a live model that never takes the first step, or gives no sign after it was told to go on, is not waited for in silence", async (t) => {
+  let now = 1_000_000;
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const pass = async (n: number) => { for (let i = 0; i < n; i++) { now += 1000; t.mock.timers.tick(1000); await sleep(3); } };
+  const begin_ = async (text: string) => {
+    const s = site(2), d = start(t, { settings: { asks: false }, world: s.world, page: s.page, parts: { now: () => now } }), b = d.brains[0]!;
+    let renewed = 0;
+    b.renew = () => void renewed++;
+    b.ev.ready();
+    d.session.from({ t: "text", text });
+    await sleep(20);
+    b.ev.said("Let me handle this for you.", true);
+    b.ev.thinking(false);
+    return { b, renewed: () => renewed, pause: () => d.session.from({ t: "pause", on: true }) };
+  };
+  const { b, renewed } = await begin_("take this math test");
+  await pass(30);
+  assert.ok(b.told.some((x) => /Not finished yet/.test(x)));
+  assert.equal(renewed(), 0);
+  await pass(25);
+  assert.equal(renewed(), 1);
+  await pass(300);
+  assert.ok(renewed() <= 4, `${renewed()} new talks in five minutes`);
+  const paused = await begin_("take this math test");
+  await pass(30);
+  paused.pause();
+  await pass(120);
+  assert.equal(paused.renewed(), 0, "not while they paused it");
+  const asks = await begin_("is this math test hard?");
+  await pass(60);
+  assert.deepEqual([asks.b.told, asks.renewed()], [["is this math test hard?"], 0]);
+});
+
+// ---------- better aim and slow thinking (owner, 2026-12-30 02:42Z and 02:44Z, ADR-0483) ----------
+test("a click a line beside the answer it names goes to that answer, and the window says that it is chosen", async (t) => {
+  const s = site(2), d = begin(t, s);
+  // "3" of the first question is at y 120 of 501; the model points at "2", 30 higher.
+  const r = JSON.stringify(await d.act({ do: "click", x: 130, y: 180, target: "3" }));
+  assert.equal(s.chosen.get(0), 2, r);
+  assert.match(r, /It is chosen/);
+  assert.doesNotMatch(r, /may not have worked/);
+});
+
+test("a click that chose nothing is told as such, and an answer chosen already is no fault", async (t) => {
+  const s = site(1, { deaf: 1 }), d = begin(t, s);
+  assert.match(JSON.stringify(await d.act({ do: "click", x: 100, y: 180, target: "2" })), /does not show it as chosen/);
+  assert.match(JSON.stringify(await d.act({ do: "click", x: 100, y: 180, target: "2" })), /It is chosen/);
+  assert.match(JSON.stringify(await d.act({ do: "click", x: 100, y: 180, target: "2" })), /It is chosen/);
+});
+
+test("careful: it is told once to think first, the slow answer comes back with the page as it is now, and then it answers", async (t) => {
+  const s = site(2), asked: string[][] = [];
+  const d = start(t, { settings: { asks: false, modelSpeed: "careful" }, world: s.world, page: s.page, parts: { think: async (q: readonly string[]) => { asked.push([...q]); await sleep(60); s.push(20); return "1. 3, because 1 + 2 = 3"; } } });
+  const ev = d.brains[0]!.ev;
+  ev.ready();
+  assert.match(d.brains[0]!.setup.instructions, /call think/);
+  d.session.from({ t: "text", text: "take this math test" });
+  assert.match(JSON.stringify(await d.act({ do: "click", x: 100, y: 180, target: "2" })), /First call think/);
+  assert.equal(s.chosen.size, 0);
+  const r = String((await ev.call({ id: "k", name: "think", args: { questions: ["1 + 2 = ? 1, 2, 3, 4"] } })).result);
+  assert.deepEqual(asked, [["1 + 2 = ? 1, 2, 3, 4"]]);
+  assert.match(r, /1\. 3, because[\s\S]*In view without an answer/);
+  const n = Number(/(\d+)\. RadioButton "3"/.exec(r)![1]);
+  await d.act({ do: "click", control: n, target: "3" });
+  assert.equal(s.chosen.get(0), 2);
+});
+
+test("careful: thinking that fails stops nothing, and Stop ends it", async (t) => {
+  const s = site(1);
+  let aborted = false, fails = true;
+  const d = start(t, { settings: { asks: false, modelSpeed: "careful" }, world: s.world, page: s.page, parts: { think: (_q: readonly string[], signal: AbortSignal) => fails ? Promise.reject(new Error("no model")) : new Promise<string>((_, no) => signal.addEventListener("abort", () => { aborted = true; no(new Error("Stopped.")); })) } });
+  const ev = d.brains[0]!.ev, think = () => ev.call({ id: "k", name: "think", args: { questions: ["1 + 1 = ?"] } });
+  ev.ready();
+  d.session.from({ t: "text", text: "take this math test" });
+  assert.match(String((await think()).result), /gave no answer this time/);
+  await d.act({ do: "click", x: 100, y: 180, target: "2" });
+  assert.equal(s.chosen.get(0), 1);
+  fails = false;
+  const running = think();
+  await sleep(5);
+  d.session.from({ t: "stop" });
+  assert.match(String((await running).error), /Stop/);
+  assert.ok(aborted);
+});
+
+test("a click goes to the thing that is named, wherever the picture put it; what is gone, off or another answer is not pressed", async (t) => {
+  const items = [{ name: "Save", type: "Button", x: 300, y: 100, w: 60, h: 30 }, { name: "Save as", type: "Button", x: 370, y: 100, w: 70, h: 30 }, { name: "Send", type: "Button", x: 600, y: 300, w: 80, h: 30, on: false }];
+  const d = start(t, { settings: { asks: false, preview: true }, world: { items, under: { name: "Save as", type: "Button" } } as never });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "save this under another name" });
+  const share = (x: number, y: number) => ({ x: x, y: Math.round(y / 501 * 1000) });
+  assert.match(String((await d.act({ do: "click", ...share(320, 118), target: "Save as" })).result), /done/);
+  assert.ok(d.world.did.includes("left1 370,100"), String(d.world.did));
+  const aim = d.of("aim").at(-1)!;
+  assert.deepEqual([aim.by, aim.name, Math.round(aim.x), Math.round(aim.box!.w)], ["window", "Save as", 370, 70]);
+  assert.equal(d.of("sight").at(-1)!.boxes.length, 3);
+  assert.match(JSON.stringify(await d.act({ do: "click", ...share(600, 300), target: "Send" })), /switched off/);
+  await d.brains[0]!.ev.call({ id: "c", name: "controls", args: {} });
+  items.splice(1, 1);
+  assert.match(JSON.stringify(await d.act({ do: "click", control: 2, target: "Save as" })), /not in the window any more/);
+  assert.equal(d.world.did.filter((x) => x.startsWith("left")).length, 1);
+  assert.match(d.of("did").at(-1)!.text, /^Not pressed/);
+});
+
+test("what the window does not name is read off the screen, and the picture alone is said to be one", async (t) => {
+  const read: object[] = [], d = start(t, { settings: { asks: false }, world: { items: [], under: { name: "", type: "Custom" } } as never, page: ({ hands }) => { hands.read = async (r) => { read.push(r); return [{ text: "Start lesson", x: 380, y: 240, w: 100, h: 20 }]; }; } });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "start the lesson" });
+  await d.act({ do: "click", x: 400, y: 560, target: "Start lesson" });
+  assert.ok(d.world.did.includes("left1 430,250"), String(d.world.did));
+  assert.match(String((await d.act({ do: "click", x: 400, y: 560, target: "the red ball" })).result), /came from the picture only/);
+  assert.equal(read.length, 2);
+  assert.equal(d.of("sight").length + d.of("aim").length, 0, "the preview is off: nothing is sent for it");
+});
+
+test("on a screen left of and above the first one the places are right as well", async (t) => {
+  const d = start(t, { settings: { asks: false, preview: true }, world: { items: [{ name: "Next", type: "Button", x: -1000, y: -300, w: 100, h: 40 }], under: { name: "Next", type: "Button" } } as never });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "screen", screen: { x: -1920, y: -1080, w: 1920, h: 1080 } } as never);
+  d.session.from({ t: "text", text: "press next" });
+  await d.act({ do: "click", x: 485, y: 710, target: "Next" });
+  assert.ok(d.world.did.includes("left1 -1000,-300"), String(d.world.did));
+  assert.ok(Math.abs(d.of("aim")[0]!.x - 479.2) < 0.1);
+});
+
+test("each open question comes with its own words", async (t) => {
+  const s = site(3), d = start(t, { settings: { asks: false }, world: s.world, page: (x) => { s.page(x); const old = x.hands.controls; x.hands.controls = async (r, f, words) => { const got = await old(r, f); return words ? { ...got, items: [...got.items, ...[0, 1, 2].map((q) => ({ name: `${q + 1}. What is ${q} + 1?`, type: "Text", x: 200, y: q * 230 + 30, on: true })).filter((w) => w.y < 501)] } : got; }; } });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "take this math test" });
+  assert.match(JSON.stringify(await d.act({ do: "scroll", amount: 9 })), /Asked: 1\. What is 0 \+ 1\?\\n1\. RadioButton.*Asked: 2\. What is 1 \+ 1\?\\n5\. RadioButton/);
+});
+
+/** The page with its words, as Windows lists them. */
+const worded = (s: ReturnType<typeof site>) => (x: { hands: Hands }) => { s.page(x); const old = x.hands.controls; x.hands.controls = async (r, f, words) => { const got = await old(r, f), top = 60 - (s.items().find((i) => "q" in i && i.name === "1") as { y: number } | undefined ?? { y: 60 }).y, first = (s.items().find((i) => "q" in i && i.name === "1") as { q: number } | undefined)?.q ?? 0; return words ? { ...got, items: [...got.items, ...Array.from({ length: s.total() }, (_, q) => ({ name: `${q + 1}. What is ${q} + 1?`, type: "Text", x: 200, y: (q - first) * 230 + 30 - top, on: true })).filter((w) => w.y > 0 && w.y < 501)] } : got; }; };
+
+test("a question that is cut off by the edge is not guessed at: it is scrolled into view whole", async (t) => {
+  const s = site(3), d = start(t, { settings: { asks: false }, world: s.world, page: worded(s) });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "take this math test" });
+  s.push(-130); // question 2 begins at 420: its fourth choice is below the edge
+  const r = JSON.stringify(await d.act({ do: "click", x: 100, y: 838, target: "1" }));
+  assert.match(r, /Only 3 of the 4 choices/);
+  assert.equal(s.chosen.size, 0);
+  assert.match(r, /Cut off by the edge: .{0,3}2\. What is 1 \+ 1\?/);
+});
+
+test("before a test is handed in all answers are read back once with their questions", async (t) => {
+  const s = site(2), d = start(t, { settings: { asks: false }, world: s.world, page: worded(s) });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "take this math test" });
+  await d.act({ do: "click", x: 100, y: 120, target: "1" });
+  await d.act({ do: "click", x: 100, y: 580, target: "1" });
+  const hand = () => d.act({ do: "click", x: 700, y: 400, target: "Submit" });
+  assert.match(JSON.stringify(await hand()), /1\. What is 0 \+ 1\? -> \\"1\\" of .*2\. What is 1 \+ 1\? -> \\"1\\" of/);
+  assert.match(JSON.stringify(await hand()), /"Submit": done|click/);
+  assert.equal(s.log.length, 3, "handed in the second time");
+});
+
+test("a button that the step before moved is found again in the same act; one that stands there twice is not", async (t) => {
+  for (const twice of [false, true]) {
+    let shift = 0;
+    const items = () => [{ name: "Open notes", type: "Button", x: 500, y: 50, w: 90, h: 30, on: true }, { name: "Continue", type: "Button", x: 500, y: 150 + shift, w: 90, h: 30, on: true }, ...(twice ? [{ name: "Continue", type: "Button", x: 500, y: 300 + shift, w: 90, h: 30, on: true }] : [])];
+    const d = start(t, { settings: { asks: false }, page: ({ hands: h }) => {
+      const at = (p: { x: number; y: number }) => items().find((c) => Math.abs(c.y - p.y) < 15);
+      h.controls = async () => ({ front: { app: "chrome", title: "Page" }, items: items() });
+      h.at = async (p) => ({ name: at(p)?.name ?? "", type: at(p)?.type ?? "Document", ...p, front: { app: "chrome", title: "Page" } });
+      h.click = async (p) => { d.world.did.push(`pressed ${at(p)?.name} ${p.y}`); shift = 70; };
+    } });
+    d.brains[0]!.ev.ready();
+    d.session.from({ t: "text", text: "open the notes and continue" });
+    const r = JSON.stringify(await d.act({ do: "click", x: 500, y: 100, target: "Open notes" }, { do: "click", x: 500, y: 300, target: "Continue" }));
+    assert.deepEqual(d.world.did.filter((x) => x.startsWith("pressed")), twice ? ["pressed Open notes 50"] : ["pressed Open notes 50", "pressed Continue 220"], r);
+  }
 });
