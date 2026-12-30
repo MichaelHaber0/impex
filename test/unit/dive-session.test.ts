@@ -2132,7 +2132,7 @@ test("scenarios 7 and 8: they move the page, pause and let it go on; what was an
   g.brains[0]!.ev.ready();
   g.session.from(FromWindow.parse({ ...job, t: "resume" }));
   e.push(200);
-  assert.match(String((await g.act({ do: "click", x: 5, y: 5, target: "page" })).result), /found, 1 answered/);
+  assert.match(JSON.stringify(await g.act({ do: "click", x: 5, y: 5, target: "page" })), /found, 1 answered/);
 });
 
 test("scenario 9: words go only into a field, and what the field did not take is said", async (t) => {
@@ -2365,7 +2365,10 @@ test("a click a line beside the answer it names goes to that answer, and the win
 
 test("a click that chose nothing is told as such, and an answer chosen already is no fault", async (t) => {
   const s = site(1, { deaf: 1 }), d = begin(t, s);
-  assert.match(JSON.stringify(await d.act({ do: "click", x: 100, y: 180, target: "2" })), /does not show it as chosen/);
+  // Not "done" with a remark after it: the model took that for an answer and went on (owner, 2026-12-30, E-2690).
+  const deaf = JSON.stringify(await d.act({ do: "click", x: 100, y: 180, target: "2" }));
+  assert.match(deaf, /1\. click: NOT done\. The click was made, and \\"2\\" is still not chosen/);
+  assert.match(deaf, /1 found, 0 answered/);
   assert.match(JSON.stringify(await d.act({ do: "click", x: 100, y: 180, target: "2" })), /It is chosen/);
   assert.match(JSON.stringify(await d.act({ do: "click", x: 100, y: 180, target: "2" })), /It is chosen/);
 });
@@ -2632,4 +2635,11 @@ test("Live chosen without a key, then the key comes: pressing Live again brings 
   assert.equal(d.of("mode").at(-1)!.mode, "live");
   d.session.from({ t: "settings", change: { mode: "live" } }); // pressed once more: the live talk is kept
   assert.equal(d.brains.length, before + 1);
+});
+
+test("a click at a place from the picture that changes nothing answered nothing (E-2690)", async (t) => {
+  const s = site(2), d = begin(t, s);
+  const r = JSON.stringify(await d.act({ do: "click", x: 700, y: 620, target: "the right answer" }));
+  assert.match(r, /NOT done\. .*it chose nothing/);
+  assert.equal(s.chosen.size, 0);
 });

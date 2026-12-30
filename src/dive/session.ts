@@ -1222,7 +1222,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     }
     return set;
   }
-  async function afterStep(step: Step): Promise<string | undefined> {
+  async function afterStep(step: Step): Promise<string | { failed: string } | undefined> {
     if (leaves(step) || step.do === "scroll" || step.do === "keys" || step.do === "open") { sheet.scrolled(); base = undefined; }
     if (leaves(step)) answered = held = 0; else if (answers(step)) answered++;
     if (leaves(step) || answers(step)) reminded = false;
@@ -1240,6 +1240,10 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     }
     // A press that changed nothing handed nothing in (Google's real model, 2026-12-30: "submitted", and the test was still there).
     if (handsIn && seen.still) { unsent?.(); seen.say = "Nothing on the screen is different after it, so nothing was handed in or turned over. Find the button in the new picture (controls lists it) and press it there."; }
+    // The click was made and the page shows nothing of it: that is no answer, whatever the model believes (tests.com, E-2690).
+    const nothing = step.do === "click" && !handsIn && seen.still && asksForAnswers() && (chosen === false && pressed?.type === "RadioButton" ? `The click was made, and "${pressed.name.slice(0, 80)}" is still not chosen: the window says so and the screen looks as before. This question has NO answer yet. Read the newest list (controls) and click the answer by its number; if a window or a banner lies over it, close that first.`
+      : aimed?.by === "picture" && chosen === undefined ? `The click was made at a place taken from the picture only, and nothing on the screen is different: it chose nothing. Nothing is answered by it. Take the answer's number from the newest list (controls) and click that.` : undefined);
+    if (nothing) { if (answers(step) && answered) answered--; say({ t: "did", text: "The click chose nothing" }); return { failed: nothing }; }
     if (aimed?.by === "picture" && !handsIn && chosen === undefined) seen.say = `${seen.say ? `${seen.say} ` : ""}Neither the window nor the words on it name "${aimed.name.slice(0, 80)}": the place came from the picture only. Look whether it did what you wanted.`;
     say({ t: "did", text: (seen.say || (seen.still ? "Nothing on the screen is different after it" : "The screen changed after it")).slice(0, 200) });
     if (seen.since !== undefined) changedAt = seen.since;
