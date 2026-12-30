@@ -2507,3 +2507,20 @@ test("an answer is never pressed as the button that hands in: the number came fr
   assert.match(r, /sends nothing/, r.slice(0, 300));
   assert.deepEqual(s.log, []);
 });
+
+test("careful: the questions further down are thought about too, each part once (E-2684)", async (t) => {
+  const s = site(6), asked: string[][] = [];
+  const d = start(t, { settings: { asks: false, modelSpeed: "careful" }, world: s.world, page: s.page, parts: { think: async (q: readonly string[]) => { asked.push([...q]); return "1. 1"; } } });
+  const ev = d.brains[0]!.ev, think = () => ev.call({ id: "k", name: "think", args: { questions: ["what is it? 1, 2, 3, 4"] } });
+  ev.ready();
+  d.session.from({ t: "text", text: "take this math test" });
+  await think();
+  for (const q of [0, 1]) await d.act({ do: "click", x: 100, y: Math.round((q * 230 + 60) / 0.5), target: "1" }); // the two in view: thought about
+  assert.deepEqual([s.chosen.get(0), s.chosen.get(1)], [0, 0]);
+  await d.act({ do: "scroll", amount: 4 });
+  const chosen = s.chosen.size, r = JSON.stringify(await d.act({ do: "click", x: 100, y: 400, target: "1" }));
+  assert.match(r, /First call think/, r.slice(0, 400));
+  assert.equal(s.chosen.size, chosen, "nothing is pressed before it thought about this part");
+  await think();
+  assert.doesNotMatch(JSON.stringify(await d.act({ do: "click", x: 100, y: 400, target: "1" })), /First call think/);
+});

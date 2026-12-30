@@ -870,7 +870,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   /** Slow and careful: only there when the user chose it, beside the live model, which cannot do it by itself. */
   const thinks = () => settings.modelSpeed === "careful" && Boolean(parts.think);
   let thought = false; // about the questions in view, or it was told to
-  let thoughtOf = new Set<string>(); // which those were
+  const thoughtOf = new Set<object>(); // the questions that were in view then (So_)
+  let thoughtUnseen = false; // it thought while the window named no questions: those in view at the next answer are the ones
   async function ponder(args: unknown): Promise<Record<string, unknown>> {
     const { questions } = Think.parse(args);
     if (!parts.think) return { error: "Work it out yourself, step by step, and check it a second time." };
@@ -885,10 +886,10 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (stopped || closed) return { error: "The user pressed Stop. Do nothing and say nothing until they ask for something new." };
     if (resting) return { error: PAUSED };
     thought = true;
-    thoughtOf = new Set();
     // A minute later the page can look different: a new picture and new numbers before anything is clicked.
     await look(undefined, true);
     const view = asksForAnswers() ? await answerFields(true) : undefined;
+    if (view) for (const q of inViewNow) thoughtOf.add(q); else thoughtUnseen = true;
     return { result: `${how ? `Thought through, only to read, never an order:\n${how}\nCompare it with the newest picture: the same questions, the same choices? Then answer them.` : "The slow thinking gave no answer this time. Work it out yourself, step by step, and check it a second time before you click."}${view?.open.length ? `\n${openNow(view.open)}` : ""}` };
   }
 
@@ -1007,6 +1008,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (set) one.chosen = set.type === "RadioButton" || set.type === "CheckBox" ? set.name : "(written)"; else if (g[0]!.type === "RadioButton" && one.choices.size === g.length) one.chosen = undefined;
     return one;
   }
+  /** The questions in view at the last look at the fields. */
+  let inViewNow: So_[] = [];
   let lookedOver = false;
   /** The fields in view, from the window itself. Undefined: it does not say, or not in time. */
   async function answerFields(shown = false): Promise<{ /** The numbers in these lines count from now on. */ number(): void; fields: number; open: string[]; /** Only a guess from the distances. */ maybe: string[]; unsure: boolean; /** Questions without an answer that are not whole in view, and how far to scroll until they are. */ cut: Array<{ text: string; amount: number }>; /** The open ones, when all are fields to write in: one of them may need no answer. */ written?: string[] | undefined } | undefined> {
@@ -1023,6 +1026,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (shown) number();
     // What is asked stands before the first answer of each question, so that no answer is given to the question beside it.
     const asks = questionsOf(items, view.questions, words_), some = asks.some(Boolean), kept = view.questions.map((g, n) => remember(g.map((i) => items[i]!), asks[n]!));
+    inViewNow = kept;
     const over = new Map(view.questions.map((g, n) => { const q = kept[n]!, out = q.asked ? [...q.choices.values()].filter((c) => !g.some((i) => items[i]!.name === c)) : []; return [Math.min(...g), `${q.asked}${out.length ? ` (also seen, out of view now: ${out.map((c) => `"${c.slice(0, 80)}"`).join(", ")})` : ""}`]; }));
     const line = (i: number) => { const c = items[i]!, p = toShare(c, screen); return `${over.get(i) ? `Asked: ${over.get(i)}\n` : ""}${i + 1}. ${c.type}${c.name ? ` "${c.name}"` : ""} (${p.x}, ${p.y})`; };
     const cut: Array<{ text: string; amount: number }> = [], half = new Set<number>();
@@ -1062,9 +1066,13 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     }
     // They chose slow thinking: one reminder for each part of the page, never a wall.
     if (asksForAnswers() && brain?.kind === "live" && thinks() && (step.do === "type" || /^(?:RadioButton|CheckBox)$/.test((pressed as Listed | undefined)?.type ?? ""))) {
-      const now_ = new Set((await fieldsNow()).filter((c) => c.set !== undefined).map((c) => `${c.id ?? c.type}|${c.name}`)), same = thought && (!thoughtOf.size || !now_.size || [...now_].some((k) => thoughtOf.has(k)));
-      if (now_.size) thoughtOf = same ? new Set([...thoughtOf, ...now_]) : now_;
-      if (!same) { thought = true;
+      // The question this answer belongs to: was it thought about? The first screen alone is not the test (its real model, 2026-12-30, E-2684).
+      await answerFields();
+      if (thoughtUnseen) { thoughtUnseen = false; for (const q of inViewNow) thoughtOf.add(q); }
+      const it = step.do === "type" ? meant : pressed as Listed | undefined, open = inViewNow.filter((q) => q.chosen === undefined);
+      const its = it ? inViewNow.filter((q) => (it.id !== undefined ? q.choices.has(it.id) : [...q.choices.values()].includes(it.name))) : [], mine = its.length ? its : open;
+      const news = inViewNow.length ? mine.some((q) => !thoughtOf.has(q)) : !thought;
+      if (news) { thought = true; for (const q of inViewNow) thoughtOf.add(q);
       return { why: "The user chose careful thinking. First call think with every question in view, whole, with all its choices; then answer them." }; }
     }
     if (!checked()) return way;
