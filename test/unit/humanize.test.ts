@@ -109,3 +109,9 @@ test("on Michael's line: his message is enough, no yes is needed, and only free 
   assert.match(t.gemini.calls[1]!.messages[0]!.text, /<text>\nHi Priya/);
   assert.equal(t.gemini.calls[1]!.tools?.length ?? 0, 0);
 });
+
+test("long odd texts are read in no time: no pattern goes back over them (E-2660)", () => {
+  const began = performance.now();
+  for (const s of ["\n".repeat(MOST_CHARS), "a.".repeat(MOST_CHARS / 2), "; ".repeat(MOST_CHARS / 2), `${" ".repeat(MOST_CHARS)}x`]) { check(s, `${s}x`); tidy(s, "x"); HUMANIZE_WORDS.test(s); broughtText(`humanize this: ${s}`); }
+  assert.ok(performance.now() - began < 1_000, "line breaks alone took 0.9 s, dots 2.7 s");
+});

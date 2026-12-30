@@ -34,10 +34,10 @@ export interface Humanized {
 // ---- What must stay
 
 const ONES = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split(" ");
-const LINK = /\bhttps?:\/\/[^\s<>()"']+|\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+/gi;
+const LINK = /\bhttps?:\/\/[^\s<>()"']+|(?<![\w.+-])[\w.+-]{1,64}@[\w-]+(?:\.[\w-]+)+/gi;
 /** "9:00" and "9" are the same time, "480,000" and "480000" the same sum. */
 const bare = (n: string) => n.replace(/[.,:]+$/, "").replace(/:00$/, "").replace(/[,\s](?=\d{3}\b)/g, "").replace(/^0+(?=\d)/, "");
-const numbers = (t: string): string[] => [...new Set((t.replace(LINK, " ").replace(/^\s*\d{1,2}[.)] /gm, "").match(/\d(?:[\d.,:]*\d)?/g) ?? []).map(bare))];
+const numbers = (t: string): string[] => [...new Set((t.replace(LINK, " ").replace(/^[ \t]*\d{1,2}[.)] /gm, "").match(/\d(?:[\d.,:]*\d)?/g) ?? []).map(bare))];
 /** Words with a capital letter inside a sentence: names, days, places. Not in a language that writes every noun so. */
 function names(text: string): string[] {
   // A heading writes every word so.
@@ -67,8 +67,8 @@ export function tidy(out: string, before: string): string {
   let t = out.trim().replace(/^```\w*\n([\s\S]*?)\n```$/, "$1").trim();
   t = t.replace(/^(?:sure|okay|of course|certainly|here(?:'s| is| you go))\b[^\n]{0,80}:\s*\n+/i, "");
   if (!/^["“]/.test(before.trim())) t = t.replace(/^["“]([^"“”]+)["”]$/, "$1");
-  if (!/[—]/.test(before)) t = t.replace(/(\d) ?— ?(?=\d)/g, "$1-").replace(/\s*—\s*/g, ", ");
-  if (!/\*\*|__/.test(before)) t = t.replace(/(\*\*|__)(?=\S)([^\n]*?\S)\1/g, "$2");
+  if (!/[—]/.test(before)) t = t.replace(/(\d) ?— ?(?=\d)/g, "$1-").replace(/\s{0,3}—\s{0,3}/g, ", ");
+  if (!/\*\*|__/.test(before)) t = t.replace(/(\*\*|__)(?=\S)([^\n]{0,400}?\S)\1/g, "$2");
   if (!/^#{1,6} /m.test(before)) t = t.replace(/^#{1,6} +/gm, "");
   return t.trim();
 }

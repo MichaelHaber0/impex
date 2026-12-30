@@ -23,6 +23,10 @@ The owner asked for text that always shows as 0% AI. **It does not.** No method 
 - Called AI (50% or more): desklib 13 of 15 rewrites, fakespot 9 of 15. On both detectors "human" at once: 2 of 15, the two LinkedIn posts.
 - Facts: numbers, links and names lost or made up in the 15 rewrites: 0 by the code's own check. One call in 14 cases, two in one.
 
+## Asked for in chat
+Real free models, made-up texts, one run each: "huminize this: ..." and "can you make this sound more human ..." to the owner's IMPEX (43 s and 46 s), "Humanize this: ..." to the public line with a
+pretend phone (45 s). All three used the tool and gave the text back with its facts. Dive's setting was tried with a pretend model only.
+
 ## The detectors are wrong about people too
 50 texts that people most likely wrote (film reviews and student essays from public collections): desklib called 9 of 50 AI, fakespot 19 of 50.
 

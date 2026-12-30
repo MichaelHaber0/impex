@@ -14,7 +14,7 @@ export const HUMAN_MS = 40_000;
 const flat = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 /** A program, a formula, a table or a command is no writing. */
 function prose(text: string): boolean {
-  if (/^\s*[=<{[$#]|[{};]\s*$|=>|\t|^\s*(?:import|function|const|def|class|select|npm|git|sudo)\b/im.test(text)) return false;
+  if (/^[ \t]*[=<{[$#]|[{};][ \t]*$|=>|\t|^[ \t]*(?:import|function|const|def|class|select|npm|git|sudo)\b/im.test(text)) return false;
   const all = text.split(/\s+/).filter(Boolean);
   return all.length >= FEWEST_WORDS && all.filter((w) => /^["'“‘(]*\p{L}[\p{L}'’-]*["'”’)]*[.,:;!?…)"”]*$/u.test(w)).length >= all.length * 0.75;
 }
