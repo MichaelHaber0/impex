@@ -227,3 +227,8 @@ test("Live's key step: Google's page opens, a pasted key goes to IMPEX on this c
   const html = fs.readFileSync(path.join(folder, "bar.html"), "utf8");
   assert.match(html, /id="key" type="password"/, "the key is not shown on a screen the model looks at");
 });
+
+test("the bar's and the glass's scripts can be read at all (a broken line leaves an empty bar, and no other unit test loads them)", async () => {
+  const { Script } = await import("node:vm");
+  for (const f of ["bar.js", "glass.js", "sight.js", "motion.js"]) assert.doesNotThrow(() => new Script(fs.readFileSync(path.join(folder, f), "utf8"), { filename: f }), f);
+});
