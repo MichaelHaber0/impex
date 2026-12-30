@@ -431,7 +431,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (e.ev === "stop") return stop();
     if (e.ev === "saw") return saw(e.what);
     if (e.ev === "taken") { taken = took = true; if (acting) show("paused"); return; }
-    if (e.ev === "elsewhere") { for (const r of reviews.values()) r.wait(true); return; } // they went on working and may not have seen the question
+    if (e.ev === "elsewhere") { if (!unseen()) for (const r of reviews.values()) r.wait(true); return; } // they went on working and may not have seen the question; hidden there is none to overlook (E-2688)
     if (e.ev === "idle") { letGo(true); if (state === "paused" && !resting) show(acting ? "working" : "listening"); return; }
     if (e.ev === "access") { const saw = allowed.screen; allowed = e; parts.logger.info("dive_access", { control: e.control, screen: e.screen }); askForAccess(brain?.kind === "live"); if (!saw && e.screen) say({ t: "allowed" }); return; } // the window can ask for the film now
     if (e.ev === "gone" && !revive(e.why)) lost(e.why, up ? "ended" : "did not start");

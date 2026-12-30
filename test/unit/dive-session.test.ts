@@ -2596,3 +2596,19 @@ for (const ids of [true, false]) test(`TIMER, ids ${ids}: careful, a clock runs 
   for (let i = 0; i < 6 && !s.chosen.has(0); i++) { r = JSON.stringify(await d.act({ do: "click", x: 100, y: 240, target: "Rome" })); if (/First call think/.test(r)) { told++; await d.brains[0]!.ev.call({ id: "k" + i, name: "think", args: { questions: ["which one? Paris, Rome"] } } as any); } }
   assert.ok(s.chosen.has(0) && told <= 2, `${told} times told, ${r.slice(0, 200)}`);
 });
+
+// People hide Dive to work on elsewhere. In sight a click elsewhere holds the question, since it may have been overlooked; hidden there is none to overlook.
+test("E-2688: hidden, the user works on in another window during the seconds of a send they asked for, and it still goes", async (t) => {
+  const d = start(t, { world: mail });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  d.session.from({ t: "text", text: "send that mail to Sam" });
+  d.session.from({ t: "hidden", on: true });
+  let done = false;
+  const p = d.act({ do: "click", x: 1, y: 1 }).finally(() => (done = true));
+  while (d.of("review").length === d.of("reviewed").length) await new Promise((r) => setImmediate(r));
+  d.hands({ ev: "elsewhere" });
+  for (let i = 0; i < 3600 && !done; i++) { t.mock.timers.tick(1000); await new Promise((r) => setImmediate(r)); }
+  t.mock.timers.reset();
+  assert.ok(done, "it stands there, and nothing shows it");
+  assert.match(String((await p).result), /done/);
+});
