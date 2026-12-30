@@ -414,7 +414,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     asks = setTimeout(() => void watchFilm(), COVER_MS);
     asks.unref();
   }
-  const arm = () => hands?.arm({ own: open.own, speed: settings.mouseSpeed }).catch((e: unknown) => lost(e instanceof Error ? e.message : String(e), "did not start")).finally(isUp);
+  const arm = () => hands?.arm({ own: open.own, speed: settings.mouseSpeed, typing: settings.typing }).catch((e: unknown) => lost(e instanceof Error ? e.message : String(e), "did not start")).finally(isUp);
 
   /** A Mac lets nobody see the screen or use the mouse before the user has switched it on in its settings, once. */
   let missing: "control" | "screen" | undefined;
@@ -1309,7 +1309,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       log.clear();
       if (watches()) { passwords = ""; anew = Boolean(eyes); void look(undefined, true); }
     }
-    if (settings.mouseSpeed !== before.mouseSpeed && !stopped && !acting) void arm();
+    if ((settings.mouseSpeed !== before.mouseSpeed || settings.typing !== before.typing) && !stopped && !acting) void arm();
     // Another brain or another pace needs a new talk with it.
     // Live was chosen and Private works instead (no key then, ADR-0494): chosen again, Live is tried again, between two steps.
     const liveAgain = part.mode === "live" && settings.mode === "live" && brain?.kind === "private";

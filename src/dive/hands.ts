@@ -59,7 +59,7 @@ export interface Hands extends Eyes {
   /** A Mac: Command is the key for shortcuts (mac/keys.ts). */
   mac?: boolean;
   /** From now on: whose windows are never touched, how fast, and which screen. Ends an earlier stop. */
-  arm(o: { own: number[]; speed: "deliberate" | "balanced" | "fast" }): Promise<void>;
+  arm(o: { own: number[]; speed: "deliberate" | "balanced" | "fast"; /** "person": each letter takes as long as a person's finger does. */ typing?: "person" | "quick" }): Promise<void>;
   /** Nothing moves any more until the next arm. Returns at once. */
   stop(): void;
   /** Whether the user's own mouse and keys count as taking over (not while they answer a question of IMPEX). */
@@ -215,7 +215,7 @@ export function startHands(o: HandsOptions): Hands {
     grey: async (part, cols, rows) => grey(await ask("grey", { ...part, cols, rows }), cols, rows),
     picture: async (file, cols, rows) => grey(await ask("picture", { data: file.toString("base64"), cols, rows }), cols, rows),
     scroll: async (at, notches) => void (await ask("scroll", { ...(at ?? { here: true }), notches })),
-    type: async (text, newline, w) => Number((await ask("type", { text, newline, was: w }, 30_000 + text.length * 60)).typed ?? 0),
+    type: async (text, newline, w) => Number((await ask("type", { text, newline, was: w }, 30_000 + text.length * 450)).typed ?? 0),
     keys: async (chords, w) => void (await ask("keys", { chords, was: w })),
     hold: async (chord, ms, w) => void (await ask("hold", { chord, ms, was: w }, ms + 20_000)),
     turn: async (dx, dy) => void (await ask("turn", { dx, dy })),
