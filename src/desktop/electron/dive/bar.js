@@ -390,6 +390,19 @@ $("phone").onclick = () => { gear(false); send({ t: "phone" }); };
 $("forget").onclick = () => send({ t: "forget" });
 $("live").onclick = () => choose("live");
 $("private").onclick = () => choose("private");
+$("key-page").onclick = () => send({ t: "key-page" });
+function useKey() { const key = $("key").value.trim(); if (key) send({ t: "key", key }); }
+$("key-use").onclick = useKey;
+$("key").onkeydown = (e) => { if (e.key === "Enter") useKey(); };
+$("live-set").onclick = () => { gear(false); $("choose").hidden = false; $("key").focus(); };
+/** What became of the pasted key. The key itself leaves the field as soon as IMPEX has it. */
+function keySaid(m) {
+  $("key-said").hidden = false;
+  $("key-said").textContent = `${m.text}.`.replace(/\.\.$/, ".");
+  $("key-said").className = m.ok ? "good" : m.ok === false ? "bad" : "";
+  $("key-use").disabled = m.ok === null;
+  if (m.ok) $("key").value = "";
+}
 function choose(mode) { $("choose").hidden = true; show("connecting"); send({ t: "settings", change: { mode } }); }
 /** Another program can hold the keys: said here, because a notification is easily missed. */
 function keysWork(keys) {
@@ -405,6 +418,9 @@ function know(s) {
   $("live").disabled = !s.live;
   $("live-why").hidden = s.live;
   $("live-why").textContent = s.live ? "" : `Not possible yet: ${s.liveWhy}.`;
+  $("key-box").hidden = s.live && $("key-said").className !== "good";
+  $("key-box").classList.toggle("done", s.live);
+  $("live-setup").hidden = s.live;
   keysWork(s.keys);
   const skills = s.skills ?? [];
   $("notes").hidden = !s.notes.length && !skills.length;
@@ -457,6 +473,7 @@ addEventListener("keydown", (e) => {
 window.dive.on((m) => {
   switch (m.t) {
     case "status": know(m.status); break;
+    case "key-said": keySaid(m); break;
     case "open":
       open = true;
       writes = false; // a new session knows nothing of it

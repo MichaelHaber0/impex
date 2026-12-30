@@ -178,3 +178,52 @@ test("Dive's own pages load nothing from anywhere else and run no code from word
   }
   for (const f of ["bar.js", "glass.js"]) assert.doesNotMatch(fs.readFileSync(path.join(folder, f), "utf8"), /innerHTML|insertAdjacentHTML|\beval\(|localStorage/, f);
 });
+
+// ADR-0494: nobody's key is shared; a new user makes their own free one, and the bar makes that one step.
+test("Live's key step: Google's page opens, a pasted key goes to IMPEX on this computer only, and no answer names it", async () => {
+  const { createKeyStep, KEY_PAGE } = require(path.join(folder, "key.cjs")) as { KEY_PAGE: string; createKeyStep(o: object): { page(): void; use(key: unknown): Promise<void> } };
+  const key = "AIzaSy-pretend-key-0123456789abcdefghij";
+  const run = (answer: () => Response | Promise<Response>) => {
+    const asked: Array<{ route: string; init: { method: string; body: string } }> = [], said: Array<{ ok: boolean | null; text: string }> = [], opened: string[] = [];
+    let known = 0;
+    const step = createKeyStep({ ask: async (route: string, init: { method: string; body: string }) => { asked.push({ route, init }); return answer(); }, say: (m: { ok: boolean | null; text: string }) => said.push(m), open: (url: string) => opened.push(url), known: async () => { known++; } });
+    return { step, asked, said, opened, known: () => known };
+  };
+
+  const good = run(() => new Response(JSON.stringify({ ok: true, models: ["gemini-4-live"] })));
+  good.step.page();
+  assert.deepEqual(good.opened, [KEY_PAGE]);
+  assert.match(KEY_PAGE, /^https:\/\/aistudio\.google\.com\//);
+  await good.step.use(`  ${key}\n`);
+  assert.deepEqual(good.asked.map((a) => [a.route, a.init.method, JSON.parse(a.init.body)]), [["/v1/models/key", "POST", { provider: "gemini", key }]]);
+  assert.deepEqual(good.said.map((s) => s.ok), [null, true]);
+  assert.equal(good.known(), 1, "the bar learns at once that Live can be chosen");
+
+  const refused = run(() => new Response(JSON.stringify({ error: `Google says the key ${key} is not valid` }), { status: 400 }));
+  await refused.step.use(key);
+  assert.equal(refused.said.at(-1)!.ok, false);
+  assert.equal(refused.known(), 0);
+  for (const all of [good, refused]) assert.doesNotMatch(JSON.stringify(all.said), /AIzaSy/, "the key is in no word for the bar");
+
+  for (const not of ["", "short", "two words that are long enough to be one", undefined]) {
+    const no = run(() => { throw new Error("must not be asked"); });
+    await no.step.use(not);
+    assert.equal(no.asked.length, 0, String(not));
+    assert.equal(no.said.at(-1)!.ok, false);
+  }
+
+  const down = run(() => { throw new Error("connect ECONNREFUSED"); });
+  await down.step.use(key);
+  assert.match(down.said.at(-1)!.text, /does not answer/);
+
+  let let_go!: (r: Response) => void;
+  const slow = run(() => new Promise<Response>((r) => { let_go = r; }));
+  const first = slow.step.use(key);
+  await slow.step.use(key); // pressed twice
+  let_go(new Response("{}"));
+  await first;
+  assert.equal(slow.asked.length, 1, "one try at a time");
+
+  const html = fs.readFileSync(path.join(folder, "bar.html"), "utf8");
+  assert.match(html, /id="key" type="password"/, "the key is not shown on a screen the model looks at");
+});

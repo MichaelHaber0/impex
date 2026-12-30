@@ -104,7 +104,7 @@ What you gave it word for word, code, searches, short answers and passwords stay
 - After 15 quiet minutes it closes by itself, without questions after an hour, and never while it works on a goal. When IMPEX restarts, Dive finds it again for ten minutes; after that, press Enter to connect.
 
 ## What it needs
-- To see and draw: the IMPEX window. For Live also the free Gemini key that IMPEX already uses (`GEMINI_API_KEY`). It costs nothing as long as
+- To see and draw: the IMPEX window. For Live also a free Gemini key of one's own (`GEMINI_API_KEY`): without one the bar offers "Open Google's key page" and a field to paste it into (ADR-0494; no key is shared). It costs nothing as long as
   billing is off for that key at Google; never switch it on, or Google charges for every minute.
 - To move the mouse and type: Windows or a Mac, and `IMPEX_PC_CONTROL=on` (the downloaded apps have it on). On Linux it sees and explains only. On a Linux desktop with Wayland it does
   not see either: IMPEX cannot tell there whether passwords are on the screen.
