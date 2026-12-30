@@ -735,13 +735,14 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
 
   // ---------- questions before a step that cannot be taken back ----------
   let hidden = false;
-  /** Nobody can see a question now: the bar is hidden, and the screen is not on their phone. It waits without an end, and only their press goes on. */
+  /** Nobody can see a question now: the bar is hidden, and the screen is not on their phone. Hidden, Dive works as it does in sight (owner, 2026-12-30,
+   *  E-2688): a question that goes on by itself after its seconds still does. One that needs a press (paying, a second time) waits without an end. */
   const unseen = () => hidden && !onPhone;
   let sawNone = false;
   const whoSees = () => {
     if (sawNone === unseen()) return;
     sawNone = unseen();
-    for (const r of reviews.values()) { if (sawNone) r.wait(true); r.shown(); }
+    for (const r of reviews.values()) r.shown();
   };
   function review(r: Review): Promise<Answer> {
     if (closed || stopped) return Promise.resolve("none");
@@ -753,11 +754,11 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     hands?.watch(false); // the way to the button is not taking over
     taken = false;
     show("review");
-    const holds = r.hold || unseen();
+    const holds = Boolean(r.hold);
     say({ t: "review", id: n, what: r.what, hold: holds, seconds: r.seconds });
     return new Promise<Answer>((resolve) => {
       let timer: NodeJS.Timeout;
-      const count = (hold: boolean) => { clearTimeout(timer); if (!unseen()) timer = setTimeout(() => answer(hold ? "none" : "yes"), hold ? 120_000 : r.seconds * 1000); };
+      const count = (hold: boolean) => { clearTimeout(timer); if (!hold || !unseen()) timer = setTimeout(() => answer(hold ? "none" : "yes"), hold ? 120_000 : r.seconds * 1000); };
       const answer = (a: Answer) => {
         clearTimeout(timer);
         if (!reviews.delete(n)) return;
