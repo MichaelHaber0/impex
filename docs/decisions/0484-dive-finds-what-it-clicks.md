@@ -19,7 +19,10 @@ Followed from the film to the mouse: the pictures, the size of the screen, the t
 6. No access to a page's DOM: the browser makes its accessibility tree from it, so the window's list says the same, in every program.
 
 ## Checked
-`scripts/dive-aim-check.ts` (Windows in CI): the real session and helper press in a real Edge page while the pretended eye is up to 35 points off; the page itself says what was hit. Results: pull request.
+`scripts/dive-aim-check.ts` (Windows in CI): the real session and helper press in a real Edge page while the pretended eye is up to 35 points off; the page itself says what was hit.
+First run (a6fb9f68): 72 of 72 clicks right at 1280 x 720, 1366 x 768 and 1920 x 1080, at 100, 125 and 150 % (200 % only inside Edge), at most 0.9 points from the middle; a drawn button found by its words each time;
+30 questions, 30 right, handed in, 49 s, with a pretended model.
+Google's real model on the owner's PC (a6fb9f68, a made-up page in a hidden window), three runs in a row: 12 of 12 right and handed in each time, 40 to 49 s.
 
 ## Limits
 - No reader of words on the Mac. Two monitors: computed places only, GitHub's computer has one.

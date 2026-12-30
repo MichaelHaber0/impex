@@ -157,8 +157,9 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
       await w.untilWritten?.();
       still();
       // The places all come from the picture before the first step (owner, 2026-12-29: "its mouse placement is off").
-      if (moved && PLACED.has(step.do) && (step.control !== undefined || step.x !== undefined)) return stopHere(MOVED);
+      if (moved && PLACED.has(step.do) && (step.control !== undefined || step.x !== undefined) && !(step.do === "click" && step.x !== undefined && step.target)) return stopHere(MOVED);
       const wait = await w.before?.(step);
+      if (moved && step.x !== undefined && PLACED.has(step.do) && !wait?.why && !wait?.aim?.carried) return stopHere(MOVED); // unless it was found again by itself
       if (wait?.why) return stopHere(wait.why);
       still();
       aim_ = wait?.aim;

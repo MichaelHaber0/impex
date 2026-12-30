@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { test } from "node:test";
-import { found, inWindow, inWords, questionsOf, safePoint, sameName, whereNow } from "../../src/dive/aim.ts";
+import { cutOff, found, inWindow, inWords, questionsOf, safePoint, sameName, whereNow } from "../../src/dive/aim.ts";
 
 const c = (name: string, x: number, y: number, o: object = {}) => ({ name, x, y, on: true, type: "RadioButton", ...o });
 
@@ -49,4 +49,23 @@ test("the preview says when what it shows is not the screen of now", () => {
   assert.equal(sightTrouble({ eye: "live", ready: true }), "");
   for (const s of [{ eye: "off", ready: true }, { eye: "hidden", ready: true }, { eye: "lost", ready: true }, { eye: "live", ready: false }]) assert.ok(sightTrouble(s));
   assert.ok(sightOld(5, 9) && !sightOld(9, 5));
+});
+
+test("another control lies there: nothing far away with the short name is taken for it", () => {
+  const b = (name: string, x: number, y: number) => c(name, x, y, { type: "Button", w: 100, h: 30 });
+  assert.equal(inWindow([b("Delete draft", 800, 300), b("Delete", 800, 60)], "Delete", { x: 800, y: 300 }), undefined);
+  assert.equal(inWindow([b("Delete", 800, 60)], "Delete", { x: 800, y: 320 }), undefined, "one that the window does not list");
+  assert.equal(inWindow([b("Save", 300, 100), b("Save as", 405, 100)], "Save as", { x: 340, y: 100 })?.name, "Save as", "right beside it");
+});
+
+test("a question larger than the view is read down to its end, never up and down", () => {
+  const screen = { x: 0, y: 0, w: 1920, h: 1000 }, hints: unknown[] = [];
+  for (let top = 0, i = 0; i < 10; i++) {
+    const items = Array.from({ length: 12 }, (_, k) => c(`c${k}`, 200, 200 + k * 130 - top, { pos: k + 1, size: 12 })).filter((x) => x.y > 0 && x.y < 1000);
+    const a = cutOff(items, items.map((_x, k) => k), "Which?", true, screen, top >= 760);
+    hints.push(a);
+    if (a === undefined) break;
+    top = Math.min(760, top + a * 100);
+  }
+  assert.deepEqual(hints, [4, 4, undefined]);
 });

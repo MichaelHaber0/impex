@@ -2421,3 +2421,20 @@ test("before a test is handed in all answers are read back once with their quest
   assert.match(JSON.stringify(await hand()), /"Submit": done|click/);
   assert.equal(s.log.length, 3, "handed in the second time");
 });
+
+test("a button that the step before moved is found again in the same act; one that stands there twice is not", async (t) => {
+  for (const twice of [false, true]) {
+    let shift = 0;
+    const items = () => [{ name: "Open notes", type: "Button", x: 500, y: 50, w: 90, h: 30, on: true }, { name: "Continue", type: "Button", x: 500, y: 150 + shift, w: 90, h: 30, on: true }, ...(twice ? [{ name: "Continue", type: "Button", x: 500, y: 300 + shift, w: 90, h: 30, on: true }] : [])];
+    const d = start(t, { settings: { asks: false }, page: ({ hands: h }) => {
+      const at = (p: { x: number; y: number }) => items().find((c) => Math.abs(c.y - p.y) < 15);
+      h.controls = async () => ({ front: { app: "chrome", title: "Page" }, items: items() });
+      h.at = async (p) => ({ name: at(p)?.name ?? "", type: at(p)?.type ?? "Document", ...p, front: { app: "chrome", title: "Page" } });
+      h.click = async (p) => { d.world.did.push(`pressed ${at(p)?.name} ${p.y}`); shift = 70; };
+    } });
+    d.brains[0]!.ev.ready();
+    d.session.from({ t: "text", text: "open the notes and continue" });
+    const r = JSON.stringify(await d.act({ do: "click", x: 500, y: 100, target: "Open notes" }, { do: "click", x: 500, y: 300, target: "Continue" }));
+    assert.deepEqual(d.world.did.filter((x) => x.startsWith("pressed")), twice ? ["pressed Open notes 50"] : ["pressed Open notes 50", "pressed Continue 220"], r);
+  }
+});

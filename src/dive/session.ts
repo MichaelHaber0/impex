@@ -11,7 +11,7 @@ import type { Eyes, Hands, HandsEvent, Listed, Noticed } from "./hands.ts";
 import { createLog } from "./noticed.ts";
 import { isPasswordWindow, mayBeNamed, type Front, type Kind, type RuleOf } from "./policy.ts";
 import { divePrompt } from "./prompt.ts";
-import { type Aim, answerAt, byAnswers, cutOff, far, found, inWindow, inWords, questionsOf, sameName, whereNow } from "./aim.ts";
+import { type Aim, answerAt, byAnswers, cutOff, far, found, inWindow, inWords, overThere, questionsOf, sameName, shortFor, whereNow } from "./aim.ts";
 import { type Asked, answers, byKeys, createSheet, inView, leaves, MOST_NOTCHES } from "./answers.ts";
 import { createChecks } from "./checks.ts";
 import { createGoal, endOf, hasQuestions, manyAnswers, pursues, type So } from "./goal.ts";
@@ -278,7 +278,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   let told = "", was_ = false;
   /** The window hears what the long job is, when that changes: at once, because IMPEX can end at any moment. */
   function tellJob(): void {
-    if (goal.on !== was_) { was_ = goal.on; answered = held = skipped = sentBack = handed = 0; if (goal.on) { sheet.start(); answersSo.clear(); lookedOver = false; checks.forget(); waived.clear(); } if (goal.on) parts.logger.info("dive_goal", { how: goal.byItself ? "own" : "asked", kind: endOf(goal.words).kind }); }
+    if (goal.on !== was_) { was_ = goal.on; answered = held = skipped = sentBack = handed = 0; if (goal.on) { sheet.start(); answersSo.clear(); soOf.clear(); lookedOver = false; checks.forget(); waived.clear(); } if (goal.on) parts.logger.info("dive_goal", { how: goal.byItself ? "own" : "asked", kind: endOf(goal.words).kind }); }
     const at = said.findIndex(isGoals);
     const job: ToWindow = !goal.on ? { t: "job" } : {
       t: "job", words: goal.words, own: goal.byItself, did: deeds.list.filter((k) => k in DONE).slice(-2000), so: goal.so, refused: [...refused].slice(-100), ...(sheet.found ? { asked: [...sheet.list] } : {}), ...(resting ? { rests: true as const } : {}),
@@ -976,7 +976,18 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   const waived = new Set<string>();
   const asksForAnswers = () => goal.on && [goal.words, ...goal.later].some(hasQuestions);
   /** Each question with its words and the answer it has, for one look over all of them before it is handed in. Stays in this session. */
-  const answersSo = new Map<string, { asked: string; choices: string[]; chosen: string | undefined }>();
+  interface So_ { asked: string; choices: Map<string, string>; chosen: string | undefined }
+  const answersSo = new Set<So_>(), soOf = new Map<string, So_>();
+  function remember(g: readonly Listed[], asked: string): So_ {
+    const key = (c: Listed) => c.id ?? `${asked}|${c.name}`;
+    let one = g.map((c) => soOf.get(key(c))).find((x) => x && g.every((c) => (x.choices.get(key(c)) ?? c.name) === c.name));
+    if (!one) answersSo.add(one = { asked, choices: new Map(), chosen: undefined }); // also when a page uses its fields again for another question
+    if (asked.length > one.asked.length) one.asked = asked;
+    for (const c of g) { one.choices.set(key(c), c.name); soOf.set(key(c), one); }
+    const set = g.find((c) => c.set);
+    if (set) one.chosen = set.type === "RadioButton" || set.type === "CheckBox" ? set.name : "(written)"; else if (g[0]!.type === "RadioButton" && one.choices.size === g.length) one.chosen = undefined;
+    return one;
+  }
   let lookedOver = false;
   /** The fields in view, from the window itself. Undefined: it does not say, or not in time. */
   async function answerFields(shown = false): Promise<{ /** The numbers in these lines count from now on. */ number(): void; fields: number; open: string[]; /** Only a guess from the distances. */ maybe: string[]; unsure: boolean; /** Questions without an answer that are not whole in view, and how far to scroll until they are. */ cut: Array<{ text: string; amount: number }>; /** The open ones, when all are fields to write in: one of them may need no answer. */ written?: string[] | undefined } | undefined> {
@@ -992,13 +1003,12 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     // Unseen by the model it changes no number: "Submit test" was number 1 of its list and became an answer (Google's real model, 2026-12-30).
     if (shown) number();
     // What is asked stands before the first answer of each question, so that no answer is given to the question beside it.
-    const asks = questionsOf(items, view.questions, words_), over = new Map(view.questions.map((g, n) => [Math.min(...g), asks[n]!]));
+    const asks = questionsOf(items, view.questions, words_), some = asks.some(Boolean), kept = view.questions.map((g, n) => remember(g.map((i) => items[i]!), asks[n]!));
+    const over = new Map(view.questions.map((g, n) => { const q = kept[n]!, out = q.asked ? [...q.choices.values()].filter((c) => !g.some((i) => items[i]!.name === c)) : []; return [Math.min(...g), `${q.asked}${out.length ? ` (also seen, out of view now: ${out.map((c) => `"${c.slice(0, 80)}"`).join(", ")})` : ""}`]; }));
     const line = (i: number) => { const c = items[i]!, p = toShare(c, screen); return `${over.get(i) ? `Asked: ${over.get(i)}\n` : ""}${i + 1}. ${c.type}${c.name ? ` "${c.name}"` : ""} (${p.x}, ${p.y})`; };
-    const cut: Array<{ text: string; amount: number }> = [], half = new Set<number>(), some = asks.some(Boolean);
+    const cut: Array<{ text: string; amount: number }> = [], half = new Set<number>();
     for (const [n, g] of view.questions.entries()) {
-      const names = g.map((i) => items[i]!.name), chosen = g.filter((i) => items[i]!.set).map((i) => items[i]!.type === "RadioButton" ? items[i]!.name : "(written)"), key = asks[n] || g.map((i) => items[i]!.id ?? names[0]).join(), known = answersSo.get(key);
-      if (asks[n]) answersSo.set(key, { asked: asks[n]!, choices: known && known.choices.length > names.length ? known.choices : names, chosen: chosen[0] ?? (known && known.choices.length > names.length ? known.chosen : undefined) });
-      const amount = g.some((i) => view.open.includes(i)) ? cutOff(items, g, asks[n]!, some, screen, atEnd) : undefined;
+      const amount = g.some((i) => view.open.includes(i)) ? cutOff(items, g, kept[n]!.asked, some, screen, atEnd) : undefined;
       if (amount === undefined) continue;
       for (const i of g) half.add(i);
       cut.push({ amount, text: `Cut off by the edge${asks[n] ? `: "${asks[n]}"` : ""} (${g.length} of its ${items[g[0]!]!.size ?? "?"} choices in view). Do not answer it yet: scroll with amount ${amount} first, then it is whole.` });
@@ -1076,9 +1086,11 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (got) showSight(items, got.front);
     if (old) {
       if (!items.length) return undefined;
-      const it = whereNow(items, old);
+      let it = whereNow(items, old);
+      // A long window is listed in part: one that was found by its name is looked for by its name again.
+      if (it === "gone" && old.name) { const more = await Promise.race([hands.controls(screen, old.name).catch(() => undefined), sleep(1500).then(() => undefined)]); if (more) it = whereNow(more.items, old); }
       if (it === "gone") return { why: `Control ${step.control} ("${old.name.slice(0, 80)}") is not in the window any more, so nothing was pressed. Take its number or place from the newest list or picture.` };
-      if (!it.on) return { why: `"${old.name.slice(0, 80)}" is switched off at the moment: a press does nothing. Find out what has to be done before it.` };
+      if (!it.on && !pointedOut.has(`off ${it.name}`)) { pointedOut.add(`off ${it.name}`); return { why: `"${old.name.slice(0, 80)}" is switched off at the moment: a press does nothing. Find out what has to be done before it.` }; }
       listed.set(step.control!, it);
       return pressed_(items, it) ?? found(it, it);
     }
@@ -1089,6 +1101,12 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const then = on ?? (group?.length === 1 ? group[0] : undefined), here = then && first !== items ? whereNow(items, then) : then;
     if (first !== items && (here === "gone" || (!then && inWindow(items, target, raw)?.type === "RadioButton"))) return { why: `The page is different since the last picture, and "${target.slice(0, 80)}" is not surely the same one any more, so nothing was pressed. Take its number or place from the newest list or picture.` };
     base = first;
+    // The place lies on "Delete draft", it says "Delete", and there is a "Delete" too: which one is meant?
+    const there = overThere(first, raw), doubt = `${there?.name}|${target}`;
+    if (there && shortFor(target, there) && first.some((c) => c.on && c !== there && sameName(c.name, target))) {
+      if (!pointedOut.has(doubt)) { pointedOut.add(doubt); return { why: `At this place is ${there.type} "${there.name.slice(0, 80)}", and there is another control named "${target.slice(0, 80)}", so nothing was pressed. Say the whole name in target, or take its number from controls.` }; }
+      return { at: raw, by: "picture", name: target };
+    }
     const it = here === "gone" ? undefined : here;
     if (it) {
       // Not onto a question that has its answer, unless the place lies on this very one.
@@ -1096,10 +1114,10 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       if (has) return { why: `The nearest "${it.name.slice(0, 80)}" belongs to a question that already has the answer "${has.name.slice(0, 80)}", so nothing was pressed. Take the number of the one you mean from the newest list.` };
       const half = pressed_(items, it);
       if (half) return half;
-      return found(it, then ? { x: raw.x + it.x - then.x, y: raw.y + it.y - then.y } : raw);
+      return { ...found(it, then ? { x: raw.x + it.x - then.x, y: raw.y + it.y - then.y } : raw), ...(first !== items && (it.id !== undefined || [first, items].every((l) => l.filter((c) => c.type === it.type && c.name === it.name).length === 1)) ? { carried: true as const } : {}) };
     }
     const off = items.find((c) => !c.on && sameName(c.name, target) && Math.abs(c.x - raw.x) < 200 && Math.abs(c.y - raw.y) < 60);
-    if (off) return { why: `"${off.name.slice(0, 80)}" is switched off at the moment: a press does nothing. Find out what has to be done before it.` };
+    if (off && !pointedOut.has(`off ${off.name}`)) { pointedOut.add(`off ${off.name}`); return { why: `"${off.name.slice(0, 80)}" is switched off at the moment: a press does nothing. Find out what has to be done before it.` }; }
     // Another answer lies there than the one it names.
     const other = asksForAnswers() ? answerAt(items, raw) : undefined, key = `${other?.id ?? other?.name}|${target}`;
     if (other && !pointedOut.has(key)) { pointedOut.add(key); return { why: `At this place is ${other.type} "${other.name.slice(0, 80)}", not "${target.slice(0, 80)}", so nothing was pressed. Take the number of the right answer from the list, or say in target exactly what stands beside it.` }; }
@@ -1197,9 +1215,9 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const left = step.do === "click" && !/\bnext\b/i.test(step.target ?? "") ? sheet.open() : [];
     if (left.length && handed++ < (sheet.written ? (held ? 0 : 1) : 2)) return { why: `Before this: of ${sheet.found} questions found, ${left.length} had no answer when they were last seen: ${numbers(left)}, counted from the top. Go back up in small steps and answer them first. If one cannot be answered, say so and do this step again.` };
     // One look over all answers with their questions, in words.
-    if (step.do === "click" && !/\b(?:next|continue|proceed)\b/i.test(step.target ?? "") && !lookedOver && brain?.kind === "live" && answersSo.size > 1) {
+    if (step.do === "click" && !/\b(?:next|continue|proceed)\b/i.test(step.target ?? "") && !lookedOver && brain?.kind === "live" && [...answersSo].filter((q) => q.asked).length > 1) {
       lookedOver = true;
-      const all = [...answersSo.values()].slice(-80).map((q, n) => `${n + 1}. ${q.asked.slice(-160)} -> ${q.chosen === undefined ? "NO ANSWER SEEN" : `"${q.chosen}"`} of ${q.choices.map((c) => `"${c.slice(0, 60)}"`).join(", ")}`);
+      const all = [...answersSo].filter((q) => q.asked).slice(-80).map((q, n) => `${n + 1}. ${q.asked.slice(-160)} -> ${q.chosen === undefined ? "NO ANSWER SEEN" : `"${q.chosen}"`} of ${[...q.choices.values()].map((c) => `"${c.slice(0, 60)}"`).join(", ")}`);
       return { why: `Before it is handed in, once: work out each question anew and compare it with the answer it has.\n${all.join("\n").slice(0, 12_000)}\nIf one is wrong, go back to it and click the right one. If all are right, do this step again.` };
     }
     if (step.do !== "scroll") return undefined;

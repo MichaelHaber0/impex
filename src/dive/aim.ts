@@ -12,6 +12,8 @@ export interface Aim {
   by: "window" | "words" | "picture";
   name: string;
   type?: string;
+  /** The same control as before the first step of the act, wherever it is now. */
+  carried?: true;
   box?: { x: number; y: number; w: number; h: number };
 }
 
@@ -47,6 +49,13 @@ function nearest<T extends Point>(all: readonly T[], at: Point, reach: number): 
   return near[0] && (!near[1] || far(near[1], at) - far(near[0], at) >= 12) ? near[0] : undefined;
 }
 const REACH = 90;
+const PRESSED = /^(?:Button|SplitButton|Hyperlink|MenuItem|ListItem|TabItem|Edit|ComboBox|RadioButton|CheckBox)$/;
+/** The control under this place that can be pressed. */
+export const overThere = (items: readonly Listed[], at: Point): Listed | undefined => items.filter((c) => c.on && c.name.trim() && PRESSED.test(c.type) && within(c, at)).sort((a, b) => a.w! * a.h! - b.w! * b.h!)[0];
+/** How far a place is from the border of a control. */
+const beyond = (c: Listed, p: Point): number => Math.max(Math.abs(p.x - c.x) - (c.w ?? 0) / 2, Math.abs(p.y - c.y) - (c.h ?? 0) / 2, 0);
+/** "Delete" can be short for the "Delete draft" it lies on. */
+export const shortFor = (target: string, there: Listed): boolean => !sameName(there.name, target) && core(target).length > 1 && ` ${plain(there.name)} `.includes(` ${core(target)} `);
 const isAnswer = (c: Listed): boolean => c.type === "RadioButton" || c.type === "CheckBox";
 /** The control that is meant. "True" stands under every question: then only the one the place lies on, or the nearest of all answers there. */
 export function inWindow(items: readonly Listed[], target: string, at: Point): Listed | undefined {
@@ -55,7 +64,10 @@ export function inWindow(items: readonly Listed[], target: string, at: Point): L
   if (exact.length) all = exact;
   const under = all.filter((c) => within(c, at)).sort((a, b) => a.w! * a.h! - b.w! * b.h!)[0];
   if (under) return under;
-  const hit = nearest(all, at, all.length === 1 ? REACH * 3 : REACH); // one alone in the whole window may be further off
+  const alone = all.length === 1 && isAnswer(all[0]!); // one answer alone in the whole window may be further off
+  const hit = nearest(all, at, alone ? REACH * 3 : REACH);
+  // Another control that can be pressed lies there: only for one right beside it. Else what lies there has to say what it is.
+  if (hit && !isAnswer(hit) && overThere(items, at) && beyond(hit, at) > 40) return undefined;
   if (!hit || !isAnswer(hit) || (all.length === 1 && !twice(hit.name))) return hit;
   return items.some((c) => c !== hit && isAnswer(c) && far(c, at) < far(hit, at)) ? undefined : hit;
 }
@@ -97,6 +109,8 @@ export function cutOff(items: readonly Listed[], group: readonly number[], asked
   const g = group.map((i) => items[i]!), ys = g.map((c) => c.y), top = Math.min(...ys), end = Math.max(...ys), notches = (px: number) => Math.min(5, Math.max(1, Math.round(px / 100)));
   if (g[0]!.type === "RadioButton" && g.every((c) => c.pos && c.size)) {
     const first = Math.min(...g.map((c) => c.pos!)), last = Math.max(...g.map((c) => c.pos!)), size = g[0]!.size!, gap = g.length > 1 ? (end - top) / (g.length - 1) : 40;
+    // Larger than the view it is never whole: down to its end, once, and what was seen is remembered (session.ts).
+    if (size * gap + 150 > screen.h * 0.85) return last < size && !atEnd ? 4 : undefined;
     if (first > 1 && top < screen.y + screen.h * 0.4) return -notches((first - 1) * gap + 150);
     if (last < size && !atEnd && end > screen.y + screen.h * 0.6) return notches(top - screen.y - screen.h * 0.25);
   }

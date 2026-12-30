@@ -1340,13 +1340,17 @@ enum Do {
         case "turn":
             try keysOutside()
             let dx = int(m, "dx"), dy = int(m, "dy"), parts = max(1, min(60, (abs(dx) + abs(dy)) / 25))
-            var done = (0, 0)
+            var done = (0, 0), held = false
             for i in 1...parts {
                 try Mouse.check()
                 let next = (dx * i / parts, dy * i / parts), by = CGPoint(x: next.0 - done.0, y: next.1 - done.1), from = Mouse.at
                 Mouse.post(.mouseMoved, CGPoint(x: from.x + by.x, y: from.y + by.y), by: by)
                 done = next
                 rest(8)
+                // On a slow Mac this part has not arrived yet, and the next one would start from the old place. A game that holds the mouse never moves it.
+                let late = now() + 50
+                while i < parts, (by.x != 0 || by.y != 0), Mouse.at == from, now() < late, !held { rest(4) }
+                if i < parts, by.x != 0 || by.y != 0, Mouse.at == from { held = true }
             }
         case "cursor": let c = Mouse.at; return ["x": Int(c.x), "y": Int(c.y)]
         case "open": return try open(str(m, "what"))

@@ -104,9 +104,11 @@ function dive(screen: Rect, job?: string) {
     hands: (on) => (hands = startHands({ onEvent: on })),
   }, (m) => { out.push(m); if (m.t === "look") setTimeout(() => session.from({ t: "frame", d: "AAAA", look: m.look, at: Date.now() }), 300); }, () => {});
   const act = async (...steps: object[]) => { const r = await ev.call({ id: "1", name: "act", args: { steps: steps.map((s) => ({ effect: "nothing", ...s })) } } as never) as Record<string, unknown>; return String(r.result ?? r.error); };
-  return { session, act, out, hands: () => hands, ready: () => { ev.ready(); session.from({ t: "text", text: job ?? "click what I say in this window" }); } };
+  const list = async () => String((await ev.call({ id: "l", name: "controls", args: {} } as never) as { result?: string }).result);
+  return { session, act, list, out, hands: () => hands, ready: () => { ev.ready(); session.from({ t: "text", text: job ?? "click what I say in this window" }); } };
 }
 
+const before = display(0, 0, 0); // as it was, for whatever runs after this
 let failed = 0;
 const report = (ok: boolean, name: string, said = "") => { if (!ok) failed++; console.log(`${ok ? "PASS" : "FAIL"}  ${name}${said ? `: ${said}` : ""}`); };
 /** The pretended eye is off by up to so many pixels, each time another way. */
@@ -123,21 +125,26 @@ async function setup(w: number, h: number, scale: number): Promise<void> {
     await browser("/", "Aim check", d.hands(), screen, force);
     const items = (await d.hands().controls(screen)).items, of = (n: string) => items.find((c) => c.name === n);
     const worst = { off: 0 };
-    let good = 0, all = 0;
+    let good = 0, all = 0, asked = 0;
     const press = async (id: string, label: string, target = label) => {
       const c = of(label);
       all++;
       if (!c) return report(false, `${name}, ${label}`, "not in the window's list");
       const [ox, oy] = OFF[turn++ % OFF.length]!, eye = toShare({ x: Math.min(screen.w - 1, Math.max(0, c.x + ox!)), y: Math.min(screen.h - 1, Math.max(0, c.y + oy!)) }, screen);
       hits = [];
-      const said = await d.act({ do: "click", ...eye, target });
+      let said = await d.act({ do: "click", ...eye, target });
+      if (/NOT done/.test(said) && !hits.length) { // "Save" on "Save as": it asks which one, and a model takes the number
+        const n = new RegExp(`(\\d+)\\. Button "${label}"`).exec(await d.list())?.[1];
+        asked++;
+        if (n) said += ` | ${await d.act({ do: "click", control: Number(n), target })}`;
+      }
       for (let i = 0; i < 20 && !hits.length; i++) await sleep(50);
       const hit = hits[0], off = hit ? Math.max(Math.abs(hit.x - hit.w / 2), Math.abs(hit.y - hit.h / 2)) * hit.dpr : 999;
       const ok = hits.length === 1 && hit!.id === id && hit!.x > 0 && hit!.y > 0 && hit!.x < hit!.w && hit!.y < hit!.h;
       if (ok) { good++; worst.off = Math.max(worst.off, off); } else report(false, `${name}, ${label}`, `pressed ${JSON.stringify(hits)}; eye off by ${ox}, ${oy}; ${said.slice(0, 300)}`);
     };
     for (const [id, label] of [["tl", "Top left"], ["tr", "Top right"], ["ml", "Middle left"], ["mr", "Middle right"], ["mid", "Middle"], ["bl", "Bottom left"], ["br", "Bottom right"], ["save", "Save"], ["saveas", "Save as"], ["saveall", "Save all"], ["tiny", "Pin"], ["tiny2", "Unpin"]] as const) await press(id, label);
-    report(good === all, `${name}: ${good} of ${all} clicks on the right control`, `furthest from its middle ${worst.off.toFixed(1)} real pixels`);
+    report(good === all, `${name}: ${good} of ${all} clicks on the right control`, `furthest from its middle ${worst.off.toFixed(1)} real pixels${asked ? `, ${asked} times it asked first which one is meant` : ""}`);
     // The first press moves the second button away, in the same act.
     hits = [];
     const a = of("Open notes")!, b = of("Continue")!;
@@ -186,5 +193,6 @@ try {
 } finally {
   if (edge?.pid) { try { execFileSync("taskkill", ["/pid", String(edge.pid), "/t", "/f"], { stdio: "ignore" }); } catch { /* closed */ } }
   server.close();
+  display(before.w, before.h, before.scale);
 }
 process.exit(failed ? 1 : 0);
