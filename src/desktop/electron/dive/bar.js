@@ -404,8 +404,9 @@ function keySaid(m) {
   if (m.ok) $("key").value = "";
 }
 const modeNow = () => settings?.mode ?? status?.settings?.mode;
+let works = ""; // the brain at work: "private" also while Live is chosen and cannot be had
 /** Opened again from the settings while a mode works: the same choice only closes the card, the session goes on as it is. */
-function choose(mode) { $("choose").hidden = true; if (modeNow() === mode) return; show("connecting"); send({ t: "settings", change: { mode } }); }
+function choose(mode) { $("choose").hidden = true; if (modeNow() === mode && (!works || works === mode)) return; show("connecting"); send({ t: "settings", change: { mode } }); }
 /** Another program can hold the keys: said here, because a notification is easily missed. */
 function keysWork(keys) {
   status.keys = keys;
@@ -489,7 +490,7 @@ window.dive.on((m) => {
       break;
     case "sees": if (m.sees === "hidden") forget(); eyeIs(m.sees); break;
     case "happened": happened = [...happened, { at: m.at, text: m.text }].slice(-20); break;
-    case "mode": hears = m.mode === "live" || status.hears !== false; if (settings.mic && hears && !ears) void micOn(); if (!hears && ears) micOff(); break;
+    case "mode": works = m.mode; hears = m.mode === "live" || status.hears !== false; if (settings.mic && hears && !ears) void micOn(); if (!hears && ears) micOff(); break;
     case "state": if (m.state !== "connecting") held = false; show(m.state); break;
     case "sight": case "aim": case "did": case "mouse": sight.hear(m); break;
     case "doing": doing = m.text; if (state === "working" || state === "paused") show(state); break;

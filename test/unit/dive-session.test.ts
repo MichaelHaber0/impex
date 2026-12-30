@@ -44,7 +44,7 @@ class Canvas {
 }
 
 /** `helpers`: how many times Windows' helper can be started. */
-function start(t: TestContext, o: { page?: (d: { hands: Hands }) => void; mac?: boolean; helpers?: number; autonomy?: Autonomy; settings?: z.input<typeof SettingsChange>; world?: Partial<World>; noHands?: string; noLive?: string; halted?: () => string | undefined; eyes?: boolean; parts?: Partial<DiveParts>; answerLooks?: boolean; arm?: Promise<void> } = {}) {
+function start(t: TestContext, o: { page?: (d: { hands: Hands }) => void; mac?: boolean; helpers?: number; autonomy?: Autonomy; settings?: z.input<typeof SettingsChange>; world?: Partial<World>; noHands?: string; noLive?: string | (() => string | undefined); halted?: () => string | undefined; eyes?: boolean; parts?: Partial<DiveParts>; answerLooks?: boolean; arm?: Promise<void> } = {}) {
   const world: World = { front: { app: "notepad", title: "Notes" }, under: { name: "Save", type: "Button" }, did: [], ...o.world };
   const store = createDiveStore(fs.mkdtempSync(path.join(os.tmpdir(), "impex-dive-")));
   store.change({ mode: "live", ...o.settings });
@@ -86,7 +86,7 @@ function start(t: TestContext, o: { page?: (d: { hands: Hands }) => void; mac?: 
   const logs: unknown[] = [];
   const logger = { info: (e: string, d: unknown) => logs.push([e, d]), warn: (e: string, d: unknown) => logs.push([e, d]), error() {}, debug() {}, redact: (s: string) => s } as unknown as DiveParts["logger"];
   const session = openDive("s1", { screen: { x: 0, y: 0, w: 1001, h: 501 }, screens: 2, own: [7] }, {
-    store, logger, autonomy: () => o.autonomy ?? "auto", halted: () => o.halted?.(), live: o.noLive ? () => o.noLive! : make("live"), private: make("private"),
+    store, logger, autonomy: () => o.autonomy ?? "auto", halted: () => o.halted?.(), live: (setup, tools, ev) => (typeof o.noLive === "function" ? o.noLive() : o.noLive) ?? make("live")(setup, tools, ev), private: make("private"),
     hands: (on) => { handsEvent = on; return o.noHands ?? (started++ < (o.helpers ?? 1) ? hands : "it does not start again"); }, sleep: () => sleep(1), ...(o.eyes ? { eyes: (on: (e: HandsEvent) => void) => { handsEvent = on; return hands; } } : {}), ...o.parts,
   }, (m) => {
     out.push(m);
@@ -2579,4 +2579,25 @@ for (const ids of [true, false]) test(`TIMER, ids ${ids}: careful, a clock runs 
   const s = quiz({ timer: true, ids }), d = go6(t, s, "take this quiz", true); let told = 0, r = "";
   for (let i = 0; i < 6 && !s.chosen.has(0); i++) { r = JSON.stringify(await d.act({ do: "click", x: 100, y: 240, target: "Rome" })); if (/First call think/.test(r)) { told++; await d.brains[0]!.ev.call({ id: "k" + i, name: "think", args: { questions: ["which one? Paris, Rome"] } } as any); } }
   assert.ok(s.chosen.has(0) && told <= 2, `${told} times told, ${r.slice(0, 200)}`);
+});
+
+// ADR-0494: Live was chosen without a key, so Private works; the key comes, and Live is pressed again.
+test("Live chosen without a key, then the key comes: pressing Live again brings the live model, and not in the middle of a step", (t) => {
+  let key = false;
+  const d = start(t, { noLive: () => (key ? undefined : "it needs a free key from Google") });
+  assert.deepEqual(d.brains.map((b) => b.kind), ["private"]);
+  assert.equal(d.store.settings().mode, "live");
+  d.session.from({ t: "settings", change: { mode: "live" } }); // still no key: Private again, and it says why
+  assert.equal(d.brains.at(-1)!.kind, "private");
+  key = true;
+  d.session.from({ t: "settings", change: { textColor: "blue" } }); // another setting starts nothing
+  assert.equal(d.brains.at(-1)!.kind, "private");
+  const before = d.brains.length;
+  d.session.from({ t: "settings", change: { mode: "live" } });
+  assert.equal(d.brains.length, before + 1);
+  assert.equal(d.brains.at(-1)!.kind, "live");
+  assert.equal(d.brains.at(-2)!.closed, true, "the private one is let go");
+  assert.equal(d.of("mode").at(-1)!.mode, "live");
+  d.session.from({ t: "settings", change: { mode: "live" } }); // pressed once more: the live talk is kept
+  assert.equal(d.brains.length, before + 1);
 });
