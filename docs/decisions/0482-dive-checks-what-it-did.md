@@ -27,6 +27,11 @@ asked for proof after every step, a list of questions that survives scrolling, n
 - "Pause" without a job goes to the model ("pause it" means their video). A paused job stays paused after a restart.
 - A single empty field to write in holds Submit back once; comments, chat boxes and fields without a name never do.
 
+## Changed after the first run with Google's real model (E-2648)
+Google refuses to resume a talk with another thinking level (1007). Dive kept the old handle, asked five times and closed itself after 14 seconds; the pretend Google of the tests
+had taken any handle. Now a handle is used only with the model and thinking it was given for, one that is refused is dropped at once, and a new talk is told first, in one message, what the
+user wants, what they said since and said no to, what is done, the open questions and whether it is paused. Words typed or spoken during the change (15 seconds of sound) follow it.
+
 ## Known limits
 - The list needs a window that names its fields. A test drawn as one picture, or answers that are plain boxes without a role, are known only by the picture.
 - "Nothing changed" is certain, "something changed" is not: a clock or a blinking cursor counts as a change.

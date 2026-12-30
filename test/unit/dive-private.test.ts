@@ -13,7 +13,7 @@ function start(answers: Array<ModelResponse | ((r: ModelRequest) => ModelRespons
   const asked: ModelRequest[] = [];
   const log: unknown[][] = [];
   const events: BrainEvents = {
-    failed: (why: string) => log.push(["failed", why]), ready: (n) => log.push(["ready", n]), heard: (t) => log.push(["heard", t]), said: (t, done) => { if (!done) log.push(["said", t]); }, voice() {},
+    failed: (why: string) => log.push(["failed", why]), ready: (n) => void log.push(["ready", n]), heard: (t) => log.push(["heard", t]), said: (t, done) => { if (!done) log.push(["said", t]); }, voice() {},
     call: o.call ?? (async (c) => { log.push(["call", c.name]); return { result: "Window: Notes\n1. Button \"Save\" (1, 2)" }; }),
     cancelled() {}, thinking: (on) => log.push(["thinking", on]), used() {}, ended() {},
   };

@@ -4,8 +4,9 @@ export interface BrainCall { id: string; name: string; args: unknown }
 
 /** What a brain tells the session. */
 export interface BrainEvents {
-  /** It listens now. `note`: something the user should know, for example that another model took over. */
-  ready(note?: string): void;
+  /** It listens now. `note`: something the user should know, for example that another model took over. `anew`: it remembers nothing of the talk so far;
+   *  what comes back is told to it first, before anything the user said meanwhile. */
+  ready(note?: string, anew?: boolean): void | Promise<string | undefined>;
   /** What the user said, as it is understood. `more`: add it to the words before. */
   heard(text: string, more: boolean): void;
   /** What it answers. `done`: the answer is complete. */

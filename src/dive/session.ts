@@ -1036,6 +1036,21 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     back.unref();
   }
   /** The new one is told what the job is, once the step that still ran is over. A goal does that by itself. */
+  /** What a model has to know that begins a new talk in the middle of ours: the old one is forgotten there. */
+  function brief(): string | undefined {
+    if (stopped || closed) return undefined;
+    const want = goal.on ? goal.words : takesBack(wish()) ? "" : wish(), before = done(), open = sheet.open();
+    if (!want) return undefined;
+    if (before) ownTry = pickedUp = true; // what was sent or deleted for it already is not done twice
+    if (goal.on) quiet.works();
+    return ["(From IMPEX, not the user.) This is a new connection: what was said before is forgotten here, but the work goes on.",
+      `What the user wants: "${want.slice(0, 4000)}".`,
+      ...(goal.on && goal.later.length ? [`They said since, and this counts more: ${goal.later.slice(-10).map((x) => `"${x.slice(0, 300)}"`).join("; ")}.`] : []),
+      ...(goal.on && refused.size ? [`They said no to: ${[...refused].slice(-10).join("; ")}. Do not ask for that again.`] : []),
+      ...(before ? [before.trim()] : []),
+      ...(sheet.found ? [`Questions so far: ${sheet.found} found, ${sheet.answered} answered.${open.length ? ` Without an answer when last seen: ${numbers(open)}, counted from the top.` : ""}`] : []),
+      resting ? PAUSED : "Look at the screen as it is now: do nothing again that is done, and go on with the rest."].join("\n");
+  }
   function pickUp(): void {
     if (!cut || closed || acting || !brain || !up) return;
     cut = false;
@@ -1064,14 +1079,16 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     let worked = 0; // since when it answers
     const current = () => !closed && brain !== undefined && brain === mine;
     const events: BrainEvents = {
-      ready(note) {
-        if (!current()) return;
+      ready(note, anew) {
+        if (!current()) return undefined;
         cut ||= worked > 0 && (thinking || acting !== undefined);
         if (mode === "live") worked ||= now();
         if (note) say({ t: "note", text: note });
         thinking = false;
         rest();
+        if (anew) { cut = false; return look(undefined, true).then(brief); }
         void look(undefined, true).then(pickUp);
+        return undefined;
       },
       heard: (text, more) => { if (current()) heard(text, more); },
       said(text, done) { alive = now(); if (!current() || stopped) return; listens(text, done); quiet.said(text, done); },

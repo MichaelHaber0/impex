@@ -2188,3 +2188,22 @@ test("one empty field to write in holds Submit back once, an open question longe
   assert.equal(await submits([{ name: "Nickname", type: "Edit", x: 300, y: 300, on: true, set: false, id: "c" }]), 1);
   assert.ok(await submits([]) >= 3);
 });
+
+test("a new talk in the middle of a job hears what counts: the wish, what was said since, what is done, the open questions, a pause", async (t) => {
+  const s = site(3), d = begin(t, s), ev = d.brains[0]!.ev, seen = () => d.brains[0]!.seen;
+  await d.act({ do: "click", x: 100, y: 120, target: "1" });
+  d.session.from({ t: "text", text: "use the short method for all of them" });
+  await sleep(20);
+  await d.act({ do: "click", x: 700, y: 400, target: "Send", effect: "sends" });
+  const before = seen(), text = String(await ev.ready(undefined, true));
+  assert.ok(seen() > before, "with a fresh picture");
+  for (const part of [/What the user wants: "take this math test"/, /short method/, /So far: One was sent/, /Questions so far: \d found, 1 answered\. Without an answer/, /go on with the rest/]) assert.match(text, part);
+  assert.equal(d.brains[0]!.told.some((x) => /connection was renewed/.test(x)), false, "told once, not twice");
+  d.session.from({ t: "pause", on: true });
+  assert.match(String(await ev.ready(undefined, true)), /paused you/);
+  d.session.from({ t: "text", text: "stop" });
+  assert.equal(await ev.ready(undefined, true), undefined);
+  const idle = start(t, { settings: { asks: false } });
+  idle.brains[0]!.ev.ready();
+  assert.equal(await idle.brains[0]!.ev.ready(undefined, true), undefined, "nothing was asked for");
+});

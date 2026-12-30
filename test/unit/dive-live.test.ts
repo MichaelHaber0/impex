@@ -6,6 +6,7 @@ import { toolsFor } from "../../src/dive/actions.ts";
 import type { Brain, BrainCall, BrainEvents } from "../../src/dive/brain.ts";
 import { createLiveBrain, liveUrl, type Socket } from "../../src/dive/live.ts";
 
+const GIVEN = new Map<string, string>();
 class FakeSocket implements Socket {
   readyState = 0;
   binaryType = "";
@@ -15,17 +16,24 @@ class FakeSocket implements Socket {
   constructor(url: string) { this.url = url; }
   send(d: string) { this.sent.push(JSON.parse(d) as Record<string, any>); }
   close() { this.readyState = 3; }
-  up() { this.readyState = 1; this.onopen?.({}); this.say({ setupComplete: {} }); }
-  say(m: object) { this.onmessage?.({ data: new TextEncoder().encode(JSON.stringify(m)).buffer }); }
+  /** As Google does it (seen 2026-12-30): a handle is taken only with the model and the thinking it was given for. */
+  up() {
+    this.readyState = 1; this.onopen?.({});
+    const id = this.sent[0]!.setup.sessionResumption.handle as string | undefined;
+    if (id && GIVEN.get(id) !== this.kind()) return this.drop(1007, "Cannot resume session with a different model or thinking_level mode; use the same config or start a new session.");
+    this.say({ setupComplete: {} });
+  }
+  kind() { const s = this.sent[0]!.setup; return `${s.model} ${s.generationConfig.thinkingConfig?.thinkingLevel}`; }
+  say(m: object) { const id = (m as any).sessionResumptionUpdate?.newHandle; if (id) GIVEN.set(id, this.kind()); this.onmessage?.({ data: new TextEncoder().encode(JSON.stringify(m)).buffer }); }
   drop(code: number, reason = "") { this.readyState = 3; this.onclose?.({ code, reason }); }
 }
 
 const KEY = "test-key-1234567890";
-function start(o: { call?: (c: BrainCall) => Promise<Record<string, unknown>>; speed?: "fast" | "careful" } = {}) {
+function start(o: { call?: (c: BrainCall) => Promise<Record<string, unknown>>; speed?: "fast" | "careful"; brief?: () => Promise<string | undefined> } = {}) {
   const sockets: FakeSocket[] = [];
   const log: unknown[][] = [];
   const events: BrainEvents = {
-    failed: (why: string) => log.push(["failed", why]), ready: (note) => log.push(["ready", note]), heard: (t, more) => log.push(["heard", t, more]), said: (t, done) => log.push(["said", t, done]),
+    failed: (why: string) => void log.push(["failed", why]), ready: (note, anew) => { log.push(anew ? ["ready", note, "anew"] : ["ready", note]); return anew ? o.brief?.() : undefined; }, heard: (t, more) => log.push(["heard", t, more]), said: (t, done) => log.push(["said", t, done]),
     voice: (b) => log.push(["voice", b.length]), call: o.call ?? (async (c) => { log.push(["call", c.name, c.args]); return { result: "ok" }; }),
     cancelled: () => log.push(["cancelled"]), thinking: (on) => log.push(["thinking", on]), used: (n) => log.push(["used", n]), ended: (why, gone) => log.push(["ended", why, gone]),
   };
@@ -181,4 +189,67 @@ test("a line that stays dead is given up after a few tries, and a closed brain s
 test("the address: encrypted, except to a stand-in on this computer", () => {
   assert.match(liveUrl("http://127.0.0.1:9/v1beta", "k"), /^ws:\/\/127\.0\.0\.1:9\//);
   assert.match(liveUrl("http://example.com/v1beta", "k"), /^wss:/);
+});
+
+test("thinking on and off is a new talk without the old handle; it hears first what it is about, then what was said meanwhile", async () => {
+  let tell: (s: string) => void = () => {};
+  const { brain, sockets, log } = start({ brief: () => new Promise((r) => { tell = r; }) });
+  sockets[0]!.up();
+  sockets[0]!.say({ sessionResumptionUpdate: { newHandle: "fast1", resumable: true } });
+  for (const [n, on] of [[1, true], [2, false]] as const) {
+    brain.deep!(on);
+    brain.tell("take this test");
+    brain.hear(Buffer.from([1, 2])); // spoken while nobody listens
+    const ws = sockets[n]!;
+    ws.up();
+    assert.deepEqual(ws.sent[0]!.setup.sessionResumption, {});
+    assert.equal(ws.kind(), on ? "models/gemini-4-live MEDIUM" : "models/gemini-4-live undefined");
+    brain.micOff();
+    assert.equal(ws.sent.length, 1, "nothing before it knows what it is about");
+    tell("What the user wants: a test.");
+    await sleep(1);
+    assert.deepEqual(ws.sent.slice(1).map((m) => m.realtimeInput), [{ text: "What the user wants: a test.\n\ntake this test" }, { audio: { data: "AQI=", mimeType: "audio/pcm;rate=16000" } }, { audioStreamEnd: true }]);
+    ws.say({ sessionResumptionUpdate: { newHandle: `level${n}`, resumable: true } });
+  }
+  sockets[2]!.drop(1006);
+  await sleep(20);
+  sockets[3]!.up();
+  assert.deepEqual(sockets[3]!.sent[0]!.setup.sessionResumption, { handle: "level2" }, "the same setting goes on with the same talk");
+  assert.equal(log.filter((l) => l[2] === "anew").length, 2);
+  assert.equal(log.some((l) => l[0] === "ended"), false);
+  brain.close();
+});
+
+test("a handle that is refused for whatever reason is left out at once; a model that stands in never gets it", async () => {
+  const { brain, sockets, log } = start();
+  sockets[0]!.up();
+  sockets[0]!.say({ sessionResumptionUpdate: { newHandle: "old", resumable: true } });
+  sockets[0]!.drop(1006);
+  await sleep(20);
+  sockets[1]!.readyState = 1; sockets[1]!.onopen?.({});
+  assert.equal(sockets[1]!.sent[0]!.setup.sessionResumption.handle, "old");
+  sockets[1]!.drop(1007, "Something nobody has seen yet.");
+  await sleep(5);
+  sockets[2]!.up();
+  assert.deepEqual([sockets[2]!.sent[0]!.setup.sessionResumption, log.at(-1)], [{}, ["ready", undefined, "anew"]]);
+  sockets[2]!.say({ sessionResumptionUpdate: { newHandle: "new", resumable: true } });
+  for (let i = 2; i < 4; i++) { sockets[i]!.drop(1011, "You exceeded your current quota"); await sleep(5); sockets[i + 1]!.readyState = 1; sockets[i + 1]!.onopen?.({}); }
+  assert.deepEqual([sockets[4]!.sent[0]!.setup.model, sockets[4]!.sent[0]!.setup.sessionResumption], ["models/gemini-live-1", {}]);
+  brain.close();
+});
+
+test("a step that runs while the thinking changes is answered to the one who asked", async () => {
+  let finish: (r: Record<string, unknown>) => void = () => {};
+  const { brain, sockets } = start({ call: () => new Promise((r) => { finish = r; }) });
+  sockets[0]!.up();
+  sockets[0]!.say({ toolCall: { functionCalls: [{ id: "a", name: "act", args: {} }] } });
+  brain.deep!(true);
+  await sleep(5);
+  assert.equal(sockets.length, 1);
+  finish({ result: "done" });
+  await sleep(5);
+  sockets[1]!.up();
+  assert.equal(sockets[0]!.sent.at(-1)!.toolResponse.functionResponses[0].id, "a");
+  assert.equal(sockets[1]!.sent.some((m) => m.toolResponse), false);
+  brain.close();
 });
