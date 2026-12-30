@@ -406,7 +406,7 @@ function keySaid(m) {
 const modeNow = () => settings?.mode ?? status?.settings?.mode;
 let works = ""; // the brain at work: "private" also while Live is chosen and cannot be had
 /** Opened again from the settings while a mode works: the same choice only closes the card, the session goes on as it is. */
-function choose(mode) { $("choose").hidden = true; if (modeNow() === mode && (!works || works === mode)) return; show("connecting"); send({ t: "settings", change: { mode } }); }
+function choose(mode) { $("choose").hidden = true; if (modeNow() === mode && (mode === "live" ? works === "live" : !works || works === mode)) return; // Live that is not at work is asked for again show("connecting"); send({ t: "settings", change: { mode } }); }
 /** Another program can hold the keys: said here, because a notification is easily missed. */
 function keysWork(keys) {
   status.keys = keys;
