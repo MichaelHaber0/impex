@@ -1184,16 +1184,25 @@ public static class ImpexHands
         return v.Length > 0 && !(type == "ComboBox" && Regex.IsMatch(v, @"^(?:[-\u2013\u2026. ]+|(?:please )?(?:select|choose|pick)\b.*)$", RegexOptions.IgnoreCase));
     }
     /** Which radio buttons belong together: "the 2nd of 4", as a browser and most programs say it. Without it only the distances are left. */
-    static readonly AutomationProperty inSet = AutomationProperty.LookupById(30152), ofSet = AutomationProperty.LookupById(30153);
     static void Placed(AutomationElement e, Dictionary<string, object> one)
     {
-        if (inSet == null || ofSet == null) return;
+        object at = Raw(e, 30152), of = Raw(e, 30153); // position in set, size of set
+        if (at is int && of is int && (int)at > 0 && (int)of >= (int)at) { one["pos"] = at; one["size"] = of; }
+    }
+    [DllImport("UIAutomationCore.dll")] static extern int UiaGetPropertyValue(IntPtr node, int property, [MarshalAs(UnmanagedType.Struct)] out object value);
+    static readonly System.Reflection.FieldInfo nodeOf = typeof(AutomationElement).GetField("_hnode", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+    /** A property that .NET's own list of them does not know (it is older than these two). Undefined where Windows has no answer. */
+    static object Raw(AutomationElement e, int property)
+    {
         try
         {
-            object at = e.GetCurrentPropertyValue(inSet, true), of = e.GetCurrentPropertyValue(ofSet, true);
-            if (at is int && of is int && (int)at > 0 && (int)of >= (int)at) { one["pos"] = at; one["size"] = of; }
+            var node = nodeOf == null ? null : nodeOf.GetValue(e) as SafeHandle;
+            object value;
+            if (node == null || node.IsInvalid || UiaGetPropertyValue(node.DangerousGetHandle(), property, out value) != 0) return null;
+            GC.KeepAlive(node);
+            return value;
         }
-        catch (Exception) { }
+        catch (Exception) { return null; }
     }
     static Dictionary<string, object> List(int sx, int sy, int sw, int sh, string find)
     {

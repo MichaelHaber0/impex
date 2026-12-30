@@ -542,6 +542,7 @@ while ((Get-Date) -lt $end) { $f = New-Object Windows.Forms.Form; $f.TopMost = $
     const open = (items: Awaited<ReturnType<typeof list>>) => inView(items).open.map((i) => items[i]!.name);
     const before = await list(), first = before.find((i) => i.name === "choice 01");
     expect(first?.type === "RadioButton" && first.set === false, `an answer nobody chose: ${JSON.stringify(first)}`);
+    if (!before.some((i) => i.pos)) console.log(execFileSync("powershell", ["-NoProfile", "-Command", "Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes; [System.Windows.Automation.AutomationElement].GetFields() | ? Name -match 'Set|Position' | % Name; [System.Windows.Automation.AutomationElement].GetFields('Instance,NonPublic') | % { $_.Name + ' ' + $_.FieldType }"], { encoding: "utf8" }));
     expect(before.filter((i) => /^choice/.test(i.name)).map((i) => `${i.pos}/${i.size}`).join() === "1/3,2/3,3/3,1/3,2/3,3/3", `which belong together: ${JSON.stringify(before.filter((i) => /^choice/.test(i.name)))}`);
     const bare = before.filter((i) => /^pick/.test(i.name)), seen = inView(before);
     console.log(`answers without a group: ${bare.map((i) => `${i.name} ${i.pos}/${i.size} ${i.set}`).join(", ")}`);
@@ -563,7 +564,7 @@ while ((Get-Date) -lt $end) { $f = New-Object Windows.Forms.Form; $f.TopMost = $
     const looked = async (at: { x: number; y: number }) => { const t = Date.now(), c = await hands.at(at), ms = Date.now() - t; return { name: c.name, type: c.type, ms, texts: (await hands.box(at)).texts, focus: (await hands.focus()).control?.name }; };
     if (edge) await arm(); else await openPage();
     all.words = await looked(on(560, 332));
-    all.blank = await looked(on(700, 420));
+    all.blank = await looked(on(700, 480));
     await hands.click(on(450, 262), "left", 1); // "Ask me": the page asks with confirm()
     const ok = await button("OK");
     all.confirm = await looked(ok);
