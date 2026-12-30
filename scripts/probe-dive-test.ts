@@ -1,6 +1,6 @@
 // Lets Google's real live model take a made-up maths test with Dive's own session (owner, 2026-12-30), and counts what it answered.
 //   node scripts/probe-dive-test.ts [fast|LOW|MEDIUM|HIGH] [minutes, at most 6] --data=<IMPEX's data folder>
-//   node scripts/probe-dive-test.ts --dry        without Google: only the page and the pretend hands
+//   node scripts/probe-dive-test.ts --dry        without Google: a pretend model as hasty as the one of 2026-12-30 takes the test on the same page
 // The page is a hidden window of its own: nothing touches the real mouse, keyboard, screen or a file outside the temp folder. The key is the
 // one Dive uses: from GEMINI_API_KEY, or read by IMPEX's own reader from the data folder. It stays in memory, is never printed and does not go to the page. One connection to LIVE_MODELS[0], the model Dive uses already; the script ends after the minutes given,
 // 80 acts or 600 pictures, whatever comes first. Free on a Google project without billing, as Dive is; whether billing is on cannot be read here.
@@ -51,12 +51,12 @@ const never = (what: string) => async (): Promise<never> => { throw new Error(`$
 await up;
 await ask("load", { html });
 const front = { app: "chrome", title: "Unit 4 math test", win: 1 }, control = async (x: number, y: number) => { const e = await ask("at", { x, y }); return { name: String(e?.name ?? "").trim(), type: e?.type === "radio" ? "RadioButton" : e?.tag === "BUTTON" ? "Button" : e?.tag === "INPUT" ? "Edit" : "Text" }; };
-let field: { name: string; type: string } | undefined, acts = 0, pictures = 0, why = "time is up", over = false;
+let written = "", field: { name: string; type: string } | undefined, acts = 0, pictures = 0, why = "time is up", over = false;
 const hands = {
   guard() {}, stop() {}, watch() {}, close() {}, arm: async () => {}, secret: async () => "", files: async () => [], options: async () => undefined, box: async () => ({ texts: [], buttons: [] }),
-  click: async (p) => { field = await control(p.x, p.y); await ask("click", p); }, move: async () => {}, drag: never("Dragging"), strokes: never("Drawing"), grey: never("Drawing"), picture: never("Drawing"), hold: never("Holding a key"), turn: never("Turning"),
-  open: never("Another program"), cursor: async () => ({ x: 0, y: 0 }), keys: async () => {}, type: async (text) => { await ask("text", { text }); return text.length; },
-  scroll: async (_at, n) => void (await ask("scroll", { by: n * 100 })), at: async (p) => ({ ...(await control(p.x, p.y)), ...p, front }), focus: async () => ({ ...(field ? { control: field } : {}), front }), front: async () => front,
+  click: async (p) => { written = ""; field = await control(p.x, p.y); await ask("click", p); }, move: async () => {}, drag: never("Dragging"), strokes: never("Drawing"), grey: async (_p, cols, rows) => ({ w: cols, h: rows, d: Uint8Array.from(await ask("grey", { cols, rows }) as number[]) }), picture: never("Drawing"), hold: never("Holding a key"), turn: never("Turning"),
+  open: never("Another program"), cursor: async () => ({ x: 0, y: 0 }), keys: async () => {}, type: async (text) => { await ask("text", { text }); written += text; return text.length; },
+  scroll: async (_at, n) => void (await ask("scroll", { by: n * 100 })), at: async (p) => ({ ...(await control(p.x, p.y)), ...p, front }), focus: async () => ({ ...(field ? { control: { ...field, value: written } } : {}), front }), front: async () => front,
   controls: async (_s, find) => ({ front, items: ((await ask("list")) as Listed[]).filter((i) => !find || i.name.toLowerCase().includes(find.toLowerCase())) }),
 } as Hands;
 
@@ -77,12 +77,13 @@ function listen(url: string): Socket {
   return ws as unknown as Socket;
 }
 
+let pretend: BrainEvents | undefined;
 const store = createDiveStore(tmp);
 store.change({ mode: "live", asks: false, modelSpeed: "fast" });
 const session = openDive("probe", { screen: { x: 0, y: 0, w: 1920, h: 1040 }, screens: 1, own: [] }, {
   store, logger, autonomy: () => "full", halted: () => undefined, hands: () => hands,
   live(setup, tools, ev) {
-    if (dry) return "dry";
+    if (dry) { pretend = ev; return { kind: "live", hear() {}, micOff() {}, see() {}, tell() {}, close() {} }; }
     const events: BrainEvents = { ...ev, call: async (c) => { if (++acts > 80) { why = "80 acts"; over = true; } const t = Date.now(), r = await ev.call(c); print(c.name, JSON.stringify(c.args).slice(0, 400), "->", JSON.stringify(r).slice(0, 200), `(${Date.now() - t} ms)`); return r; }, said: (text, done) => { if (text) print("said", text); ev.said(text, done); } };
     const brain = createLiveBrain({ key, baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", setup, tools, events, models: [LIVE_MODELS[0]!], connect: listen, redact: logger.redact, ...(level === "fast" ? {} : { level }) });
     return level === "fast" ? { ...brain, deep() {} } : brain;
@@ -98,11 +99,21 @@ async function picture(look?: number): Promise<void> {
 }
 
 if (dry) {
-  const list = await hands.controls({ x: 0, y: 0, w: 1920, h: 1040 });
-  await hands.click(list.items.find((i) => i.name === "43")!, "left", 1);
-  await hands.scroll(undefined, 5);
+  pretend!.ready();
+  session.from({ t: "text", text: "take this math test" });
+  // It scrolls whenever nothing tells it of an open field, as the real one did, and answers with the first choice.
+  let said = "", ends = 0;
+  for (; acts < 80 && !((await ask("state")) as { sent: boolean }).sent; acts++) {
+    const [, n, type] = /answer \(the numbers[^\n]*\n(\d+)\. (\w+)/.exec(said) ?? [], steps = n ? [{ do: type === "Edit" ? "type" : "click", control: Number(n), target: "answer", ...(type === "Edit" ? { text: "12" } : {}) }]
+      : ends ? [{ do: "click", x: 150, y: 960, target: "Submit test", effect: "sends" }] : [{ do: "scroll", amount: 9 }];
+    if (ends && !n) { const b = ((await ask("list")) as Listed[]).find((x) => x.name === "Submit test"); if (b) Object.assign(steps[0]!, { x: Math.round(b.x / 1.92), y: Math.round(b.y / 1.04) }); }
+    said = String(Object.values(await pretend!.call({ id: "1", name: "act", args: { steps: steps.map((x) => ({ effect: "nothing", ...x })) } }))[0]);
+    ends = /goes no further/.test(said) ? 1 : 0;
+  }
+  const s = await ask("state") as { sent: boolean; answers: Array<string | null> }, n = s.answers.filter(Boolean).length;
   fs.writeFileSync(path.join(os.tmpdir(), "impex-dive-probe.jpg"), Buffer.from(await ask("shot"), "base64"));
-  print("dry", list.items.length, "fields,", JSON.stringify(await ask("state")));
+  print(`dry: ${n} of ${QUESTIONS.length} answered, ${s.sent ? "handed in" : "not handed in"}, ${acts} calls`);
+  if (n !== QUESTIONS.length || !s.sent) { console.error(said); process.exitCode = 1; }
 } else {
   print("model", LIVE_MODELS[0], "thinking", level, "minutes", minutes);
   await sleep(4000);
@@ -126,4 +137,4 @@ if (child.connected) child.disconnect();
 await Promise.race([left, sleep(4000)]);
 child.kill();
 fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
-process.exit(0);
+process.exit();
