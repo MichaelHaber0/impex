@@ -9,7 +9,7 @@ import path from "node:path";
 import { z } from "zod";
 import type { Tool } from "../../src/tools/registry.ts";
 import { createDirectiveStore, actionsOf, shortRules } from "../../src/directives/store.ts";
-import { applyOwnerMessage, changeNote, liftsRule, setsRule, untilIn } from "../../src/directives/owner.ts";
+import { applyOwnerMessage, changeNote, liftsRule, ruleWords, setsRule, untilIn } from "../../src/directives/owner.ts";
 import { ruleTools } from "../../src/directives/tools.ts";
 import { runWithOrigin } from "../../src/brain/initiative.ts";
 import { mergeDocs } from "../../src/cli/sync.ts";
@@ -607,4 +607,73 @@ test("E-2284: the rules Dive's model reads carry no address or number", () => {
   const [line] = shortRules(store.active());
   assert.match(line!, /Don't email .*until I say so/);
   assert.doesNotMatch(line!, /kim@|555/);
+});
+
+const TIP = "Build a single-file app in your workspace called tip-splitter.html. It splits a restaurant bill: enter the bill, pick a tip (10%, 15%, 18%, 20%, or type your own), and enter how many people. "
+  + "Show the tip amount, the total, and the amount per person, each to 2 decimals. It must never show NaN: an empty or invalid field should show a short message instead. "
+  + "It should work from the keyboard and be usable on a phone. Check your own work before you finish and tell me what you checked.";
+
+test("E-2650: what an app must never do is no standing rule", () => {
+  for (const said of [TIP,
+    "build me a website with an order button and dont stop until its done", "Create a landing page. It should never send an email twice.",
+    "make a notes app that never deletes a note", "Fix the contact form, the page must not post the message twice, never show the text cut off",
+    "design a game with a stop button, never overlap the text, no more than 3 messages on screen", "Write a script that must never remove files",
+    "Make a spreadsheet for tips. It must never show an error message", "Build something that splits tips. It must never show NaN: show a message", "Make a quiz. It should never post scores online"]) {
+    const { store, say } = ruled("hi");
+    assert.equal(say(said), undefined, said);
+    assert.equal(store.active().length, 0, said);
+    assert.equal(setsRule(said), false, `nor with the model's tool: ${said}`);
+  }
+});
+
+test("E-2650: an order to IMPEX in the same message is still a rule, and only that part is kept", () => {
+  for (const [said, actions, kept] of [
+    [`${TIP} And don't email anyone until I say so.`, ["email"], "And don't email anyone until I say so."],
+    ["Build a page with a message form for saunders, and never text customers from now on", ["messages"], "never text customers from now on"],
+    ["Make me a shop app. No emails until I say so!", ["email"], "No emails until I say so!"],
+    ["Create a site. Emails: don't send any until I say so", ["email"], "Emails: don't send any until I say so"],
+    ["Update the website and pause all our marketing emails until I say so", ["email"], "pause all our marketing emails until I say so"],
+    ["Finish the app but do not place any orders until tomorrow", ["spending"], "do not place any orders until tomorrow"],
+  ] as const) {
+    const { store, say } = ruled("hi");
+    assert.equal(say(said)?.kind, "set", said);
+    assert.deepEqual(store.active().map((d) => [d.actions, d.said, d.business]), [[[...actions], kept, undefined]], said);
+    assert.equal(ruleWords(said), kept);
+    assert.equal(setsRule(said), true, said);
+  }
+  // In doubt it is a rule: any wording, and whatever a sentence with a time of his is about.
+  for (const ban of ["I don't want you to email anyone until I say so", "I don't want any emails going out until I say so", "don't you dare email anyone until I say so", "Do not, until I say so, email anyone",
+    "do not under any circumstance text anyone until I say so", "never ever under any circumstances email my customers", "never, ever text my clients", "never automatically send emails from now on",
+    "don't actually send any emails until I say so", "never refund or charge a card from now on", "This must never email anyone for real until I say so", "That must not post to Facebook until I say so",
+    "The bot must never email customers until I say so"]) {
+    const { store, say } = ruled("hi"), said = `Build the site. ${ban}`;
+    assert.equal(say(said)?.kind, "set", said);
+    assert.deepEqual(store.active().map((d) => d.said), [ban]);
+    assert.equal(setsRule(said), true, said);
+  }
+  for (const said of ["Don't make any posts on the page until I say so", "make sure you never email customers about the app", "don't change the site and don't post anything until I say so"]) {
+    const { store, say } = ruled("hi");
+    assert.equal(say(said)?.kind, "set", said);
+    assert.equal(store.active().length, 1, said);
+  }
+  for (const u of ["make a ", "make the never stop a ", "build an app never ", "stop a-", "app it must "]) {
+    const text = `build an app ${u.repeat(4000)}`, from = performance.now();
+    setsRule(text);
+    assert.ok(performance.now() - from < 2_000, `quick: ${u}`);
+  }
+});
+
+test("E-2650: a rule reaches Dive and the model as something forbidden, never as a job", () => {
+  const { store } = ruled("hi");
+  store.add({ said: TIP, actions: ["messages"] }); // as an older IMPEX saved it
+  assert.match(shortRules(store.active())[0]!, /^Forbidden by the user, never a job to do: texts and messages to others\. Their words: "Build a single-file app/);
+  assert.match(store.promptBlock(), /none of them is a task to carry out/);
+});
+
+test("E-2651: a rule typed on an iPhone, with its curly apostrophe, is a rule too", () => {
+  for (const said of ["Don’t email anyone until I say so", "You mustn’t email anyone until I say so", "Build me a shop app. Don’t email anyone until I say so"]) {
+    const { store, say } = ruled("hi");
+    assert.equal(say(said)?.kind, "set", said);
+    assert.deepEqual(store.active().map((d) => d.actions), [["email"]], said);
+  }
 });

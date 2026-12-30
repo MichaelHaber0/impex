@@ -300,6 +300,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   model, checked `rules` tools), enforced in the agent loop and the Business OS before any grant or autonomy, followed up
   only while they hold something; "resume emails for Saunders" opens a rule about everybody for that business only (E-2029),
   "go ahead and email Bob" lets one mail through and keeps the rule (E-2281), and the Business OS workers ask the same rules (E-2280).
+  What an app he orders must never do is no rule (E-2650).
 - The server fence (ADR-0091): beside computer control at `auto`/`full` the Business OS runs only on a fenced Linux server
   (`src/shell/fence.py`, Landlock: every process IMPEX starts; a new spawn of anything the agent can influence must go through
   `fencedPlan` or `runProcess`; in-process tools refuse the same paths, `src/shell/hidden.ts`).
