@@ -12,7 +12,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { createT3Code, PARTITION } = require("../src/desktop/electron/t3code/t3code.cjs");
-const { RELEASE } = require("../src/desktop/electron/t3code/release.cjs");
+const { RELEASE, installed } = require("../src/desktop/electron/t3code/release.cjs");
 const { processes, atWork, serverEnv, freePort } = require("../src/desktop/electron/t3code/server.cjs");
 
 const WINDOWS = process.platform === "win32";
@@ -59,21 +59,28 @@ const appMemory = () => { const m = app.getAppMetrics(); return { mb: Math.round
 const t3Window = () => BrowserWindow.getAllWindows().find((w) => w.webContents.session === session.fromPartition(PARTITION));
 const inPage = (code) => t3Window().webContents.executeJavaScript(code, true);
 
-/** T3 Code as its own command line starts it (`npx t3 serve`), from the same download, for the comparison. */
-async function ownWay(home) {
+/**
+ * The same download started without IMPEX's settings, for the comparison: as T3 Code's own command line starts it (`npx t3 serve`), or,
+ * with `exe`, the server's program straight with Node's usual heap.
+ */
+async function ownWay(home, exe, small = false) {
   const port = await freePort(3790, 5);
   const env = { ...serverEnv(process.env, home) };
-  delete env.NODE_OPTIONS;
-  const child = spawn(WINDOWS ? "npx.cmd" : "npx", ["-y", `t3@${RELEASE.version}`, "serve", "--host", "127.0.0.1", "--port", String(port), "--no-browser", os.homedir()], { env, stdio: ["ignore", "pipe", "pipe"], shell: WINDOWS, windowsHide: true });
+  if (!small) delete env.NODE_OPTIONS;
+  const serve = ["serve", "--host", "127.0.0.1", "--port", String(port), "--no-browser", os.homedir()];
+  const child = exe ? spawn(exe, serve, { env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true })
+    : spawn(WINDOWS ? "npx.cmd" : "npx", ["-y", `t3@${RELEASE.version}`, ...serve], { env, stdio: ["ignore", "pipe", "pipe"], shell: WINDOWS, windowsHide: true, detached: !WINDOWS });
   let said = "";
   child.stdout.on("data", (c) => { said += c; });
   child.stderr.on("data", (c) => { said += c; });
   try {
     if (!(await until(async () => /server is ready/.test(said), 180_000))) return undefined;
     await sleep(25_000);
-    return await treeMB(child.pid);
+    const mb = await treeMB(child.pid);
+    if (!mb) console.log(`     (it ended: ${said.replace(/token=\S+|Token: \S+/g, "").trim().split("\n").slice(-3).join(" | ").slice(0, 400)})`);
+    return mb;
   } finally {
-    if (WINDOWS) spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" }); else child.kill("SIGTERM");
+    if (WINDOWS) spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" }); else if (exe) child.kill("SIGTERM"); else try { process.kill(-child.pid, "SIGTERM"); } catch { /* gone */ }
     await until(async () => child.exitCode !== null || child.signalCode, 15_000);
   }
 }
@@ -83,6 +90,10 @@ async function main() {
   shell.openExternal = async (url) => { opened.push(url); };
   const t3 = createT3Code({ electron: { BrowserWindow, session, shell, net }, userData: app.getPath("userData"), icon: path.join(__dirname, "..", "src", "desktop", "electron", "icon.png"), idleMs: 6_000, lookMs: 2_000 });
   app.on("web-contents-created", (_e, page) => { if (t3.mine(page)) t3.guard(page); });
+  // IMPEX's own window stands here already when T3 Code is opened: what Electron holds for any window is not T3 Code's.
+  const impex = new BrowserWindow({ width: 800, height: 600, webPreferences: { sandbox: true } });
+  await impex.loadURL("data:text/html,<title>IMPEX</title>IMPEX");
+  await sleep(5_000);
   const before = appMemory();
 
   // ---- the first opening: download, start, sign in
@@ -99,8 +110,8 @@ async function main() {
   // ---- apart from IMPEX
   const origin = t3.server.origin();
   const own = await session.fromPartition(PARTITION).cookies.get({ url: origin });
-  const impex = await session.defaultSession.cookies.get({ url: origin });
-  step("its sign-in lives in T3 Code's own store, not in IMPEX's", own.length > 0 && impex.length === 0, `${own.length} there, ${impex.length} in IMPEX's`);
+  const inImpex = await session.defaultSession.cookies.get({ url: origin });
+  step("its sign-in lives in T3 Code's own store, not in IMPEX's", own.length > 0 && inImpex.length === 0, `${own.length} there, ${inImpex.length} in IMPEX's`);
   await inPage('location.href = "https://example.com/elsewhere"; 0').catch(() => {});
   await sleep(1500);
   step("its window does not leave T3 Code's address; the link goes to the browser", t3Window().webContents.getURL().startsWith(origin) && opened.includes("https://example.com/elsewhere"), opened.join(" "));
@@ -140,8 +151,12 @@ async function main() {
 
   // ---- next to T3 Code's own start
   if (!process.argv.includes("--no-compare")) {
-    const usual = await ownWay(t3.home).catch(() => undefined);
-    if (usual) { numbers.ownStartMB = usual; step("T3 Code's own command-line start, same version, for comparison", true, `${usual} MB against ${numbers.serverMB} MB in IMPEX`); }
+    const plain = await ownWay(t3.home, installed(t3.home)).catch(() => undefined);
+    if (plain) { numbers.usualHeapMB = plain; step("the server with Node's usual heap, no window connected", true, `${plain} MB`); }
+    const small = await ownWay(t3.home, installed(t3.home), true).catch(() => undefined);
+    if (small) { numbers.smallHeapMB = small; step("the server with IMPEX's small young heap, no window connected", true, `${small} MB`); }
+    const usual = await ownWay(t3.home).catch(() => undefined); // last: its launcher can leave the server behind when it is ended
+    if (usual) { numbers.ownStartMB = usual; step("`npx t3 serve` as T3 Code's README starts it, same version, for comparison, no window connected", true, `${usual} MB`); }
     else console.log("     (T3 Code's own start could not be measured here)");
   }
 }

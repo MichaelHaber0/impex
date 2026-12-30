@@ -23,6 +23,11 @@ Each one brings its licence text in its own folder under `node_modules`.
 Nothing else is in the packages. Programs and voices that a person installs later (Ollama and its models, Piper's voices, ffmpeg, Chrome) come from their makers
 under their own terms.
 
+## Not in IMPEX: fetched by the desktop app when a person opens it
+| Part | From | Made by | Licence |
+|-|-|-|-|
+| T3 Code, unchanged | <https://github.com/pingdotgg/t3code/releases>, the version and checksums in `src/desktop/electron/t3code/release.cjs` | T3 Tools Inc. | MIT for the code; "T3 Code" and its logo are trademarks of T3 Tools Inc. IMPEX is not affiliated with, endorsed by or maintained by T3 Tools Inc. |
+
 ## SIL Open Font License 1.1 (Space Grotesk)
 
 ```

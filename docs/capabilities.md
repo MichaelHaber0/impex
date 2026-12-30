@@ -434,6 +434,12 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   `IMPEX_ALERT_MUTE`; tools in group `rules`); the important-email watch drops muted mail before the model and an email
   trigger does not fire for it.
 
+- T3 Code inside the desktop app (ADR-0491, `src/desktop/electron/t3code/`, Windows and Mac with an Apple chip): a button in the app and "T3 Code" in the tray open T3 Code
+  (github.com/pingdotgg/t3code, by T3 Tools Inc.; IMPEX is not affiliated and ships none of it), the window for the coding agents a person is signed in to. The first opening downloads T3 Code's own
+  release (165 to 200 MB) and checks it against a SHA-256 written in `release.cjs`; its page is a window of IMPEX with a store of its own, on 127.0.0.1 only, usage data off. For memory there is no second
+  Electron, the window is closed and not hidden, and the server (about 390 MB) is stopped ten minutes after its window was closed once no coding agent is at work; numbers in
+  `docs/evals/t3code-memory-2026-12-30.md`. Real Electron and T3 Code's real release on GitHub's Windows, Mac and Linux (`scripts/check-t3code.cjs`); no coding agent was run through it. No build for Intel Macs.
+
 ## Scheduling, goals and long-running work
 - Keeping track (ADR-0430, mocked): money owed, spending with monthly limits, habits with streaks, hours per project, links for later and a journal, as dated entries added up in
   code (`src/records/`): the owner's in `data/records.json`, on the public number one sealed row per account (`src/public/records.ts`).
