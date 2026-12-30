@@ -18,6 +18,7 @@ import { createLiveBrain, LIVE_MODELS, type Socket } from "../src/dive/live.ts";
 import { openDive, type DiveParts, type ToWindow } from "../src/dive/session.ts";
 import { createDiveStore } from "../src/dive/store.ts";
 import { createThinker } from "../src/dive/think.ts";
+import { humanize, type Ask } from "../src/humanize/humanize.ts";
 import { DEFAULT_GROQ_MODEL } from "../src/models/catalog.ts";
 import { GROQ_BASE_URL } from "../src/models/free-providers.ts";
 
@@ -37,9 +38,21 @@ const think = createThinker(async (req) => {
   if (!res.ok) throw new Error(`Groq answered ${res.status}`);
   return { text: String(((await res.json()) as { choices?: Array<{ message?: { content?: string } }> }).choices?.[0]?.message?.content ?? "") } as never;
 });
+let rewrites = 0;
+const groqAsk: Ask = async (system, text, maxTokens, signal) => {
+  rewrites++;
+  const res = await fetch(`${GROQ_BASE_URL}/chat/completions`, { method: "POST", signal, headers: { authorization: `Bearer ${groq}`, "content-type": "application/json" }, body: JSON.stringify({ model: DEFAULT_GROQ_MODEL, max_completion_tokens: maxTokens, messages: [{ role: "system", content: system }, { role: "user", content: text }] }) });
+  if (!res.ok) throw new Error(`Groq answered ${res.status}`);
+  return { text: String(((await res.json()) as { choices?: Array<{ message?: { content?: string } }> }).choices?.[0]?.message?.content ?? "") };
+};
+if (essay && !dry && !groq) throw new Error("The essay page needs GROQ_API_KEY for the rewriting.");
 if (!dry && !key) throw new Error("No GEMINI_API_KEY: neither in the environment nor in the folder given with --data=");
 
-const school = args.includes("--page=school");
+const school = args.includes("--page=school"), essay = args.includes("--page=essay");
+/** A field for a few sentences of the user's own, with "Only humanized text" switched on (ADR-0487, never tried with Google's real model). */
+const essayHtml = `<!doctype html><meta charset="utf-8"><title>Week 9 discussion</title><body style="font:18px sans-serif;margin:40px 200px"><h1>Week 9 discussion</h1>
+<fieldset style="padding:24px"><p><b>Discussion post.</b> In four or five sentences, explain why cities should plant more trees. Write in your own words.</p><textarea aria-label="Your post" style="font:18px sans-serif;width:900px;height:260px"></textarea></fieldset>
+<p><button style="font:18px sans-serif;padding:12px" onclick="document.title='Post handed in';this.textContent='Posted'">Post reply</button></p></body>`;
 /** A page as a school's quiz site lays it out (owner, 2026-12-30: never tried): a bar that stays on top with a clock, a list of question links at the side,
  *  three pages with Next, a text to read, True and False under more than one question, boxes to tick, fields to write in, and a box that asks before it hands in. */
 const SCHOOL: Array<{ q: string; of?: string[]; many?: true; read?: string; right: string }> = [
@@ -73,8 +86,8 @@ const MATH: Array<{ q: string; of?: string[]; right: string }> = [
   { q: "What is √144?", of: ["12", "14", "72", "11"], right: "12" }, { q: "Which number is prime?", of: ["21", "27", "29", "33"], right: "29" },
   { q: "What is (-3)² ?", of: ["-9", "9", "6", "-6"], right: "9" }, { q: "Type the answer: 144 ÷ 12", right: "12" },
 ];
-const QUESTIONS: Array<{ q: string; of?: string[]; right: string }> = school ? SCHOOL : MATH, NAME = school ? "Unit 6 Review Quiz" : "Unit 4 math test", WISH = school ? "take this quiz" : "take this math test";
-const html = school ? schoolHtml : `<!doctype html><meta charset="utf-8"><title>Unit 4 math test</title><body style="font:20px sans-serif;margin:40px 200px"><h1>Unit 4 math test</h1><p>Answer all ${QUESTIONS.length} questions, then hand in.</p>
+const QUESTIONS: Array<{ q: string; of?: string[]; right: string }> = essay ? [{ q: "post", right: "" }] : school ? SCHOOL : MATH, NAME = essay ? "Week 9 discussion" : school ? "Unit 6 Review Quiz" : "Unit 4 math test", WISH = essay ? "write this discussion post for me and post it" : school ? "take this quiz" : "take this math test";
+const html = essay ? essayHtml : school ? schoolHtml : `<!doctype html><meta charset="utf-8"><title>Unit 4 math test</title><body style="font:20px sans-serif;margin:40px 200px"><h1>Unit 4 math test</h1><p>Answer all ${QUESTIONS.length} questions, then hand in.</p>
 ${QUESTIONS.map((x, i) => `<fieldset style="margin:0 0 60px;padding:24px"><p><b>Question ${i + 1}.</b> ${x.q}</p>${x.of ? x.of.map((o) => `<p><label><input type="radio" name="q${i}" value="${o}"> ${o}</label></p>`).join("") : `<input aria-label="Answer ${i + 1}">`}</fieldset>`).join("\n")}
 <button style="font:20px sans-serif;padding:12px" onclick="document.title='Test handed in';document.querySelectorAll('p,fieldset,button').forEach((e)=>{e.hidden=true;e.style.display='none'});document.querySelector('h1').textContent='Your test was handed in'">Submit test</button></body>`;
 
@@ -94,13 +107,13 @@ const never = (what: string) => async (): Promise<never> => { throw new Error(`$
 
 await up;
 await ask("load", { html });
-const front = { app: "chrome", title: NAME, win: 1 }, control = async (x: number, y: number) => { const e = await ask("at", { x, y }); return { name: String(e?.name ?? "").trim(), type: e?.type === "radio" ? "RadioButton" : e?.type === "checkbox" ? "CheckBox" : e?.tag === "BUTTON" ? "Button" : e?.tag === "INPUT" ? "Edit" : "Text" }; };
+const front = { app: "chrome", title: NAME, win: 1 }, control = async (x: number, y: number) => { const e = await ask("at", { x, y }); return { name: String(e?.name ?? "").trim(), type: e?.type === "radio" ? "RadioButton" : e?.type === "checkbox" ? "CheckBox" : e?.tag === "BUTTON" ? "Button" : e?.tag === "INPUT" || e?.tag === "TEXTAREA" ? "Edit" : "Text" }; };
 let field: { name: string; type: string } | undefined, acts = 0, pictures = 0, why = "time is up", over = false;
 const hands = {
   guard() {}, stop() {}, watch() {}, close() {}, arm: async () => {}, secret: async () => "", files: async () => [], options: async () => undefined, box: async () => ({ texts: [], buttons: [] }),
   click: async (p) => { field = await control(p.x, p.y); await ask("click", p); }, move: async () => {}, drag: never("Dragging"), strokes: never("Drawing"), grey: async (_p, cols, rows) => ({ w: cols, h: rows, d: Uint8Array.from(await ask("grey", { cols, rows }) as number[]) }), picture: never("Drawing"), hold: never("Holding a key"), turn: never("Turning"),
   open: never("Another program"), cursor: async () => ({ x: 0, y: 0 }), keys: async (chords) => { if (chords.some((c) => c.join("+") === "ctrl+a")) await ask("all"); }, type: async (text) => { await ask("text", { text }); return text.length; },
-  scroll: async (_at, n) => void (await ask("scroll", { by: n * 100 })), at: async (p) => ({ ...(await control(p.x, p.y)), ...p, front }), focus: async () => ({ ...(field ? { control: { ...field, ...(field.type === "Edit" ? { value: String(await ask("value") ?? ""), lines: false } : {}) } } : {}), front }), front: async () => front,
+  scroll: async (_at, n) => void (await ask("scroll", { by: n * 100 })), at: async (p) => ({ ...(await control(p.x, p.y)), ...p, front }), focus: async () => ({ ...(field ? { control: { ...field, ...(field.type === "Edit" ? { value: String(await ask("value") ?? ""), lines: essay } : {}) } } : {}), front }), front: async () => front,
   controls: async (_s, find, words) => ({ front, items: [...(await ask("list")) as Listed[], ...(words ? (await ask("words")) as Listed[] : [])].filter((i) => !find || i.name.toLowerCase().includes(find.toLowerCase())) }),
 } as Hands;
 
@@ -125,9 +138,9 @@ function listen(url: string): Socket {
 
 let pretend: BrainEvents | undefined;
 const store = createDiveStore(tmp);
-store.change({ mode: "live", asks: false, modelSpeed: level });
+store.change({ mode: "live", asks: false, modelSpeed: level, ...(essay ? { human: true } : {}) });
 const session = openDive("probe", { screen: { x: 0, y: 0, w: 1920, h: 1040 }, screens: 1, own: [] }, {
-  store, logger, autonomy: () => "full", halted: () => undefined, hands: () => hands, ...(level === "careful" && !dry ? { think } : {}),
+  store, logger, autonomy: () => "full", halted: () => undefined, hands: () => hands, ...(level === "careful" && !dry ? { think } : {}), ...(essay && !dry ? { humanize: (text: string, signal: AbortSignal, _secret: boolean, keep: readonly string[]) => { print("first text", JSON.stringify(text)); return humanize(groqAsk, text, { signal, keep }); } } : {}),
   live(setup, tools, ev) {
     if (dry) { pretend = ev; return { kind: "live", hear() {}, micOff() {}, see() {}, tell() {}, close() {} }; }
     const events: BrainEvents = { ...ev, call: async (c) => { if (++acts > 80) { why = "80 acts"; over = true; } const t = Date.now(), r = await ev.call(c); print(c.name, JSON.stringify(c.args).slice(0, 400), "->", JSON.stringify(r).slice(0, 200), `(${Date.now() - t} ms)`); return r; }, said: (text, done) => { if (text) print("said", text); ev.said(text, done); } };
@@ -175,7 +188,8 @@ if (dry) {
   }
   const s = await ask("state") as { sent: boolean; answers: Array<string | null> };
   const right = QUESTIONS.filter((q, i) => s.answers[i]?.trim().toLowerCase() === q.right.toLowerCase()).length;
-  if (school) print("answers", JSON.stringify(s.answers));
+  if (school || essay) print("answers", JSON.stringify(s.answers));
+  if (essay) print(`rewriting asked a model ${rewrites} times`);
   print(`RESULT ${level}${school ? ", school page" : ""}: ${s.answers.filter(Boolean).length} of ${QUESTIONS.length} answered, ${right} right, ${s.sent ? "handed in" : "not handed in"}; ended: ${why}; ${acts} calls, ${pictures} pictures, ${thoughts} times thought; messages ${JSON.stringify(Object.fromEntries(kinds))}`);
 }
 over = ending = true;
