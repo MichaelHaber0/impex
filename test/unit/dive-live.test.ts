@@ -69,11 +69,11 @@ test("it introduces itself with the tools, waits until it is set up, and passes 
   brain.close();
 });
 
-test("careful speed thinks first, and then its tools must not block", () => {
+test("careful speed sends no thinking level: with one Google calls no tool on a free key (seen 2026-12-30)", () => {
   const { brain, sockets } = start({ speed: "careful" });
   sockets[0]!.up();
-  assert.equal(sockets[0]!.sent[0]!.setup.generationConfig.thinkingConfig.thinkingLevel, "LOW");
-  assert.equal(sockets[0]!.sent[0]!.setup.tools[0].functionDeclarations[0].behavior, "NON_BLOCKING");
+  assert.equal(sockets[0]!.sent[0]!.setup.generationConfig.thinkingConfig, undefined);
+  assert.equal(sockets[0]!.sent[0]!.setup.tools[0].functionDeclarations[0].behavior, "BLOCKING");
   brain.close();
 });
 

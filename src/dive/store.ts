@@ -26,6 +26,8 @@ const FIELDS = {
   memory: z.boolean(),
   /** The live model gets pictures of the screen. */
   watch: z.boolean(),
+  /** The window shows what it sees and where it aims. */
+  preview: z.boolean(),
   /** Hides the bar and brings it back. */
   hideKeys: z.string().regex(SHORTCUT, "Use Ctrl, Alt, Shift or Windows with one other key."),
   /** Ask before risky steps. */
@@ -47,6 +49,7 @@ export const DiveSettings = z.object({
   mic: FIELDS.mic.default(true),
   memory: FIELDS.memory.default(true),
   watch: FIELDS.watch.default(true),
+  preview: FIELDS.preview.default(false),
   hideKeys: FIELDS.hideKeys.default(DEFAULT_HIDE),
   human: FIELDS.human.default(false),
   asks: FIELDS.asks.optional(), // not chosen: as free as IMPEX itself (IMPEX_AUTONOMY)

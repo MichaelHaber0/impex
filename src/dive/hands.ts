@@ -1,6 +1,7 @@
 // The hands of IMPEX Dive (ADR-0393; on a Mac ADR-0463, mac/Hands.swift with the same lines). On Windows: one small helper that stays open while Dive is, because starting PowerShell for
 // every click (as the PC tools do) takes about a second. Hands.cs moves the mouse, types, reads the controls and notices at once when
 // the user takes over or presses Esc twice; this file starts it and speaks JSON lines with it. It holds no key and sees no words of the user.
+import type { Line } from "./aim.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -33,7 +34,7 @@ export interface Was { win?: number; name?: string; type?: string; loose?: true 
 /** `loose`: a number in the name may have changed since, as on a button that counts seconds. */
 export const was = (seen: { control?: Control | undefined; front: Front }, loose = false): Was => ({ ...(seen.front.win !== undefined ? { win: seen.front.win } : {}), ...(seen.control ? { name: seen.control.name, type: seen.control.type, ...(loose && /\d/.test(seen.control.name) ? { loose: true as const } : {}) } : {}) });
 /** `set`: a button that is chosen, a box that is ticked, a field with something in it (never what); left out where that means nothing. */
-export interface Listed { name: string; type: string; x: number; y: number; on: boolean; set?: boolean; /** The computer's own name for this field, the same while its page is open. */ id?: string; /** Of a radio button: the how manieth of how many that belong together, when the program says so. */ pos?: number; size?: number }
+export interface Listed { name: string; type: string; /** Its middle. */ x: number; y: number; /** How large it is. */ w?: number; h?: number; on: boolean; set?: boolean; /** The computer's own name for this field, the same while its page is open. */ id?: string; /** Of a radio button: the how manieth of how many that belong together, when the program says so. */ pos?: number; size?: number }
 
 /** What the helper noticed on the screen (ADR-0472): programs by their name, never a title, a word, which key or how many. */
 export type Noticed = { k: "click"; x: number; y: number; right?: true } | { k: "wheel"; n: number } | { k: "keys" } | { k: "mouse"; x: number; y: number }
@@ -92,7 +93,10 @@ export interface Hands extends Eyes {
   options(): Promise<string[] | undefined>;
   /** The files that go by this name in the folder window `win`. */
   files(win: number, name: string): Promise<FileThere[]>;
-  controls(screen: Rect, find?: string): Promise<{ front: Front; items: Listed[] }>;
+  /** `words`: also the plain words of the page, as type "Text": what is asked stands there. */
+  controls(screen: Rect, find?: string, words?: boolean): Promise<{ front: Front; items: Listed[] }>;
+  /** The words on this part of the screen, read by the computer itself: nothing leaves it. Rejects where it cannot read. */
+  read?(part: Rect): Promise<Line[]>;
   open(what: string): Promise<string>;
 }
 
@@ -238,10 +242,11 @@ export function startHands(o: HandsOptions): Hands {
       const m = await ask("files", { win, name });
       return (Array.isArray(m.files) ? (m.files as Array<Record<string, unknown>>) : []).map((f) => ({ path: String(f.path ?? ""), ...(typeof f.target === "string" ? { target: f.target } : {}), ...(typeof f.args === "string" ? { args: f.args } : {}) }));
     },
-    async controls(screen, find) {
-      const m = await ask("controls", { ...screen, ...(find ? { find } : {}) }, 15_000);
+    async controls(screen, find, words) {
+      const m = await ask("controls", { ...screen, ...(find ? { find } : {}), ...(words ? { words } : {}) }, 15_000);
       return { front: front(m), items: (m.items as Listed[] | undefined) ?? [] };
     },
+    ...(mac ? {} : { read: async (part: Rect) => ((await ask("read", { ...part }, 8000)).lines as Line[] | undefined) ?? [] }),
     open: async (what) => String((await ask("open", { what }, 30_000)).opened ?? what),
     close() {
       child.stdin!.end(); // the helper ends with its input

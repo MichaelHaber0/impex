@@ -213,7 +213,10 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
     if (next.hideKeys && (next.hideKeys !== hideKeys || !hideHeld)) takeHide(next.hideKeys);
     if (next.shortcut !== shortcut) register(next.shortcut);
     toGlass({ t: "settings", settings: next });
+    clearInterval(mouseTimer);
+    if (next.preview) mouseTimer = setInterval(() => { if (alive(bar) && !hidden) toBar({ t: "mouse", ...share(screen.getCursorScreenPoint()) }); }, 200);
   }
+  let mouseTimer; // for "What Dive sees"
 
   const FOR_PHONE = ["voice", "hush", "state", "heard", "said", "note", "pointer", "review", "reviewed", "cover"];
   function heard(m) {
@@ -328,6 +331,7 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
   }
   function close() {
     works(null);
+    clearInterval(mouseTimer);
     if (hideHeld) globalShortcut.unregister(hideKeys);
     hideHeld = hidden = false;
     clearTimeout(retry);

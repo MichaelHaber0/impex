@@ -7,7 +7,8 @@
 // - a session with video ends after two minutes unless the server may shorten its memory (contextWindowCompression);
 // - a connection lasts about an hour; goAway comes before, and a session goes on with the last resumption handle;
 // - 120 seconds without a message from this side end it, so silence is sent when there is nothing else;
-// - tools either stop the conversation until they are answered (BLOCKING) or not; with a thinking level only the second is allowed.
+// - tools either stop the conversation until they are answered (BLOCKING) or not; with a thinking level only the second is allowed, and on a
+//   free key no tool is called at all then (2026-12-30). So no thinking level is ever sent: think.ts does the slow part.
 import type { ToolSpec } from "../models/types.ts";
 import { forGoogle } from "./actions.ts";
 import type { Brain, BrainEvents, BrainSetup } from "./brain.ts";
@@ -75,17 +76,15 @@ interface ServerMessage {
 }
 
 export function setupMessage(model: string, o: Pick<LiveOptions, "setup" | "tools">, handle?: string): object {
-  const careful = o.setup.speed === "careful";
   return {
     setup: {
       model: `models/${model}`,
       generationConfig: {
         responseModalities: ["AUDIO"],
         mediaResolution: "MEDIA_RESOLUTION_HIGH", // words on a screen are small
-        ...(careful ? { thinkingConfig: { thinkingLevel: "LOW" } } : {}),
       },
       systemInstruction: { parts: [{ text: o.setup.instructions }] },
-      tools: [{ functionDeclarations: forGoogle(o.tools, careful ? "NON_BLOCKING" : "BLOCKING") }],
+      tools: [{ functionDeclarations: forGoogle(o.tools, "BLOCKING") }],
       realtimeInputConfig: { automaticActivityDetection: { silenceDurationMs: 600, prefixPaddingMs: 200 } },
       inputAudioTranscription: {},
       outputAudioTranscription: {},

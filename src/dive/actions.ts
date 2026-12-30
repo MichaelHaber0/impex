@@ -159,6 +159,12 @@ const LEARN: ToolSpec = {
     + "With task and worked, once the result is really good: keeps how you did it for the next time.",
   inputSchema: { type: "object", required: ["task"], properties: { task: str("the job in a few general words and the program, for example: draw a realistic person in Paint. Never names or anything private"), worked: str("the way that worked, as short steps with the settings that mattered, and what did not work. Only the way of working, nothing about the user or what is on the screen") } },
 };
+export const Think = z.object({ questions: z.array(z.string().trim().min(3).transform((s) => s.slice(0, 1500))).min(1).max(12) }).strip();
+const THINK: ToolSpec = {
+  name: "think",
+  description: "Thinks slowly and carefully about hard questions and checks the answers; takes up to a minute. It sees no picture: write each question in full, with every number, sign and all its choices, exactly as they stand on the screen, and say in words what a drawing shows. Give all questions in view at once.",
+  inputSchema: { type: "object", required: ["questions"], properties: { questions: { type: "array", items: str("one whole question with all its choices") } } },
+};
 const REMEMBER: ToolSpec = {
   name: "remember",
   description: "Keep for the next time what the user just asked you to remember. Their own sentence is kept, word for word.",
@@ -171,8 +177,8 @@ const STYLE: ToolSpec = {
 };
 
 /** The tools for this session: without hands (not Windows, or computer control is off) it can look, draw and explain. */
-export function toolsFor(o: { hands: boolean; pictures: boolean; screens?: number }): ToolSpec[] {
-  return [...(o.hands ? [ACT, CONTROLS, GOAL, LEARN] : []), SHOW, ...(o.pictures || (o.screens ?? 1) > 1 ? [LOOK] : []), REMEMBER, STYLE];
+export function toolsFor(o: { hands: boolean; pictures: boolean; screens?: number; thinks?: boolean }): ToolSpec[] {
+  return [...(o.hands ? [ACT, CONTROLS, GOAL, LEARN] : []), ...(o.thinks ? [THINK] : []), SHOW, ...(o.pictures || (o.screens ?? 1) > 1 ? [LOOK] : []), REMEMBER, STYLE];
 }
 
 /** The same tool list in the form Google's Live API takes: types in capitals. */

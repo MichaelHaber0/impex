@@ -39,6 +39,8 @@ the end, it says so and why.
 The eye in the bar shows it: a red dot while IMPEX sees your screen, orange while it does not look (passwords can be seen, or the computer gives no picture, or only an old one), crossed out in red when you switched it off. Press the eye to switch it off or on.
 IMPEX looks at the screen about ten times a second on your PC and sends Google a picture as soon as something changes, but at most one a second: Google takes no more. After you scrolled or something moved, it also sends the last seconds as small pictures in their order. On Windows it notices clicks, scrolling, that you type (never what or how much) and windows that open, close, move or change, by the program's name. It does not comment on it unless you ask.
 
+**Show me what Dive sees** in the settings opens a small live picture over the bar: what is filmed, a box around each button and answer it found (green: chosen), where it aims in red and what found it, the mouse as a cross, the time of the picture and what came of the last click. It is drawn on your computer only.
+
 ## Hide it
 **Ctrl + Alt + H** (or the line in the bar) hides Dive, and the same keys bring it back. While it is hidden nothing of it is on the screen: no bar, no sign, no drawing, no pointer. It goes on seeing, hearing and working, and what it said last is there when you bring it back. A question, such as before paying, waits until then; nothing is paid without your press. "Open Dive" in the tray brings it back too. Esc twice stops the work, hidden or not. You can choose other keys in the settings.
 
