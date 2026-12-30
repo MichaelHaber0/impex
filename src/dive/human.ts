@@ -31,7 +31,21 @@ function wordList(text: string): boolean {
   for (const w of text.toLowerCase().match(/\p{L}+(?:['’]\p{L}+)?/gu) ?? []) { row = JOINTS.test(w) || /['’]/.test(w) ? 0 : row + 1; if (row >= 11) return true; }
   return false;
 }
-export const holdsSecret = (text: string): boolean => containsCredential(text) || NAMED_SECRET.test(text) || wordList(text);
+/** "30-minute", "19th-century", "1,200/month", "mid-1990s", "COVID-19": a number and plain words, nobody's password. */
+const COMMON = /^(?:[$€£]?\d[\d.,]*\p{Ll}{0,2}(?:[-/]\p{Ll}+)+|(?:\p{Ll}+-)+\d[\d.,]*\p{Ll}{0,2}|\p{Lu}+-\d+(?:-\p{Ll}+)*)(?:['’]s)?$/u;
+/** A date or a time: "30-Dec-2026", "2026-12-30T09:00Z", "9:30am-5:00pm". */
+const WHEN = /^(?:\d{1,2}[-/.]\p{L}{3,9}[-/.]\d{2,4}|\d{4}-\d\d-\d\dT[\d:.]+Z?|\d[\d:.]*(?:[ap]\.?m\.?)?[-–]\d[\d:.]*(?:[ap]\.?m\.?)?)$/iu;
+/** "Blue-Tiger-77", "Winter2026!": letters and digits with a sign, or a capital inside. No word around it has to say what it is. */
+function generated(text: string): boolean {
+  return text.replace(/\bhttps?:\/\/\S+|(?<!\S)[\w.+-]{1,64}@[\w.-]+/gi, " ").split(/\s+/).some((raw) => {
+    if (raw.length > 300) return false;
+    const w = raw.replace(/^[#@"'“‘([]+|[.,;:?"'”’)\]…]+$/gu, "");
+    return w.length >= 8 && /\p{L}/u.test(w) && /\d/.test(w) && /[^\p{L}\p{N}]|[\p{Ll}\d]\p{Lu}/u.test(w) && !COMMON.test(w) && !WHEN.test(w);
+  });
+}
+/** A social security number (3-2-4), or the number of a card. */
+const PERSONAL = /(?<!\d)(?:\d{3}[- ]\d{2}[- ]\d{4}|\d{4}(?:[- ]?\d{4}){2}[- ]?\d{1,7})(?!\d)/;
+export const holdsSecret = (text: string): boolean => containsCredential(text) || NAMED_SECRET.test(text) || wordList(text) || generated(text) || PERSONAL.test(text);
 
 /** They want it as they said it. */
 const EXACT = /\b(?:exactly (?:this|that|these|what|as|like)|(?:this|that|these words|the following|it) exactly|word[- ]for[- ]word|verbatim|to the letter|(?:type|write|say|send|text|reply|answer)[^.!?\n:]{0,30}\b(?:this|these|the following):)/i;
@@ -64,9 +78,9 @@ export function mayRewrite(text: string, into: Where, o: { words: string; answer
   if (into.control?.password || isPasswordWindow(into.front)) return "no";
   if (isTerminal(into.front, into.control) || isLauncher(into.front, into.control) || LOOKUP_FIELD.test(into.control?.name ?? "")) return "no";
   if (text.split(/\s+/).filter(Boolean).length < FEWEST_WORDS) return "no";
-  if (holdsSecret(text)) return "secret";
   // The answer on one line of a test is short or exact.
   if (!prose(text) || (o.answers && !/\n/.test(text.trim()) && text.length < 200)) return "no";
+  if (holdsSecret(text)) return "secret";
   if (HUMANIZE_WORDS.test(o.words)) return { keep: [] }; // "humanize this and put it into the document": theirs or not, it is to be changed
   if (EXACT.test(o.words)) return "no";
   const d = dictated(text, o.words);

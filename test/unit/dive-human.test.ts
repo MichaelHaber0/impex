@@ -23,8 +23,10 @@ test("no text goes out from a password field, a password manager, a terminal or 
 test("a text that seems to hold a secret goes to no model", () => {
   for (const t of ["abandon ability able about above absent absorb abstract absurd abuse access accident", "My wallet words are abandon ability able about above absent absorb abstract absurd abuse access accident.",
     "Keep this safe: 1. abandon 2. ability 3. able 4. about 5. above 6. absent 7. absorb 8. abstract 9. absurd 10. abuse 11. access 12. accident",
-    "Hi Tom, the password for the shared drive is Sunflower42! so please log in with it today and tell me", "Your PIN: 4821. Please change it on the first day.", "The door code is four two one nine, come in when you are there.", "Our wifi password is correct horse battery staple, have fun."]) assert.ok(holdsSecret(t), t);
-  for (const t of [LONG, "A password is a string of characters, and most people pick a bad one. That is why strong passwords matter.", "The town grew quickly after the railway came, and many families moved there to find work in the mills.", "The key is to start early. A zip code tells the post office where a letter goes."]) assert.ok(!holdsSecret(t), t);
+    "Hi Tom, the password for the shared drive is Sunflower42! so please log in with it today and tell me", "Your PIN: 4821. Please change it on the first day.", "The door code is four two one nine, come in when you are there.", "Our wifi password is correct horse battery staple, have fun.",
+    "For the wifi use Blue-Tiger-77 when you arrive.", "You can log in as tom.b with Winter2026! until Friday.", "Her number is 078-05-1120, please put it on the form.", "Pay it with 4111 1111 1111 1111 this time."]) assert.ok(holdsSecret(t), t);
+  for (const t of [LONG, "A password is a string of characters, and most people pick a bad one. That is why strong passwords matter.", "The town grew quickly after the railway came, and many families moved there to find work in the mills.", "The key is to start early. A zip code tells the post office where a letter goes.",
+    "A 30-minute walk through the 19th-century town costs $1,200/month in the mid-1990s, before COVID-19's end.", "Call 555-123-4567 on 30-Dec-2026, 9:30am-5:00pm, or see https://a.example/Blue-Tiger-77 and write to tom.b2026@mail.example."]) assert.ok(!holdsSecret(t), t);
   assert.equal(may("Hi Tom, the password for the shared drive is Sunflower42! so please log in with it today and tell me."), "secret");
 });
 
