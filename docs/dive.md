@@ -56,7 +56,7 @@ It gives up only when nothing at all was done for three hours. Google ends each 
 
 **To the real end** (ADR-0475). "Play X" goes on until the game itself shows its end (final score, result of the match, credits), through every round, menu and queue. "Do this assignment" means every
 question answered and read through, and then handed in when the page has a button for it, without another question (with "Ask me before risky steps" on, it still asks). "But don't turn it in" keeps the last
-press for you. When you asked for "turn it in", Dive only says it is done if its own record holds a step that sent something; otherwise it tells you that it has no record of handing it in.
+press for you. When you asked for "turn it in", Dive only says it is done if its own record holds a step that sent something; otherwise it tells you that it has no record of handing it in. On a page with questions it goes from the top down, and does not scroll on while a question in view has no answer.
 
 **Games.** It can hold keys down, turn the view with the mouse and click where the mouse is. It gets about one picture a second and needs a second or more to think, so card, board, puzzle,
 turn-based and slow point-and-click games are what it is made for. Shooters, racing and anything that needs quick reactions are too fast for it. Games with a guard against

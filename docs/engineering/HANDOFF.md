@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-30: Dive answers what is in view before it scrolls on (Claude Code, branch claude/dive-answers-after-scroll, PR #429; E-2642)
+- Changed: `src/dive/` (`answers.ts` new; session, steps, live, goal, both helpers), `scripts/probe-dive-test.ts`; ADR-0475 "Changed 2026-12-30".
+- Verified: session, goal, answers and live tests with a pretend model; the probe's dry run on Linux and on the owner's PC.
+- Not verified: Google's real model on the made-up test, a real test on the owner's PC.
+- Open: the probe, then his PC and the downloads; the list of all questions and the check of each step follow on `claude/dive-checks-its-work`.
+
 ## 2026-12-29: Dive hides completely, clicks the right place, and does not stop early (Claude Code, branch claude/dive-hide-completely; E-2580, E-2600)
 - Changed: `src/dive/` (goal, session, steps, live, both helpers), `src/desktop/electron/dive/`; ADR-0472 and ADR-0475 each have a part "Changed 2026-12-29".
 - Verified: session, goal and window tests; `npm run check:window -- --only=Dive:` on Linux (15 of 15) with a pretend Google.
@@ -412,9 +418,3 @@ Format:
 - 2026-12-25: joined with main 4c88a41c, plus E-2161 and E-2162. Background programs are now held by main's own guard (ADR-0408); the router's wait for a freed model is main's (E-1431), which covers E-1543.
 - Lessons: let the shell say how a program ended, never a printed summary; a random test needs new seeds after every fix; a file split off from a safety check goes onto the list with it.
 - Open: E-1648 (a program can change permission state without the command naming it; own PR), E-1649 (known limits), E-1585 (a task that asks its own localhost server still asks), E-1586. `eval:coding:live` must never run on the owner's PC: a free model gets a shell.
-
-## 2026-12-25: IMPEX for Windows is live (Claude Code, PRs 277, 278; ADR-0412)
-Release 1.0.9 (main 89ecaccf) is on GitHub and the button is on theimpex.duckdns.org. Checked from outside: page on computer and phone
-size, the button gives the published file, a fresh Windows installs and starts it. Not checked: a person's own PC, a model's answer there.
-Next release: name a green commit of main in `deploy/live-pc.json`; do it after every approved release, or the download falls behind.
-1.0.23 (main 4c88a41c) followed on 2026-12-26. The job `try` now also puts the release before it on that Windows and lets it update itself, from the public address.
