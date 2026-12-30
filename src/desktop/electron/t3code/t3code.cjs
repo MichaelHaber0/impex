@@ -86,7 +86,7 @@ function createT3Code({ electron, userData, icon, background = "#151515", tell =
       outside(url);
       return { action: "deny" };
     });
-    page.on("will-navigate", (e, url) => { if (!ownAddress(url) && !url.startsWith("data:text/html")) { e.preventDefault(); outside(url); } });
+    page.on("will-navigate", (e, url) => { if (!ownAddress(url)) { e.preventDefault(); outside(url); } }); // the waiting page is loaded by this app itself, which asks nobody
   }
 
   async function show() {

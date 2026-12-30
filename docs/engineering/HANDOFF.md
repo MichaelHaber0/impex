@@ -17,6 +17,15 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-30: T3 Code inside the IMPEX app, with low memory use (Claude Code, branch claude/project-thread-u9pt2h, PR #438; E-2700..E-2703, ADR-0491)
+- Changed: new `src/desktop/electron/t3code/` (`release.cjs`: the pinned version and SHA-256 of each archive; `server.cjs`: start, stop, when it is unused; `t3code.cjs`: the window),
+  `main.cjs` (tray menu "T3 Code", the link `impex://t3code`, its pages' own rules, no self-restart under it), a button in the app's page, `scripts/check-t3code.cjs`, `t3code.yml`.
+  IMPEX ships none of T3 Code (github.com/pingdotgg/t3code, T3 Tools Inc.): the first opening downloads its own release.
+- Verified: `t3code.test.ts` 19 pass (stand-ins). The real Electron with T3 Code's real release on GitHub's Windows, Mac (Apple chip) and Linux: 15 of 15 steps each
+  (download and checksum, signed-in page, own store, stays at its address, memory, closed page, stopped server, reopened). Numbers: `docs/evals/t3code-memory-2026-12-30.md`.
+- Not verified: a coding agent run through it (none was signed in), a person's PC or Mac, T3 Code's own desktop app for comparison, the app's tray menu and button by hand.
+- Open: nothing. A newer T3 Code: change the version and the five checksums in `release.cjs` from that release's SHA256SUMS, then run the workflow.
+
 ## 2026-12-30: Dive's leftovers, found and closed with Google's real model (Claude Code, branch claude/project-thread-93wz15; E-2680..E-2687)
 - Changed: `src/dive/aim.ts` (`sameOfMany`), `src/dive/session.ts` (an answer is never pressed as a step that sends; careful thinking by question; a tick is confirmed and not taken away by accident;
   the buttons of a box that asks before handing in are named; 20 s instead of a minute when the model is silent after its own call; 7 s for the first reading of words),
@@ -100,30 +109,3 @@ Format:
 - Not verified: a person's Mac, Google's real model on a Mac, two monitors, the iPhone call from a Mac, other languages of macOS.
 - Known: macOS keeps the two switches for IMPEX.app only as long as its signature stays; the app is not signed by Apple, so a newly downloaded one has to be allowed again.
 
-## 2026-12-28: the free Oracle server's line works on an account that lists A2 (Claude Code, branch claude/project-thread-fcrz06; E-2186, ADR-0416)
-- Cause: the owner's real run stopped, because Oracle lists its paid A2 servers for his free account. No other paid kind is listed.
-- Changed: `deploy/model-host/create.sh --unattended` locks A2 with the account's own quota and goes on only when Oracle confirms that none is left.
-- Verified: `own-model-server-adr0416.test.ts` (Oracle is a stand-in); Oracle's real program sends the four new calls as Oracle's documentation has them (to a local stand-in).
-- His run of 2026-12-29 went through: the quota, the right and the nightly copies are set. The server's order was then refused with 404 (E-2187): the right now
-  also has the reads Oracle's table of verbs asks for. Not verified until he pastes the line again.
-
-## 2026-12-28: IMPEX has a computer of its own (Claude Code, branch claude/project-thread-r80sze, PR #410; E-2560, ADR-0469)
-- Changed: new `deploy/model-host/computer/` (Debian with screen, browser, office), `src/computer/`, `scripts/probe-own-computer.ts`; `gateway.mjs` hands on `/computer/`, `install.sh` sets it up last; `src/workspace/browser.ts` works in that browser where there is no Chrome.
-- Verified: `own-computer-adr0469.test.ts` (offline); `model-host.yml` on Ubuntu 24.04 on Arm: the real setup, IMPEX's own tools straight and through a proxy, the wall (Oracle's 169.254.169.254, the machine itself, private addresses, mail ports), restart, fresh start.
-- Not verified: Oracle itself (no free server yet), speed on two cores, a model using it on a job.
-- Open: the owner's line (`docs/model-host.md`). A server set up before this was merged needs `install.sh` once more. The IMPEX on the first server needs the line too. Then run the probe.
-- Independent review: six findings on 73f9242f, all right and repaired with tests that failed before: large files go to the disk piece by piece (190 MB held 715 MB, now 185), the gateway survives any answer
-  and answers when the computer is down, a fresh start after outside text needs the owner's word, no IPv6 in the container, the door checks the name it is asked for.
-
-## 2026-12-28: Dive works for hours without stopping (Claude Code, branch claude/project-thread-ldmy06; ADR-0444 part five)
-- Cause, from the owner's log on his second PC: the line to Google broke (1006) while nothing ran and Dive closed itself; none of his jobs counted as a goal (that began at twelve steps).
-- Changed: `src/dive/{goal,session,dive,prompt}.ts`, `dive.cjs`, `link.cjs`: goals from three steps on, no end after 7 idle minutes, "for two hours", a broken line, a dead helper and a restarted IMPEX go on with the job, the computer stays awake.
-- Verified: Dive tests (mocked), window check on Linux with a real Electron: IMPEX killed in the middle of a job, the new one goes on with it.
-- Not verified: Google's real model, a real job of hours, sleep and lock on a real Windows.
-
-## 2026-12-28: IMPEX as a package for the Microsoft Store (Claude Code, branch claude/project-thread-nluo0n, PR #408; E-2500, ADR-0460)
-- Changed: new `src/desktop/store/`, `scripts/{build,check,certify}-store-app.ts`, `store-app.yml`, `docs/store/`; `homeOf` in `installed.cjs` (settings, data and work apart from the code), used by `cli/app.ts` and `main.cjs`. `IMPEX-Setup.exe` keeps its bytes.
-- Review (`/code-review`; the OpenCode reviewer posted nothing, its free model failed): 6 findings, all right, all repaired: a folder shared with IMPEX for iMessage, `git add .` of a goal in the person's folder, port 7700, "Quit IMPEX" without the alias, the window's profile left behind, browser leftovers never tidied.
-- Verified: `store-app.yml` on GitHub's Windows: install, first start, open, browser tools, Node and npx from IMPEX's commands, update, removal (8 steps); Microsoft's certification kit: no required test failed (one warning: the small first window is not sharp on scaled screens; the optional "blocked executables" test is for Windows in S mode).
-- Not verified: the Store's review, a person's PC, a model's answer in it.
-- Open: the owner opens the free developer account; then name and publisher go into `deploy/store.json` and the package is handed in (`docs/store/listing.md`).
