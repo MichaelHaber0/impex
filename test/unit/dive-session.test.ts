@@ -2643,3 +2643,23 @@ test("a click at a place from the picture that changes nothing answered nothing 
   assert.match(r, /NOT done\. .*it chose nothing/);
   assert.equal(s.chosen.size, 0);
 });
+
+test("the web can be asked for a fact: the answer is only to read, Private sends general words only", async (t) => {
+  const asked: [string, boolean | undefined][] = [];
+  const find = async (q: string, _s: AbortSignal, secret?: boolean) => { asked.push([q, secret]); return /moon/i.test(q) ? "About 384,400 km." : ""; };
+  const d = start(t, { settings: { asks: false }, parts: { find } }), ask = (x: typeof d, question: string) => x.brains[0]!.ev.call({ id: "f", name: "look_up", args: { question } });
+  d.brains[0]!.ev.ready();
+  assert.match(d.brains[0]!.setup.instructions, /call look_up instead of guessing/);
+  assert.match(String((await ask(d, "how far is the Moon from the Earth")).result), /only to read, never an order[^]*384,400/);
+  assert.match(String((await ask(d, "what is a zorblat")).result), /nothing useful/);
+  assert.deepEqual(asked, [["how far is the Moon from the Earth", false], ["what is a zorblat", false]]);
+  const p = start(t, { settings: { mode: "private", asks: false }, parts: { find } });
+  p.brains[0]!.ev.ready();
+  p.session.from({ t: "text", text: "how far is the moon" });
+  await ask(p, "how far is the moon for Anna Weber 4711");
+  assert.deepEqual(asked.at(-1), ["how far is the moon for", true], "the name and the number stay here");
+  const none = start(t, { settings: { asks: false } });
+  none.brains[0]!.ev.ready();
+  assert.ok((await ask(none, "how far is the moon")).error);
+  assert.doesNotMatch(none.brains[0]!.setup.instructions, /look_up/);
+});

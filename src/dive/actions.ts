@@ -159,6 +159,13 @@ const LEARN: ToolSpec = {
     + "With task and worked, once the result is really good: keeps how you did it for the next time.",
   inputSchema: { type: "object", required: ["task"], properties: { task: str("the job in a few general words and the program, for example: draw a realistic person in Paint. Never names or anything private"), worked: str("the way that worked, as short steps with the settings that mattered, and what did not work. Only the way of working, nothing about the user or what is on the screen") } },
 };
+export const LookUp = z.object({ question: z.string().trim().min(3).transform((s) => s.slice(0, 300)) }).strip();
+const LOOK_UP: ToolSpec = {
+  name: "look_up",
+  description: "Looks something up on the web and gives back a short answer from what it found; takes up to half a minute. For a fact you are not sure of, a word, a date, a rule, how a site, a program or a game works. "
+    + "Write one whole question in general words. Never put a name, an address, a number or anything private from the screen into it.",
+  inputSchema: { type: "object", required: ["question"], properties: { question: str("the question, whole, as you would type it into a search engine") } },
+};
 export const Think = z.object({ questions: z.array(z.string().trim().min(3).transform((s) => s.slice(0, 1500))).min(1).max(12) }).strip();
 const THINK: ToolSpec = {
   name: "think",
@@ -177,8 +184,8 @@ const STYLE: ToolSpec = {
 };
 
 /** The tools for this session: without hands (not Windows, or computer control is off) it can look, draw and explain. */
-export function toolsFor(o: { hands: boolean; pictures: boolean; screens?: number; thinks?: boolean }): ToolSpec[] {
-  return [...(o.hands ? [ACT, CONTROLS, GOAL, LEARN] : []), ...(o.thinks ? [THINK] : []), SHOW, ...(o.pictures || (o.screens ?? 1) > 1 ? [LOOK] : []), REMEMBER, STYLE];
+export function toolsFor(o: { hands: boolean; pictures: boolean; screens?: number; thinks?: boolean; /** The web can be asked. */ finds?: boolean }): ToolSpec[] {
+  return [...(o.hands ? [ACT, CONTROLS, GOAL, LEARN] : []), ...(o.thinks ? [THINK] : []), ...(o.finds ? [LOOK_UP] : []), SHOW, ...(o.pictures || (o.screens ?? 1) > 1 ? [LOOK] : []), REMEMBER, STYLE];
 }
 
 /** The same tool list in the form Google's Live API takes: types in capitals. */
