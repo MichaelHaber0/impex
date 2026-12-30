@@ -1,7 +1,7 @@
 # ADR-0461: IMPEX is open source (AGPL), so that its download can be signed for free
 
 Status: accepted (2026-12-29, owner: "fix that permanenetly with no microsoft developer access", then the card "Free open-source signing"). Issue E-2501. The
-Store version (ADR-0460) stays ready; it needs the developer account the owner does not want.
+SignPath Foundation declined on 2026-12-29 (see the end). The Store version (ADR-0460) stays ready; it needs the developer account the owner does not want.
 
 ## Why
 Windows blocks or warns about `IMPEX-Setup.exe` because nobody has signed it. Smart App Control has no exception for one program. Without Microsoft's developer
@@ -26,3 +26,10 @@ certificate from a shop (from 49 euros a year). The owner chose the free one. It
 - The Foundation may refuse, and takes its time. Then only the Store or a paid certificate is left.
 - A signature ends the block of Smart App Control. SmartScreen can still warn until enough people have used the file, and an antivirus such as Panda decides for itself.
 - The Mac app stays unsigned (99 dollars a year).
+
+## 2026-12-29: declined
+- SignPath said no. What it asked for (licence, policy, notices) stays: the versions that were released are open source for good.
+- OSSign, the other free service, wants six months of history and has stopped taking applications. IMPEX's repository is from 2026-12-01.
+- Next free step: the owner reports the block at microsoft.com/wdsi/filesubmission, whose form knows "Smart App Control" as a product (seen 2026-12-30). A verdict is about this one file,
+  so its bytes have to stay the same (decision 4). Not proven that Microsoft clears it, or that this lasts.
+- Lasting for certain: the Store (ADR-0460) or a paid signature. "When SignPath accepts" describes where any signature goes into the release.
