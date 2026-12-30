@@ -75,6 +75,8 @@ export interface StepWorld {
   before?(step: Step): Promise<{ why?: string; amount?: number; at?: Point } | undefined>;
   /** What was seen after it, for the model. */
   after?(step: Step): Promise<string | undefined>;
+  /** Writes the words of a type step again (ADR-0487), once it is known where they go. Undefined: they stay, and no time went by. */
+  rewrite?(text: string, into: { control?: Control; front: Front }): Promise<string | undefined>;
   /** Makes a picture of these words to draw after. */
   picture?: PictureMaker;
 }
@@ -84,6 +86,7 @@ export interface Outcome { lines: string[]; done: number; all: boolean; front?: 
 /** Skydive waits "a few seconds" before such a step. */
 export const REVIEW_SECONDS = 5;
 
+const ELSEWHERE = "Another window or field has the keyboard now than before your text was written again, so nothing was typed. Look again, and do this step anew only if it still belongs there.";
 const CHANGED = "The screen changed meanwhile, so it was not done. Look again.";
 const STOPPED = "The user stopped you. Do nothing more until they ask for something.";
 const NEW_WORDS = "The user just said something new. Read it first, then go on or change course.";
@@ -120,6 +123,9 @@ const same = (a: Seen, b: Seen): boolean => a.front.app === b.front.app && a.fro
   && a.control?.password === b.control?.password && a.control?.value === b.control?.value && (a.control?.around ?? []).join("|") === (b.control?.around ?? []).join("|");
 /** The question a "Yes" was shown for. */
 const asks = (s: Seen) => s.control?.box?.texts.join("|");
+/** The keyboard is still in the same field of the same window. What stands in it may have changed. */
+const sameField = (a: Seen, b: Seen): boolean => a.front.app === b.front.app && a.front.win === b.front.win && uncounted(a.front.title) === uncounted(b.front.title) && a.control?.name === b.control?.name && a.control?.type === b.control?.type
+  && a.control?.password === b.control?.password && (a.control?.around ?? []).join("|") === (b.control?.around ?? []).join("|");
 const windowOf = (f: Front) => (f.win === undefined ? f.app : String(f.win));
 /** The helper surely refused before anything went down. One press is all or nothing; in a row of them some may have been done.
  *  "elevated" is not among them: it is also said when only the release was refused, and then the press has worked. */
@@ -359,6 +365,12 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
       for (let i = 0; i < 8 && notWritten(seen.front, seen.control); i++) { await sleep(250); still(); seen = await focus(); }
       return seen;
     };
+    if (w.rewrite) {
+      const before = await field(), again = notWritten(before.front, before.control) ? undefined : await w.rewrite(text, { ...(before.control ? { control: before.control } : {}), front: before.front });
+      still();
+      // That can take many seconds: the user may be somewhere else by now.
+      if (again !== undefined) { if (!sameField(before, await focus())) return { why: ELSEWHERE }; text = again; }
+    }
     const oneGo = (seen: Seen) => enterSends(seen.front, seen.control) || takesLines(seen.front, seen.control);
     for (let rest = text; rest;) {
       const key = rest[0] === "\t" ? "tab" : rest[0] === "\n" && !oneGo(await focus()) ? "enter" : undefined;

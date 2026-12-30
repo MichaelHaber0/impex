@@ -78,7 +78,7 @@ See this PC on FaceTime and tell it what to do, from anywhere (ADR-0457). The PC
 
 ## Only humanized text
 Switch on "Only humanized text" in its settings and every longer text it writes for you is written again first, so that it sounds like a person. Or say it for one job: "write it so it sounds human".
-What you gave it word for word, code, short answers and passwords stay as they are. It does not promise what an AI detector will show (`docs/evals/humanizer-2026-12-30.md`).
+What you gave it word for word, code, searches, short answers and passwords stay as they are. If you go to another window while it rewrites, it types nothing there. It does not promise what an AI detector will show (`docs/evals/humanizer-2026-12-30.md`).
 
 ## You stay in charge
 | You want | Do this |

@@ -23,6 +23,11 @@ The owner asked for text that always shows as 0% AI. **It does not.** No method 
 - Called AI (50% or more): desklib 13 of 15 rewrites, fakespot 9 of 15. On both detectors "human" at once: 2 of 15, the two LinkedIn posts.
 - Facts: numbers, links and names lost or made up in the 15 rewrites: 0 by the code's own check. One call in 14 cases, two in one.
 
+## Again after the review
+The instructions got one sentence more (a "not" and quoted words stay), so the same texts were rewritten and measured once more, 14 rewrites (Particle did not finish the report and the opinion):
+desklib called **14 of 14** AI (lowest 73%), fakespot 9 of 14. This is what goes out. Both runs together: 27 of 29 and 18 of 29. The check that now also looks at signs, units, quotes and denials
+found nothing lost or made up, with one call each.
+
 ## Asked for in chat
 Real free models, made-up texts, one run each: "huminize this: ..." and "can you make this sound more human ..." to the owner's IMPEX (43 s and 46 s), "Humanize this: ..." to the public line with a
 pretend phone (45 s). All three used the tool and gave the text back with its facts. Dive's setting was tried with a pretend model only.

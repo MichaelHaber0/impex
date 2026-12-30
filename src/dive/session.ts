@@ -15,7 +15,7 @@ import { type Asked, answers, byKeys, createSheet, leaves, MOST_NOTCHES } from "
 import { createChecks } from "./checks.ts";
 import { createGoal, endOf, hasQuestions, manyAnswers, pursues, type So } from "./goal.ts";
 import { createQuiet, givesUp } from "./quiet.ts";
-import { humanSteps, wantsHuman, type Humanizer } from "./human.ts";
+import { mayRewrite, rewrite, wantsHuman, type Humanizer, type Where } from "./human.ts";
 import { general, type Teacher, NOTHING_FOUND } from "./learn.ts";
 import type { PictureMaker } from "./picture.ts";
 import { newDraft, runSteps, type Answer, type Review } from "./steps.ts";
@@ -858,11 +858,13 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     } finally { if (studying === mine) studying = undefined; goal.busy(); }
   }
 
+  /** The last text that was written again (ADR-0487), for a step that has to be done anew. */
+  let humanized: { from: string; to: string } | undefined;
   async function act(args: unknown): Promise<Record<string, unknown>> {
     if (!hands || handsGone) return { error: "The mouse and keyboard cannot be used here. Point with show instead." };
     if (resting) return { error: PAUSED };
     if (acting) return { error: "The last steps are still running." };
-    let { steps: wanted } = Act.parse(args);
+    const { steps: wanted } = Act.parse(args);
     const rule = parts.rule?.("any", undefined);
     if (rule) return { error: rule };
     const asked_ = wish();
@@ -875,14 +877,18 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     try {
       await untilUp();
       if (handsGone) return { error: "The mouse and keyboard cannot be used here. Point with show instead." };
-      let written: string | undefined;
-      if (parts.humanize && wanted.some((s) => s.do === "type") && wantsHuman(parts.store.settings().human, words())) {
+      let written = false, kept = "";
+      const anew = async (text: string, into: Where): Promise<string | undefined> => {
+        const may = mayRewrite(text, into, { words: words(), answers: asksForAnswers() });
+        if (may === "no") return undefined;
+        if (may === "secret") { kept = "One text stands as I first wrote it, because it seems to hold a password or a code."; return undefined; }
+        if (humanized?.from === text) { written = true; return humanized.to; } // the step came again
         doing("Making the text sound human");
-        const h = await humanSteps(wanted, { words: words(), answers: asksForAnswers(), secret: brain?.kind === "private", signal: mine.signal, humanize: parts.humanize });
-        wanted = h.steps;
-        if (h.changed) written = "IMPEX wrote your text again so that it sounds human, and typed that. It differs from yours on purpose: leave it as it stands.";
-        if (h.failed) say({ t: "note", text: "I could not humanize a text just now, so it stands as I first wrote it." });
-      }
+        const to = await rewrite(text, { keep: may.keep, secret: brain?.kind === "private", signal: mine.signal, humanize: parts.humanize! });
+        doing(DOING.type ?? "");
+        if (to === undefined) kept = "I could not humanize a text just now, so it stands as I first wrote it."; else { humanized = { from: text, to }; written = true; }
+        return to ?? text;
+      };
       await untilIdle(); // they are using the mouse this moment: after them
       const out = await runSteps(wanted, {
         hands, before: beforeStep, after: afterStep, screen: () => screen, listed, words, used, untilWritten, autonomy: parts.autonomy, unasked, draft, review, again: twice, answers: () => goal.on && manyAnswers(goal.words), halted: parts.halted, signal: mine.signal, sleep,
@@ -890,12 +896,14 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         pointer: (at, step) => say({ t: "pointer", ...at, do: step.do }),
         makeWay: async (at) => { say({ t: "way", ...at }); await sleep(300); },
         untilIdle,
+        ...(parts.humanize && wantsHuman(parts.store.settings().human, words()) ? { rewrite: anew } : {}),
         ...(parts.rule ? { rule: parts.rule } : {}), ...(parts.picture ? { picture: async (what: string, shape: { w: number; h: number }, signal: AbortSignal) => {
           const plain = general(what, words());
           if (plain.length < 3) throw new Error("Say what to draw in general words, in small letters, without names or numbers from the screen.");
           return parts.picture!(plain, shape, signal);
         } } : {}),
       });
+      if (kept && !stopped && !closed && !resting && !fresh) say({ t: "note", text: kept });
       steps += out.done;
       forWish += out.done;
       if (!goal.on && forWish >= LONG_JOB && !from.has(asked_) && asked_ && !takesBack(asked_)) { from.add(asked_); refused.clear(); pursue(asked_, true); }
@@ -906,7 +914,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       if (resting) return { error: PAUSED };
       parts.logger.info("dive_act", { steps: wanted.map((s) => s.do).join(" ").slice(0, 200), done: out.done, all: out.all, goal: goal.on ? (goal.byItself ? "own" : "asked") : "none", brain: brain?.kind ?? "none", tokens: perMinute() });
       await sleep(350); // what a click opens needs a moment to be there
-      const lines = [...out.lines, ...(written ? [written] : [])];
+      const lines = [...out.lines, ...(written ? ["IMPEX wrote your text again so that it sounds human. What it typed differs from yours on purpose: leave it as it stands."] : [])];
       if (out.front?.title && !isPasswordWindow(out.front)) lines.push(`In front: ${out.front.title.slice(0, 120)}.${where(out.front)}`);
       const none = brain?.kind === "private" ? undefined : await look(undefined, wanted.some((s) => s.do === "open")); // it may open on any screen
       const was = meanwhile();

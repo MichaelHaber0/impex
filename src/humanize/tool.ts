@@ -30,7 +30,7 @@ export function humanizeTool(o: { ask: Ask; said: () => string; group?: string; 
   const most = o.most ?? MOST_CHARS;
   return {
     name: HUMANIZE_TOOL,
-    description: "Rewrite a text so that it reads like a person wrote it, with every fact kept (checked by code). For \"humanize this\", \"make it sound less like AI\". Never do it yourself. Your answer is then its text, word for word.",
+    description: "Rewrite a text so that it reads like a person wrote it, with its facts kept (numbers, names, links and quotes are checked). For \"humanize this\", \"make it sound less like AI\". Never do it yourself. Your answer is then its text, word for word.",
     risk: "read_only", modelWrittenOutput: true, timeoutMs: 5 * 60_000, input, ...(o.group ? { group: o.group } : {}),
     async run(i, ctx) {
       const text = i.text?.trim() || broughtText(o.said());

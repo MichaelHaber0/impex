@@ -1,6 +1,6 @@
 // A text written again so that it reads as if a person wrote it (ADR-0486), for IMPEX, the public number and Dive. One model call for a text of
-// normal length. Code, not the model, decides whether the result may be used: every number, address, link and name of the text must still be there and
-// no number may be new. No text can be promised to pass a detector of AI writing: they contradict each other and mark real people's texts too
+// normal length. Code, not the model, decides whether the result may be used: every number with its sign and unit, address, link, name and quoted
+// passage of the text must still be there, no number may be new, and no "not" may come or go. A changed claim without any of these is not seen. No text can be promised to pass a detector of AI writing: they contradict each other and mark real people's texts too
 // (docs/evals/humanizer-2026-12-30.md), so nothing here says so.
 import type { ModelResponse } from "../models/types.ts";
 
@@ -11,7 +11,7 @@ export const MOST_CHARS = 24_000;
 const PIECE = 5_000;
 
 const SYSTEM = `You rewrite a text so that it reads as if one particular person had typed it: someone who knows the subject, is a bit busy, and writes the way they talk.
-Keep every fact: each name, number, date, price, quote, link and claim stays, none is added, none changes. Write numbers the way the text writes them. Keep the language, the kind of text (a mail stays a mail, with its greeting and sign-off), how polite it is, and who speaks to whom.
+Keep every fact: each name, number, date, price, quote, link and claim stays, none is added, none changes. A "not" stays a "not", and what stands in quotation marks stays word for word. Write numbers the way the text writes them. Keep the language, the kind of text (a mail stays a mail, with its greeting and sign-off), how polite it is, and who speaks to whom.
 Do not go through it sentence by sentence. Take in what it says, then write it again in your own order and words: join some points, split others, start with what matters most to the writer.
 How people really write:
 - Sentence lengths jump. A long one that runs on with "and" or "but", then a short one. Some start with And, But or So.
@@ -27,7 +27,7 @@ export interface Humanized {
   text: string;
   /** Facts of the original that are not in the new text, even after a second try. Empty: all there. */
   lost: string[];
-  /** Numbers that were not in the original. */
+  /** Numbers and "not"s that were not in the original. */
   added: string[];
 }
 
@@ -37,7 +37,53 @@ const ONES = "zero one two three four five six seven eight nine ten eleven twelv
 const LINK = /\bhttps?:\/\/[^\s<>()"']+|(?<![\w.+-])[\w.+-]{1,64}@[\w-]+(?:\.[\w-]+)+/gi;
 /** "9:00" and "9" are the same time, "480,000" and "480000" the same sum. */
 const bare = (n: string) => n.replace(/[.,:]+$/, "").replace(/:00$/, "").replace(/[,\s](?=\d{3}\b)/g, "").replace(/^0+(?=\d)/, "");
-const numbers = (t: string): string[] => [...new Set((t.replace(LINK, " ").replace(/^[ \t]*\d{1,2}[.)] /gm, "").match(/\d(?:[\d.,:]*\d)?/g) ?? []).map(bare))];
+const UNIT: Array<[RegExp, string]> = [[/^(?:%|percent|per cent|prozent)/, "%"], [/^(?:a\.?m\b)/, " am"], [/^(?:p\.?m\b)/, " pm"], [/^(?:million|mio|m\b)/, " million"], [/^(?:billion|bn)/, " billion"], [/^(?:thousand|k\b)/, " thousand"]];
+const MONEY: Array<[RegExp, string]> = [[/^(?:\$|(?:us )?dollars?\b|usd\b)/, "$"], [/^(?:€|euros?\b|eur\b)/, "€"], [/^(?:£|pounds?\b|gbp\b)/, "£"], [/^(?:¥|yen\b)/, "¥"]];
+const NUMBER = /(?<![\d.,:])((?:minus |(?<![\p{L}\d)])[-−])?)(?:([$€£¥]) ?([-−]?))?(\d(?:[\d.,:]*\d)?)/gu;
+/** Each number of a text with what gives it its meaning: its sign, its currency, percent, am or pm, million. */
+function numbers(text: string): Map<string, string> {
+  const t = text.toLowerCase().replace(LINK, " ").replace(/^[ \t]*\d{1,2}[.)] /gm, "")
+    .replace(/\b(\p{L}+)(?=[ -](?:percent|per cent|million|billion|thousand|dollars|euros|pounds|[ap]\.?m\b))/gu, (w: string) => (ONES.includes(w) ? String(ONES.indexOf(w)) : w)).replace(/\bminus (\p{L}+)/gu, (all: string, w: string) => (ONES.includes(w) ? `minus ${ONES.indexOf(w)}` : all));
+  const found = new Map<string, string>();
+  for (const m of t.matchAll(NUMBER)) {
+    let rest = t.slice(m.index + m[0].length, m.index + m[0].length + 24).replace(/^[ -]/, ""), unit = "", money = m[2] ?? "";
+    const scale = UNIT.find(([p]) => p.test(rest));
+    if (scale) { unit = scale[1]; rest = rest.replace(scale[0], "").replace(/^[ -]/, ""); }
+    money ||= MONEY.find(([p]) => p.test(rest))?.[1] ?? "";
+    const n = bare(m[4]!);
+    found.set(`${m[1] || (m[2] && m[3]) ? "-" : ""}${money}${n}${unit}`, n);
+  }
+  return found;
+}
+/** What stands in quotation marks: somebody's words. One word in marks is only a manner of speaking. */
+const quotes = (t: string): string[] => [...t.matchAll(/(?<!\d)["“„«]([^"“”„«»\n]{3,600})["”“»]/g)].map((m) => m[1]!.trim()).filter((q) => /\s/.test(q));
+const plain = (s: string) => fold(s).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+const NO = /^(?:not|no|never|none|nobody|nothing|without|cannot|neither|nor|unable|impossible|nicht|kein\p{L}*|nie|niemals|nunca|jamás|pas|jamais|\p{L}+n't|cant|dont|doesnt|didnt|isnt|arent|wont|wasnt|werent|couldnt|shouldnt|wouldnt)$/u;
+const SMALL = /^(?:\p{L}{1,3}|been|very|really|just|only|that|this|with|from|will|would|could|should|more|some|than|then|there|here|also|even|much|many|they|your|their|quite|able|longer|does|when|what|which|because|after|before|until)$/u;
+/** "can't make Tuesday" says nothing against Tuesday itself. */
+const LIGHT = /^(?:make|take|have|want|need|get|keep|give|let|put)$/;
+/** "don't hesitate", "not only": a way of speaking and no claim. */
+const IDIOM = /\b(?:(?:do not|don't|please do not) hesitate|not (?:just|only|to mention)|no (?:doubt|problem|matter|wonder)|can't wait|cannot wait|nothing but|why not|or not)\b/g;
+/** What a text denies: the word next to each "not" ("not possible": possible), all words behind one in the same clause, those it says plainly, and how often. */
+function denials(text: string): { next: Set<string>; behind: Set<string>; plainly: Set<string>; many: number } {
+  const next = new Set<string>(), behind = new Set<string>(), plainly = new Set<string>();
+  let many = 0;
+  for (const part of fold(text).replace(IDIOM, " ").split(/[.!?;:\n]|,(?!\d)|\b(?:but|because|so that)\b/)) {
+    let denies = false, first = false;
+    for (const w of part.match(/[\p{L}\p{N}]+(?:'\p{L}+)?/gu) ?? []) {
+      if (NO.test(w)) { many++; denies = first = true; if (w === "impossible") next.add("possible"), behind.add("possible"), first = false; continue; }
+      if (LIGHT.test(w)) first = false;
+      if (SMALL.test(w)) continue;
+      (denies ? behind : plainly).add(w);
+      if (first) { next.add(w); first = false; }
+    }
+  }
+  return { next, behind, plainly, many };
+}
+/** Denied here, and said plainly there. */
+const flipped = (a: ReturnType<typeof denials>, b: ReturnType<typeof denials>): string[] => [...a.next].filter((w) => b.plainly.has(w) && !b.behind.has(w) && !a.plainly.has(w)).map((w) => `not ${w}`);
+
 /** Words with a capital letter inside a sentence: names, days, places. Not in a language that writes every noun so. */
 function names(text: string): string[] {
   // A heading writes every word so.
@@ -48,16 +94,25 @@ function names(text: string): string[] {
 }
 const fold = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[’‘]/g, "'");
 
-export function check(before: string, after: string): { lost: string[]; added: string[] } {
-  const now = fold(after), has = new Set(numbers(after)), had = new Set(numbers(before)), words = new Set(now.match(/[\p{L}\p{N}]+/gu) ?? []);
-  const inWords = (n: string) => ONES[Number(n)] !== undefined && words.has(ONES[Number(n)]!);
-  const wasWords = new Set(fold(before).match(/[\p{L}\p{N}]+/gu) ?? []);
+/** `keep`: passages that have to be there word for word. */
+export function check(before: string, after: string, keep: readonly string[] = []): { lost: string[]; added: string[] } {
+  const now = fold(after), had = numbers(before), has = numbers(after), all = plain(after);
+  const words = new Set(now.match(/[\p{L}\p{N}]+/gu) ?? []), wasWords = new Set(fold(before).match(/[\p{L}\p{N}]+/gu) ?? []);
+  // "3 people" and "three people"; a number with a unit was turned into digits before.
+  const spelled = (label: string, n: string, there: Set<string>) => label === n && ONES[Number(n)] !== undefined && there.has(ONES[Number(n)]!);
+  const was = denials(before), is = denials(after);
   const lost = [
     ...[...new Set(before.match(LINK) ?? [])].map((l) => l.replace(/[.,;:!?]+$/, "")).filter((l) => !now.includes(fold(l))),
-    ...[...had].filter((n) => !has.has(n) && !inWords(n)),
+    ...[...had].filter(([label, n]) => !has.has(label) && !spelled(label, n, words)).map(([label]) => label),
     ...names(before).filter((w) => !now.includes(fold(w))),
+    ...[...new Set([...quotes(before), ...keep])].filter((q) => !all.includes(plain(q))).map((q) => `"${q}"`),
+    ...flipped(was, is),
   ];
-  const added = [...has].filter((n) => !had.has(n) && !(ONES[Number(n)] !== undefined && wasWords.has(ONES[Number(n)]!)));
+  if (was.many && !is.many && !lost.some((l) => l.startsWith("not "))) lost.push(`not ${[...was.next][0] ?? ""}`.trim());
+  const added = [
+    ...[...has].filter(([label, n]) => !had.has(label) && !spelled(label, n, wasWords)).map(([label]) => label),
+    ...flipped(is, was),
+  ];
   return { lost, added };
 }
 
@@ -70,8 +125,10 @@ export function tidy(out: string, before: string): string {
   if (!/[—]/.test(before)) t = t.replace(/(\d) ?— ?(?=\d)/g, "$1-").replace(/\s{0,3}—\s{0,3}/g, ", ");
   if (!/\*\*|__/.test(before)) t = t.replace(/(\*\*|__)(?=\S)([^\n]{0,400}?\S)\1/g, "$2");
   if (!/^#{1,6} /m.test(before)) t = t.replace(/^#{1,6} +/gm, "");
-  return t.trim();
+  return unbroken(before, t.trim());
 }
+/** A text without a line break gets none: in a chat Enter sends, so half of it would go out. */
+export const unbroken = (before: string, after: string): string => (/\n/.test(before.trim()) ? after : after.replace(/[ \t]*\n\s*/g, " "));
 
 const count = (t: string) => t.split(/\s+/).filter(Boolean).length;
 /** Why this is no rewriting of the text at all, or undefined. */
@@ -96,15 +153,18 @@ function pieces(text: string): string[] {
   return out;
 }
 
-async function one(ask: Ask, text: string, wish: string, signal: AbortSignal): Promise<Humanized> {
+/** The marks around the text, which must not stand in it: it would end there for the model. */
+const FRAME = /<\s{0,9}\/?\s{0,9}text\s{0,9}>/gi;
+
+async function one(ask: Ask, text: string, wish: string, signal: AbortSignal, keep: readonly string[]): Promise<Humanized> {
   const room = Math.min(4_000, Math.ceil(text.length / 2.5) + 1_200); // some free models think before they write
   let best: Humanized | undefined, note = "", why = "";
   for (let go = 0; go < 2; go++) {
     const raw = (await ask(SYSTEM + wish, `<text>\n${text}\n</text>${note}`, room, signal)).text;
-    const after = tidy(raw.replace(/<\/?text>/g, ""), text);
+    const after = tidy(raw.replace(FRAME, ""), text);
     why = unfit(text, after) ?? "";
     if (why) { note = `\n\n(The last answer could not be used: ${why}. Write the whole text again.)`; continue; }
-    const c = check(text, after);
+    const c = check(text, after, keep.filter((k) => plain(text).includes(plain(k))));
     if (!best || c.lost.length + c.added.length < best.lost.length + best.added.length) best = { text: after, ...c };
     if (!best.lost.length && !best.added.length) break;
     note = `\n\n(The last answer ${[...(c.lost.length ? [`left out: ${c.lost.slice(0, 20).join(", ")}`] : []), ...(c.added.length ? [`made up: ${c.added.slice(0, 10).join(", ")}`] : [])].join("; ")}. Every fact must be exactly as in the text.)`;
@@ -113,15 +173,16 @@ async function one(ask: Ask, text: string, wish: string, signal: AbortSignal): P
   return best;
 }
 
-/** `sample`: something the person wrote themselves, to sound like. `tone`: how they want it, in their words. */
-export async function humanize(ask: Ask, text: string, o: { signal: AbortSignal; tone?: string; sample?: string }): Promise<Humanized> {
-  const wish = `${o.tone ? `\nHow the user wants it: ${o.tone.slice(0, 300)}` : ""}${o.sample ? `\nWrite the way this person writes (their habits, not their facts):\n<sample>\n${o.sample.slice(0, 2_000)}\n</sample>` : ""}`;
+/** `sample`: something the person wrote themselves, to sound like. `tone`: how they want it, in their words. `keep`: passages that stay word for word. */
+export async function humanize(ask: Ask, text: string, o: { signal: AbortSignal; tone?: string; sample?: string; keep?: readonly string[] }): Promise<Humanized> {
+  const keep = o.keep ?? [];
+  const wish = `${keep.length ? `\nThese passages stay word for word:\n${keep.map((k) => `- ${k}`).join("\n").slice(0, 2_000)}` : ""}${o.tone ? `\nHow the user wants it: ${o.tone.slice(0, 300)}` : ""}${o.sample ? `\nWrite the way this person writes (their habits, not their facts):\n<sample>\n${o.sample.slice(0, 2_000)}\n</sample>` : ""}`;
   const done: Humanized[] = [];
   // Code and tables in fences stay as they are.
-  for (const part of text.trim().split(/(```[\s\S]*?```)/)) {
+  for (const part of text.replace(FRAME, "").trim().split(/(```[\s\S]*?```)/)) {
     if (!part.trim()) continue;
     if (part.startsWith("```")) { done.push({ text: part, lost: [], added: [] }); continue; }
-    for (const p of pieces(part.trim())) done.push(await one(ask, p, wish, o.signal));
+    for (const p of pieces(part.trim())) done.push(await one(ask, p, wish, o.signal, keep));
   }
-  return { text: done.map((d) => d.text).join("\n\n"), lost: [...new Set(done.flatMap((d) => d.lost))], added: [...new Set(done.flatMap((d) => d.added))] };
+  return { text: unbroken(text, done.map((d) => d.text).join("\n\n")), lost: [...new Set(done.flatMap((d) => d.lost))], added: [...new Set(done.flatMap((d) => d.added))] };
 }

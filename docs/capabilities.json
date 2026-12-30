@@ -1839,7 +1839,7 @@
     "E-2660",
     "E-2661"
    ],
-   "gaps": "AI detectors still call most rewrites AI (13 of 15 and 9 of 15 with two open ones); GPTZero, ZeroGPT and Turnitin were not run. Rewritten with two real free models on made-up English texts; in Dive only with a pretend model."
+   "gaps": "AI detectors still call most rewrites AI (27 of 29 and 18 of 29 with two open ones); GPTZero, ZeroGPT and Turnitin were not run. Rewritten with two real free models on made-up English texts; in Dive only with a pretend model."
   },
   {
    "id": "dive",
