@@ -320,7 +320,7 @@ setInterval(() => {
   eyeIs();
   if (!open || !film.srcObject) return;
   if (film.srcObject.getVideoTracks()[0]?.readyState !== "live") return lostSight();
-  if (filmedAt === undefined && Date.now() - watchedAt > 6000) return lostSight(!failures); // a film without a first picture: begun anew
+  if (filmedAt === undefined && Date.now() - watchedAt > 15_000) return lostSight(!failures); // a film without a first picture: begun anew
   if (wanted.length && ready_()) for (const look of wanted.splice(0)) picture(look);
   else glance(); // a last change that no newer picture followed
 }, 1000);

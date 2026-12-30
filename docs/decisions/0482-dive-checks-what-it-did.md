@@ -18,7 +18,7 @@ asked for proof after every step, a list of questions that survives scrolling, n
 4. **Pause** is a button and the word "pause": running steps stop, the job stays. "Go on" takes a new picture first.
 5. **The bar says what it does** ("Clicking. 3 of 5 questions found so far have an answer"), without percentages.
 6. **An old picture is not taken for now.** One from before the last step that changed the screen is not sent; a new film is asked for, and until it comes the eye is orange.
-   A film that never gives a first picture is begun anew after 6 seconds.
+   A film that never gives a first picture is begun anew after 15 seconds.
 7. A live model that says nothing for 60 seconds in the middle of a job is asked to go on (before: 5 minutes; on the owner's PC 70 seconds of silence were seen).
 
 ## Known limits
