@@ -113,7 +113,7 @@ const title = url ? String(await ask("load", { url })) : (await ask("load", { ht
 type Group = { chosen: string | null; right: string | null };
 /** What the page holds now. A real page tells its groups of choices; nothing there says "handed in". */
 const state = async (): Promise<{ sent: boolean; top: number; answers: Array<string | null>; right?: number; end?: boolean }> => {
-  if (!url) return await state();
+  if (!url) return await ask("state") as { sent: boolean; top: number; answers: Array<string | null> };
   const g = await ask("groups") as { top: number; height: number; groups: Group[] };
   return { sent: false, top: g.top, answers: g.groups.map((x) => x.chosen), right: g.groups.filter((x) => x.chosen !== null && x.chosen === x.right).length, end: g.top + 1040 >= g.height - 4 };
 };
