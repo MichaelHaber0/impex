@@ -2669,6 +2669,15 @@ test("the web can be asked for a fact: the answer is only to read, Private sends
   for (const q of ["Is lisinopril 20 mg for Tom Becker born 3 May 1961 safe", "whose account is DE89370400440532013000", "what is hunter2 Winter2026!"]) assert.ok((await ask(d, q)).error, q);
   assert.equal(asked.length, before + 1);
   assert.ok((await ask(d, "When did Napoleon die?")).result);
+  assert.ok((await ask(d, "how do I dodge in Elden Ring")).result, "the word I is no name");
+  // Second review: a number in groups never goes; a test's questions go before its first step too; beside mails no name the user did not say.
+  const test_ = start(t, { settings: { asks: false }, parts: { find } }), mails = start(t, { settings: { asks: false }, parts: { find } });
+  test_.brains[0]!.ev.ready(); mails.brains[0]!.ev.ready();
+  test_.session.from({ t: "text", text: "take this test" });
+  mails.session.from({ t: "text", text: "answer my mails" });
+  assert.ok((await ask(test_, "How many people lived in France in 1789")).result);
+  assert.ok((await ask(test_, "what is 4111 1111 1111 1111")).error);
+  assert.ok((await ask(mails, "is Anna Weber pregnant")).error);
   const none = start(t, { settings: { asks: false } });
   none.brains[0]!.ev.ready();
   assert.ok((await ask(none, "how far is the moon")).error);

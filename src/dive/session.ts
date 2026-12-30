@@ -9,7 +9,7 @@ import { GoalCall, Learn, LookUp, Think, Act, Controls, Look, Show, Style, tools
 import type { Brain, BrainCall, BrainEvents, BrainSetup } from "./brain.ts";
 import type { Eyes, Hands, HandsEvent, Listed, Noticed } from "./hands.ts";
 import { createLog } from "./noticed.ts";
-import { isPasswordWindow, mayBeNamed, type Front, type Kind, type RuleOf } from "./policy.ts";
+import { isPasswordWindow, mayBeNamed, talks, type Front, type Kind, type RuleOf } from "./policy.ts";
 import { divePrompt } from "./prompt.ts";
 import { type Aim, answerAt, byAnswers, cutOff, far, found, inLine, inWindow, inWords, overThere, questionsOf, sameName, sameOfMany, shortFor, whereNow } from "./aim.ts";
 import { type Asked, answers, byKeys, createSheet, inView, leaves, MOST_NOTCHES } from "./answers.ts";
@@ -899,12 +899,14 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       const secret = settings.mode !== "live", said = words(), count = (s: string) => s.split(/\s+/).filter(Boolean).length;
       const theirs = new Set(said.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []), parts_ = q.question.split(/\s+/).filter(Boolean);
       const own = (w: string) => (w.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).every((x) => theirs.has(x));
-      if (parts_.some((w) => /\d{6,}/.test(w.replace(/[\s.,-]/g, "")) || (w.length >= 6 && /\p{L}/u.test(w) && /\d/.test(w) && !own(w)))) return { error: "A long number or something like a password is in it, so nothing was looked up. Ask in general words." };
+      if (/\d(?:[ .-]?\d){8,}/.test(q.question) || parts_.some((w) => /\d{6,}/.test(w.replace(/[\s.,-]/g, "")) || (w.length >= 6 && /\p{L}/u.test(w) && /\d/.test(w) && !own(w)))) return { error: "A long number or something like a password is in it, so nothing was looked up. Ask in general words." };
       const question = secret ? general(q.question, said) : q.question;
       if (secret && count(question) < count(q.question)) return { error: "In Private only general words go to the web, and this question holds a name or a number that the user did not say, so nothing was looked up. Ask it without them, or search in the browser yourself." };
-      if (!secret && !asksForAnswers()) {
-        const names = parts_.slice(1).filter((w) => /^\p{Lu}/u.test(w) && !own(w)).length, numbers = parts_.filter((w) => /\d/.test(w) && !own(w)).length;
-        if (names > 2 || numbers > 0) return { error: "This question holds names or numbers from the screen that the user did not say, so nothing was looked up. Ask it in general words, or search in the browser yourself." };
+      if (!secret && !asksForAnswers() && !hasQuestions(said)) {
+        const names = parts_.slice(1).filter((w) => /^\p{Lu}\p{L}/u.test(w) && !own(w)).length, numbers = parts_.filter((w) => /\d/.test(w) && !own(w)).length;
+        // Two words are a full name: beside mails, chats and money none goes out that the user did not say.
+        const front = (await readList(1500))?.front, people = talks(front) || /\b(?:e-?mails?|mails?|inbox|messages?|chats?|texts?|dms?|bank|invoices?|bills?|patients?)\b/i.test(said) || /\b(?:bank|banking|paypal|venmo|account|konto|invoice|patient|medical|health)\b/i.test(front?.title ?? "");
+        if (names > (people ? 0 : 2) || numbers > 0) return { error: "This question holds names or numbers from the screen that the user did not say, so nothing was looked up. Ask it in general words, or search in the browser yourself." };
       }
       if (question.length < 3) return { error: "Ask in general words, without names or numbers from the screen." };
       let found = "";
