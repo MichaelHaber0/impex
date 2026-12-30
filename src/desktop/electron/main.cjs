@@ -10,7 +10,7 @@
 //                                                           when it restarts into it once the PC has been idle a while
 //     "Check for updates" in the tray does all three now.
 "use strict";
-const { app, BrowserWindow, Menu, Tray, nativeTheme, shell, session, powerMonitor, Notification, nativeImage } = require("electron");
+const { app, BrowserWindow, Menu, Tray, nativeTheme, shell, session, powerMonitor, Notification, nativeImage, net } = require("electron");
 const { spawn, execFile, execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -20,6 +20,7 @@ const { installedAt, homeOf, NEWER } = require("./installed.cjs");
 const { createKeeper, createOutput, helperAtWork, nodeProgram } = require("./keeper.cjs");
 const { createDive } = require("./dive/dive.cjs");
 const { createPhone } = require("./dive/phone/phone.cjs");
+const { createT3Code } = require("./t3code/t3code.cjs");
 
 const ROOT = path.resolve(__dirname, "../../..");
 const HOME = homeOf(ROOT); // the person's settings, data and work
@@ -142,6 +143,10 @@ const dive = createDive({ address, dataDir, tell: notify, closed: () => phone.en
 const phone = createPhone({ dataDir, dive: dive.phone, tell: notify }); // the same, seen and heard on the owner's iPhone (ADR-0457)
 const DIVE_LINK = "impex://dive"; // the button in the app's page
 
+// T3 Code (ADR-0491): the coding agents a person is signed in to, in a window of this app. Fetched on the first use, stopped when unused.
+const t3code = createT3Code({ electron: { BrowserWindow, session, shell, net }, userData: app.getPath("userData"), icon: ICON, background: WINDOW_BACKGROUND, tell: notify });
+const T3CODE_LINK = "impex://t3code"; // the button in the app's page
+
 const keeper = createKeeper({ healthy: address.healthy, start: startImpex, restarting, why: output.lastWords, runs: output.runs, show: showState, tell: tellOwner });
 
 /** The first line large enough to read, the rest (why) small; `text` is not trusted as HTML. */
@@ -209,7 +214,8 @@ const quiet = () => !win || win.isDestroyed() || !win.isVisible() || !win.isFocu
 
 function applyWaiting() {
   if (quitting) return;
-  if (relaunchWaiting && quiet() && !dive.isOpen()) {
+  if (relaunchWaiting && quiet() && !dive.isOpen() && !t3code.inUse()) {
+    t3code.quit();
     const visible = win && !win.isDestroyed() && win.isVisible();
     quitting = true;
     Object.assign(process.env, address.given()); // the app that starts now goes on with the key IMPEX knows
@@ -337,6 +343,7 @@ function makeTray() {
     { label: "Open IMPEX", click: () => showWindow(false) },
     { label: "Open Dive", click: () => dive.open() },
     { label: "Use Dive from my iPhone", click: () => phone.open() },
+    t3code.menu(),
     { label: "Check for updates", click: () => checkForUpdates(true) },
     { label: "Restart IMPEX", click: () => void restartByHand().then((why) => { if (why) notify("IMPEX did not restart", why); }) },
     { type: "separator" },
@@ -354,8 +361,10 @@ const atLogin = () => (process.platform === "darwin" ? {} : INSTALLED ? { path: 
 // The app opens sign-in pages, links and its own console: IMPEX's own pages in an app window, the rest in the browser. In every window,
 // also in one that such a page opened (E-1766).
 app.on("web-contents-created", (_e, page) => {
+  if (t3code.mine(page)) return t3code.guard(page); // T3 Code's pages stay at T3 Code's own address
   page.setWindowOpenHandler(({ url }) => {
     if (url === DIVE_LINK && atImpex(page.getURL())) { dive.toggle(); return { action: "deny" }; }
+    if (url === T3CODE_LINK && atImpex(page.getURL())) { t3code.open(); return { action: "deny" }; }
     if (atImpex(url)) return { action: "allow", overrideBrowserWindowOptions: { icon: ICON, autoHideMenuBar: true, backgroundColor: WINDOW_BACKGROUND } };
     if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     return { action: "deny" };
@@ -393,4 +402,4 @@ app.whenReady().then(() => {
   if (win) { win.on("blur", applyWaiting); win.on("hide", applyWaiting); }
 });
 app.on("window-all-closed", (e) => e.preventDefault()); // the tray keeps the app
-app.on("before-quit", () => { quitting = true; keeper.stop(); });
+app.on("before-quit", () => { quitting = true; keeper.stop(); t3code.quit(); });
