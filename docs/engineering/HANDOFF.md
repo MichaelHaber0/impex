@@ -22,6 +22,12 @@ Format:
 - Built: `dive/key.cjs` + the bar: "Open Google's key page", paste, "Use it"; IMPEX tries and stores the key over `/v1/models/key`; the settings point there when Live has no key.
 - Checked: `dive-window.test.ts` (new test), `dive-http.test.ts`, typecheck; the bar's page in Chromium with a pretend window (picture in the PR).
 - Not checked: the real Electron window with a real new key. Open: the owner's choice (card in the thread): a paid key for everybody, or stay with this.
+## 2026-12-30: Dive goes on working while it is hidden (Claude Code, branch claude/project-thread-93wz15; E-2688)
+- Changed: `src/dive/session.ts` (`review`: while the bar is hidden a question that goes by itself after its seconds still does; one that needs a press still waits without an end),
+  ADR-0472 and `docs/dive.md` say the new rule.
+- Verified: `dive-session.test.ts` (mocked; the new first test failed before), all Dive unit tests, `tsc`. That sound, pictures and looks go on while hidden was already checked on GitHub's Windows (`scripts/dive-steps.ts`).
+- Not verified / assumed: the owner wrote only "fix skydive not working when hidden", from his second PC, which could not be reached. That this stop is what he saw is a reading of the code, not something seen there.
+- Open: if it still stands still hidden on his PC, read `data/log.jsonl` there for the minute it happened.
 
 ## 2026-12-30: Dive's leftovers, found and closed with Google's real model (Claude Code, branch claude/project-thread-93wz15; E-2680..E-2687)
 - Changed: `src/dive/aim.ts` (`sameOfMany`), `src/dive/session.ts` (an answer is never pressed as a step that sends; careful thinking by question; a tick is confirmed and not taken away by accident;
