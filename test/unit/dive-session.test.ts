@@ -2478,3 +2478,24 @@ test("a button that the step before moved is found again in the same act; one th
     assert.deepEqual(d.world.did.filter((x) => x.startsWith("pressed")), twice ? ["pressed Open notes 50"] : ["pressed Open notes 50", "pressed Continue 220"], r);
   }
 });
+
+// Rows whose buttons all have one name and no id (E-2680): after the first press the rows moved up, and nobody can tell which is which.
+function btns(list: any[], o: any = {}) {
+  const log: string[] = [], world: any = { front: { app: "chrome", title: "Shop" } }; const all = list.map((c, i) => ({ type: "Button", w: 80, h: 20, on: true, ...c }));
+  const page = ({ hands: h }: any) => { const hit = (p: any) => all.find((c) => Math.abs(c.x - p.x) < c.w / 2 && Math.abs(c.y - p.y) < c.h / 2); h.controls = async (_s: any, f?: string) => ({ front: world.front, items: all.filter((c) => !f || c.name.toLowerCase().includes(f.toLowerCase())).slice(0, 150).map((c) => ({ ...c })) }); h.at = async (p: any) => ({ name: hit(p)?.name ?? "", type: hit(p)?.type ?? "Document", ...p, front: world.front }); h.click = async (p: any) => { const f = hit(p); log.push(f?.id ?? f?.name ?? "nothing"); if (f) o.on?.(f, all, log); }; };
+  return { world, page, log, all };
+}
+const go5 = (t: TestContext, s: any, say = "do it") => { const d = start(t, { settings: { asks: false }, world: s.world, page: s.page }); d.brains[0]!.ev.ready(); d.session.from({ t: "text", text: say }); return d; };
+test("ROWS WITHOUT ID: the same, nothing says which is which", async (t) => {
+  const s = btns([0, 1, 2, 3].map((i) => ({ name: "Remove", x: 500, y: 100 + i * 30, n: "r" + i })), { on: (f: any, all: any[], log: string[]) => { log.push(f.n); const i = all.indexOf(f); all.splice(i, 1); all.slice(i).forEach((c) => { c.y -= 30; }); } }), d = go5(t, s);
+  const r = JSON.stringify(await d.act({ do: "click", x: 500, y: 200, target: "Remove" }, { do: "click", x: 500, y: 260, target: "Remove" })); assert.ok(s.log.filter((x) => x !== "Remove").every((x) => ["r0", "r1"].includes(x)), s.log.join() + r.slice(0, 300));
+});
+
+test("the first reading of the words on the screen gets the time Windows needs to start its reader (E-2681)", async (t) => {
+  const waits: number[] = [], d = start(t, { settings: { asks: false }, world: { items: [], under: { name: "", type: "Custom" } } as never, page: ({ hands }) => { hands.read = async () => [{ text: "Start lesson", x: 380, y: 240, w: 100, h: 20 }]; },
+    parts: { sleep: (ms: number) => { waits.push(ms); return ms >= 2500 ? new Promise(() => {}) : sleep(1); } } });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "start the lesson" });
+  for (let i = 0; i < 2; i++) await d.act({ do: "click", x: 400, y: 560, target: "Start lesson" });
+  assert.deepEqual(waits.filter((ms) => ms >= 2500), [7000, 2500]);
+});

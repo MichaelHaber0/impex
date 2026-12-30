@@ -11,7 +11,7 @@ import type { Eyes, Hands, HandsEvent, Listed, Noticed } from "./hands.ts";
 import { createLog } from "./noticed.ts";
 import { isPasswordWindow, mayBeNamed, type Front, type Kind, type RuleOf } from "./policy.ts";
 import { divePrompt } from "./prompt.ts";
-import { type Aim, answerAt, byAnswers, cutOff, far, found, inWindow, inWords, overThere, questionsOf, sameName, shortFor, whereNow } from "./aim.ts";
+import { type Aim, answerAt, byAnswers, cutOff, far, found, inWindow, inWords, overThere, questionsOf, sameName, sameOfMany, shortFor, whereNow } from "./aim.ts";
 import { type Asked, answers, byKeys, createSheet, inView, leaves, MOST_NOTCHES } from "./answers.ts";
 import { createChecks } from "./checks.ts";
 import { createGoal, endOf, hasQuestions, manyAnswers, pursues, type So } from "./goal.ts";
@@ -1072,6 +1072,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   /** What the click of this step is for, as the window lists it. */
   let pressed: Listed | undefined;
   let aimed: Aim | undefined;
+  /** The words on the screen were read once: the reader is running. */
+  let readOnce = false;
   /** The window as it was before the first step of an act: the places the model gives belong to this. */
   let base: Listed[] | undefined;
   /** A program whose list takes long is not asked before each click, unless a test is taken. */
@@ -1117,7 +1119,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const first = base ?? items, on = inWindow(first, target, raw);
     // The place lies on another answer of the same question: the eye was a line off, and the question is the right one.
     const beside = on ? undefined : first.find((c) => c.type === "RadioButton" && far(c, raw) <= 14), group = beside && inView(first).questions.find((g) => g.some((n) => first[n] === beside))?.map((n) => first[n]!).filter((c) => c.on && sameName(c.name, target));
-    const then = on ?? (group?.length === 1 ? group[0] : undefined), here = then && first !== items ? whereNow(items, then) : then;
+    const then = on ?? (group?.length === 1 ? group[0] : undefined), many = then && first !== items ? sameOfMany(first, items, then) : undefined, here = many === "unsure" ? "gone" : many ?? (then && first !== items ? whereNow(items, then) : then);
     if (first !== items && (here === "gone" || (!then && inWindow(items, target, raw)?.type === "RadioButton"))) return { why: `The page is different since the last picture, and "${target.slice(0, 80)}" is not surely the same one any more, so nothing was pressed. Take its number or place from the newest list or picture.` };
     base = first;
     // The place lies on "Delete draft", it says "Delete", and there is a "Delete" too: which one is meant?
@@ -1146,7 +1148,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     // The window does not know it (a drawn button, plain words that can be pressed): the words on the screen, read here on the computer.
     if (!other && hands.read && !passwords && brain?.kind === "live" && watches() && !(got && isPasswordWindow(got.front))) {
       const w = Math.min(1100, screen.w), h = Math.min(420, screen.h), x = Math.min(screen.x + screen.w - w, Math.max(screen.x, raw.x - Math.round(w / 2))), y = Math.min(screen.y + screen.h - h, Math.max(screen.y, raw.y - Math.round(h / 2)));
-      const lines = await Promise.race([hands.read({ x, y, w, h }).catch(() => []), sleep(2500).then(() => [])]);
+      // Windows starts its reader at the first reading, and that can take longer than a reading does (E-2681: the first one gave nothing).
+      const lines = await Promise.race([hands.read({ x, y, w, h }).then((l) => { readOnce = true; return l; }, () => []), sleep(readOnce ? 2500 : 7000).then(() => [])]);
       const read = inWords(lines, target, raw);
       if (read) return read;
     }
