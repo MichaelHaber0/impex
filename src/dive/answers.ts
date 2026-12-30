@@ -70,6 +70,19 @@ export function inView(items: readonly Listed[]): View {
   return { fields: radios.length + written.length + boxes.flat().length, open: unanswered(questions), maybe: unanswered(guessed), unsure: loose.length + boxes.length > 0, questions };
 }
 
+/** A name as it stands on the screen, with its signs: "-2" is not "2". */
+const plain = (s: string): string => s.toLowerCase().replace(/[\u2212\u2013]/g, "-").replace(/\s+/g, " ").trim();
+const bare = (s: string): string => plain(s).replace(/^\(?[a-h][.):]\s+/, "");
+const sameName = (name: string, target: string): boolean => { const n = plain(name), t = plain(target); return n !== "" && (n === t || (bare(n) === bare(t) && (bare(n) === n || bare(t) === t))); };
+/** The control that is called exactly what the model says it aims at (owner, 2026-12-30: "better mouse control ... click the answers"). Its place
+ *  comes from the window and not from the eye of the model, which can be a line off. Places are 0 to 1000. Undefined: none, or two as close. */
+export function aimedAt<T extends { name: string; on: boolean; x: number; y: number }>(items: readonly T[], target: string, at: { x: number; y: number }): T | undefined {
+  // The lines of a page lie under each other: up and down counts more than sideways, where an answer's words can be long.
+  const far = (c: T) => Math.abs(c.y - at.y) + Math.abs(c.x - at.x) * 0.3;
+  const all = items.filter((c) => c.on && sameName(c.name, target) && Math.abs(c.y - at.y) <= 80 && Math.abs(c.x - at.x) <= 400).sort((a, b) => far(a) - far(b));
+  return all[0] && (!all[1] || far(all[1]) - far(all[0]) >= 12) ? all[0] : undefined;
+}
+
 /** One question of the list: the names the computer itself gives its fields, and which of them are chosen or written in. */
 export interface Asked { ids: string[]; set: string[]; /** A field to write in: it can be one that needs no answer. */ w?: true | undefined; /** A number made of its choices' names, to know it again after the page was drawn anew. */ look?: number | undefined }
 /** All questions found so far (owner, 2026-12-30: "Maintain a persistent list of discovered questions"). It outlives scrolling: a field keeps

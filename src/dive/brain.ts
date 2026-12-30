@@ -41,6 +41,6 @@ export interface Brain {
 export interface BrainSetup {
   instructions: string;
   hands: boolean;
-  /** "careful" thinks longer before it acts. */
+  /** "careful" thinks longer before it acts: the private brain itself, the live one with the tool `think`. */
   speed: "fast" | "careful";
 }

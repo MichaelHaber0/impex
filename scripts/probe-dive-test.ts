@@ -2,7 +2,8 @@
 //   node scripts/probe-dive-test.ts [fast|careful] [minutes, at most 6] --data=<IMPEX's data folder>
 //   node scripts/probe-dive-test.ts --dry        without Google: a pretend model as hasty as the one of 2026-12-30 takes the test on the same page
 // The page is a hidden window of its own: nothing touches the real mouse, keyboard, screen or a file outside the temp folder. The key is the
-// one Dive uses: from GEMINI_API_KEY, or read by IMPEX's own reader from the data folder. It stays in memory, is never printed and does not go to the page. Normally two connections, at most six, to LIVE_MODELS[0], the model Dive uses already; the script ends after the minutes given,
+// one Dive uses: from GEMINI_API_KEY, or read by IMPEX's own reader from the data folder. It stays in memory, is never printed and does not go to the page.
+// Normally two connections, at most six, to LIVE_MODELS[0], the model Dive uses already; the script ends after the minutes given,
 // 80 acts or 600 pictures, whatever comes first. Free on a Google project without billing, as Dive is; whether billing is on cannot be read here.
 import { spawn } from "node:child_process";
 import fs from "node:fs";

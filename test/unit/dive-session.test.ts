@@ -2296,3 +2296,55 @@ test("a live model that never takes the first step, or gives no sign after it wa
   await pass(60);
   assert.deepEqual([asks.b.told, asks.renewed()], [["is this math test hard?"], 0]);
 });
+
+// ---------- better aim and slow thinking (owner, 2026-12-30 02:42Z and 02:44Z, ADR-0483) ----------
+test("a click a line beside the answer it names goes to that answer, and the window says that it is chosen", async (t) => {
+  const s = site(2), d = begin(t, s);
+  // "3" of the first question is at y 120 of 501; the model points at "2", 30 higher.
+  const r = JSON.stringify(await d.act({ do: "click", x: 130, y: 180, target: "3" }));
+  assert.equal(s.chosen.get(0), 2, r);
+  assert.match(r, /It is chosen/);
+  assert.doesNotMatch(r, /may not have worked/);
+});
+
+test("a click that chose nothing is told as such, and an answer chosen already is no fault", async (t) => {
+  const s = site(1, { deaf: 1 }), d = begin(t, s);
+  assert.match(JSON.stringify(await d.act({ do: "click", x: 100, y: 180, target: "2" })), /NOT chosen/);
+  assert.match(JSON.stringify(await d.act({ do: "click", x: 100, y: 180, target: "2" })), /It is chosen/);
+  assert.match(JSON.stringify(await d.act({ do: "click", x: 100, y: 180, target: "2" })), /It is chosen/);
+});
+
+test("careful: it is told once to think first, the slow answer comes back with the page as it is now, and then it answers", async (t) => {
+  const s = site(2), asked: string[][] = [];
+  const d = start(t, { settings: { asks: false, modelSpeed: "careful" }, world: s.world, page: s.page, parts: { think: async (q: readonly string[]) => { asked.push([...q]); await sleep(60); s.push(20); return "1. 3, because 1 + 2 = 3"; } } });
+  const ev = d.brains[0]!.ev;
+  ev.ready();
+  assert.match(d.brains[0]!.setup.instructions, /call think/);
+  d.session.from({ t: "text", text: "take this math test" });
+  assert.match(JSON.stringify(await d.act({ do: "click", x: 100, y: 180, target: "2" })), /First call think/);
+  assert.equal(s.chosen.size, 0);
+  const r = String((await ev.call({ id: "k", name: "think", args: { questions: ["1 + 2 = ? 1, 2, 3, 4"] } })).result);
+  assert.deepEqual(asked, [["1 + 2 = ? 1, 2, 3, 4"]]);
+  assert.match(r, /1\. 3, because[\s\S]*In view without an answer/);
+  const n = Number(/(\d+)\. RadioButton "3"/.exec(r)![1]);
+  await d.act({ do: "click", control: n, target: "3" });
+  assert.equal(s.chosen.get(0), 2);
+});
+
+test("careful: thinking that fails stops nothing, and Stop ends it", async (t) => {
+  const s = site(1);
+  let aborted = false, fails = true;
+  const d = start(t, { settings: { asks: false, modelSpeed: "careful" }, world: s.world, page: s.page, parts: { think: (_q: readonly string[], signal: AbortSignal) => fails ? Promise.reject(new Error("no model")) : new Promise<string>((_, no) => signal.addEventListener("abort", () => { aborted = true; no(new Error("Stopped.")); })) } });
+  const ev = d.brains[0]!.ev, think = () => ev.call({ id: "k", name: "think", args: { questions: ["1 + 1 = ?"] } });
+  ev.ready();
+  d.session.from({ t: "text", text: "take this math test" });
+  assert.match(String((await think()).result), /gave no answer this time/);
+  await d.act({ do: "click", x: 100, y: 180, target: "2" });
+  assert.equal(s.chosen.get(0), 1);
+  fails = false;
+  const running = think();
+  await sleep(5);
+  d.session.from({ t: "stop" });
+  assert.match(String((await running).error), /Stop/);
+  assert.ok(aborted);
+});

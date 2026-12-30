@@ -29,7 +29,7 @@ asked for proof after every step, a list of questions that survives scrolling, n
 
 ## Changed after the first runs with Google's real model (E-2648, E-2649)
 Runs on the owner's PC, 2026-12-30, made-up test of 12 questions (`scripts/probe-dive-test.ts`). With thinking switched on: 0 answered, twice. At the fast pace: 12 answered, 11 right, handed in, 145 s.
-- Google refuses to resume a talk with another thinking level (1007), and a new talk with thinking did nothing. The switch is gone; "careful" in the settings stays as it was and was not tried.
+- Google refuses to resume a talk with another thinking level (1007), and a new talk with thinking did nothing. The switch is gone; for "careful" see ADR-0483.
 - A handle is used only with the model it was given for; one that is refused is dropped at once. A new talk is told first what the user wants, what they said since and said no to, what is
   done, the open questions and whether it is paused, but only for unfinished work. Words typed or spoken meanwhile (15 seconds of sound) follow it.
 - A model that gives no sign for 20 seconds after it was told to go on gets such a new talk (not while paused, and after a longer wait each time). A job whose first step never came is a goal all the same after 20 seconds.
