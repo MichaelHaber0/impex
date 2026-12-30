@@ -1,7 +1,7 @@
 # Code signing policy
 
-**Today `IMPEX-Setup.exe` carries no signature**, so Windows may warn about it, and Smart App Control may block it. IMPEX is preparing to apply to the
-[SignPath Foundation](https://signpath.org), which signs open source programs for free. This page changes on the day they accept; until then a file that says it is
+**Today `IMPEX-Setup.exe` carries no signature**, so Windows may warn about it, and Smart App Control may block it. The SignPath
+Foundation, which signs open source programs for free, declined IMPEX on 2026-12-29. This page changes on the day there is a signature; until then a file that says it is
 IMPEX and is signed by anybody is not ours.
 
 ## How to check a download now
@@ -18,7 +18,7 @@ IMPEX and is signed by anybody is not ours.
 ## Who does what
 - Author, reviewer and approver: [MichaelHaber0](https://github.com/MichaelHaber0), the owner of this repository. AI coding agents write most changes as pull
   requests; none of them can sign.
-- Everybody with these roles uses two-step login on GitHub, and on SignPath when signing starts.
+- Everybody with these roles uses two-step login on GitHub, and at the signing service when signing starts.
 
 ## Privacy, changes to the PC, removing it
 - What IMPEX sends to others and what it keeps: [privacy page](store/privacy.md).
