@@ -786,8 +786,9 @@ test("who works on elsewhere during the five seconds is waited for", async (t) =
   assert.match(String((await p).result), /done/);
 });
 
-// Hidden means that nothing shows, not even a question (owner, 2026-12-29): then none may go by itself, and none may run out before he can see it.
-test("while Dive is hidden a question waits without an end, also one that was already there, and only the press goes on", async (t) => {
+// Hidden, Dive works as it does in sight (owner, 2026-12-30, E-2688): what the user asked for still goes after its seconds. Before, every question
+// waited without an end while nothing of it could be seen, so hidden Dive stood still at its first send.
+test("E-2688: while Dive is hidden a question that goes by itself still does, also one that was already there; nothing is drawn", async (t) => {
   for (const before of [true, false]) {
     const d = start(t, { world: mail });
     t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -795,20 +796,35 @@ test("while Dive is hidden a question waits without an end, also one that was al
     if (before) d.session.from({ t: "hidden", on: true });
     let done = false;
     const p = d.act({ do: "click", x: 1, y: 1 }).finally(() => (done = true));
-    await asked(d);
+    while (d.of("review").length === d.of("reviewed").length) await new Promise((r) => setImmediate(r));
+    if (!before) d.session.from({ t: "hidden", on: true });
+    assert.equal(d.of("review").at(-1)!.hold, false, "it counts as it does in sight");
+    assert.match(String((await d.brains[0]!.ev.call({ id: "s", name: "show", args: { marks: [{ kind: "text", x: 1, y: 1, text: "here" }] } })).error), /hidden/);
+    for (let i = 0; i < 40 && !done; i++) { t.mock.timers.tick(1000); await new Promise((r) => setImmediate(r)); }
+    t.mock.timers.reset();
+    assert.match(String((await p).result), /done/, before ? "hidden before the question" : "hidden while it was asked");
+    assert.equal(went(d), true);
+  }
+});
+
+test("E-2688: while Dive is hidden a question that needs a press waits without an end, and only the press goes on", async (t) => {
+  for (const before of [true, false]) {
+    const d = start(t, { world: mail }); // nobody asked for this send
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    if (before) d.session.from({ t: "hidden", on: true });
+    let done = false;
+    const p = d.act({ do: "click", x: 1, y: 1 }).finally(() => (done = true));
+    while (d.of("review").length === d.of("reviewed").length) await new Promise((r) => setImmediate(r));
     if (!before) d.session.from({ t: "hidden", on: true });
     assert.equal(d.of("review").at(-1)!.hold, true);
     t.mock.timers.tick(3_600_000);
     await new Promise((r) => setImmediate(r));
-    assert.deepEqual([done, went(d)], [false, false], "nobody could see it");
-    assert.match(String((await d.brains[0]!.ev.call({ id: "s", name: "show", args: { marks: [{ kind: "text", x: 1, y: 1, text: "here" }] } })).error), /hidden/);
+    assert.deepEqual([done, went(d)], [false, false], "nobody could see it, so it did not run out either");
     d.session.from({ t: "hidden", on: false });
-    t.mock.timers.tick(60_000);
-    await new Promise((r) => setImmediate(r));
-    assert.equal(done, false, "back again it does not go by itself either");
     d.session.from({ t: "review", id: d.of("review").at(-1)!.id, ok: true });
+    for (let i = 0; i < 5 && !done; i++) { t.mock.timers.tick(1000); await new Promise((r) => setImmediate(r)); }
     t.mock.timers.reset();
-    await p.catch(() => {});
+    assert.match(String((await p).result), /done/);
   }
 });
 
@@ -2579,4 +2595,20 @@ for (const ids of [true, false]) test(`TIMER, ids ${ids}: careful, a clock runs 
   const s = quiz({ timer: true, ids }), d = go6(t, s, "take this quiz", true); let told = 0, r = "";
   for (let i = 0; i < 6 && !s.chosen.has(0); i++) { r = JSON.stringify(await d.act({ do: "click", x: 100, y: 240, target: "Rome" })); if (/First call think/.test(r)) { told++; await d.brains[0]!.ev.call({ id: "k" + i, name: "think", args: { questions: ["which one? Paris, Rome"] } } as any); } }
   assert.ok(s.chosen.has(0) && told <= 2, `${told} times told, ${r.slice(0, 200)}`);
+});
+
+// People hide Dive to work on elsewhere. In sight a click elsewhere holds the question, since it may have been overlooked; hidden there is none to overlook.
+test("E-2688: hidden, the user works on in another window during the seconds of a send they asked for, and it still goes", async (t) => {
+  const d = start(t, { world: mail });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  d.session.from({ t: "text", text: "send that mail to Sam" });
+  d.session.from({ t: "hidden", on: true });
+  let done = false;
+  const p = d.act({ do: "click", x: 1, y: 1 }).finally(() => (done = true));
+  while (d.of("review").length === d.of("reviewed").length) await new Promise((r) => setImmediate(r));
+  d.hands({ ev: "elsewhere" });
+  for (let i = 0; i < 3600 && !done; i++) { t.mock.timers.tick(1000); await new Promise((r) => setImmediate(r)); }
+  t.mock.timers.reset();
+  assert.ok(done, "it stands there, and nothing shows it");
+  assert.match(String((await p).result), /done/);
 });

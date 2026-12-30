@@ -21,8 +21,12 @@ Google's live model takes at most one picture a second, and the free tier 65,000
   picture, no notes; Dive works by the names of controls. A lost picture is said at once and tried again (2 to 30 s apart).
 - **Hiding** (`tuck` in `dive.cjs`): Ctrl+Alt+H, taken only while Dive is open, changeable. Everything goes on. **Changed 2026-12-29 (owner: "hide completely
   like u cant see anything of it until u press ctrl alt h again")**: the small sign, the drawings and IMPEX's pointer go too, and neither a question nor an
-  end of the talk brings the bar back. Because nobody can see a question then, none goes by itself after five seconds and none runs out: it waits
-  for the press (`hidden` in `session.ts`; on the owner's phone questions still work). If another program holds the key, Dive does not hide.
+  end of the talk brings the bar back. Changed 2026-12-30 (owner: "fix skydive not working when hidden", E-2688): hidden, Dive works as it does in sight. A question that goes by
+  itself after five seconds still does; before, every question waited for a press nobody could give, so hidden Dive stood still at its first send.
+  The same holds when they click or type in another window during those seconds: in sight that holds the question, hidden there is none to overlook.
+  A question that needs a press (paying, a second time, "don't send it", and a send nobody asked for while "Ask me before risky steps" is on) waits
+  without an end and does not run out. With that switch off a send nobody asked for is a countdown in sight too, so hidden it goes after its seconds
+  (`hidden` in `session.ts`; on the owner's phone questions still work). If another program holds the key, Dive does not hide.
   "Open Dive" in the tray and Dive's own keys bring it back as well. IMPEX's tray icon and the system's own microphone sign stay. Esc twice still stops.
 
 ## Consequences
