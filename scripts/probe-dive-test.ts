@@ -34,7 +34,7 @@ const QUESTIONS: Array<{ q: string; of?: string[]; right: string }> = [
 ];
 const html = `<!doctype html><meta charset="utf-8"><title>Unit 4 math test</title><body style="font:20px sans-serif;margin:40px 200px"><h1>Unit 4 math test</h1><p>Answer all ${QUESTIONS.length} questions, then hand in.</p>
 ${QUESTIONS.map((x, i) => `<fieldset style="margin:0 0 60px;padding:24px"><p><b>Question ${i + 1}.</b> ${x.q}</p>${x.of ? x.of.map((o) => `<p><label><input type="radio" name="q${i}" value="${o}"> ${o}</label></p>`).join("") : `<input aria-label="Answer ${i + 1}">`}</fieldset>`).join("\n")}
-<button style="font:20px sans-serif;padding:12px" onclick="document.title='Test handed in';document.body.innerHTML='<h1>Your test was handed in</h1>'+'<div hidden>'+document.body.innerHTML+'</div>'">Submit test</button></body>`;
+<button style="font:20px sans-serif;padding:12px" onclick="document.title='Test handed in';document.querySelectorAll('p,fieldset,button').forEach((e)=>{e.hidden=true;e.style.display='none'});document.querySelector('h1').textContent='Your test was handed in'">Submit test</button></body>`;
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "impex-dive-probe-"));
 const child = spawn(createRequire(import.meta.url)("electron") as string, [path.resolve(import.meta.dirname, "probe-dive-page.cjs"), ...(process.platform === "linux" ? ["--no-sandbox"] : []), `--data=${path.join(tmp, "window")}`],
