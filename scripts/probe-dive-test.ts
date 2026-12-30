@@ -1,8 +1,8 @@
 // Lets Google's real live model take a made-up maths test with Dive's own session (owner, 2026-12-30), and counts what it answered.
-//   node --env-file=<file with GEMINI_API_KEY> scripts/probe-dive-test.ts [fast|LOW|MEDIUM|HIGH] [minutes, at most 6]
+//   node scripts/probe-dive-test.ts [fast|LOW|MEDIUM|HIGH] [minutes, at most 6] --data=<IMPEX's data folder>
 //   node scripts/probe-dive-test.ts --dry        without Google: only the page and the pretend hands
-// The page is a hidden window of its own: nothing touches the real mouse, keyboard, screen or a file outside the temp folder. The key is read
-// from GEMINI_API_KEY and never printed. One connection to LIVE_MODELS[0], the model Dive uses already; the script ends after the minutes given,
+// The page is a hidden window of its own: nothing touches the real mouse, keyboard, screen or a file outside the temp folder. The key is the
+// one Dive uses: from GEMINI_API_KEY, or read by IMPEX's own reader from the data folder. It stays in memory, is never printed and does not go to the page. One connection to LIVE_MODELS[0], the model Dive uses already; the script ends after the minutes given,
 // 80 acts or 600 pictures, whatever comes first. Free on a Google project without billing, as Dive is; whether billing is on cannot be read here.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -10,6 +10,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { storedKeys } from "../src/config/keys.ts";
 import type { BrainEvents } from "../src/dive/brain.ts";
 import type { Hands, Listed } from "../src/dive/hands.ts";
 import { createLiveBrain, LIVE_MODELS, type Socket } from "../src/dive/live.ts";
@@ -19,8 +20,9 @@ import { createDiveStore } from "../src/dive/store.ts";
 const args = process.argv.slice(2), dry = args.includes("--dry");
 const level = (["fast", "LOW", "MEDIUM", "HIGH"] as const).find((l) => args.includes(l)) ?? "MEDIUM";
 const minutes = Math.min(6, Number(args.find((a) => /^\d+$/.test(a)) ?? 5));
-const key = process.env.GEMINI_API_KEY ?? "";
-if (!dry && !key) throw new Error("GEMINI_API_KEY is not set");
+const data = args.find((a) => a.startsWith("--data="))?.slice(7);
+const key = dry ? "" : process.env.GEMINI_API_KEY || (data && storedKeys(data).GEMINI_API_KEY) || "";
+if (!dry && !key) throw new Error("No GEMINI_API_KEY: neither in the environment nor in the folder given with --data=");
 
 const QUESTIONS: Array<{ q: string; of?: string[]; right: string }> = [
   { q: "What is 17 + 26?", of: ["33", "43", "42", "53"], right: "43" }, { q: "Solve for x: 3x + 5 = 20", of: ["x = 3", "x = 5", "x = 8", "x = 15"], right: "x = 5" },
@@ -36,12 +38,14 @@ ${QUESTIONS.map((x, i) => `<fieldset style="margin:0 0 60px;padding:24px"><p><b>
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "impex-dive-probe-"));
 const child = spawn(createRequire(import.meta.url)("electron") as string, [path.resolve(import.meta.dirname, "probe-dive-page.cjs"), ...(process.platform === "linux" ? ["--no-sandbox"] : []), `--data=${path.join(tmp, "window")}`],
-  { stdio: ["pipe", "pipe", "ignore"], env: Object.fromEntries(Object.entries(process.env).filter(([k]) => !/key|token|secret|password/i.test(k))) });
+  { stdio: ["ignore", "ignore", "ignore", "ipc"], env: Object.fromEntries(Object.entries(process.env).filter(([k]) => !/key|token|secret|password/i.test(k))) });
 const waits = new Map<number, (v: any) => void>();
-let id = 0, buffer = "";
+let id = 0, ending = false;
 const up = new Promise<void>((resolve) => waits.set(0, () => resolve()));
-child.stdout!.setEncoding("utf8").on("data", (d: string) => { buffer += d; for (let i; (i = buffer.indexOf("\n")) >= 0;) { const l = buffer.slice(0, i); buffer = buffer.slice(i + 1); if (!l.startsWith("@@")) continue; const m = JSON.parse(l.slice(2)) as { id: number; value: unknown }; waits.get(m.id)?.(m.value); waits.delete(m.id); } });
-const ask = (op: string, more: object = {}): Promise<any> => new Promise((resolve) => { const n = ++id; waits.set(n, resolve); child.stdin!.write(`${JSON.stringify({ id: n, op, ...more })}\n`); });
+const gone = (code: number | null) => { if (ending) return; console.error(`The page program ended early (code ${code}): nothing can be tried.`); fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 }); process.exit(1); };
+child.once("exit", gone).once("error", (e) => { console.error(String(e)); gone(null); });
+child.on("message", (m: { id: number; value: unknown }) => { waits.get(m.id)?.(m.value); waits.delete(m.id); });
+const ask = (op: string, more: object = {}): Promise<any> => new Promise((resolve) => { const n = ++id; waits.set(n, resolve); child.send({ id: n, op, ...more }); });
 const never = (what: string) => async (): Promise<never> => { throw new Error(`${what} is not part of this test.`); };
 
 await up;
@@ -115,10 +119,11 @@ if (dry) {
   const right = QUESTIONS.filter((q, i) => s.answers[i]?.trim() === q.right).length;
   print(`RESULT thinking ${level}: ${s.answers.filter(Boolean).length} of ${QUESTIONS.length} answered, ${right} right, ${s.sent ? "handed in" : "not handed in"}; ended: ${why}; ${acts} calls, ${pictures} pictures; messages ${JSON.stringify(Object.fromEntries(kinds))}`);
 }
-over = true;
+over = ending = true;
 session.close("done");
-child.stdin!.end();
-await Promise.race([new Promise((r) => child.once("exit", r)), sleep(4000)]);
+const left = new Promise((r) => child.once("exit", r));
+if (child.connected) child.disconnect();
+await Promise.race([left, sleep(4000)]);
 child.kill();
 fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
 process.exit(0);
