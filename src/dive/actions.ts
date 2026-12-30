@@ -45,6 +45,7 @@ export const Mark = z.object({
   x: some(place), y: some(place), to_x: some(place), to_y: some(place),
   control,
   size: some(z.coerce.number().transform((n) => Math.min(500, Math.max(5, n)))),
+  target: some(z.string().trim().transform((s) => s.slice(0, 120))),
   text: some(z.string().transform((s) => s.slice(0, 400))),
   color: some(z.enum(COLORS).catch("yellow")),
 }).strip();
@@ -125,7 +126,7 @@ const SHOW: ToolSpec = {
           type: "object", required: ["kind"], properties: {
             kind: str("arrow points from x,y to to_x,to_y. circle goes around x,y. box goes from x,y to to_x,to_y. text stands at x,y.", ["text", "arrow", "circle", "box", "line"]),
             x: num(X), y: num(Y), to_x: num(X), to_y: num(Y), control: num("instead of a place: a number from the last list of controls"),
-            size: num("circle: how wide, on the same 0 to 1000 scale"), text: str("a short label, or the note itself"), color: str("", COLORS),
+            size: num("circle: how wide, on the same 0 to 1000 scale"), target: str("circle or box around words on the screen: exactly these words as they stand there, and x and y about where; IMPEX then finds their exact place itself"), text: str("a short label, or the note itself"), color: str("", COLORS),
           },
         },
       },

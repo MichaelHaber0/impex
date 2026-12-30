@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { test } from "node:test";
-import { cutOff, found, inWindow, inWords, questionsOf, safePoint, sameName, sameOfMany, whereNow } from "../../src/dive/aim.ts";
+import { cutOff, found, inLine, inWindow, inWords, questionsOf, safePoint, sameName, sameOfMany, whereNow } from "../../src/dive/aim.ts";
 
 const c = (name: string, x: number, y: number, o: object = {}) => ({ name, x, y, on: true, type: "RadioButton", ...o });
 
@@ -94,4 +94,17 @@ test("a question's words are the lines right above its answers, not the page's i
   assert.deepEqual(questionsOf(items, [[0, 1]], page), ["Addition and Subtraction 1. 6 + 7 ="]);
   const long = [w("Read the text.", 150, 300), w("It was a dark night", 150, 330), w("and nobody came.", 150, 360), w("Who came?", 150, 400)];
   assert.deepEqual(questionsOf(["x", "y"].map((n, k) => c(n, 82, 440 + k * 25)), [[0, 1]], long), ["Read the text. It was a dark night and nobody came. Who came?"], "a text that belongs to it stays");
+});
+
+test("a word inside a line has its own place: the circle goes around it and not around its neighbour", () => {
+  const word = (text: string, x: number) => ({ text, x, y: 200, w: text.length * 10, h: 20 });
+  const line = { text: "The quick brown fox jumps", x: 100, y: 200, w: 250, h: 20, words: [word("The", 100), word("quick", 140), word("brown", 200), word("fox", 260), word("jumps", 300)] };
+  assert.deepEqual(inLine([line], "brown", { x: 150, y: 210 })?.box, { x: 200, y: 200, w: 50, h: 20 }, "the model pointed at its neighbour");
+  assert.deepEqual(inLine([line], "Brown fox.", { x: 0, y: 0 })?.box, { x: 200, y: 200, w: 90, h: 20 });
+  // A reader that tells only lines: the place comes from the count of letters.
+  const { words: _w, ...bare } = line, guess = inLine([bare], "brown", { x: 150, y: 210 })!;
+  assert.ok(guess.at.x > 200 && guess.at.x < 250, String(guess.at.x));
+  const twice = [line, { ...line, y: 400, words: line.words.map((w) => ({ ...w, y: 400 })) }];
+  assert.equal(inLine(twice, "fox", { x: 270, y: 390 })?.at.y, 410, "of two the one that was pointed at");
+  assert.equal(inLine([line], "cat", { x: 150, y: 210 }), undefined);
 });

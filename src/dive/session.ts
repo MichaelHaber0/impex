@@ -11,7 +11,7 @@ import type { Eyes, Hands, HandsEvent, Listed, Noticed } from "./hands.ts";
 import { createLog } from "./noticed.ts";
 import { isPasswordWindow, mayBeNamed, type Front, type Kind, type RuleOf } from "./policy.ts";
 import { divePrompt } from "./prompt.ts";
-import { type Aim, answerAt, byAnswers, cutOff, far, found, inWindow, inWords, overThere, questionsOf, sameName, sameOfMany, shortFor, whereNow } from "./aim.ts";
+import { type Aim, answerAt, byAnswers, cutOff, far, found, inLine, inWindow, inWords, overThere, questionsOf, sameName, sameOfMany, shortFor, whereNow } from "./aim.ts";
 import { type Asked, answers, byKeys, createSheet, inView, leaves, MOST_NOTCHES } from "./answers.ts";
 import { createChecks } from "./checks.ts";
 import { createGoal, endOf, hasQuestions, manyAnswers, pursues, type So } from "./goal.ts";
@@ -801,8 +801,18 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
             return m;
           });
           if (!marks.length && !s.clear) return { error: "Give at least one mark, or clear." };
+          // Around words: their exact place is read off the screen here; the model's eye is a word off (owner, 2026-12-30).
+          const placed: string[] = [], missed: string[] = [];
+          for (const [n, m] of marks.entries()) {
+            if (!m.target || m.control !== undefined || (m.kind !== "circle" && m.kind !== "box")) continue;
+            const it = await wordsAt(m.target, toPixel({ x: m.x!, y: m.y! }, screen));
+            if (!it?.box) { missed.push(m.target); continue; }
+            const a = toShare({ x: it.box.x, y: it.box.y }, screen), b = toShare({ x: it.box.x + it.box.w, y: it.box.y + it.box.h }, screen);
+            marks[n] = m.kind === "box" ? { ...m, x: Math.max(0, a.x - 4), y: Math.max(0, a.y - 6), to_x: Math.min(1000, b.x + 4), to_y: Math.min(1000, b.y + 6) } : { ...m, ...toShare(it.at, screen), size: Math.min(500, Math.max(12, Math.round((b.x - a.x) * 1.25 + 8))) };
+            placed.push(it.name);
+          }
           say({ t: "draw", marks, seconds: s.seconds ?? 12 });
-          return { result: marks.length ? "It is on the user's screen." : "The drawings are gone." };
+          return { result: !marks.length ? "The drawings are gone." : `It is on the user's screen.${placed.length ? ` Placed by the words read off the screen: ${placed.map((p) => `"${p.slice(0, 60)}"`).join(", ")}.` : ""}${missed.length ? ` NOT found on the screen near that place: ${missed.map((p) => `"${p.slice(0, 60)}"`).join(", ")}; that mark stands where you put it and may be beside it. Check it in the next picture, or give the words exactly as they stand there.` : ""}` };
         }
         case "goal": {
           const g = GoalCall.parse(c.args ?? {});
@@ -1201,6 +1211,18 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       if (read) return read;
     }
     return { at: raw, by: "picture", name: target };
+  }
+  /** Where these words stand, read off the screen around the place the model gave: the window's list first, then the reader. */
+  async function wordsAt(target: string, raw: Point): Promise<Aim | undefined> {
+    if (passwords || !hands || handsGone) return undefined;
+    const got = await readList(2000);
+    if (got && isPasswordWindow(got.front)) return undefined;
+    const named = got?.items.filter((c) => c.w && c.h && sameName(c.name, target)).sort((a, b) => far(a, raw) - far(b, raw))[0];
+    if (named && far(named, raw) < 400) return { at: { x: named.x, y: named.y }, by: "window", name: named.name, box: { x: named.x - named.w! / 2, y: named.y - named.h! / 2, w: named.w!, h: named.h! } };
+    if (!hands.read) return undefined;
+    const w = Math.min(1400, screen.w), h = Math.min(520, screen.h), x = Math.min(screen.x + screen.w - w, Math.max(screen.x, raw.x - Math.round(w / 2))), y = Math.min(screen.y + screen.h - h, Math.max(screen.y, raw.y - Math.round(h / 2)));
+    const lines = await Promise.race([hands.read({ x, y, w, h }).then((l) => { readOnce = true; return l; }, () => []), sleep(readOnce ? 2500 : 7000).then(() => [])]);
+    return inLine(lines, target, raw);
   }
   // ---------- what it sees and where it aims, for the user (ADR-0484): stays on this computer ----------
   const part = (p: Point) => ({ x: (p.x - screen.x) / screen.w * 1000, y: (p.y - screen.y) / screen.h * 1000 });

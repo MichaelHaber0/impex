@@ -2663,3 +2663,17 @@ test("the web can be asked for a fact: the answer is only to read, Private sends
   assert.ok((await ask(none, "how far is the moon")).error);
   assert.doesNotMatch(none.brains[0]!.setup.instructions, /look_up/);
 });
+
+test("a circle around a word is put where the word is read on the screen, and a word that is not there is said (owner, 2026-12-30)", async (t) => {
+  const word = (text: string, x: number) => ({ text, x, y: 240, w: text.length * 10, h: 20 });
+  const d = start(t, { settings: { asks: false }, world: { items: [], under: { name: "", type: "Custom" } } as never, page: ({ hands }) => { hands.read = async () => [{ text: "The quick brown fox", x: 100, y: 240, w: 190, h: 20, words: [word("The", 100), word("quick", 140), word("brown", 200), word("fox", 260)] }]; } });
+  d.brains[0]!.ev.ready();
+  const show = (marks: object[]) => d.brains[0]!.ev.call({ id: "s", name: "show", args: { marks } });
+  // The model points at "quick" (about 165 of 1001 pixels) and means "brown" (200 to 250).
+  assert.match(String((await show([{ kind: "circle", x: 165, y: 500, target: "brown" }])).result), /Placed by the words read off the screen: "brown"/);
+  const last = () => d.of("draw").at(-1)!.marks[0] as { x: number; y: number; size?: number }, m = last();
+  assert.deepEqual([m.x, m.y], [225, 500]);
+  assert.ok(m.size! >= 50 && m.size! <= 90, String(m.size));
+  assert.match(String((await show([{ kind: "circle", x: 165, y: 500, target: "zebra" }])).result), /NOT found on the screen near that place: "zebra"/);
+  assert.deepEqual([last().x, last().y], [165, 500]);
+});

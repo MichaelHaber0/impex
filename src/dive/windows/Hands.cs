@@ -1276,13 +1276,15 @@ public static class ImpexHands
             foreach (object l in (IEnumerable)result.GetProperty("Lines").GetValue(read, null))
             {
                 double left = double.MaxValue, top = double.MaxValue, right = 0, bottom = 0;
+                var each = new List<Dictionary<string, object>>(); // every word with its own place: a circle goes around one word, not its neighbour
                 foreach (object word in (IEnumerable)aLine.GetProperty("Words").GetValue(l, null))
                 {
                     object r = aWord.GetProperty("BoundingRect").GetValue(word, null);
                     Func<string, double> of = delegate(string n) { return Convert.ToDouble(r.GetType().GetProperty(n).GetValue(r, null)); };
                     left = Math.Min(left, of("X")); top = Math.Min(top, of("Y")); right = Math.Max(right, of("X") + of("Width")); bottom = Math.Max(bottom, of("Y") + of("Height"));
+                    if (each.Count < 60) each.Add(Map("text", Cut(Clean((string)aWord.GetProperty("Text").GetValue(word, null)), 60), "x", x + (int)(of("X") / k), "y", y + (int)(of("Y") / k), "w", (int)(of("Width") / k), "h", (int)(of("Height") / k)));
                 }
-                if (right > left) list.Add(Map("text", Cut(Clean((string)aLine.GetProperty("Text").GetValue(l, null)), 300), "x", x + (int)(left / k), "y", y + (int)(top / k), "w", (int)((right - left) / k), "h", (int)((bottom - top) / k)));
+                if (right > left) list.Add(Map("words", each, "text", Cut(Clean((string)aLine.GetProperty("Text").GetValue(l, null)), 300), "x", x + (int)(left / k), "y", y + (int)(top / k), "w", (int)((right - left) / k), "h", (int)((bottom - top) / k)));
             }
             return list;
         }

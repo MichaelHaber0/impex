@@ -5,7 +5,7 @@ import type { Point, Rect } from "./actions.ts";
 import type { Listed } from "./hands.ts";
 
 /** A line of words read off the screen. */
-export interface Line { text: string; x: number; y: number; w: number; h: number }
+export interface Line { text: string; x: number; y: number; w: number; h: number; /** Each word of it with its own place, where the reader tells them. */ words?: Line[] }
 export interface Aim {
   at: Point;
   /** What found it: the window's list, the words on the screen, or nothing but the picture. */
@@ -76,6 +76,31 @@ const twice = (name: string): boolean => /^(?:true|false|yes|no|[a-h]|all of (?:
 export function inWords(lines: readonly Line[], target: string, at: Point): Aim | undefined {
   const hit = nearest(lines.filter((l) => sameName(l.text, target)).map((l) => ({ ...l, left: l.x, top: l.y, x: Math.round(l.x + l.w / 2), y: Math.round(l.y + l.h / 2) })), at, REACH);
   return hit && { at: { x: hit.x, y: hit.y }, by: "words", name: hit.text, box: { x: hit.left, y: hit.top, w: hit.w, h: hit.h } };
+}
+/**
+ * A word or a few words inside what was read off the screen, with their own box: for a circle around one word (owner, 2026-12-30: "i asked it to
+ * circle a word and it circled the word next to it"; the place came from the model's eye alone). Where the reader gives no single words, the
+ * place inside the line is taken from the count of letters. Of several the nearest to where the model pointed.
+ */
+export function inLine(lines: readonly Line[], target: string, at: Point): Aim | undefined {
+  const bare = (s: string) => plain(s).replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""), want = target.split(/\s+/).map(bare).filter(Boolean);
+  if (!want.length) return undefined;
+  const hits: Array<Point & { box: { x: number; y: number; w: number; h: number }; text: string }> = [];
+  for (const l of lines) {
+    let words = l.words?.filter((w) => w.text.trim());
+    if (!words?.length) {
+      // Letters are about equally wide: good enough to tell a word from its neighbour.
+      let from = 0;
+      words = l.text.split(/(\s+)/).flatMap((piece) => { const at_ = from; from += piece.length; return piece.trim() ? [{ text: piece, x: l.x + (l.w * at_) / Math.max(1, l.text.length), y: l.y, w: (l.w * piece.length) / Math.max(1, l.text.length), h: l.h }] : []; });
+    }
+    for (let i = 0; i + want.length <= words.length; i++) {
+      if (!want.every((x, k) => bare(words![i + k]!.text) === x)) continue;
+      const run = words.slice(i, i + want.length), x = Math.min(...run.map((w) => w.x)), y = Math.min(...run.map((w) => w.y)), right = Math.max(...run.map((w) => w.x + w.w)), bottom = Math.max(...run.map((w) => w.y + w.h));
+      hits.push({ x: Math.round((x + right) / 2), y: Math.round((y + bottom) / 2), box: { x: Math.round(x), y: Math.round(y), w: Math.round(right - x), h: Math.round(bottom - y) }, text: run.map((w) => w.text).join(" ") });
+    }
+  }
+  const hit = hits.sort((a, b) => far(a, at) - far(b, at))[0];
+  return hit && { at: { x: hit.x, y: hit.y }, by: "words", name: hit.text, box: hit.box };
 }
 /** The answer that lies there under another name than the one that is meant. */
 export const answerAt = (items: readonly Listed[], at: Point): Listed | undefined => items.find((c) => isAnswer(c) && within(c, at));
