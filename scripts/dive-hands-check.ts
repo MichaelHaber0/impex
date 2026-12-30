@@ -3,7 +3,7 @@
 //
 //   node scripts/dive-hands-check.ts
 import { inView } from "../src/dive/answers.ts";
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
