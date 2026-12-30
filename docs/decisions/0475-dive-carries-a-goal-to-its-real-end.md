@@ -37,7 +37,7 @@ not think; nothing but its own word said whether a question was answered; and IM
 - `src/dive/answers.ts`: the helpers now say of each radio button, box and field whether it holds an answer (yes or no, never what). While one in view is open,
   a scroll down, "Next" and "Submit" are refused with the list of open fields, three times; then it may go on (a field can be optional) and the part counts as skipped:
   "reached" sends it back at most twice. A window that names no fields is asked about once. One scroll is at most five notches; End and Page Down are refused.
-- Such a job switches the live model to thinking (`deep`, level MEDIUM) by renewing the connection with its memory; other jobs stay fast.
+- Tried and taken out again: thinking (level MEDIUM) for such a job. With Google's real model it answered nothing in five minutes; at the fast pace it took the whole test (ADR-0482).
 - It opens no other program during a test unless the user named it, except a calculator.
 - `scripts/probe-dive-test.ts`: Google's real model takes a made-up test in a hidden window with Dive's own session.
 

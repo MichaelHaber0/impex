@@ -135,6 +135,8 @@ export interface DiveSession {
 }
 
 /** Of the 65,000 tokens a minute the free live model takes; above the first share pictures come more slowly, above the second only after a step. */
+/** Told to go on, and not a sign for this long: the talk is begun anew. */
+const DEAF_MS = 20_000;
 const EASY = 35_000, TIGHT = 50_000;
 const QUIET_END_MS = 15 * 60_000;
 /** The same for somebody who wants no limits; a goal has no end at all. Never none: an open microphone goes to Google. */
@@ -221,8 +223,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   let ownTry = false; // IMPEX, not the user, asked the model to go on
   let forWish = 0; // steps done since they last asked for something
   const goal = createGoal({
-    now, free: () => !closed && !stopped && !acting && !studying && !thinking && !reviews.size && !writing && !taken && !resting && brain !== undefined && up && perMinute() < TIGHT,
-    nudge: (text) => void look().then(() => { if (closed || stopped || !goal.on) return; quiet.works(); ownTry = true; brain?.tell(text); }),
+    now, free: () => !closed && !stopped && !acting && !studying && !thinking && !reviews.size && !writing && !taken && !resting && brain !== undefined && up && pressed() < TIGHT,
+    nudge: (text) => void look().then(() => { if (closed || stopped || !goal.on) return; quiet.works(); ownTry = true; nudgedAt ||= now(); brain?.tell(text); }),
     did: () => done(),
     passed: () => {
       const left = asksForAnswers() ? sheet.open() : [];
@@ -268,7 +270,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   let told = "", was_ = false;
   /** The window hears what the long job is, when that changes: at once, because IMPEX can end at any moment. */
   function tellJob(): void {
-    if (goal.on !== was_) { was_ = goal.on; if (goal.on && asksForAnswers()) brain?.deep?.(true); answered = held = skipped = sentBack = handed = 0; if (goal.on) { sheet.start(); checks.forget(); waived.clear(); } if (goal.on) parts.logger.info("dive_goal", { how: goal.byItself ? "own" : "asked", kind: endOf(goal.words).kind }); }
+    if (goal.on !== was_) { was_ = goal.on; answered = held = skipped = sentBack = handed = 0; if (goal.on) { sheet.start(); checks.forget(); waived.clear(); } if (goal.on) parts.logger.info("dive_goal", { how: goal.byItself ? "own" : "asked", kind: endOf(goal.words).kind }); }
     const at = said.findIndex(isGoals);
     const job: ToWindow = !goal.on ? { t: "job" } : {
       t: "job", words: goal.words, own: goal.byItself, did: deeds.list.filter((k) => k in DONE).slice(-2000), so: goal.so, refused: [...refused].slice(-100), ...(sheet.found ? { asked: [...sheet.list] } : {}), ...(resting ? { rests: true as const } : {}),
@@ -609,7 +611,6 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (!toQuestion) { newWish(); instead(text); }
     if (takesBack(text)) over(said.at(-1));
     if (!asGoal && !toQuestion) onGoal(text);
-    brain?.deep?.(hasQuestions(text) || asksForAnswers()); // before the words: they go to the one that thinks
     if (asGoal) { from.add(text.trim()); refused.clear(); pursue(text); }
     wake(true, turnsRound(text));
     void look(undefined, true).then((why) => { const was = meanwhile(); brain?.tell(`${text}${why && (passwords || !watches()) ? `\n(No picture goes with this. ${why})` : ""}${was ? `\n(${was})` : ""}`); });
@@ -638,12 +639,15 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   const watches = () => settings.watch !== false;
   let seesNow = "";
   function tellSees(): void {
-    const sees = brain?.kind !== "live" ? "none" : passwords ? "hidden" : old ? "old" : perMinute() > EASY ? "slow" : "live";
+    const sees = brain?.kind !== "live" ? "none" : passwords ? "hidden" : old ? "old" : pressed() > EASY ? "slow" : "live";
     if (sees !== seesNow) { seesNow = sees; say({ t: "sees", sees }); }
   }
   const NOT_WATCHED = "The user has switched off that you see the screen (the eye in the bar). Go on without pictures: controls lists what is there.";
   /** The newest picture that came too soon after the last one: it goes when its time has come, so the last state of the screen is never missing. */
   let late: Parameters<typeof frame>[0] | undefined, lateTimer: NodeJS.Timeout | undefined;
+  /** Google counts every look back at the talk: 540,000 in a minute were let through (2026-12-30). So its count slows nothing down until it has once said no. */
+  let refusedOnce = false;
+  const pressed = () => (refusedOnce ? perMinute() : 0);
   const perMinute = () => { spent = spent.filter((s) => now() - s.at < 60_000); return spent.reduce((a, s) => a + s.tokens, 0); };
 
   /** What stands in a password manager is not sent to anyone. A picture shows every window that can be seen, not only the one in front, and
@@ -683,7 +687,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (behind !== old) { old = behind; tellSees(); }
     if (behind) return answer(false); // never shown as if it were now
     if (m.look === undefined && !m.all) {
-      const used = perMinute();
+      const used = pressed();
       // As fast as Google takes them while they or IMPEX do something; slower for a film that plays while nobody is there.
       const busy = acting || thinking || now() - lastWords < 20_000 || !helperSees || now() - activeAt < 60_000;
       const wait = frameAt + (used > TIGHT ? 15_000 : used > EASY ? 3000 : busy ? 950 : 5000) - now();
@@ -899,7 +903,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         const list = await controls().catch(() => undefined);
         if (typeof list?.result === "string") lines.push(list.result);
       }
-      const view = asksForAnswers() && brain?.kind !== "private" ? await answerFields() : undefined;
+      const view = asksForAnswers() && brain?.kind !== "private" ? await answerFields(true) : undefined;
       if (view) {
         lines.push(view.open.length ? openNow(view.open) : view.maybe.length ? maybeNow(view.maybe) : `Every field in view ${view.unsure ? "seems to have" : "has"} an answer. ${atEnd ? "The page goes no further here: if nothing below is still loading, press its button (Next, Submit), or call goal with reached when all is done." : "Check them in the picture, then scroll on (amount 4)."}`);
         if (sheet.found) lines.push(`Questions so far: ${sheet.found} found, ${sheet.answered} answered.${sheet.open().length ? ` Without an answer when last seen: ${numbers(sheet.open())}, counted from the top.` : ""}`);
@@ -935,7 +939,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   const waived = new Set<string>();
   const asksForAnswers = () => goal.on && [goal.words, ...goal.later].some(hasQuestions);
   /** The fields in view, from the window itself. Undefined: it does not say, or not in time. */
-  async function answerFields(): Promise<{ fields: number; open: string[]; /** Only a guess from the distances. */ maybe: string[]; unsure: boolean; /** The open ones, when all are fields to write in: one of them may need no answer. */ written?: string[] | undefined } | undefined> {
+  async function answerFields(shown = false): Promise<{ /** The numbers in these lines count from now on. */ number(): void; fields: number; open: string[]; /** Only a guess from the distances. */ maybe: string[]; unsure: boolean; /** The open ones, when all are fields to write in: one of them may need no answer. */ written?: string[] | undefined } | undefined> {
     const got = hands && !handsGone ? await Promise.race([hands.controls(screen).catch(() => undefined), sleep(4000).then(() => undefined)]) : undefined;
     if (!got || isPasswordWindow(got.front)) return undefined;
     const items = got.items.slice(0, LISTED), view = sheet.see(items);
@@ -943,16 +947,25 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (!view.fields) return undefined;
     const mid = items[view.questions[Math.floor(view.questions.length / 2)]?.[0] ?? items.findIndex((c) => c.on && c.type === "RadioButton" && c.set !== undefined)];
     if (mid) onThem = toShare(mid, screen);
-    listed.clear();
-    items.forEach((c, i) => listed.set(i + 1, { x: c.x, y: c.y, name: c.name, type: c.type }));
+    const number = () => { listed.clear(); items.forEach((c, i) => listed.set(i + 1, { x: c.x, y: c.y, name: c.name, type: c.type })); };
+    // Unseen by the model it changes no number: "Submit test" was number 1 of its list and became an answer (Google's real model, 2026-12-30).
+    if (shown) number();
     const line = (i: number) => { const c = items[i]!, p = toShare(c, screen); return `${i + 1}. ${c.type}${c.name ? ` "${c.name}"` : ""} (${p.x}, ${p.y})`; };
-    return { fields: view.fields, open: view.open.map(line), maybe: view.maybe.map(line), unsure: view.unsure,
+    return { number, fields: view.fields, open: view.open.map(line), maybe: view.maybe.map(line), unsure: view.unsure,
       written: view.open.length && view.open.every((i) => items[i]!.type !== "RadioButton") ? view.open.map((i) => items[i]!.id ?? line(i)) : undefined };
   }
   const maybeNow = (maybe: readonly string[]) => `Perhaps without an answer (only guessed from the distances, an answer on two lines can look like this). Look at the picture and never change an answer that is right:\n${maybe.slice(0, 40).join("\n")}`;
   const openNow = (open: readonly string[]) => `In view without an answer (the numbers work as control in act):\n${open.slice(0, 40).join("\n")}`;
+  /** The name they give belongs to another control of the list, or is a button's while the number is an answer's. */
+  function otherThan(target: string, number: number): boolean {
+    const plain = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim(), t = plain(target), it = listed.get(number)!, name = plain(it.name);
+    if (!t || (name && (name.includes(t) || t.includes(name)))) return false;
+    return /^(?:RadioButton|CheckBox|Edit|ComboBox)$/.test(it.type) && leaves({ do: "click", target } as Step) || [...listed.values()].some((c) => plain(c.name) === t);
+  }
   async function beforeStep(step: Step): Promise<{ why?: string; amount?: number; at?: Point } | undefined> {
     unsent = undefined;
+    const meant = step.control === undefined ? undefined : listed.get(step.control);
+    if (meant && step.target && otherThan(step.target, step.control!)) return { why: `Control ${step.control} is ${meant.type} "${meant.name.slice(0, 80)}" and not "${step.target.slice(0, 80)}". Take its number from the newest list, or give x and y.` };
     doing(DOING[step.do] ?? "");
     const way = asksForAnswers() ? await onPage(step) : undefined;
     if (way?.why || !checked()) return way;
@@ -979,9 +992,11 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const view = await answerFields();
     // The window's own word counts; without it, going on twice in a row without an answer is asked about once.
     if (view && !view.open.length && view.maybe.length) {
+      if (held < 1) view.number();
       if (held++ < 1) return { why: `${maybeNow(view.maybe)}\nIf each question has its answer, do this step again.` };
     } else if (view?.written?.every((id) => waived.has(id))) { /* asked about before: it needs no answer */ }
     else if (view ? view.open.length > 0 : answered === 0) {
+      if (brain?.kind === "private" && held < 3) view?.number();
       if (held++ < (view?.written ? (step.do === "scroll" ? 2 : 1) : view ? 3 : 1)) return { why: view ? `Questions in view have no answer yet. Read each in the picture, work it out, and click its answer first.${brain?.kind === "private" ? `\n${openNow(view.open)}` : ""}`
         : "Nothing was answered in this part of the page. Look at the newest picture: is there a question without an answer? Then answer it first. Only if there is none, do this step again." };
       if (view) skipped++;
@@ -1026,6 +1041,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
 
   // ---------- the brain ----------
   let alive = now(); // when a model last gave a sign of life
+  let nudgedAt = 0; // since when it was told to go on and gave none
   let backMs = BACK_MS, back: NodeJS.Timeout | undefined;
   /** Google's allowance comes back each minute and each day: then the live model takes over again, between two steps. */
   function backSoon(): void {
@@ -1120,6 +1136,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         if (!current()) return;
         brain = undefined;
         if (worked && now() - worked > WORKED_MS) backMs = gone ? BACK_MS : BROKEN_MS;
+        refusedOnce ||= /quota|exhausted|rate.?limit/i.test(reason);
         parts.logger.warn("dive_brain_ended", { mode, detail: reason.slice(0, 200) });
         cut ||= thinking || acting !== undefined;
         // Also when nothing ran: the network was away for a moment, and whoever comes back finds it open (2026-12-28: it closed itself there).
@@ -1166,6 +1183,11 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   }
   const goOn = setInterval(() => {
     if (goal.on && thinking && !acting && !studying && !reviews.size && now() - alive > (brain?.kind === "live" ? DEAD_LIVE_MS : DEAD_MS)) { thinking = false; alive = now(); rest(); }
+    // A job whose first step never came ("Let me handle this test for you", and nothing in five minutes: Google's real model, 2026-12-30). A question is no job.
+    const first = goal.on || stopped || resting || acting || thinking || studying || reviews.size || forWish || !hands || handsGone || now() - Math.max(lastWords, alive) < DEAF_MS ? "" : wish();
+    if (first && isJob(first) && pursues(first) && !takesBack(first) && !from.has(first)) { from.add(first); refused.clear(); pursue(first); }
+    // It hears nothing any more ("A system error occurred", then silence for minutes: Google's real model, 2026-12-30).
+    if (alive > nudgedAt) nudgedAt = 0; else if (nudgedAt && goal.on && !acting && now() - nudgedAt > DEAF_MS) { nudgedAt = 0; alive = now(); parts.logger.warn("dive_deaf", {}); brain?.renew?.(); }
     goal.tick();
     tellJob();
   }, 1000);

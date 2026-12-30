@@ -43,8 +43,6 @@ export interface LiveOptions {
   models?: readonly string[];
   connect?: (url: string) => Socket;
   redact?: (s: string) => string;
-  /** How long it thinks over a test or homework. */
-  level?: "LOW" | "MEDIUM" | "HIGH";
   /** Test hooks for the clock. */
   retryMs?: number;
 }
@@ -76,15 +74,15 @@ interface ServerMessage {
   usageMetadata?: { totalTokenCount?: number };
 }
 
-export function setupMessage(model: string, o: Pick<LiveOptions, "setup" | "tools" | "level">, handle?: string, deep = false): object {
-  const careful = o.setup.speed === "careful" || deep;
+export function setupMessage(model: string, o: Pick<LiveOptions, "setup" | "tools">, handle?: string): object {
+  const careful = o.setup.speed === "careful";
   return {
     setup: {
       model: `models/${model}`,
       generationConfig: {
         responseModalities: ["AUDIO"],
         mediaResolution: "MEDIA_RESOLUTION_HIGH", // words on a screen are small
-        ...(careful ? { thinkingConfig: { thinkingLevel: deep ? o.level ?? "MEDIUM" : "LOW" } } : {}),
+        ...(careful ? { thinkingConfig: { thinkingLevel: "LOW" } } : {}),
       },
       systemInstruction: { parts: [{ text: o.setup.instructions }] },
       tools: [{ functionDeclarations: forGoogle(o.tools, careful ? "NON_BLOCKING" : "BLOCKING") }],
@@ -118,7 +116,6 @@ export function createLiveBrain(o: LiveOptions): Brain {
   let waiting: string[] = []; // what was typed before it listened
   const calls = new Set<string>(); // asked for and not answered yet
   let leaving = false; // Google closes this connection soon, and a step still runs
-  let deep = false; // a setting of the connection: it changes with a new one
   let round = 0; // which connection an answer belongs to
 
   const send = (message: object): boolean => {
@@ -146,13 +143,12 @@ export function createLiveBrain(o: LiveOptions): Brain {
     clearTimeout(retryTimer);
   }
 
-  const kindNow = () => `${models[at]} ${deep}`;
   function start(): void {
     if (closed) return;
     const mine = ++round;
     open = leaving = held = false;
-    if (handle?.of !== kindNow()) handle = undefined;
-    const of = kindNow();
+    const of = models[at]!;
+    if (handle?.of !== of) handle = undefined;
     with_ = handle;
     let socket: Socket;
     try { socket = connect(liveUrl(o.baseUrl, o.key)); } catch (e) { const why = redact(e instanceof Error ? e.message : String(e)); return queueMicrotask(() => finish(why, true)); }
@@ -160,7 +156,7 @@ export function createLiveBrain(o: LiveOptions): Brain {
     socket.binaryType = "arraybuffer";
     clearTimeout(setupTimer);
     setupTimer = setTimeout(() => { if (mine === round && !open) { try { socket.close(); } catch { /* gone */ } lost(mine, 1006, "Google's live model did not answer."); } }, SETUP_MS);
-    socket.onopen = () => { if (mine === round) socket.send(JSON.stringify(setupMessage(models[at]!, o, with_?.id, deep))); };
+    socket.onopen = () => { if (mine === round) socket.send(JSON.stringify(setupMessage(models[at]!, o, with_?.id))); };
     socket.onmessage = (e) => { if (mine === round && !closed) read(e.data, mine, of); };
     socket.onerror = () => {}; // onclose follows, with the reason
     socket.onclose = (e) => lost(mine, e.code, e.reason);
@@ -276,9 +272,10 @@ export function createLiveBrain(o: LiveOptions): Brain {
     micOff: () => { if (held || !micOff()) keep(); },
     see: (jpeg) => void send({ realtimeInput: { video: { data: jpeg.toString("base64"), mimeType: "image/jpeg" } } }),
     tell(text) { if ((held || !send({ realtimeInput: { text } })) && !closed) waiting = [...waiting, text].slice(-10); },
-    deep(on) {
-      if (on === deep || closed) return;
-      deep = on;
+    renew() {
+      if (closed || !open) return;
+      handle = undefined;
+      calls.clear();
       leaving = true;
       move();
     },
