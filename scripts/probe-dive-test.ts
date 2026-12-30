@@ -2,7 +2,7 @@
 //   node scripts/probe-dive-test.ts [fast|LOW|MEDIUM|HIGH] [minutes, at most 6] --data=<IMPEX's data folder>
 //   node scripts/probe-dive-test.ts --dry        without Google: a pretend model as hasty as the one of 2026-12-30 takes the test on the same page
 // The page is a hidden window of its own: nothing touches the real mouse, keyboard, screen or a file outside the temp folder. The key is the
-// one Dive uses: from GEMINI_API_KEY, or read by IMPEX's own reader from the data folder. It stays in memory, is never printed and does not go to the page. One connection to LIVE_MODELS[0], the model Dive uses already; the script ends after the minutes given,
+// one Dive uses: from GEMINI_API_KEY, or read by IMPEX's own reader from the data folder. It stays in memory, is never printed and does not go to the page. Normally two connections, at most six, to LIVE_MODELS[0], the model Dive uses already; the script ends after the minutes given,
 // 80 acts or 600 pictures, whatever comes first. Free on a Google project without billing, as Dive is; whether billing is on cannot be read here.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -46,6 +46,8 @@ const gone = (code: number | null) => { if (ending) return; console.error(`The p
 child.once("exit", gone).once("error", (e) => { console.error(String(e)); gone(null); });
 child.on("message", (m: { id: number; value: unknown }) => { waits.get(m.id)?.(m.value); waits.delete(m.id); });
 const ask = (op: string, more: object = {}): Promise<any> => new Promise((resolve) => { const n = ++id; waits.set(n, resolve); child.send({ id: n, op, ...more }); });
+// Whatever hangs, the page or Google: the connection ends here.
+setTimeout(() => { ending = true; console.error("The time limit was reached while something hung."); child.kill("SIGKILL"); try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 }); } catch { /* the temp folder stays */ } process.exit(1); }, dry ? 60_000 : minutes * 60_000 + 30_000);
 const never = (what: string) => async (): Promise<never> => { throw new Error(`${what} is not part of this test.`); };
 
 await up;
