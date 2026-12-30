@@ -19,6 +19,7 @@
     <p id="keys-why" hidden></p>
     <label>Keys to hide and bring back <button type="button" id="hide-keys"></button></label>
     <label>See my screen (Live) <input type="checkbox" data-key="watch"></label>
+    <label>Show me what Dive sees <input type="checkbox" data-key="preview"></label>
     <label>Mouse speed <select data-key="mouseSpeed"><option value="deliberate">Deliberate</option><option value="balanced">Balanced</option><option value="fast">Fast</option></select></label>
     <label>Thinking <select data-key="modelSpeed"><option value="fast">Fast</option><option value="careful">Careful (slower)</option></select></label>
     <label>Keep typing in Dive <select data-key="keepFocus"><option value="automatic">Automatic</option><option value="on">Always</option><option value="off">Never</option></select></label>
@@ -29,6 +30,13 @@
     <div class="row">See this PC on FaceTime <button type="button" id="phone">Use from my iPhone</button></div>
     <div id="notes" class="row" hidden><span></span><button type="button" id="forget">Forget it all</button></div>
     <label class="wide">Your wishes for how I work <textarea data-key="instructions" maxlength="2000" rows="3" placeholder="For example: use Firefox, answer in Spanish"></textarea></label>
+  </section>
+
+  <section id="sight" class="card" hidden aria-label="What Dive sees">
+    <canvas id="seen"></canvas>
+    <p id="seen-when"></p>
+    <p id="seen-aim"></p>
+    <p id="seen-did"></p>
   </section>
 
   <section id="review" class="card" hidden role="alertdialog" aria-labelledby="what">
@@ -55,5 +63,6 @@
   </form>
 </main>
 <script src="motion.js"></script>
+<script src="sight.js"></script>
 <script src="bar.js"></script>
 </html>

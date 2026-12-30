@@ -153,7 +153,7 @@ let eye = "off", failures = 0, saidLost = false, again_;
 
 /** A screen that stands still gives no new pictures, so the time of the last one says from when on this is what the screen shows. */
 function film_(mine) { film.requestVideoFrameCallback(() => { if (mine !== watching) return; filmedAt = Date.now(); failures = 0; film_(mine); glance(); }); }
-function forget() { moments = []; happened = []; last = null; }
+function forget() { moments = []; happened = []; last = null; sight.forget(); }
 async function watchScreen(m) {
   const mine = ++watching;
   clearTimeout(again_);
@@ -216,6 +216,7 @@ function glance() {
   shapePen.drawImage(film, 0, 0, MOTION.W, MOTION.H);
   const now = greyOf(shapePen.getImageData(0, 0, MOTION.W, MOTION.H).data), m = last ? motion(last, now) : { share: 0 };
   last = now;
+  sight.moved(m.share);
   if (m.share >= 0.01) {
     movedAt = glancedAt;
     const dir = direction(way, m, glancedAt);
@@ -290,6 +291,7 @@ const EYE = {
   hidden: "I'm not looking: passwords can be seen, or I can't tell whether some can", lost: "I can't see the screen right now. I keep trying", off: "I don't see your screen. Press to let me see it",
   none: "Nobody looks at your screen: Private is chosen, or Google does not answer",
 };
+const sight = createSight({ $, film, state: () => ({ on: Boolean(settings.preview) && $("settings").hidden && !away, eye: $("eye").dataset.eye, ready: ready_(), shownAt: filmedAt, sentAt, stopped: state === "stopped" }) });
 function eyeIs(next = eye) {
   eye = next;
   const is = !open ? "none" : settings.watch === false ? "off" : eye === "none" ? "none" : failures ? "lost" : eye;
@@ -469,6 +471,7 @@ window.dive.on((m) => {
     case "happened": happened = [...happened, { at: m.at, text: m.text }].slice(-20); break;
     case "mode": hears = m.mode === "live" || status.hears !== false; if (settings.mic && hears && !ears) void micOn(); if (!hears && ears) micOff(); break;
     case "state": if (m.state !== "connecting") held = false; show(m.state); break;
+    case "sight": case "aim": case "did": case "mouse": sight.hear(m); break;
     case "doing": doing = m.text; if (state === "working" || state === "paused") show(state); break;
     case "heard": if (!m.typed) send({ t: "spoken" }); words("said", ""); answered = true; words("heard", m.text); break;
     case "said": said(m); break;

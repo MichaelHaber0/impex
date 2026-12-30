@@ -17,12 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-30: Dive clicks the exact answer and can think slowly (Claude Code, branch claude/dive-exact-answers; ADR-0483, E-2670, E-2671)
-- Changed: `src/dive/` (`think.ts` new; answers, session, live, actions, prompt), `src/app.ts`. "Careful" sends no thinking level any more; a tool `think` asks a free chat model.
-- Verified: all Dive tests with a pretend model and pretend page (285 pass); the probe's dry run in a real browser page.
+## 2026-12-30: Dive finds what it clicks, shows what it sees, can think slowly (Claude Code, PR #431; ADR-0483, ADR-0484, E-2670..2673)
+- Changed: `src/dive/` (`aim.ts`, `think.ts` new; session, steps, both helpers), `src/app.ts`, `sight.js` in the bar, `scripts/dive-aim-check.ts`. "Careful" sends no thinking level any more; a tool `think` asks a free chat model.
+- Verified: all Dive tests with a pretend model and pretend page ; the probe's dry run in a real browser page.
 - Not verified: Google's real model, a real thinking model, the owner's PC.
-- Real runs before this (6452c852, fast pace): 12 of 12 answered, 11 right, handed in, 145 s; with thinking 0 of 12 twice.
-- Open: review, release after PR #431, on which it builds.
+- Real runs before this (fast pace): 6452c852 12 of 12 answered, 11 right, 145 s; 1080b842 12 of 12, 6 right, 57 s; with thinking 0 of 12 twice.
+- Open: three real runs in a row, review, release.
 
 ## 2026-12-30: Dive checks each step and keeps a list of all questions (Claude Code, branch claude/dive-checks-its-work; ADR-0482, E-2643..2647)
 - Changed: `src/dive/` (`checks.ts` new; answers, session, steps, words, both helpers), the bar in `src/desktop/electron/dive/`, the probe.

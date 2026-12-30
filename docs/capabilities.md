@@ -410,7 +410,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   good, an install, a program or a permission is shown first; without questions (ADR-0394, from the start at autonomy `full`) what was asked for is done at once
   and the rest after 5 s, and only a payment waits for a press, and it may use password managers and sign-in pages by the names of their buttons (ADR-0443); with questions these are refused in code
   (`policy.ts`, asked about every click and key right before it goes down); no picture goes out while passwords can be seen. Hands on Windows (`Hands.cs`) and on a Mac (`src/dive/mac/Hands.swift`, ADR-0463; macOS wants Accessibility and Screen Recording switched on once, `scripts/dive-hands-check-mac.ts` on GitHub's Macs), with `IMPEX_PC_CONTROL=on`. Checked with a pretend Google (`npm run check:window -- --only=Dive:`) and, on
-  GitHub's Windows, with the real mouse and keyboard (`scripts/dive-hands-check.ts`); never with Google's real service, a real microphone or
+  GitHub's Windows, with the real mouse and keyboard (`scripts/dive-hands-check.ts`; where clicks land: `scripts/dive-aim-check.ts`, ADR-0484); never with Google's real service, a real microphone or
   on the owner's PC (E-1800). On the owner's iPhone (ADR-0457, `src/phone/`, `src/desktop/electron/dive/phone/`): "FaceTime me" on the public number,
   Face ID, and the PC joins his FaceTime call with its screen as the picture; voice and texts go to Dive. Seen with stand-ins (`scripts/check-phone.ts`)
   and on Apple's real page up to "Waiting to be let in"; never with a real iPhone.

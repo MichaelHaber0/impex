@@ -79,3 +79,10 @@ input[type="checkbox"] { width: 19px; height: 19px; accent-color: var(--accent);
 .buttons { display: flex; gap: 8px; justify-content: flex-end; }
 .go { background: var(--accent); color: #000; border-color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) { #orb i, #eye i { animation: none !important; } }
+
+/* What Dive sees: only drawn here, never in a picture that goes out (the bar is left out of those). */
+#sight { gap: 4px; padding: 10px 12px; }
+#seen { width: 100%; display: block; border-radius: 8px; background: #000; }
+#sight p { overflow-wrap: anywhere; }
+#sight p:empty { display: none; }
+#seen-when[data-bad="true"] { color: #ff9d2e; }

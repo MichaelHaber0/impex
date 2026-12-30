@@ -1,7 +1,7 @@
 // Which fields on a page still wait for an answer (ADR-0475).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { aimedAt, createSheet, inView, leaves } from "../../src/dive/answers.ts";
+import { createSheet, inView, leaves } from "../../src/dive/answers.ts";
 const radio = (x: number, y: number, set = false, name = "") => ({ name, type: "RadioButton", x, y, on: true, set });
 /** As a browser lists them: `sizes` answers per question, 30 apart, the questions no further from each other than the answers. */
 const told = (sizes: number[], set: Record<number, number> = {}, from = "") => sizes.flatMap((size, q) => Array.from({ length: size }, (_, a) => ({ q, a, size }))).map(({ q, a, size }, i) => ({ ...radio(50, 100 + i * 30, set[q] === a, "abcd"[a]), pos: a + 1, size, id: `${from}${q}.${a}` }));
@@ -80,14 +80,4 @@ test("the list of questions outlives scrolling: seen twice counts once, and an a
   assert.deepEqual([later.found, later.open()], [3, [2]], "and it outlives a restart");
   const nameless = createSheet();
   assert.deepEqual([nameless.see([radio(50, 100), radio(50, 130)].map((r, i) => ({ ...r, pos: i + 1, size: 2 }))).open, nameless.found], [[0, 1], 0], "without names for the fields only what is in view is known");
-});
-
-test("aimed at by its exact name: signs count, the nearest line wins, two as close decide nothing", () => {
-  const c = (name: string, x: number, y: number, on = true) => ({ name, x, y, on });
-  assert.equal(aimedAt([c("2", 100, 100), c("-2", 100, 130)], "\u22122", { x: 100, y: 100 })?.y, 130);
-  assert.equal(aimedAt([c("True", 100, 100), c("False", 100, 130), c("True", 100, 170)], "true", { x: 140, y: 125 })?.y, 100);
-  assert.equal(aimedAt([c("True", 100, 100), c("True", 100, 140)], "True", { x: 100, y: 120 }), undefined);
-  assert.equal(aimedAt([c("A. 21", 100, 100)], "21", { x: 100, y: 120 })?.y, 100);
-  assert.equal(aimedAt([c("A. 5", 100, 100)], "B. 5", { x: 100, y: 120 }), undefined);
-  assert.equal(aimedAt([c("21", 100, 100, false), c("21", 100, 300)], "21", { x: 100, y: 120 }), undefined);
 });

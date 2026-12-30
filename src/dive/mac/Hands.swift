@@ -870,7 +870,7 @@ enum AX {
                 if name.isEmpty && !["Edit", "ComboBox", "RadioButton", "CheckBox"].contains(k) { continue }
                 if !find.isEmpty && !alike(name, find) { continue }
                 if let path { paths.insert(path) }
-                var one: Map = ["name": cut(name, 90), "type": k, "x": Int(mid.x), "y": Int(mid.y), "on": n.on]
+                var one: Map = ["name": cut(name, 90), "type": k, "x": Int(mid.x), "y": Int(mid.y), "w": Int(f.width), "h": Int(f.height), "on": n.on]
                 // Whether it holds an answer: only yes or no goes out, never what stands in it.
                 if k == "RadioButton" || k == "CheckBox" { if let v = n.value as? NSNumber { one["set"] = v.intValue != 0 } }
                 else if (k == "Edit" || k == "ComboBox") && n.subrole != "AXSecureTextField" { if let v = n.value as? String { one["set"] = !v.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } }

@@ -1,0 +1,52 @@
+// Where a click goes (ADR-0484): the control that is named, by the window's own list or by the words on the screen.
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { test } from "node:test";
+import { found, inWindow, inWords, questionsOf, safePoint, sameName, whereNow } from "../../src/dive/aim.ts";
+
+const c = (name: string, x: number, y: number, o: object = {}) => ({ name, x, y, on: true, type: "RadioButton", ...o });
+
+test("by its exact name: signs and capitals count, two as close decide nothing", () => {
+  assert.equal(inWindow([c("2", 100, 100), c("-2", 100, 130)], "\u22122", { x: 100, y: 100 })?.y, 130);
+  assert.equal(inWindow([c("mA", 100, 300), c("MA", 100, 330)], "MA", { x: 100, y: 313 })?.name, "MA");
+  assert.equal(inWindow([c("True", 100, 100), c("True", 100, 140)], "True", { x: 100, y: 120 }), undefined);
+  assert.equal(inWindow([c("A. 21", 100, 100)], "21", { x: 100, y: 120 })?.y, 100);
+  assert.equal(inWindow([c("A. 5", 100, 100)], "B. 5", { x: 100, y: 120 }), undefined);
+  assert.equal(inWindow([c("21", 100, 100, { on: false })], "21", { x: 100, y: 120 }), undefined);
+  assert.ok(sameName("Submit test", "the \u201cSubmit test\u201d button") && !sameName("Save as", "Save"));
+});
+
+test("an answer that stands under many questions is never taken from the question beside it", () => {
+  assert.equal(inWindow([c("True", 100, 300), c("False", 100, 340)], "True", { x: 100, y: 370 }), undefined);
+  assert.equal(inWindow([c("Paris", 100, 300), c("Rome", 100, 340)], "Paris", { x: 100, y: 370 })?.y, 300, "there is only one Paris");
+  assert.equal(inWindow([c("True", 100, 300, { w: 80, h: 24 }), c("True", 100, 340, { w: 80, h: 24 })], "True", { x: 130, y: 335 })?.y, 340, "it lies on this one");
+});
+
+test("the place is well inside: the middle, and of something large where it was meant", () => {
+  assert.deepEqual(safePoint(c("a", 50, 50, { w: 40, h: 20 }), { x: 69, y: 59 }), { x: 50, y: 50 });
+  assert.deepEqual(safePoint(c("a", 500, 500, { w: 800, h: 600 }), { x: 899, y: 300 }), { x: 888, y: 300 });
+  assert.deepEqual(found(c("a", 50, 50, { w: 40, h: 20 }), { x: 0, y: 0 }).box, { x: 30, y: 40, w: 40, h: 20 });
+});
+
+test("a control of an older list is looked up anew: moved, or gone", () => {
+  assert.equal((whereNow([c("Next", 5, 90, { id: "n" })], c("Next", 5, 10, { id: "n" })) as { y: number }).y, 90);
+  assert.equal(whereNow([c("Back", 5, 10)], c("Next", 5, 10)), "gone");
+  assert.equal(whereNow([c("Red", 5, 10, { id: "1" })], c("Rome", 5, 10, { id: "1" })), "gone", "the same field holds another answer now");
+});
+
+test("words that were read give the middle of their line", () => {
+  assert.deepEqual(inWords([{ text: "Start lesson", x: 100, y: 200, w: 120, h: 20 }, { text: "Stop", x: 100, y: 230, w: 40, h: 20 }], "Start lesson", { x: 150, y: 235 })?.at, { x: 160, y: 210 });
+  assert.equal(inWords([{ text: "Restart lesson", x: 100, y: 200, w: 120, h: 20 }], "Start lesson", { x: 150, y: 210 }), undefined);
+});
+
+test("the words over a group belong to it, and none of the group before", () => {
+  const items = [c("1", 50, 100), c("2", 50, 130), c("1", 50, 300), c("2", 50, 330)], w = (name: string, x: number, y: number) => ({ name, type: "Text", x, y, on: true });
+  assert.deepEqual(questionsOf(items, [[0, 1], [2, 3]], [w("What is 0 + 1?", 90, 60), w("2", 60, 130), w("What is", 60, 250), w("1 + 1?", 160, 250), w("Page 1 of 3", 90, 500)]), ["What is 0 + 1?", "What is 1 + 1?"]);
+});
+
+test("the preview says when what it shows is not the screen of now", () => {
+  const { sightTrouble, sightOld } = createRequire(import.meta.url)("../../src/desktop/electron/dive/sight.js") as { sightTrouble(s: object): string; sightOld(a: number, b: number): boolean };
+  assert.equal(sightTrouble({ eye: "live", ready: true }), "");
+  for (const s of [{ eye: "off", ready: true }, { eye: "hidden", ready: true }, { eye: "lost", ready: true }, { eye: "live", ready: false }]) assert.ok(sightTrouble(s));
+  assert.ok(sightOld(5, 9) && !sightOld(9, 5));
+});

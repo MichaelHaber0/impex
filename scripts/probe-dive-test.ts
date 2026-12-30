@@ -60,7 +60,7 @@ const hands = {
   click: async (p) => { field = await control(p.x, p.y); await ask("click", p); }, move: async () => {}, drag: never("Dragging"), strokes: never("Drawing"), grey: async (_p, cols, rows) => ({ w: cols, h: rows, d: Uint8Array.from(await ask("grey", { cols, rows }) as number[]) }), picture: never("Drawing"), hold: never("Holding a key"), turn: never("Turning"),
   open: never("Another program"), cursor: async () => ({ x: 0, y: 0 }), keys: async (chords) => { if (chords.some((c) => c.join("+") === "ctrl+a")) await ask("all"); }, type: async (text) => { await ask("text", { text }); return text.length; },
   scroll: async (_at, n) => void (await ask("scroll", { by: n * 100 })), at: async (p) => ({ ...(await control(p.x, p.y)), ...p, front }), focus: async () => ({ ...(field ? { control: { ...field, ...(field.type === "Edit" ? { value: String(await ask("value") ?? ""), lines: false } : {}) } } : {}), front }), front: async () => front,
-  controls: async (_s, find) => ({ front, items: ((await ask("list")) as Listed[]).filter((i) => !find || i.name.toLowerCase().includes(find.toLowerCase())) }),
+  controls: async (_s, find, words) => ({ front, items: [...(await ask("list")) as Listed[], ...(words ? (await ask("words")) as Listed[] : [])].filter((i) => !find || i.name.toLowerCase().includes(find.toLowerCase())) }),
 } as Hands;
 
 const began = Date.now(), at = () => `${((Date.now() - began) / 1000).toFixed(1)}s`;
@@ -109,7 +109,7 @@ if (dry) {
   // It scrolls whenever nothing tells it of an open field, as the real one did, and answers with the first choice.
   let said = "", ends = 0;
   for (; acts < 80 && !((await ask("state")) as { sent: boolean }).sent; acts++) {
-    const [, n, type] = /answer \(the numbers[^\n]*\n(\d+)\. (\w+)/.exec(said) ?? [], steps = n ? [{ do: type === "Edit" ? "type" : "click", control: Number(n), target: "answer", ...(type === "Edit" ? { text: "12" } : {}) }]
+    const [, n, type] = /answer \(the numbers[^\n]*\n(?:Asked:[^\n]*\n)?(\d+)\. (\w+)/.exec(said) ?? [], cut = /scroll with amount (-?\d)/i.exec(said)?.[1], steps = !n && cut ? [{ do: "scroll", amount: Number(cut) }] : n ? [{ do: type === "Edit" ? "type" : "click", control: Number(n), target: "answer", ...(type === "Edit" ? { text: "12" } : {}) }]
       : ends ? [{ do: "click", x: 150, y: 960, target: "Submit test", effect: "sends" }] : [{ do: "scroll", amount: 9 }];
     if (ends && !n) { const b = ((await ask("list")) as Listed[]).find((x) => x.name === "Submit test"); if (b) Object.assign(steps[0]!, { x: Math.round(b.x / 1.92), y: Math.round(b.y / 1.04) }); }
     said = String(Object.values(await pretend!.call({ id: "1", name: "act", args: { steps: steps.map((x) => ({ effect: "nothing", ...x })) } }))[0]);

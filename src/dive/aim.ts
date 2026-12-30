@@ -1,0 +1,104 @@
+// Where a click goes (ADR-0484, owner 2026-12-30: "It should not guess where a button is. It should FIND the button."). The model says what it
+// means and about where it sees it; the place itself comes from the window's own list of controls, or from the words read off the screen.
+// Only where neither knows the thing (a game, a drawing) the place in the picture counts, and that is said. Real pixels everywhere.
+import type { Point, Rect } from "./actions.ts";
+import type { Listed } from "./hands.ts";
+
+/** A line of words read off the screen. */
+export interface Line { text: string; x: number; y: number; w: number; h: number }
+export interface Aim {
+  at: Point;
+  /** What found it: the window's list, the words on the screen, or nothing but the picture. */
+  by: "window" | "words" | "picture";
+  name: string;
+  type?: string;
+  box?: { x: number; y: number; w: number; h: number };
+}
+
+/** A name as it stands on the screen, with its signs: "-2" is not "2". */
+const plain = (s: string): string => s.toLowerCase().replace(/[\u2212\u2013]/g, "-").replace(/["“”]/g, "").replace(/\s+/g, " ").trim();
+const LETTERED = /^\(?[a-h][.):]\s+/;
+/** "the Submit button", "answer B: Paris": what is around the name itself. */
+const core = (s: string): string => plain(s).replace(/^the\s+(?=.)/, "").replace(/^(?:answer|option|choice)\s+(?=[a-h][.):]\s)/, "").replace(/(?<=.)\s+(?:button|link|field|text ?box|box|tab|icon|check ?box|radio button|option|choice|answer|menu item|menu)$/, "");
+export function sameName(name: string, target: string): boolean {
+  const n = plain(name);
+  if (!n) return false;
+  for (const t of new Set([plain(target), core(target)])) {
+    const a = n.replace(LETTERED, ""), b = t.replace(LETTERED, "");
+    if (n === t || (a === b && a !== "" && (a === n || b === t))) return true;
+  }
+  return false;
+}
+
+/** The lines of a page lie under each other: up and down counts more than sideways, where the words of an answer can be long. */
+export const far = (c: Point, at: Point): number => Math.abs(c.y - at.y) + Math.abs(c.x - at.x) * 0.3;
+const within = (c: Listed, p: Point): boolean => c.w !== undefined && c.h !== undefined && Math.abs(p.x - c.x) <= c.w / 2 && Math.abs(p.y - c.y) <= c.h / 2;
+/** Inside of it: the middle, or for something large the place that was meant, a little away from the edge. */
+export function safePoint(c: Listed, meant: Point): Point {
+  if (c.w === undefined || c.h === undefined || (c.w <= 400 && c.h <= 120)) return { x: c.x, y: c.y };
+  const put = (v: number, mid: number, size: number) => { const half = Math.max(0, size / 2 - Math.min(12, size / 4)); return Math.round(Math.min(mid + half, Math.max(mid - half, v))); };
+  return { x: put(meant.x, c.x, c.w), y: put(meant.y, c.y, c.h) };
+}
+export const found = (c: Listed, meant: Point): Aim => ({ at: safePoint(c, meant), by: "window", name: c.name, type: c.type, ...(c.w && c.h ? { box: { x: c.x - c.w / 2, y: c.y - c.h / 2, w: c.w, h: c.h } } : {}) });
+
+/** Of several with one name the nearest, unless two are about as near: then nobody knows which is meant. `reach`: how far off the picture may be. */
+function nearest<T extends Point>(all: readonly T[], at: Point, reach: number): T | undefined {
+  const near = all.filter((c) => Math.abs(c.y - at.y) <= reach && Math.abs(c.x - at.x) <= reach * 2.5).sort((a, b) => far(a, at) - far(b, at));
+  return near[0] && (!near[1] || far(near[1], at) - far(near[0], at) >= 12) ? near[0] : undefined;
+}
+const REACH = 90;
+const isAnswer = (c: Listed): boolean => c.type === "RadioButton" || c.type === "CheckBox";
+/** The control that is meant. "True" stands under every question: then only the one the place lies on, or the nearest of all answers there. */
+export function inWindow(items: readonly Listed[], target: string, at: Point): Listed | undefined {
+  let all = items.filter((c) => c.on && c.type !== "Text" && c.type !== "Document" && sameName(c.name, target));
+  const exact = all.filter((c) => c.name.trim() === target.trim()); // mA is not MA
+  if (exact.length) all = exact;
+  const under = all.filter((c) => within(c, at)).sort((a, b) => a.w! * a.h! - b.w! * b.h!)[0];
+  if (under) return under;
+  const hit = nearest(all, at, all.length === 1 ? REACH * 3 : REACH); // one alone in the whole window may be further off
+  if (!hit || !isAnswer(hit) || (all.length === 1 && !twice(hit.name))) return hit;
+  return items.some((c) => c !== hit && isAnswer(c) && far(c, at) < far(hit, at)) ? undefined : hit;
+}
+/** Words that are answers to many questions, so that another "True" can lie outside of the view. */
+const twice = (name: string): boolean => /^(?:true|false|yes|no|[a-h]|all of (?:the above|these)|none of (?:the above|these)|both|neither|agree|disagree)\.?$/.test(plain(name).replace(LETTERED, ""));
+export function inWords(lines: readonly Line[], target: string, at: Point): Aim | undefined {
+  const hit = nearest(lines.filter((l) => sameName(l.text, target)).map((l) => ({ ...l, left: l.x, top: l.y, x: Math.round(l.x + l.w / 2), y: Math.round(l.y + l.h / 2) })), at, REACH);
+  return hit && { at: { x: hit.x, y: hit.y }, by: "words", name: hit.text, box: { x: hit.left, y: hit.top, w: hit.w, h: hit.h } };
+}
+/** The answer that lies there under another name than the one that is meant. */
+export const answerAt = (items: readonly Listed[], at: Point): Listed | undefined => items.find((c) => isAnswer(c) && within(c, at));
+/** So near that an answer is meant and not something else on the page. */
+export const byAnswers = (items: readonly Listed[], at: Point): boolean => items.some((c) => isAnswer(c) && c.on && Math.abs(c.y - at.y) <= 60 && Math.abs(c.x - at.x) <= 150);
+
+/** Where a control of an older list is now: pages move, and boxes open over them. "gone": it is not there any more. */
+export function whereNow(items: readonly Listed[], old: Listed): Listed | "gone" {
+  if (old.id !== undefined) { const it = items.find((c) => c.id === old.id); if (it) return isAnswer(it) && it.name !== old.name ? "gone" : it; }
+  const same = items.filter((c) => c.type === old.type && c.name === old.name).sort((a, b) => far(a, old) - far(b, old));
+  // Several with one name ("True", "True"): after a move nobody knows which of them it was.
+  if (!same[0] || (same[1] && far(same[0], old) > 6 && old.id !== undefined)) return "gone";
+  return same[0];
+}
+
+/** The words that stand over each group of answers: from the end of the group before down to its first answer. */
+export function questionsOf(items: readonly Listed[], groups: readonly (readonly number[])[], text: readonly Listed[]): string[] {
+  const words = text.filter((c) => c.type === "Text" && c.name.trim());
+  const spans = groups.map((g) => ({ top: Math.min(...g.map((i) => items[i]!.y)), end: Math.max(...g.map((i) => items[i]!.y)), left: Math.min(...g.map((i) => items[i]!.x)), names: new Set(g.map((i) => plain(items[i]!.name))) }));
+  return spans.map((s) => {
+    const above = Math.max(-Infinity, ...spans.filter((o) => o !== s && o.end < s.top && Math.abs(o.left - s.left) < 300).map((o) => o.end));
+    const last = spans.find((o) => o.end === above);
+    const over = words.filter((w) => w.y < s.top - 4 && w.y > above + 8 && s.top - w.y < 420 && !s.names.has(plain(w.name)) && !last?.names.has(plain(w.name)) && Math.abs(w.x - s.left) < 1100);
+    return over.sort((a, b) => a.y - b.y || a.x - b.x).slice(-12).map((w) => w.name.trim()).join(" ").replace(/\s+/g, " ").slice(-300);
+  });
+}
+
+/** How far to scroll until a question is whole, when some of its choices or its words are cut off by the edge (its real model, 2026-12-30: it
+ *  took "1/4" while the right choice was still below). Undefined: it is whole, or nothing says otherwise. */
+export function cutOff(items: readonly Listed[], group: readonly number[], asked: string, others: boolean, screen: Rect, atEnd: boolean): number | undefined {
+  const g = group.map((i) => items[i]!), ys = g.map((c) => c.y), top = Math.min(...ys), end = Math.max(...ys), notches = (px: number) => Math.min(5, Math.max(1, Math.round(px / 100)));
+  if (g[0]!.type === "RadioButton" && g.every((c) => c.pos && c.size)) {
+    const first = Math.min(...g.map((c) => c.pos!)), last = Math.max(...g.map((c) => c.pos!)), size = g[0]!.size!, gap = g.length > 1 ? (end - top) / (g.length - 1) : 40;
+    if (first > 1 && top < screen.y + screen.h * 0.4) return -notches((first - 1) * gap + 150);
+    if (last < size && !atEnd && end > screen.y + screen.h * 0.6) return notches(top - screen.y - screen.h * 0.25);
+  }
+  return !asked && others && top < screen.y + screen.h * 0.3 ? -2 : undefined;
+}

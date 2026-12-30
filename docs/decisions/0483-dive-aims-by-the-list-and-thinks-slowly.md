@@ -10,7 +10,7 @@ Google's live model calls no tool on a free key once a thinking level is set: it
 1. No thinking level is ever sent to the live model; its tools stay `BLOCKING`.
 2. "Careful" gives the live model a tool `think` (`src/dive/think.ts`): whole questions as text go to a free chat model at high effort, only one that does not learn from what it gets, for at most 90 seconds.
    Afterwards a new picture and a new numbered list are taken before anything is clicked. It is reminded once for each part of the page. A failed or slow answer never stops the job; Stop ends it.
-3. In a test, a click by picture goes to the control that is called exactly what the model says it aims at, when one is near and no other is about as near (`aimedAt`). Signs count: "-2" is not "2".
+3. In a test, a click by picture goes to the control that is called exactly what the model says it aims at, when one is near and no other is about as near. Signs count: "-2" is not "2". (ADR-0484 widens this to every click.)
 4. After a click on an answer the window itself says whether it is chosen; that takes a moment instead of the 0.8 seconds for "nothing changed", and a click that chose nothing is told as such.
 5. The list of open questions asks for all answers in view in one act.
 
