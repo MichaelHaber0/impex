@@ -17,6 +17,13 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-30: "Humanize this", and Dive's setting "Only humanized text" (Claude Code, branch claude/project-thread-gfcewf; ADR-0486, ADR-0487, E-2660, E-2661)
+- Changed: `src/humanize/` and `src/dive/human.ts` new; `src/app.ts`, `src/public/conversation.ts` (one place for side calls to a model), `src/dive/session.ts`, the settings of the bar.
+- Verified: unit tests with made-up models; the finished rewriting live with two free models, measured with two open detectors (`docs/evals/humanizer-2026-12-30.md`).
+- Not reached: 0% on AI detectors. 13 of 15 rewrites are still called AI by one of them. No text or setting may claim it.
+- Not verified: Dive's setting with Google's real model or on the owner's PC; GPTZero, ZeroGPT, Turnitin.
+- Open: review. Builds on PR #431 and goes after it.
+
 ## 2026-12-30: Dive checks each step and keeps a list of all questions (Claude Code, branch claude/dive-checks-its-work; ADR-0482, E-2643..2647)
 - Changed: `src/dive/` (`checks.ts` new; answers, session, steps, words, both helpers), the bar in `src/desktop/electron/dive/`, the probe.
 - Verified: the owner's 12 scenarios with a pretend page and model; the probe's dry run takes a 12-question test in a real browser page and hands it in; the window check on Linux.
