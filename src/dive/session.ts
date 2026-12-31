@@ -1314,7 +1314,9 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const got = await Promise.race([hands.controls(screen, undefined, true).catch(() => undefined), sleep(2400).then(() => undefined)]) ?? await readList(1500);
     if (!got || isPasswordWindow(got.front)) { sight = undefined; return ""; }
     const name = (c: Listed) => `${c.type} ${c.name.trim().toLowerCase()}`, tally = (all: Listed[]) => { const m = new Map<string, number>(); for (const c of all) m.set(name(c), (m.get(name(c)) ?? 0) + 1); return m; };
-    const items = got.items.filter((c) => c.name.trim() && mayBeNamed(c.name)).slice(0, LISTED).map((c) => ({ c, key: name(c), n: 0, fresh: false }));
+    // Nothing is withheld here, as in the list of controls: outside a window with passwords the model sees the same words in its picture, and a
+    // line left out ("march-2026.pdf was saved" reads like a code) made a step that worked look as if it had done nothing (real run, 2026-12-31).
+    const items = got.items.filter((c) => c.name.trim()).slice(0, LISTED).map((c) => ({ c, key: name(c), n: 0, fresh: false }));
     const before = sight;
     sight = new Set(items.map((x) => x.key));
     // A number once told stays with its thing, whoever told it (the list of controls, the open questions, an earlier answer). It stays only where
@@ -1339,7 +1341,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const some = (all: typeof items) => `${all.slice(0, NEW_MOST).map(line).join("\n")}${all.length > NEW_MOST ? `\nand ${all.length - NEW_MOST} more: call controls` : ""}`;
     if (!before) return items.length ? `On the screen now ${head}:\n${some(items)}` : "";
     const came = items.filter((x) => x.fresh), went = [...before].filter((k) => !sight!.has(k));
-    if (!came.length && !went.length) return acted ? "Nothing in the window changed after this: the step may not have worked, or the page is still loading. Look at the picture; if it did not work, do not repeat it the same way: take the control's number, another control, keys, or wait." : "";
+    if (!came.length && !went.length) return acted && whole ? "The window reads the same as before this. Look at the picture: if it shows that the step worked, go on. If it did not work, do not repeat it the same way and do not try other buttons at random: take the control's number, keys, or wait for the page." : "";
     return [...(came.length ? [`New on the screen after this ${head}:\n${some(came)}`] : []),
       ...(went.length ? [`Gone: ${went.slice(0, 8).map((k) => `"${k.replace(/^\S+ /, "").slice(0, 60)}"`).join(", ")}${went.length > 8 ? ` and ${went.length - 8} more` : ""}.`] : []),
       ...(came.length ? ["If something of this stands in the way of what the user wants (a banner, a question, a notice, a sign-in, an error), deal with it in the way that serves their wish and go on; it is no reason to stop."] : [])].join("\n");

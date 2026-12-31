@@ -2806,11 +2806,16 @@ test("after each step it is told what is new on the screen, what went, or that n
   assert.match(second, /New on the screen after this [^\n]*:\n2\. Text "Sign in to see your orders" \(\d+, \d+\)\n3\. Edit "Password"/);
   assert.doesNotMatch(second, /1\. Button "My orders"/, "only what is new");
   assert.match(second, /no reason to stop/);
-  assert.match(await answer({ do: "click", x: 52, y: 120, target: "My orders" }), /Nothing in the window changed after this/);
-  assert.doesNotMatch(await answer({ do: "move", x: 6, y: 6 }), /Nothing in the window changed|New on the screen/, "a move of the mouse is no step that has to change anything");
+  assert.match(await answer({ do: "click", x: 52, y: 120, target: "My orders" }), /The window reads the same as before this/);
+  assert.doesNotMatch(await answer({ do: "move", x: 6, y: 6 }), /The window reads the same|New on the screen/, "a move of the mouse is no step that has to change anything");
+  // A line that reads like a code is told too: left out, a step that worked looked as if it had done nothing.
+  items.push({ name: "march-2026.pdf was saved to your Downloads.", type: "Text", x: 300, y: 400, on: true });
+  assert.match(await answer({ do: "click", x: 52, y: 120, target: "My orders" }), /New on the screen after this [^\n]*:\n\d+\. Text "march-2026\.pdf was saved to your Downloads\."/);
+  items.pop();
+  await answer({ do: "move", x: 9, y: 9 });
   // Something new above the rest: the numbers told before stay with their things.
   items.unshift({ name: "Accept all", type: "Button", x: 100, y: 20, on: true });
-  assert.match(await answer({ do: "click", x: 52, y: 120, target: "My orders" }), /New on the screen after this [^\n]*:\n4\. Button "Accept all"/);
+  assert.match(await answer({ do: "click", x: 52, y: 120, target: "My orders" }), /New on the screen after this [^\n]*:\n5\. Button "Accept all"/);
   assert.match(await answer({ do: "click", control: 1, target: "My orders" }), /1\. click "My orders": done/);
   items.splice(2, 2);
   assert.match(await answer({ do: "click", control: 1, target: "My orders" }), /Gone: "sign in to see your orders", "password"\./);
@@ -2841,4 +2846,15 @@ test("a number told for one of several things with the same name never means ano
   assert.match(refilled, /9\. Text "Recipes"[^\n]*\n10\. Button "Delete"|9\. Button "Delete"[^\n]*\n10\. Text "Recipes"[^\n]*\n11\. Button "Delete"/, refilled);
   for (const old of [7, 8]) assert.match(await answer({ do: "click", control: old, target: "Delete" }), /NOT done|There is no control/, `after the refill the old number ${old} presses nothing`);
   for (const old of [2, 4, 6]) assert.match(await answer({ do: "click", control: old, target: "Delete" }), /NOT done|There is no control/, `the old number ${old} presses nothing`);
+});
+
+test("typing into a one-line field that held text: what it reads now is said, so an addition is not taken for a replacement (E-2802)", async (t) => {
+  const d = start(t, { settings: { asks: false }, world: { front: { app: "chrome", title: "Account" }, focus: { name: "Name shown to others", type: "Edit", value: "sam_rSam Rivers", lines: false } } });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "change my display name on this site to Sam Rivers" });
+  assert.match(JSON.stringify(await d.act({ do: "type", text: "Sam Rivers" })), /held text before and now reads “sam_rSam Rivers”.*select all/);
+  d.world.focus = { name: "Name shown to others", type: "Edit", value: "Sam Rivers", lines: false };
+  assert.doesNotMatch(JSON.stringify(await d.act({ do: "type", text: "Sam Rivers" })), /held text before/);
+  d.world.focus = { name: "Notes", type: "Edit", value: "Dear all, Sam Rivers", lines: true };
+  assert.doesNotMatch(JSON.stringify(await d.act({ do: "type", text: "Sam Rivers" })), /held text before/, "a text of many lines grows by what is typed");
 });

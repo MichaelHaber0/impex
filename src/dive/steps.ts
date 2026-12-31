@@ -430,7 +430,10 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
   async function arrived_(text: string, into: string): Promise<string> {
     const bare = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
     const now = into && !text.includes("\n") ? (await focus().catch(() => undefined))?.control : undefined;
-    if (now?.name !== into || now.password || now.value === undefined || now.value.length > 1900 || bare(now.value).includes(bare(text).slice(-200))) return "";
+    if (now?.name !== into || now.password || now.value === undefined || now.value.length > 1900) return "";
+    // A field of one line that held text before (real run, 2026-12-31: "sam_r" became "sam_rSam Rivers" and was saved as the new name): what it
+    // reads now is said, so that an addition that was meant as a replacement is seen before anything is saved.
+    if (bare(now.value).includes(bare(text).slice(-200))) return now.lines === false && now.value.length <= 200 && bare(now.value) !== bare(text) ? ` The field held text before and now reads “${now.value.replace(/\s+/g, " ").trim()}”. If the new text was meant to replace the old, select all in the field (keys ctrl+a, on a Mac cmd+a) and type it again.` : "";
     return " But the field does not hold all of it now: look at it, and write what is missing or write it anew.";
   }
 
