@@ -30,7 +30,7 @@ const school = args.includes("--page=school"), essay = args.includes("--page=ess
 /** A real page instead of the made-up ones (owner, 2026-12-30: a public practice test Dive failed on). Only this address is opened, in the same hidden window. */
 const url = args.find((a) => a.startsWith("--url="))?.slice(6);
 if (url && !/^https:\/\//.test(url)) { console.error("--url takes an https address."); process.exit(1); }
-const minutes = Math.min(6, Number(args.find((a) => /^\d+$/.test(a)) ?? 5));
+const minutes = Math.min(url ? 10 : 6, Number(args.find((a) => /^\d+$/.test(a)) ?? 5)), ACTS = minutes > 6 ? 160 : 80; // a real page of 80 questions takes longer than six minutes
 const data = args.find((a) => a.startsWith("--data="))?.slice(7);
 const key = dry ? "" : process.env.GEMINI_API_KEY || (data && storedKeys(data).GEMINI_API_KEY) || "";
 // Careful: the questions go, as text, to the free model that thinks for Dive (ADR-0483). Here straight to Groq with IMPEX's own key, which is never printed.
@@ -118,7 +118,9 @@ const up = new Promise<void>((resolve) => waits.set(0, () => resolve()));
 const gone = (code: number | null) => { if (ending) return; console.error(`The page program ended early (code ${code}): nothing can be tried.`); fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 }); process.exit(1); };
 child.once("exit", gone).once("error", (e) => { console.error(String(e)); gone(null); });
 child.on("message", (m: { id: number; value: unknown }) => { waits.get(m.id)?.(m.value); waits.delete(m.id); });
-const ask = (op: string, more: object = {}): Promise<any> => new Promise((resolve) => { const n = ++id; waits.set(n, resolve); child.send({ id: n, op, ...more }); });
+let hung = 0;
+/** The page program can stop answering (a capture that never comes back, seen on 2026-12-31): after 8 s the answer is null and it is counted. */
+const ask = (op: string, more: object = {}): Promise<any> => new Promise((resolve) => { const n = ++id, late = setTimeout(() => { if (waits.delete(n)) { hung++; resolve(null); } }, 8000); waits.set(n, (v) => { clearTimeout(late); resolve(v); }); child.send({ id: n, op, ...more }); });
 // Whatever hangs, the page or Google: the connection ends here.
 setTimeout(() => { ending = true; console.error("The time limit was reached while something hung."); child.kill("SIGKILL"); try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 }); } catch { /* the temp folder stays */ } process.exit(1); }, dry ? (url ? 240_000 : 60_000) : minutes * 60_000 + 30_000);
 const never = (what: string) => async (): Promise<never> => { throw new Error(`${what} is not part of this test.`); };
@@ -129,12 +131,13 @@ type Group = { chosen: string | null; right: string | null; q?: string };
 /** What the page holds now. A real page tells its groups of choices; nothing there says "handed in". */
 const state = async (): Promise<{ sent: boolean; top: number; answers: Array<string | null>; right?: number; end?: boolean }> => {
   if (!url) return await ask("state") as { sent: boolean; top: number; answers: Array<string | null> };
-  const g = await ask("groups") as { top: number; height: number; groups: Group[] };
+  const g = (await ask("groups") ?? lastGroups) as { top: number; height: number; groups: Group[] };
+  lastGroups = g;
   wrong = g.groups.filter((x) => x.chosen !== null && x.right !== null && x.chosen !== x.right).map((x) => `chose "${x.chosen}", right "${x.right}": ${x.q ?? ""}`);
   return { sent: false, top: g.top, answers: g.groups.map((x) => x.chosen), right: g.groups.filter((x) => x.chosen !== null && x.chosen === x.right).length, end: g.top + 1040 >= g.height - 4 };
 };
 const front = { app: "chrome", title, win: 1 }, control = async (x: number, y: number) => { const e = await ask("at", { x, y }); return { name: String(e?.name ?? "").trim(), type: e?.type === "radio" ? "RadioButton" : e?.type === "checkbox" ? "CheckBox" : e?.tag === "BUTTON" ? "Button" : e?.tag === "INPUT" || e?.tag === "TEXTAREA" ? "Edit" : "Text" }; };
-let wrong: string[] = [];
+let wrong: string[] = [], lastGroups: { top: number; height: number; groups: Group[] } = { top: 0, height: 0, groups: [] };
 let field: { name: string; type: string } | undefined, acts = 0, pictures = 0, why = "time is up", over = false;
 const hands = {
   guard() {}, stop() {}, watch() {}, close() {}, arm: async () => {}, secret: async () => "", files: async () => [], options: async () => undefined, box: async () => ({ texts: [], buttons: [] }),
@@ -174,7 +177,7 @@ const session = openDive("probe", { screen: { x: 0, y: 0, w: 1920, h: 1040 }, sc
   store, logger, autonomy: () => "full", halted: () => undefined, hands: () => hands, ...(!dry && (viaRouter || groq) ? { think } : {}), ...(essay && !dry ? { humanize: (text: string, signal: AbortSignal, _secret: boolean, keep: readonly string[]) => { print("first text", JSON.stringify(text)); return humanize(groqAsk, text, { signal, keep }); } } : {}),
   live(setup, tools, ev) {
     if (dry) { pretend = ev; return { kind: "live", hear() {}, micOff() {}, see() {}, tell() {}, close() {} }; }
-    const events: BrainEvents = { ...ev, call: async (c) => { if (++acts > 80) { why = "80 acts"; over = true; } const t = Date.now(), r = await ev.call(c); print(c.name, JSON.stringify(c.args).slice(0, process.env.LOUD ? 3000 : 400), "->", JSON.stringify(r).slice(0, process.env.LOUD ? 8000 : 200), `(${Date.now() - t} ms)`); return r; }, said: (text, done) => { if (text) print("said", text); ev.said(text, done); } };
+    const events: BrainEvents = { ...ev, call: async (c) => { if (++acts > ACTS) { why = `${ACTS} acts`; over = true; } const t = Date.now(), r = await ev.call(c); print(c.name, JSON.stringify(c.args).slice(0, process.env.LOUD ? 3000 : 400), "->", JSON.stringify(r).slice(0, process.env.LOUD ? 8000 : 200), `(${Date.now() - t} ms)`); return r; }, said: (text, done) => { if (text) print("said", text); ev.said(text, done); } };
     const brain = createLiveBrain({ key, baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", setup, tools, events, models: [LIVE_MODELS[0]!], connect: listen, redact: logger.redact});
     return brain;
   },
@@ -184,8 +187,8 @@ const session = openDive("probe", { screen: { x: 0, y: 0, w: 1920, h: 1040 }, sc
 }, () => { over = true; why = "Dive closed"; });
 async function picture(look?: number): Promise<void> {
   if (++pictures > 600) { over = true; why = "600 pictures"; return; }
-  const now = Date.now(), d = await ask("shot") as string;
-  if (!over) session.from({ t: "frame", d, at: now, ...(look === undefined ? {} : { look }), windows: [] });
+  const now = Date.now(), d = await ask("shot") as string | null;
+  if (!over && d) session.from({ t: "frame", d, at: now, ...(look === undefined ? {} : { look }), windows: [] });
 }
 
 if (dry) {
@@ -197,8 +200,9 @@ if (dry) {
     const [, n, type] = /answer \(the numbers[^\n]*\n(?:Asked:[^\n]*\n)?(\d+)\. (\w+)/.exec(said) ?? [], cut = /scroll with amount (-?\d)/i.exec(said)?.[1], steps = !n && cut ? [{ do: "scroll", amount: Number(cut) }] : n ? [{ do: type === "Edit" ? "type" : "click", control: Number(n), target: "answer", ...(type === "Edit" ? { text: "12" } : {}) }]
       : ends ? [{ do: "click", x: 150, y: 960, target: "Submit test", effect: "sends" }] : [{ do: "scroll", amount: 9 }];
     if (ends && !n) { const b = ((await ask("list")) as Listed[]).find((x) => x.name === "Submit test"); if (b) Object.assign(steps[0]!, { x: Math.round(b.x / 1.92), y: Math.round(b.y / 1.04) }); }
+    const t0 = Date.now();
     said = String(Object.values(await pretend!.call({ id: "1", name: "act", args: { steps: steps.map((x) => ({ effect: "nothing", ...x })) } }))[0]);
-    if (process.env.LOUD) print(JSON.stringify(steps), "->", said.slice(0, 600));
+    if (process.env.LOUD) print(JSON.stringify(steps), "->", said.slice(0, 600), `(${Date.now() - t0} ms)`);
     ends = /goes no further/.test(said) ? 1 : 0;
   }
   const s = await state(), n = s.answers.filter(Boolean).length;
@@ -219,7 +223,7 @@ if (dry) {
     if (s.sent) { why = "handed in"; await sleep(8000); break; }
   }
   const s = await state();
-  if (url) print(`RESULT ${level}, ${title}: ${s.answers.filter(Boolean).length} of ${s.answers.length} answered, ${s.right} right; ended: ${why}; ${acts} calls, ${pictures} pictures, ${thoughts} times thought (${lost} without an answer), ${Math.round((Date.now() - began) / 1000)} s, ${tokens()}`);
+  if (url) print(`RESULT ${level}, ${title}: ${s.answers.filter(Boolean).length} of ${s.answers.length} answered, ${s.right} right; ended: ${why}; ${acts} calls, ${pictures} pictures, ${thoughts} times thought (${lost} without an answer), ${Math.round((Date.now() - began) / 1000)} s, ${tokens()}${hung ? `, the page program did not answer ${hung} times` : ""}`);
   if (url) for (const w of wrong) print("WRONG", w);
   const right = url ? 0 : QUESTIONS.filter((q, i) => s.answers[i]?.trim().toLowerCase() === q.right.toLowerCase()).length;
   if (school || essay) print("answers", JSON.stringify(s.answers));
