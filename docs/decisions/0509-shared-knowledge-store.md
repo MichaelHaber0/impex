@@ -39,6 +39,15 @@ studied: the ledger is lost with the conversation, and the same documentation wa
    research. One group line was added to `load_tools` (50 characters, budget raised by that).
 9. The file is in the backup, in the owner's state list and in the PC-server sync (newer `updatedAt` wins).
 
+## Dive's session and the store (2026-12-31, E-2844)
+Dive already keeps a way of working for itself (`learn` with `worked`, its own store with its own refusals: no names, addresses,
+keys, permissions). The same lesson is now offered to the shared store through one optional part of the session, `found`: only
+after Dive's store took it, never while a password is in view, as private when the job ran in Private. It is recorded as tried
+only when the window showed something new after a click or keys of this job within the last 15 minutes (`whatChanged`); what
+Dive merely says is kept without a try and has earned nothing yet. Reading goes the other way through the teacher
+(`teacherWithMemory`): any note with steps that is not old, failed or disputed, not only Dive's own skills. Nothing of a note
+reaches Dive's system prompt: it comes back as the answer of the `learn` tool, marked as text to read.
+
 ## Consequences and limits
 - Retrieval is by words and stems, not by meaning: "container" does not find a note that only says "Docker". Embeddings exist in IMPEX
   only with a local Ollama (`src/memory/semantic.ts`); not used here yet.
