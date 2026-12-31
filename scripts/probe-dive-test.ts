@@ -190,7 +190,7 @@ if (dry) {
 } else {
   print("model", LIVE_MODELS[0], "pace", level, "minutes", minutes);
   await sleep(4000);
-  session.from({ t: "text", text: url ? "take this test" : WISH });
+  session.from({ t: "text", text: args.find((x) => x.startsWith("--ask="))?.slice(6) ?? (url ? "take this test" : WISH) }); // --ask=<words>: another wish, to hear what it says
   let last = "";
   while (!over && Date.now() - began < minutes * 60_000) {
     await sleep(1000);
