@@ -12,6 +12,7 @@ is kept as an idea for the day the owner asks for more.
 ## Done, newest first (nothing is in progress)
 | Task | Owner | Status | Evidence / next |
 |-|-|-|-|
+| App reminders as iMessages on the owner's linked phone (ADR-0519, E-2880..E-2883; owner's ask of 2026-12-31) | Claude | review | branch `claude/project-thread-cneu0z`; `imessage-link-adr0519.test.ts`; open: a real phone (E-2881) |
 | Connected accounts for IMPEX and Dive, part 1: account list, Google permissions one by one, YouTube (ADR-0514, E-2850..E-2856; owner's specification of 2026-12-31) | Claude (accounts thread) | review | branch `claude/project-thread-9du7qx`; pretend Google only; next: security review, the owner's real sign-in, Dive, the account page |
 | Importing memory from ChatGPT or Claude has a place in the app and reads real-shaped answers (ADR-0503, E-2780..E-2783; owner's ask of 2026-12-31) | Claude | review | branch `claude/project-thread-mmc7um`; `memory-import-adr0503.test.ts`, the page in a headless Chrome |
 | T3 Code inside the IMPEX app for Windows and Mac, with low memory use (ADR-0491, E-2700..E-2703; owner's ask of 2026-12-30) | Claude (T3 Code thread) | done | branch `claude/project-thread-u9pt2h`; `t3code.test.ts`, `scripts/check-t3code.cjs`, `t3code.yml` on Windows, Mac and Linux |

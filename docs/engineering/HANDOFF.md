@@ -53,6 +53,14 @@ Format:
 - Reviewed 2026-12-31: E-2741 to E-2747 found and fixed in the same PR (`every-job-goes-on-review-e2741.test.ts`); also `src/brain/hesitation.ts` (`wantsASay`, `leftToHim`), `src/shared/his-answer.ts` (`endsAskingHim`),
   `src/shared/asks.ts` (`asksWhether`), `src/brain/evidence.ts` (`Unsettled.command`), `src/http/server.ts` (a handed-over job hears of no wait).
 - Open: the public number has a loop of its own (`src/public/conversation.ts`) and is not reached by this. Next free: E-2753, ADR 0497. E-2752 (reviewer's third patch, applied unchanged): `ordersTheCure` reads requests through `askedFor`, not words.
+## 2026-12-31: App reminders as iMessages on the owner's linked phone (Claude Code, branch claude/project-thread-cneu0z; ADR-0519, E-2880..E-2883)
+- Changed: new `src/public/app-link.ts` (the line: register, code, send into the tied chat only, state, wait), `src/notify/imessage-link.ts` (the app: number, code,
+  notifier channel `imessage`, kept retries, states), `src/photon/app-chat.ts` (his texts answered by his app after "use my app"), routes `/v1/imessage*`, a tile on
+  the Connections page, `IMPEX_IMESSAGE_URL`, the line's host in the egress list, one sentence in the schedule tool. Small additions in `imessage-os.ts`, `imessage.ts`, `outbox.ts`.
+- Verified: `imessage-link-adr0519.test.ts` 10 pass: the real line and app code over loopback with Photon as a stub, one of them in headless Chrome through the page
+  and the real scheduler. `npm run check`: see the PR.
+- Not verified: any real phone, Photon itself, the server's egress fence with the new host, delivery receipts from Photon (stubbed), a long two-way talk on a free model.
+- Open: E-2881 (the owner links his phone and presses the test button). The sender is the IMPEX number; his own Apple account needs an always-on Mac (E-2882).
 
 ## 2026-12-31: IMPEX for Linux, with Dive's hands (Claude Code, branch claude/project-thread-480yeq; E-2760..E-2765, ADR-0500, ADR-0501)
 - Changed: `src/desktop/mac/{main,updates}.cjs` know Linux (`kind`, `~/.local/share/IMPEX`, `/proc`, a menu entry); `electron/main.cjs` (the Linux app is its own
@@ -115,10 +123,3 @@ Format:
 - Not reached: 0% on AI detectors. 27 of 29 rewrites are still called AI by one of them. No text or setting may claim it.
 - Not verified: Dive's setting with Google's real model or on the owner's PC; GPTZero, ZeroGPT, Turnitin.
 - Open: review. Builds on PR #431 and goes after it.
-
-## 2026-12-30: Dive finds what it clicks, shows what it sees, can think slowly (Claude Code, PR #431; ADR-0483, ADR-0484, E-2670..2673)
-- Changed: `src/dive/` (`aim.ts`, `think.ts` new; session, steps, both helpers), `src/app.ts`, `sight.js` in the bar, `scripts/dive-aim-check.ts`. "Careful" sends no thinking level any more; a tool `think` asks a free chat model.
-- Verified: all Dive tests with a pretend model and pretend page ; the probe's dry run in a real browser page.
-- Not verified: a real thinking model, a real school page, two monitors on real Windows.
-- Real runs before this (fast pace): 6452c852 12 of 12 answered, 11 right, 145 s; 1080b842 12 of 12, 6 right, 57 s; a6fb9f68 12 of 12 right three times, 40 to 49 s; with thinking 0 of 12 twice.
-- Open: review, release.

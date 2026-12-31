@@ -27,9 +27,9 @@ export const ONLY_WHERE_MISSING: readonly string[] = ["directives.json", "alert-
 const FOLDERS = ["sessions", "exports"] as const;
 /** What is in `data/` and in no backup, by reason; backup.test.ts fails on a name of own-state.ts that is in no list here. */
 export const NOT_IN_IT: ReadonlyArray<readonly [why: string, names: RegExp]> = [
-  ["a key or a sign-in", /^(?:connections(?:\.device)?|model-keys|paid-claude|account|push|hooks|safeword|safeword-local|dive|dive-phone|iphone-shortcuts)\.json$|\.key$|^vault\.json\.sealed$|^pc-bridge\.ready$/],
+  ["a key or a sign-in", /^(?:connections(?:\.device)?|model-keys|paid-claude|account|push|imessage-link|hooks|safeword|safeword-local|dive|dive-phone|iphone-shortcuts)\.json$|\.key$|^vault\.json\.sealed$|^pc-bridge\.ready$/],
   ["says what IMPEX may do; it is never set by a file", /^(?:authorizations|directives-held|pc-control|playbook-go-aheads|playbook-go-ahead-counts|halt|settings|task-resume)\.json$|^tasks-open\.jsonl$/],
-  ["work or messages that are under way: brought back, they would be done or sent twice", /^(?:recovery|initiative|observers|rehearsals|photon-queue|telegram-queue|whatsapp-queue|photon-chats|telegram|whatsapp|email|quiet-held|email-sent|telegram-offset|photon-welcomed)\.json$|^photon-receipts\.sqlite$/],
+  ["work or messages that are under way: brought back, they would be done or sent twice", /^(?:recovery|initiative|observers|rehearsals|photon-queue|imessage-link-queue|imessage-link-chats|telegram-queue|whatsapp-queue|photon-chats|telegram|whatsapp|email|quiet-held|email-sent|telegram-offset|photon-welcomed)\.json$|^photon-receipts\.sqlite$/],
   ["a record or a measurement of this computer", /\.jsonl$|^(?:notify-history|claude-spend|code-scores|model-(?:limits|rotation|scout|speed|stress)|health|accounts-health|automations|second-opinion|research-cache|pet|self-update)\.json$|^(?:relaunch-last\.log|impex\.lock|observer-hooks|account-before)$/],
   ["programs, and the businesses' own books", /^(?:maintenance|adapters|tools|businesses|self-heal|backups|restore)\/|^(?:business\.db|engineering\.sqlite)$/],
   ["goes back by \"undo that\"", /^changes\.json$/],

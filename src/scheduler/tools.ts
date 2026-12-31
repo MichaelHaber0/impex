@@ -56,7 +56,7 @@ export function scheduleTools(schedule: Schedule, came?: () => readonly Came[], 
     name: "schedule_task",
     description:
       "Schedule a task for IMPEX to run on its own later (once or repeating); the result is sent to Michael in the IMPEX window and via phone notifications. " +
-      "Use it for reminders and recurring reports. A reminder ALWAYS uses message (the words to send) and, for \"in N minutes\", in_seconds. For \"tell me when / if / whenever / as soon as X\" about a web page or price changing, a feed or site posting something new, an email arriving, a file landing in a folder, or a site going down: ALWAYS use trigger (checked free by code, no time needed); quiet=true watches are only for things no trigger can see. Michael is asked to approve each new schedule.",
+      "Use it for reminders and recurring reports. A reminder reaches him by itself in the IMPEX window and on his phone (as an iMessage when his phone is linked): \"text me\", \"send me an iMessage at 9\" and \"remind me\" are all this tool. A reminder ALWAYS uses message (the words to send) and, for \"in N minutes\", in_seconds. For \"tell me when / if / whenever / as soon as X\" about a web page or price changing, a feed or site posting something new, an email arriving, a file landing in a folder, or a site going down: ALWAYS use trigger (checked free by code, no time needed); quiet=true watches are only for things no trigger can see. Michael is asked to approve each new schedule.",
     risk: "reversible", // not granted: creating future autonomous work always asks
     keepsText: true,
     input,

@@ -2403,6 +2403,23 @@
     "E-2839"
    ],
    "gaps": "Live on keyless free models in a container on 2026-12-31: the learns-by-doing job failed twice (two faults of IMPEX, repaired) and passed on the third run (docs/evals/learning-live-2026-12-31.md). No live model followed the line on a second failure. The Learned tab was checked by hand in headless Chromium on practice data, not in the installed window. Dive's session is not watched."
+  },
+  {
+   "id": "imessage-app-reminders",
+   "area": "channels",
+   "name": "App reminders as iMessages on the person's own linked and verified phone (ADR-0519)",
+   "status": "experimental",
+   "paths": [
+    "src/notify/imessage-link.ts",
+    "src/public/app-link.ts",
+    "src/photon/app-chat.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/imessage-link-adr0519.test.ts"
+    ]
+   },
+   "gaps": "Proven against a stub of Photon only: no real phone has texted a link code or received a reminder (E-2881). The sender is the IMPEX number, not the person's own Apple account (E-2882)."
   }
  ]
 }

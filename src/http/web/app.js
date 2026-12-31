@@ -1953,6 +1953,78 @@ async function renderView(view) {
 
   if (view === "connections") {
     const page = pageHead(root, "Connectors", "Connect a Google account, a hosted MCP connector, or an HTTPS API. You can also ask IMPEX to connect from chat.");
+    // His phone by iMessage (ADR-0519): link the number with a code texted from the phone, test, disconnect. The sender is the IMPEX number.
+    const im = el("details", "tile");
+    im.appendChild(el("summary", "", "iMessage reminders"));
+    const imStatus = el("p", "", "Checking…");
+    const imFacts = el("div", "list");
+    const imCode = el("p", "");
+    const imForm = el("form", "list");
+    const imRow = el("label", "row");
+    imRow.appendChild(el("span", "", "Your phone number"));
+    const imPhone = el("input");
+    imPhone.name = "phone"; imPhone.type = "tel"; imPhone.autocomplete = "tel"; imPhone.placeholder = "+1 415 555 0123"; imPhone.required = true;
+    imRow.appendChild(imPhone);
+    const imLink = el("button", "btn sm go", "Link my phone");
+    imForm.append(imRow, imLink);
+    const imActions = el("div", "row");
+    const imCheck = el("button", "btn sm", "Check now"), imTest = el("button", "btn sm go", "Send a test iMessage"), imOff = el("button", "btn sm", "Disconnect"), imReminders = el("button", "btn sm", "Scheduled reminders");
+    for (const b of [imCheck, imTest, imOff, imReminders]) { b.type = "button"; imActions.appendChild(b); }
+    const IM_STATE = { sending: "sending", retry: "waits, tried again", accepted_by_line: "accepted by the IMPEX line", sent_to_apple: "handed to Apple's network, not confirmed", delivered: "delivered", read: "read", failed: "failed", gave_up: "not sent", unconfirmed: "taken by the IMPEX line, never confirmed as sent" };
+    const showIm = (s) => {
+      const linked = s.state === "linked";
+      imStatus.textContent = ({
+        off: "iMessage reminders are switched off on this IMPEX (IMPEX_IMESSAGE_URL=off).",
+        none: "Get your reminders as real iMessages. Enter your phone number, then text the code from that phone to your IMPEX iMessage chat. The messages come from the IMPEX number, not from your own Apple account.",
+        waiting: "Waiting for the code. Text it from your phone to your IMPEX iMessage chat.",
+        linked: "Linked. Reminders you set here arrive on your phone as iMessages from the IMPEX number.",
+      })[s.state] || "";
+      imFacts.replaceChildren();
+      const fact = (a, b) => { const r = el("div", "row"); r.append(el("span", "", a), el("b", "", b)); imFacts.appendChild(r); };
+      if (s.state !== "off") {
+        fact("Connection to the IMPEX line", s.reachable ? "answers" : linked || s.state === "waiting" ? "no answer at the last try" : "not asked yet");
+        if (s.phone) fact("Linked phone", s.phone + (linked ? " (verified by a code texted from it)" : " (not verified yet)"));
+        fact("Sends as", "the IMPEX iMessage number");
+        if (linked) {
+          fact("Your texts there are answered by", s.twoWay ? "this IMPEX app" : "IMPEX on the line (text \"use my app\" to change)");
+          fact("Last message confirmed delivered", s.lastDelivered ? when(s.lastDelivered) : "none yet");
+          fact("Reminders scheduled", String(s.scheduled));
+          fact("Waiting to be sent again", String(s.pending));
+          fact("Not sent", String(s.failed));
+          for (const r of s.recent.slice(0, 5)) fact(clip(r.title || "Message", 60) + " · " + when(r.at), IM_STATE[r.state] || r.state);
+        }
+        if (s.lastError && !linked) fact("Last problem", s.lastError);
+      }
+      imForm.hidden = linked || s.state === "off";
+      imCheck.hidden = s.state !== "waiting" && !linked;
+      imTest.hidden = !linked;
+      imOff.hidden = !linked && s.state !== "waiting";
+      imReminders.hidden = !linked;
+      if (s.state !== "waiting") imCode.textContent = "";
+    };
+    const loadIm = async (fresh) => { try { showIm(await api("/v1/imessage" + (fresh ? "?fresh=1" : ""))); } catch (error) { imStatus.textContent = error.message; } };
+    im.addEventListener("toggle", () => { if (im.open) void loadIm(true); });
+    imForm.onsubmit = async (event) => {
+      event.preventDefault();
+      imLink.disabled = true;
+      try {
+        const r = await api("/v1/imessage/link", { phone: imPhone.value });
+        showIm(r.status);
+        imCode.textContent = "From " + r.phone + ", text this to your IMPEX iMessage chat within " + r.minutes + " minutes:  link " + r.code;
+      } catch (error) { imStatus.textContent = error.message; }
+      finally { imLink.disabled = false; }
+    };
+    imCheck.onclick = () => void loadIm(true);
+    imTest.onclick = async () => {
+      imTest.disabled = true;
+      try { const r = await api("/v1/imessage/test", {}); showIm(r.status); imCode.textContent = "Test: " + (IM_STATE[r.sent.state] || r.sent.state) + ". Look at your phone."; }
+      catch (error) { imCode.textContent = error.message; }
+      finally { imTest.disabled = false; }
+    };
+    imOff.onclick = async () => { try { showIm(await api("/v1/imessage", undefined, { method: "DELETE" })); imPhone.value = ""; } catch (error) { imStatus.textContent = error.message; } };
+    imReminders.onclick = () => document.querySelector('[data-view="scheduled"], [data-view="schedule"], [data-view="automations"]')?.click();
+    im.append(imStatus, imFacts, imCode, imForm, imActions);
+    page.appendChild(im);
     const photon = el("details", "tile");
     photon.appendChild(el("summary", "", "Photon Beta iMessage"));
     const photonStatus = el("p", "", "Checking pairing status…");
@@ -2081,7 +2153,7 @@ async function renderView(view) {
     // Re-render for a pending sign-in, but never while the owner is filling in a form (it wiped the Photon fields).
     const refreshConnectorStatus = () => {
       if (S.view !== "connections" || !page.isConnected) return;
-      if (photon.open || page.contains(document.activeElement) || nameIn.value || urlIn.value) {
+      if (photon.open || im.open || page.contains(document.activeElement) || nameIn.value || urlIn.value) {
         setTimeout(refreshConnectorStatus, 4000);
         return;
       }
