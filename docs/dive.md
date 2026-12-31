@@ -100,6 +100,7 @@ What you gave it word for word, code, searches, short answers and passwords stay
 ## When something is in the way
 Pages rarely look the way you described them. A cookie banner covers the form, the setting sits in a menu you did not name, the button says "Save a copy" and not "Download", the page has moved, the search finds nothing. After every step Dive is told what is new on the screen, what went away, or that nothing changed, and goes on from there: it closes what is only in the way, takes the button that means the same, looks in the menu where such a thing usually is, changes its search words.
 It tells you a price, a time or a date only when it read it on the page, and says "done" only when the page shows it. It stops and tells you what is missing when it needs what only you have: a password or a code, a personal detail it cannot find, a payment. It never makes one up.
+When it types into a field that already holds something, it is told what the field reads afterwards and puts it right before it saves.
 A plain "Subscribe" button under a newsletter you asked for is pressed. As soon as the page shows any sign of money beside it (a price, "per month", a card field, "trial", "premium"), it waits for your yes like every payment.
 
 ## You stay in charge

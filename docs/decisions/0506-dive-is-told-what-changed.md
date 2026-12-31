@@ -30,6 +30,14 @@ None of these is a fault of one page. The model reasons well enough once it know
    the user. Spending without the owner's yes stays impossible (project rule; his specification says the same).
 6. **Asking stays where his specification puts it**: a missing personal detail, a payment, a password or code nobody gave. Dive never makes one up.
 
+## Added after the real runs (2026-12-31, E-2802)
+- Nothing read off the window is left out of the lines by its name: a filter had dropped "march-2026.pdf was saved" and the answer then said nothing had changed.
+- When the window reads the same after a step, the line says so and points to the picture; it does not say the step failed.
+- Typing (`steps.ts`, `case "type"`): the answer says when a one-line field still holds the text it held before, and the act ends there. `keys` on a
+  typing step are obeyed inside the step: select all first (only in a field for writing), every other key after the text as a keys step with the step's
+  own effect, judged like any keys step. Rewriting the model's step list into other steps was tried and rejected in review: an added step has no effect
+  the model gave, and a made-up one would pass the policy unjudged.
+
 ## Not done here
 - The handover of what a finished job taught to IMPEX's shared knowledge (`found()`, ADR-0509) waits for that work to be on main.
 - The private model (`brain.kind === "private"`) keeps its own full list after each step, as before.
