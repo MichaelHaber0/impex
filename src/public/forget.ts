@@ -288,11 +288,26 @@ function together(texts: readonly string[]): string[][] {
   if (texts.length > 1) return texts.flatMap((t) => together([t]));
   return texts[0]!.split(/(?<=[.!?…])\s+|\n+/).flatMap((s) => { const n = named(s); return Array.from({ length: Math.ceil(n.length / TOGETHER) }, (_, i) => n.slice(i * TOGETHER, (i + 1) * TOGETHER)); });
 }
+const ITEM = /^\s*(?:[-•*·–]|\d{1,2}[.)])\s+\S/;
+/**
+ * Lines of a list that stand under each other say one thing together: "- Name: Gus", "- Location: Denver", "- Work: nights at
+ * a hospital" are the note "im gus, i live in denver and work nights at a hospital", which no line of them is alone (E-2966,
+ * seen live: "forget all of that" deleted nothing). Every run of two to six short items, so a list about two notes still
+ * says each of them by its own lines.
+ */
+function listRuns(text: string): string[] {
+  const out: string[] = [], lines = text.split(/\n+/), item = (l: string | undefined) => l !== undefined && l.length <= 120 && ITEM.test(l);
+  for (let i = 0; i < lines.length && out.length < 60; i++) {
+    if (!item(lines[i])) continue;
+    for (let j = i + 1; j < i + 6 && item(lines[j]); j++) out.push(lines.slice(i, j + 1).join(" "));
+  }
+  return out;
+}
 /** How the talk just before says a text: "yes", or "near" where only a part of a long sentence of IMPEX's does (E-2140). */
 type Spoken = "yes" | "near" | undefined;
 function spokenOf(before: readonly (string | undefined)[]): (text: string) => Spoken {
   // Their own message as a whole when it is short; IMPEX's answer sentence by sentence, also a short one: it has the words of many a note.
-  const texts = before.filter((t) => t !== undefined), mine = together(texts.slice(0, 1)), answer = texts.slice(1).flatMap((t) => t.split(/(?<=[.!?…])\s+|\n+/)).flatMap((x) => together([x]));
+  const texts = before.filter((t) => t !== undefined), mine = together(texts.slice(0, 1)), answer = texts.slice(1).flatMap((t) => [...t.split(/(?<=[.!?…])\s+|\n+/), ...listRuns(t)]).flatMap((x) => together([x]));
   const last = [...mine, ...answer], own = new Set(mine.map((x) => x.join(" "))), long = last.length > 1;
   const theirs = last.map((l) => own.has(l.join(" "))), all = [...new Set(last.flat())], look = lookOf(all), at = new Map<string, number[]>(all.map((w) => [w, []]));
   for (const [i, l] of last.entries()) for (const w of new Set(l)) at.get(w)!.push(i);

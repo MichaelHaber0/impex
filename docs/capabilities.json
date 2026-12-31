@@ -1323,10 +1323,11 @@
      "test/unit/call-server-voice.test.ts",
      "test/unit/voice-spare.test.ts",
      "test/unit/photon-voice-wish.test.ts",
-     "test/unit/speak-long.test.ts"
+     "test/unit/speak-long.test.ts",
+     "test/unit/public-voice-adr0531.test.ts"
     ]
    },
-   "gaps": "The call ran in a real browser with real speech and a scripted model (docs/omni/voice.md), once on an iPhone, silent both ways (E-1223; fixed, not yet heard on a phone); voice:smoke not run; on the public iMessage line each account gets its own call (ADR-0345), mocked, no call from a phone yet; phone and FaceTime calls to the shared line are impossible at $0."
+   "gaps": "The call ran in a real browser with real speech and a scripted model (docs/omni/voice.md), once on an iPhone, silent both ways (E-1223; fixed, not yet heard on a phone); voice:smoke not run; on the public iMessage line each account gets its own call (ADR-0345), mocked, no call from a phone yet; the public line's own voice is Google's free text-to-speech through the broker's Gemini key (ADR-0531, E-2960): four live requests with the line's key answered in 2.2 to 2.9 s, no voice note or call heard on a phone, daily limit unknown; phone and FaceTime calls to the shared line are impossible at $0."
   },
   {
    "id": "native-email",
@@ -1438,6 +1439,7 @@
      "test/unit/public-line-hardening.test.ts",
      "test/unit/public-line-load.test.ts",
      "test/unit/public-line-abilities.test.ts",
+     "test/unit/public-line-e2961.test.ts",
      "test/unit/public-line-conversations.test.ts",
      "test/unit/public-conversations.test.ts",
      "test/unit/public-true-words.test.ts",

@@ -33,6 +33,8 @@ export interface Person { name: string; phone: string; user: string; space: stri
 export interface WorldOptions {
   /** `provider/model` ids, tried by the gate as in production (same tier, least used first). */
   models: string[];
+  /** Those of `models` that see pictures. */
+  sees?: string[];
   /** Open endpoints that must answer (IMPEX_BROKER_KEYLESS). */
   keyless?: string;
   /** Writes a recording down. Default: the stand-in below, which knows what the pretend phone said. */
@@ -71,7 +73,7 @@ export async function openWorld(o: WorldOptions) {
   const pool = o.pool ?? { requestsPerDay: 100_000, tokensPerDay: 1e9 };
   // Treated as a normal provider, not a last resort, so tools and memory are used as they are with Groq and Gemini.
   const policies: ProviderPolicy[] = [...new Set([...split.map((s) => s.provider), "groq"])].map((provider) => ({ provider, endUsers: "allowed", trainsOnPrompts: provider === "groq" ? false : "unknown", pool }));
-  const candidates: Candidate[] = split.map((s) => ({ ...s, price: { input: 0, output: 0 }, tier: "efficient", context: 128_000, tools: true }));
+  const candidates: Candidate[] = split.map((s) => ({ ...s, price: { input: 0, output: 0 }, tier: "efficient", context: 128_000, tools: true, ...(o.sees?.includes(`${s.provider}/${s.model}`) ? { vision: true } : {}) }));
   const calls: ModelCall[] = [];
   const heardOf = new Map<number, string>(); // what the pretend phone recorded, by the recording's length (the stand-in's ear)
   const transports = o.scripted ? new Map<string, Pick<ProviderAdapter, "complete">>() : modelTransports({ IMPEX_BROKER_KEYLESS: o.keyless ?? "kilo,pollinations,llm7,zen,horde" });

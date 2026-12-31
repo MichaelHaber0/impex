@@ -45,7 +45,7 @@ import { researchTool } from "./research.ts";
 import type { AccountState } from "./account-state.ts";
 import { listsBear } from "./lists.ts";
 import { asksBack, claimsDeleted, CORRECTED, NOTHING_DELETED, outsideClaim, saysAllGone, saysForgotten, saysIDeleted, tookTheOrder, unbackedClaims, type Told } from "./claims.ts";
-import { added, asDocument, AT_ONCE, CALL_FIRST_MS, CALL_LOOKUP_MS, CALLS_KEPT, CLOSING_MS, CLOSING_TRIES, closingRequest, fullSentences, GO_ON, GO_ON_MS, GO_ONS, goesInCircles, inParts, inShort, LOOKUP_MS, LOOKUP_ROUNDS, LOOKUPS, LOOKUPS_AT_ONCE, NO_MORE_LOOKUPS, NOT_YET, notTwice, REPLY_CHARS, ROUNDS, shortened, TALK_CHARS, THE_REST, wantsLongText, whatIsUnsure, whatWasDone, withoutHandles, withoutToolNames, type Step } from "./closing.ts";
+import { added, asDocument, AT_ONCE, CALL_FIRST_MS, CALL_LOOKUP_MS, CALLS_KEPT, CLOSING_MS, CLOSING_TRIES, closingRequest, fullSentences, GO_ON, GO_ON_MS, GO_ONS, goesInCircles, ownOrigin, saidOnce, inParts, inShort, LOOKUP_MS, LOOKUP_ROUNDS, LOOKUPS, LOOKUPS_AT_ONCE, NO_MORE_LOOKUPS, NOT_YET, notTwice, REPLY_CHARS, ROUNDS, shortened, TALK_CHARS, THE_REST, wantsLongText, whatIsUnsure, whatWasDone, withoutHandles, withoutToolNames, type Step } from "./closing.ts";
 import { clockLine, sayWhen, span, timezoneTool, worldClock } from "./clock.ts";
 import { hasOwnShortcut, notConnected, phoneLine, phoneTools, type Phones } from "./iphone.ts";
 import { modelTestTool, type ModelTest } from "./model-test.ts";
@@ -152,7 +152,7 @@ const TEXT_PART = "Anything the user must read or tap (a link, an address, a lis
 const LINE_CALL_STYLE = `This is a live voice call the user opened from this chat, and your answer is read aloud. Their words were transcribed, so allow for misheard ones. Do the work fully, then answer in one to three short, warm, plain spoken sentences: no lists, markdown or emoji. ${TEXT_PART}`;
 const NOTE_STYLE = `The user wants this answer as a voice note: your reply is read out and sent as one, so write exactly the words to be spoken, in plain sentences, at most 150 words. ${TEXT_PART} Never say you cannot send audio.`;
 /** A step of a longer job: nobody is there to answer. */
-const BACKGROUND_STYLE = " You are working on a job in the background: nobody can answer a question now, so decide sensibly and say what you assumed. Reply in plain text.";
+const BACKGROUND_STYLE = " You are working on a job in the background: nobody can answer a question now, so decide sensibly and say what you assumed. IMPEX itself texts your reply to the user: write the result, and never say that you cannot text or message them. Reply in plain text.";
 const FINDING_TOOLS = new Set(["calculate", "search_memory", "research", "web_search", "read_page", "get_weather", "exchange_rate", "news"]);
 const MAKERS = ["make_file", "make_slides", "make_event", "make_contact", "make_qr", "make_chart", "make_animation", "make_sound", "make_picture", "run_program"] as const;
 /** The map is not among them: its rules allow what a person asks for now, not questions that come back by themselves. */
@@ -530,9 +530,26 @@ export class PlatformChat {
 
   /** What the call page may do for this account now: write down speech, speak with the server's voice. */
   callAbilities(account: string, privateRequest = false): { listen: boolean; speak: boolean } {
+    const sp = this.speech, hidden = privateRequest || this.store.tenant(account).isPrivate();
+    const ok = (provider: string | undefined) => Boolean(provider && (provider === "local" || this.gate.providerAllowed(provider, hidden)));
+    return { listen: ok(sp?.provider), speak: this.voices(hidden).length > 0 };
+  }
+
+  /** The providers that may speak for such a request, the preferred one first: those the owner's provider file allows (ADR-0531). */
+  private voices(privateRequest: boolean): string[] {
     const sp = this.speech;
-    const ok = (provider: string | undefined) => Boolean(provider && (provider === "local" || this.gate.providerAllowed(provider, privateRequest || this.store.tenant(account).isPrivate())));
-    return { listen: ok(sp?.provider), speak: Boolean(sp?.synthesize) && ok(sp?.speakProvider) };
+    if (!sp?.synthesize) return [];
+    return (sp.speakProviders ?? (sp.speakProvider ? [sp.speakProvider] : [])).filter((p) => p === "local" || this.gate.providerAllowed(p, privateRequest));
+  }
+
+  /** One piece of text as sound, by the first allowed voice that makes it: one that is not connected or at its limit is no reason for silence. */
+  private async say(text: string, signal: AbortSignal | undefined, privateRequest: boolean): Promise<{ audio: Buffer; mime: string }> {
+    let failed: unknown = new Error("No voice here.");
+    for (const provider of this.voices(privateRequest)) {
+      try { return await this.speech!.synthesize!(text.slice(0, 400), signal, { provider, ...(privateRequest ? { private: true } : {}) }); }
+      catch (e) { if (signal?.aborted) throw e; failed = e; }
+    }
+    throw failed;
   }
 
   /** Why nothing this account says is written down now (suspended, or the day's free listening is used up), in words for the person; undefined when it is. */
@@ -559,8 +576,9 @@ export class PlatformChat {
   }
   /** The line's one voice, shared by every call; who may use it, and how much, is takeCallVoice's business. */
   readonly lineVoice = {
-    speechEngine: (): "cloudflare" | undefined => this.speech?.synthesize && this.speech.speakProvider && (this.speech.speakProvider === "local" || this.gate.providerAllowed(this.speech.speakProvider, false)) ? "cloudflare" : undefined,
-    speak: (text: string, signal?: AbortSignal): Promise<{ audio: Buffer; mime: string }> => this.speech!.synthesize!(text.slice(0, 400), signal),
+    // "cloudflare" stands for "a voice from elsewhere" in the call code's own list of engines, whichever provider it is.
+    speechEngine: (): "cloudflare" | undefined => this.voices(false).length ? "cloudflare" : undefined,
+    speak: (text: string, signal?: AbortSignal): Promise<{ audio: Buffer; mime: string }> => this.say(text, signal, false),
   };
 
   /** One sentence of IMPEX's reply as audio from the server's voice; undefined when there is none (the page then uses the device's voice). */
@@ -569,7 +587,7 @@ export class PlatformChat {
     if (!this.callAbilities(account, privateRequest).speak) return { limited: "no-voice" };
     if (!this.budget.take(account, "call_speak", ALLOWANCES.call_speak)) return { limited: "user-limit" };
     try {
-      return await this.speech!.synthesize!(text.slice(0, 400), AbortSignal.any([AbortSignal.timeout(15_000), ...(o.signal ? [o.signal] : [])]), { private: privateRequest });
+      return await this.say(text, AbortSignal.any([AbortSignal.timeout(15_000), ...(o.signal ? [o.signal] : [])]), privateRequest);
     } catch { return { limited: "voice-busy" }; }
   }
 
@@ -1099,7 +1117,7 @@ export class PlatformChat {
         const calls: ToolCall[] = plainOnly || closing ? [] : (res.toolCalls ?? []).slice(0, CALLS_KEPT);
         if (!calls.length) {
           if (only) break;
-          reply = added(written, res.text.trim());
+          reply = added(written, ownOrigin(saidOnce(res.text.trim(), text), text));
           if (goesInCircles(written + reply, text)) reply = "";
           unfinished = Boolean(reply) && res.stopReason === "max_tokens";
           if (unfinished) {
@@ -1251,8 +1269,9 @@ export class PlatformChat {
       const card = [...cards.values()].map((c) => notSaid(c, reply)).filter(Boolean).join("\n\n");
       if (this.work?.status(account)) did.add("list_jobs"); // one does run or wait
       const toBeClear = (r: string): string[] => {
+        // A short answer to an order for a file is all about that file, unless a job for it was started in this turn: "Done." is then said of the start (E-2965).
         const untrue = promised(r);
-        const claims = bg ? [] : unbackedClaims(r, bears(r), Boolean(this.phones), unsure, { text: typed, photos: handy.length > 0 || PDF_WORDS.test(text) || PHOTO_WORDS.test(text), ...(!o.voice && [...back, text].some(ordersFile) ? { file: request, onlyThat: Boolean(madeNone()) && r.length < 200 } : {}), known: (u) => web.vouched.has(u) || web.listed.has(u), earlier, waits: (said) => standsBehind(said, { waiting: waiting(), now: this.now(), ...(own() ? { zone: own()! } : {}) }) });
+        const claims = bg ? [] : unbackedClaims(r, bears(r), Boolean(this.phones), unsure, { text: typed, photos: handy.length > 0 || PDF_WORDS.test(text) || PHOTO_WORDS.test(text), ...(!o.voice && [...back, text].some(ordersFile) ? { file: request, onlyThat: Boolean(madeNone()) && r.length < 200 && !did.has("start_job") && !did.has("schedule_job") } : {}), known: (u) => web.vouched.has(u) || web.listed.has(u), earlier, waits: (said) => standsBehind(said, { waiting: waiting(), now: this.now(), ...(own() ? { zone: own()! } : {}) }) });
         return untrue ? withReminder(claims, untrue.note) : claims;
       };
       const modelSaid = card ? reply : undefined; // what the model said: the card's own words claim nothing
