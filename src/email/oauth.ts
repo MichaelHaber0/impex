@@ -11,11 +11,13 @@ export function pkce(): { verifier: string; challenge: string } {
   return { verifier, challenge: createHash("sha256").update(verifier).digest("base64url") };
 }
 
-export function buildAuthUrl(o: { clientId: string; redirectUri: string; state: string; codeChallenge: string; scope?: string; chooseAccount?: boolean }): string {
+export function buildAuthUrl(o: { clientId: string; redirectUri: string; state: string; codeChallenge: string; scope?: string; chooseAccount?: boolean; /** Keep what he allowed before (Google's incremental authorization). */ includeGranted?: boolean; /** The account to offer first. */ loginHint?: string }): string {
   const q = new URLSearchParams({
     client_id: o.clientId, redirect_uri: o.redirectUri, response_type: "code", scope: o.scope ?? GMAIL_SCOPE,
     access_type: "offline", prompt: o.chooseAccount ? "select_account consent" : "consent", state: o.state, code_challenge: o.codeChallenge, code_challenge_method: "S256",
   });
+  if (o.includeGranted) q.set("include_granted_scopes", "true");
+  if (o.loginHint) q.set("login_hint", o.loginHint);
   return `${AUTH_URL}?${q.toString()}`;
 }
 

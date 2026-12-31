@@ -379,6 +379,7 @@ export interface OrchestratorOptions {
 }
 
 const RECENT_SAID = 30; // messages of the conversation in which a line he typed a moment ago is looked for
+const HANDED_MS = 15 * 60_000; // the server waits 20 minutes for a job it handed to this PC (src/bridge.ts): after this long it is not sent back to work, so its answer arrives (E-2747)
 const MEMORY_IN_PROMPT = 24; // with more than this, the standing instructions and the notes that match the request (ADR-0027)
 export { MEMORY_IN_PROMPT };
 
@@ -773,7 +774,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(h.ask ? { ask: h.ask } : {}),
           ...(access ? { fullAccess: access } : {}),
           ...(h.onWait ? { onWait: h.onWait } : {}),
-          ...(opts.persist ? { persist: opts.persist } : {}),
+          ...(opts.persist && h.unattended !== GOAL_RUN ? { persist: h.handed ? { ...opts.persist, forMs: HANDED_MS } : opts.persist } : {}), // a goal has its own rounds and its own waiting (ADR-0454)
           onRecord: (record) => {
             lastTasks.set(session.id, { status: record.status, ...(record.plan && !trial ? { plan: record.plan } : {}) });
             if (!trial) opts.onTaskRecord?.(record); // nothing is learned from calls that were never made

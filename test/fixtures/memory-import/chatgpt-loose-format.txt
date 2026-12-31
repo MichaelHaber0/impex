@@ -1,0 +1,22 @@
+Sure! Here is what I know about you.
+
+**MEMORY FOR IMPEX**
+
+**Facts**
+
+1. **Fact:** The user's name is Sam Rivera.
+2. **Fact:** The user lives in Austin, Texas.
+3. **Fact:** The user works as a product designer.
+4. **Fact:** The user has a dog named Biscuit.
+5. **Fact** – The user is vegetarian.
+6. Fact - The user runs an Etsy shop.
+
+**Preferences**
+
+7. **Preference:** The user prefers concise answers.
+8. **Preference:** The user likes examples in TypeScript.
+9. The user prefers answers without emojis.
+
+**END OF MEMORY**
+
+Is there anything else you'd like me to include?

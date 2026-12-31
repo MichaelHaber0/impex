@@ -580,6 +580,11 @@ export function createIMessagePilot(o: {
       if (row.phone !== s.phone || row.line !== s.linePhone || row.space !== s.spaceId || row.agent !== s.line) return undefined;
       return row.account;
     },
+    /** Whether this active account's chat is with that phone number (ADR-0519). */
+    ownsPhone(account: string, phone: string): boolean {
+      const row = line(handleOf(phone));
+      return row !== undefined && row.state === "active" && row.account === account && row.phone === phone;
+    },
     /** The time zone the phone number of an active account suggests; the number itself stays in here (E-1883). */
     likelyZone(account: string): string | undefined {
       const row = read(db.prepare("SELECT * FROM imessage_lines WHERE account = ? AND state = 'active'").get(account));

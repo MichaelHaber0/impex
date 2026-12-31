@@ -108,6 +108,8 @@ export interface Config {
    * setting as written (unset: undefined); the server's public address.
    */
   web: { hosts: string[]; tunnel: boolean; trustProxy?: string; publicUrl?: string; /** IMPEX_WINDOW_CHECK (ADR-0408), on unless "off": who has only the sign-in code looks and stops. */ windowCheck: boolean };
+  /** The IMPEX iMessage line his phone is linked through (ADR-0519); undefined: IMPEX_IMESSAGE_URL=off. */
+  imessageUrl?: string;
   /** Where the desktop app's IMPEX account is kept (ADR-0424); undefined: IMPEX_ACCOUNT_URL=off. */
   accountUrl?: string;
   /** "auto" (default) = chosen by remaining credit (ADR-0015); anything else is used exactly as given. */
@@ -252,13 +254,13 @@ function isLoopbackEndpoint(value: string): boolean {
 }
 
 /** The password never goes there, but the login does: encrypted on the way, except to this computer itself. */
-function accountUrlOf(set: string, problems: string[]): string | undefined {
+function accountUrlOf(set: string, problems: string[], name = "IMPEX_ACCOUNT_URL"): string | undefined {
   if (set.toLowerCase() === "off") return undefined;
   try {
     const u = new URL(set);
     if (u.protocol === "https:" || (u.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(u.hostname))) return u.origin;
   } catch { /* said below */ }
-  problems.push("IMPEX_ACCOUNT_URL: expected an https address, or off");
+  problems.push(`${name}: expected an https address, or off`);
   return undefined;
 }
 
@@ -341,6 +343,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   for (const u of [publicUrl, clean(env.IMPEX_SITES_URL), clean(env.IMPEX_WEB_PUBLISH_URL)]) if (u) httpHosts.push(u);
   const trustProxySetting = clean(env.IMPEX_TRUST_PROXY);
   const accountUrl = accountUrlOf(clean(env.IMPEX_ACCOUNT_URL) ?? row("IMPEX_ACCOUNT_URL").default!, problems);
+  const imessageUrl = accountUrlOf(clean(env.IMPEX_IMESSAGE_URL) ?? row("IMPEX_IMESSAGE_URL").default!, problems, "IMPEX_IMESSAGE_URL");
   const telegramToken = clean(env.TELEGRAM_BOT_TOKEN);
   // Empty unless set (ADR-0103): a new install must not allow someone else's chat. Until set, the bot only tells each sender their own chat id.
   const chatIdsRaw = clean(env.IMPEX_TELEGRAM_CHAT_IDS) ?? "";
@@ -507,6 +510,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
       // A phone that comes in through the quick tunnel shows no more than the code, and any program can write what the tunnel writes: there everything goes on as before.
       windowCheck: clean(env.IMPEX_WINDOW_CHECK)?.toLowerCase() !== "off" && (clean(env.IMPEX_TUNNEL)?.toLowerCase() !== "on" || Boolean(publicUrl)) }),
     ...(accountUrl ? { accountUrl } : {}),
+    ...(imessageUrl ? { imessageUrl } : {}),
     telegramChats: Object.freeze(telegramChats) as number[],
     autonomy,
     ownGitOwners: Object.freeze(ownGitOwners) as string[],

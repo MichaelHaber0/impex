@@ -590,10 +590,14 @@ export interface ToolHooks {
   after(tool: string, input: unknown, result: { ok: boolean; output: string }, sessionId?: string): void;
 }
 
-export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; guard?: (name: string, input: unknown, risk: Risk) => string | undefined; hooks?: ToolHooks; paid?: PaidCheck; conceal?: (text: string) => string; around?: Around } = {}): ToolRegistry {
+export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; guard?: (name: string, input: unknown, risk: Risk) => string | undefined; hooks?: ToolHooks; paid?: PaidCheck; conceal?: (text: string) => string; around?: Around; stuck?: (m: { tool: string; sessionId?: string | undefined; message: string; errorClass?: ErrorClass | undefined }) => string | undefined } = {}): ToolRegistry {
   /** What no tool may show a model, in an answer or in an error (ADR-0408). */
   const shown = o.conceal ?? ((text: string) => text);
   const map = new Map<string, Tool>();
+  /** A code-written line for a call that failed again (ADR-0511); whoever gives it never breaks a call. */
+  const stuckLine = (tool: string, sessionId: string | undefined, message: string, errorClass?: ErrorClass): string => {
+    try { const line = o.stuck?.({ tool, sessionId, message, errorClass }); return line ? `\n${line}` : ""; } catch { return ""; }
+  };
   const breaker = o.breaker ?? createBreaker();
   let specs: ToolSpec[] = [];
   function add(more: Tool<any>[]): void {
@@ -759,7 +763,7 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
           // A result that is not the output shape is a failure, not a success: what the tool did is not known (E-520).
           const out = checkToolOutput(tool.name, await runWithin(tool, data, ctx, o.around));
           breaker.succeeded(service);
-          return { text: noted(truncate(shown(out.text))), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.links ? { links: out.links } : {}), ...(out.source ? { source: out.source } : {}), ...(out.artifact ? { artifact: out.artifact } : {}), ...(out.artifacts ? { artifacts: out.artifacts } : {}), ...(out.card ? { card: { name: out.card.name, text: shown(out.card.text) } } : {}), ...(out.images?.length ? { images: out.images as ImagePart[] } : {}), ...(out.answer && out.failed !== true ? { answer: shown(out.answer), ...(out.unsure ? { unsure: true } : {}) } : {}), ...(out.record ? { record: wholeLines(shown(out.record)) } : {}), ...(out.outside ? { outside: true } : {}), ...(out.private === undefined ? {} : { private: out.private }), ...(out.exits ? { exits: out.exits } : {}) };
+          return { text: noted(truncate(shown(out.text))) + (out.failed === true ? stuckLine(tool.name, ctx.sessionId, out.text.slice(-600)) : ""), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.links ? { links: out.links } : {}), ...(out.source ? { source: out.source } : {}), ...(out.artifact ? { artifact: out.artifact } : {}), ...(out.artifacts ? { artifacts: out.artifacts } : {}), ...(out.card ? { card: { name: out.card.name, text: shown(out.card.text) } } : {}), ...(out.images?.length ? { images: out.images as ImagePart[] } : {}), ...(out.answer && out.failed !== true ? { answer: shown(out.answer), ...(out.unsure ? { unsure: true } : {}) } : {}), ...(out.record ? { record: wholeLines(shown(out.record)) } : {}), ...(out.outside ? { outside: true } : {}), ...(out.private === undefined ? {} : { private: out.private }), ...(out.exits ? { exits: out.exits } : {}) };
         } catch (e) {
           const full = shown(describeThrown(e));
           // The service's own words, cut at the same cap as an answer: an error page must not spend a free model's minute (E-402).
@@ -785,7 +789,8 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
           const advice = guidance(errorClass, tool.repeatSafe ? "read_only" : risk);
           const others = (countsAgainstService(errorClass, message) || errorClass === "auth") && (risk === "read_only" || tool.repeatSafe || certainlyNotDone(errorClass)) ? alternativesNote(tool) : "";
           const head = e instanceof MalformedOutput ? message : `Tool ${tool.name} failed${tried}: ${message}`;
-          return { text: `${head}${advice ? `\n${advice}` : ""}${others}`, isError: true, errorClass, ...(unknown ? { unknown: true } : {}), ...(e instanceof NotAttempted ? { rejected: true } : {}) };
+          const more = stuckLine(tool.name, ctx.sessionId, message, errorClass);
+          return { text: `${head}${advice ? `\n${advice}` : ""}${others}${more}`, isError: true, errorClass, ...(unknown ? { unknown: true } : {}), ...(e instanceof NotAttempted ? { rejected: true } : {}) };
         }
       }
     }

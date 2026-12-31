@@ -36,6 +36,7 @@ async function load() {
     login.hidden = true;
     $("title").textContent = `Connect ${draft.title}`;
     $("google").hidden = !draft.google;
+    if (draft.asks?.length) $("google").querySelector("p").textContent = `Google will ask you to allow: ${draft.asks.join("; ")}. If IMPEX already uses a Google account, choose that one.`;
     if (draft.gmailAccount) $("google").querySelector("p").textContent = `Google will ask which account to connect as "${draft.gmailAccount}". Choose that account, not your main one, and allow Gmail access.`;
     const provider = draft.keySetup;
     $("service").hidden = draft.google || Boolean(provider);

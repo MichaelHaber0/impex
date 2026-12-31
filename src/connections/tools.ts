@@ -22,6 +22,9 @@ export function describeConnection(c: ConnectionView): string {
   return `${c.name} (${c.title}): ${state}. ${c.about}`;
 }
 
+/** "Not working: ..." can hold the other server's own words: such an answer counts as read from outside (E-2860). */
+const theirWords = { untrustedOutput: true, trustedResult: (text: string) => !text.includes("not working: ") } as const;
+
 export function connectionTools(connections: Connections, deps: { fetch?: typeof globalThis.fetch; setup?: (spec: SetupSpec) => ConnectionView; canSetup?: () => boolean } = {}): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   const findInput = z.object({ query: z.string().min(2).max(80).describe('The service or the kind of thing wanted, e.g. "notion", "calendar", "image generation".') }).strict();
   const find: Tool<z.infer<typeof findInput>> = {
@@ -54,6 +57,7 @@ export function connectionTools(connections: Connections, deps: { fetch?: typeof
       apiKeySetup: z.boolean().optional().describe("Request a private setup link for a connector that uses an API key. Never put the key in a tool call or chat."),
       directApiSetup: z.boolean().optional().describe("Request a setup link for a documented HTTPS API endpoint that does not use MCP."),
       websiteSetup: z.boolean().optional().describe("Offer sign-in using the IMPEX browser when the service only has a website. Use its official website URL if known."),
+      permissions: z.array(z.enum(["youtube", "youtube_manage"])).max(2).optional().describe("For google: one more permission to ask him for. youtube reads his YouTube account; youtube_manage also changes his playlists and subscriptions."),
       route: z.enum(["api", "connector"]).optional().describe("For a service with an official API IMPEX knows: api (default: its own API with a key, works from the server with the PC off) or connector (its hosted MCP connector, signed in on this computer)."),
     })
     .strict();
@@ -64,7 +68,7 @@ export function connectionTools(connections: Connections, deps: { fetch?: typeof
     risk: "reversible", // asks at the default autonomy; the new tools are themselves checked one by one
     riskFor: ({ name, url, apiKeySetup, directApiSetup, websiteSetup, route }) => apiKeySetup || directApiSetup || websiteSetup || (!url && route !== "connector" && findApi(name)) || (!url && !findInCatalog(name)) ? "read_only" : "reversible",
     input: connectInput,
-    async run({ name, url, about, tools, apiKeySetup, directApiSetup, websiteSetup, route }, ctx) {
+    async run({ name, url, about, tools, apiKeySetup, directApiSetup, websiteSetup, route, permissions }, ctx) {
       // ADR-0092: a service with an official API IMPEX knows goes through that API first, with a key entered on the private setup page.
       const officialApi = !url && !apiKeySetup && !directApiSetup && !websiteSetup && route !== "connector" && !isGoogle(name) && !findInCatalog(name)?.keySetup ? findApi(name) : undefined;
       if (officialApi) {
@@ -75,7 +79,7 @@ export function connectionTools(connections: Connections, deps: { fetch?: typeof
         const c = setup({ name: officialApi.id, url: officialApi.base, api: { probe: officialApi.probe }, ...(about ? { about } : {}) });
         return { text: `Open this one-time setup link to connect ${officialApi.title} through its own API: ${c.signInUrl}\nMichael pastes his ${officialApi.keyLabel} there (made at ${officialApi.keyUrl}); IMPEX checks it with one harmless read and keeps it in the vault. The link expires in 15 minutes.${findInCatalog(name) ? ` Its hosted connector is the other way: connect_service with route "connector".` : ""}`, urls: c.signInUrl ? [c.signInUrl] : [] };
       }
-      const spec: SetupSpec = { name, ...(url ? (websiteSetup ? { websiteUrl: url } : { url }) : {}), ...(about ? { about } : {}), ...(tools ? { tools } : {}), ...(directApiSetup ? { preferApi: true } : {}) };
+      const spec: SetupSpec = { name, ...(url ? (websiteSetup ? { websiteUrl: url } : { url }) : {}), ...(about ? { about } : {}), ...(tools ? { tools } : {}), ...(directApiSetup ? { preferApi: true } : {}), ...(permissions?.length && isGoogle(name) && !url ? { permissions } : {}) };
       const setup = deps.canSetup?.() ? deps.setup : undefined;
       const unknown = !url && !isGoogle(name) && !findInCatalog(name);
       const useForm = apiKeySetup || directApiSetup || websiteSetup || unknown || Boolean(findInCatalog(url ?? name)?.keySetup);
@@ -90,7 +94,7 @@ export function connectionTools(connections: Connections, deps: { fetch?: typeof
       if (unknown) Object.assign(spec, await discoverService(name, { ...ctx, fetch: deps.fetch ?? ctx.fetch }));
       let c = setup && useForm ? setup(spec) : await connections.add(spec);
       if (c.status === "error" && setup) c = setup(spec);
-      if (c.status === "connected" && !url && isGoogle(name)) return "Google Account is connected. Gmail and Drive tools are in the email group, and Google Calendar tools are in the schedule group, according to the permissions granted.";
+      if (c.status === "connected" && !url && isGoogle(name)) return "Google Account is connected. Gmail and Drive tools are in the email group, Google Calendar tools in the schedule group and YouTube tools in the youtube group, according to the permissions granted (my_accounts lists them).";
       if (c.status === "connected") return `Connected ${c.title}: ${c.tools} tools. Load them with load_tools {"group":"${c.name}"}.${c.groups && c.groups.length > 1 ? ` More groups: ${c.groups.slice(1).join(", ")}.` : ""}`;
       if (c.status === "configured") return `${c.title} is configured. Access will be checked on the first request.`;
       if (c.status === "sign_in" && c.signInUrl?.includes("/connect/setup?")) return {
@@ -115,6 +119,7 @@ export function connectionTools(connections: Connections, deps: { fetch?: typeof
     name: "check_connection",
     description: "Check a connection now instead of repeating its last known state: one harmless read with its key, or a look at the open tab for a website sign-in. Says what only Michael can do when something is missing.",
     risk: "read_only",
+    ...theirWords,
     input: checkInput,
     async run({ name }) {
       const all = connections.list(), near = called(name) ?? all.find((c) => c.title === nearest(name, all.map((x) => x.title)));
@@ -129,6 +134,7 @@ export function connectionTools(connections: Connections, deps: { fetch?: typeof
     name: "list_connections",
     description: "List the services IMPEX is connected to and their state.",
     risk: "read_only",
+    ...theirWords,
     input: none,
     async run() {
       const all = connections.list();
@@ -145,7 +151,8 @@ export function connectionTools(connections: Connections, deps: { fetch?: typeof
     async run({ name }) {
       const c = called(name);
       if (!c || !connections.remove(c.name)) throw noConnection(name, ", so nothing was removed");
-      return `Disconnected ${c.title}.`;
+      // Google keeps the permission until he takes it back there; IMPEX does not do it for him, because that ends the sign-in on every computer of his at once (E-2864).
+      return `Disconnected ${c.title}.${c.name === "google" ? " Its sign-in is deleted from the vault. Google still lists IMPEX as allowed until he removes it at https://myaccount.google.com/permissions (that ends it for every computer of his with IMPEX)." : ""}`;
     },
   };
 
