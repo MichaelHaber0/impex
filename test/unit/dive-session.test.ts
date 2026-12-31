@@ -2959,6 +2959,10 @@ test("the user named an account: before the first press that acts for good Dive 
   await new Promise((r) => setTimeout(r, 20));
   const r4 = JSON.stringify(await d4.act({ do: "click", control: 2 })) + JSON.stringify(await d4.act({ do: "click", control: 2, effect: "nothing" }));
   assert.ok(!s4.log.includes("t") || /which account is signed in/.test(r4), r4.slice(0, 400));
+  // A second wish in the same talk that names another account gets its own look (review).
+  d.session.from({ t: "text", text: "now post the notes in the team room with my work account" });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.match(JSON.stringify(await d.act({ do: "click", control: 2, effect: "sends" })), /named an account \(“work account”\)/);
   const { namedAccount } = await import("../../src/dive/session.ts");
   for (const yes of ["sign in with sam@school.edu", "send it from sam@school.edu", "use sam@school.edu to hand it in", "from my work Gmail", "post it with school account", "with my personal Google Workspace account"]) assert.ok(namedAccount(yes), yes);
   for (const no of ["forward the mail from anna@example.com", "share it with tom@example.com", "open my account", "create a new account"]) assert.equal(namedAccount(no), undefined, no);

@@ -1192,13 +1192,17 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   let slowIn = "";
   /** Answers that were pointed at under another name, and it was said once. */
   const pointedOut = new Set<string>();
-  /** The accounts for which Dive was asked once to look which one is signed in. */
+  /** The sentences for which Dive was asked once to look which account is signed in. */
   const accountsAsked = new Set<string>();
-  /** Once for each account the user's words name, in all the words that still count: a later "make it quick" does not take it back. */
+  /** The newest sentence that names an account decides, and it is asked once for that sentence: a later "make it quick" still finds the
+   *  older one, and a new wish with an account gets its own look (the wrong account is then the one just used). */
   function accountHold(): string | undefined {
-    const named = namedAccount(`${goal.words}.\n${words()}`), key = named?.toLowerCase();
-    if (!named || !key || accountsAsked.has(key)) return undefined;
-    accountsAsked.add(key);
+    const spoken = lately().map((w) => ({ key: `${w.at} ${w.text}`, text: w.text })).reverse();
+    const all = goal.words && !spoken.some((w) => w.text.trim().slice(0, 1000).trim() === goal.words) ? [...spoken, { key: `goal ${goal.words}`, text: goal.words }] : spoken;
+    const it = all.map((w) => ({ key: w.key, named: namedAccount(w.text) })).find((w) => w.named);
+    if (!it?.named || accountsAsked.has(it.key)) return undefined;
+    accountsAsked.add(it.key);
+    const named = it.named;
     return `The user named an account (“${named.slice(0, 80)}”). Nothing was pressed. First read on the screen which account is signed in here (the account button or its menu). If it is the one they named, do this step again. If it is another, switch to the named one first; if you cannot, tell the user which account you see and do not go on with the other.`;
   }
   const ofGame = () => goal.on && endOf(goal.words).kind === "game";
