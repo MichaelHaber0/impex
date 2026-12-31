@@ -435,7 +435,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
     // A field of one line that held text before (real run, 2026-12-31: "sam_r" became "sam_rSam Rivers" and was saved as the new name): what it
     // reads now is said, so that an addition that was meant as a replacement is seen before anything is saved. Only when the text from before is
     // known and still there: a field that fills itself in ("Ber" becomes "Berlin, Germany", "50" becomes "50.00") held nothing before.
-    if (bare(now.value).includes(bare(text).slice(-200))) return now.lines === false && now.value.length <= 200 && bare(now.value) !== bare(text) && held?.trim() && now.value.includes(held.trim()) ? ` The field held text before and now reads “${now.value.replace(/\s+/g, " ").trim()}”. If the new text was meant to replace the old, select all in the field (keys ctrl+a, on a Mac cmd+a) and type it again.` : "";
+    if (bare(now.value).includes(bare(text).slice(-200))) return now.lines === false && now.value.length <= 200 && bare(now.value) !== bare(text) && held?.trim() && now.value.includes(held.trim()) ? ` The field held text before and now reads “${now.value.replace(/\s+/g, " ").trim()}”. If the new text was meant to replace the old, type it again with keys ctrl+a on that step (on a Mac cmd+a) to select all first.` : "";
     return " But the field does not hold all of it now: look at it, and write what is missing or write it anew.";
   }
 

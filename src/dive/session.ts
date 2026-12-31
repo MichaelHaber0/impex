@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { Autonomy } from "../governor.ts";
 import type { ToolSpec } from "../models/types.ts";
 import type { Logger } from "../shared/logger.ts";
-import { AboutUser, GoalCall, Learn, LookUp, Think, Act, Controls, Look, Show, Style, toolsFor, toPixel, toShare, type Point, type Rect, type Step } from "./actions.ts";
+import { AboutUser, GoalCall, Learn, LookUp, Think, Act, Controls, Look, Show, Style, toolsFor, toPixel, toShare, type Point, type Rect, type Step, spread } from "./actions.ts";
 import type { Brain, BrainCall, BrainEvents, BrainSetup } from "./brain.ts";
 import type { Eyes, Hands, HandsEvent, Listed, Noticed } from "./hands.ts";
 import { createLog } from "./noticed.ts";
@@ -987,7 +987,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (!hands || handsGone) return { error: "The mouse and keyboard cannot be used here. Point with show instead." };
     if (resting) return { error: PAUSED };
     if (acting) return { error: "The last steps are still running." };
-    const { steps: wanted } = Act.parse(args);
+    const wanted = spread(Act.parse(args).steps);
     const rule = parts.rule?.("any", undefined);
     if (rule) return { error: rule };
     const asked_ = wish();

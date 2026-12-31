@@ -39,6 +39,29 @@ export type Step = z.infer<typeof Step>;
 export const MAX_STEPS = 50;
 export const Act = z.object({ steps: z.array(Step).min(1).max(MAX_STEPS) }).strip();
 
+const SELECTS_ALL = /^(?:ctrl|cmd|control|command)\+a$/i, EMPTIES = /^(?:backspace|delete|del)$/i;
+/**
+ * What a model means with keys on a step that types (real run, 2026-12-31: `type` with keys "enter" searched nothing, with "ctrl+a backspace" it
+ * wrote behind the old text): select all and delete come before the text, every other key after it. And a step that types at a place right after
+ * "select all" types into the selection: clicking the field again would let go of it.
+ */
+export function spread(steps: Step[]): Step[] {
+  const out: Step[] = [];
+  for (const s of steps) {
+    const last = out.at(-1), selected = last?.do === "keys" && (last.keys ?? "").trim().split(/\s+/).some((k) => SELECTS_ALL.test(k));
+    if (s.do !== "type") { out.push(s); continue; }
+    const { keys, ...typing } = s, chords = (keys ?? "").trim().split(/\s+/).filter(Boolean);
+    const first = chords.filter((k) => SELECTS_ALL.test(k) || EMPTIES.test(k)), after = chords.filter((k) => !first.includes(k));
+    const placed = typing.control !== undefined || (typing.x !== undefined && typing.y !== undefined);
+    const { x: _x, y: _y, control: _c, ...unplaced } = typing;
+    if (first.length && placed) out.push({ ...typing, do: "click", text: undefined, effect: "nothing" } as Step);
+    if (first.length) out.push({ do: "keys", keys: first.join(" "), effect: "nothing" } as Step);
+    out.push((first.length && placed) || (selected && placed) ? (unplaced as Step) : (typing as Step));
+    if (after.length) out.push({ do: "keys", keys: after.join(" "), ...(s.effect ? { effect: s.effect } : {}) } as Step);
+  }
+  return out.slice(0, MAX_STEPS);
+}
+
 export const COLORS = ["yellow", "red", "green", "blue", "orange", "pink", "white", "black"] as const;
 export const Mark = z.object({
   kind: z.enum(["text", "arrow", "circle", "box", "line"]),

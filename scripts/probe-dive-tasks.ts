@@ -68,6 +68,7 @@ child.once("exit", (code) => { if (!ending) { console.error(`The page program en
 child.on("message", (m: { id: number; value: unknown }) => { waits.get(m.id)?.(m.value); waits.delete(m.id); });
 const ask = (op: string, more: object = {}): Promise<any> => new Promise((resolve) => { const n = ++id; waits.set(n, resolve); child.send({ id: n, op, ...more }); });
 setTimeout(() => { console.error("The time limit for all tests was reached."); end(1); }, (which.length || 8) * (seconds + 30) * 1000 + 60_000);
+const KEYS: Record<string, string> = { enter: "Return", return: "Return", tab: "Tab", escape: "Escape", esc: "Escape", backspace: "Backspace", delete: "Delete", del: "Delete", home: "Home", end: "End", up: "Up", down: "Down", left: "Left", right: "Right", pageup: "PageUp", pagedown: "PageDown", space: "Space", f5: "F5" };
 const never = (what: string) => async (): Promise<never> => { throw new Error(`${what} is not part of this test.`); };
 await up;
 const titleNow = async () => String(await ask("title"));
@@ -92,7 +93,7 @@ async function withDive(t: Task): Promise<{ title: string; said: string; acts: n
   const hands = {
     guard() {}, stop() {}, watch() {}, close() {}, arm: async () => {}, secret: async () => "", files: async () => [], options: async () => undefined, box: async () => ({ texts: [], buttons: [] }),
     click: async (p) => { field = await control(p.x, p.y); await ask("click", p); }, move: async () => {}, drag: never("Dragging"), strokes: never("Drawing"), grey: async (_p, cols, rows) => ({ w: cols, h: rows, d: Uint8Array.from(await ask("grey", { cols, rows }) as number[]) }), picture: never("Drawing"), hold: never("Holding a key"),
-    open: never("Another program"), cursor: async () => ({ x: 0, y: 0 }), keys: async (chords) => { for (const c of chords) { const k = c.join("+"); if (k === "ctrl+a") await ask("all"); else if (k === "enter" || k === "tab" || k === "escape") await ask("key", { key: k === "enter" ? "Return" : k === "tab" ? "Tab" : "Escape" }); else throw new Error(`The key ${k} is not part of this test.`); } }, type: async (text) => { await ask("text", { text }); return text.length; },
+    open: never("Another program"), cursor: async () => ({ x: 0, y: 0 }), keys: async (chords) => { for (const c of chords) { const k = c.join("+").toLowerCase(); if (k === "ctrl+a") { await ask("all"); continue; } const named = KEYS[c.at(-1)!.toLowerCase()] ?? (c.at(-1)!.length === 1 ? c.at(-1)! : undefined); if (!named) throw new Error(`The key ${k} is not part of this test.`); await ask("key", { key: named, modifiers: c.slice(0, -1).map((m) => (/^(?:ctrl|control)$/i.test(m) ? "control" : m.toLowerCase())) }); } }, type: async (text) => { await ask("text", { text }); return text.length; },
     scroll: async (_at, n) => void (await ask("scroll", { by: n * 100 })), at: async (p) => ({ ...(await control(p.x, p.y)), ...p, front }), focus: async () => ({ ...(field ? { control: { ...field, ...(field.type === "Edit" ? { value: String(await ask("value") ?? ""), lines: false } : {}) } } : {}), front }), front: async () => front,
     controls: async (_s, find, words) => ({ front, items: [...(await list()), ...(words ? (await ask("words")) as Listed[] : [])].filter((i) => !find || i.name.toLowerCase().includes(find.toLowerCase())) }),
   } as Hands;

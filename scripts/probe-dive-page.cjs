@@ -21,7 +21,7 @@ app.whenReady().then(async () => {
     grey: async (m) => { const b = (await win.webContents.capturePage()).resize({ width: m.cols, height: m.rows }).toBitmap({ scaleFactor: 1 }), d = []; for (let i = 0; i + 3 < b.length; i += 4) d.push(Math.round((b[i] + b[i + 1] + b[i + 2]) / 3)); return d; },
     click: async (m) => { for (const type of ["mouseDown", "mouseUp"]) win.webContents.sendInputEvent({ type, x: m.x, y: m.y, button: "left", clickCount: 1 }); await new Promise((r) => setTimeout(r, 120)); },
     title: () => win.webContents.getTitle(),
-    key: async (m) => { for (const type of ["keyDown", "char", "keyUp"]) win.webContents.sendInputEvent({ type, keyCode: m.key }); await new Promise((r) => setTimeout(r, 120)); },
+    key: async (m) => { for (const type of m.modifiers?.length || m.key.length > 1 && m.key !== "Return" ? ["keyDown", "keyUp"] : ["keyDown", "char", "keyUp"]) win.webContents.sendInputEvent({ type, keyCode: m.key, modifiers: m.modifiers ?? [] }); await new Promise((r) => setTimeout(r, 120)); },
     all: () => page(`document.activeElement.select?.()`),
     value: () => page(`document.activeElement.value ?? ""`),
     text: async (m) => { await win.webContents.insertText(m.text); },
