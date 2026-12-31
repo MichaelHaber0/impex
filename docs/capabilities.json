@@ -2079,7 +2079,7 @@
    },
    "gaps": "No answer of a real ChatGPT or Claude was pasted yet."
   },
- {
+  {
    "id": "compare-documents",
    "area": "operations",
    "name": "What changed between two documents, on both lines (ADR-0436)",
@@ -2258,6 +2258,23 @@
     "E-2703"
    ],
    "gaps": "The real Electron with T3 Code's real release ran on GitHub's Windows, Mac (Apple chip) and Linux; no coding agent was signed in or run through it, and no person's PC or Mac was seen. No build for Intel Macs."
+  },
+  {
+   "id": "imessage-app-reminders",
+   "area": "channels",
+   "name": "App reminders as iMessages on the person's own linked and verified phone (ADR-0519)",
+   "status": "experimental",
+   "paths": [
+    "src/notify/imessage-link.ts",
+    "src/public/app-link.ts",
+    "src/photon/app-chat.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/imessage-link-adr0519.test.ts"
+    ]
+   },
+   "gaps": "Proven against a stub of Photon only: no real phone has texted a link code or received a reminder (E-2881). The sender is the IMPEX number, not the person's own Apple account (E-2882)."
   }
  ]
 }

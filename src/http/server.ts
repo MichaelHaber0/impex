@@ -28,6 +28,7 @@
 import { opsSnapshot } from "../ops/snapshot.ts";
 import { createPhoneFiles, ownDirSpellings } from "../pc-files.ts";
 import { startPhotonChannel } from "../photon/channel.ts";
+import { startAppChat } from "../photon/app-chat.ts";
 import { acceptRemoteReview } from "../sessionlog/index.ts";
 import { photonReceipts } from "../photon/receipts.ts";
 import { createPhotonConnector, photonSetup } from "../photon/connector.ts";
@@ -459,6 +460,8 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   const hisPhone = () => { try { if (photon.pairedAt() !== undefined) app.safeword.line(); } catch { /* the channel says what is wrong */ } };
   hisPhone();
   app.vault.onUnlock(hisPhone);
+  // What he texts in his linked iMessage chat, once he switched that on from the phone (ADR-0519).
+  const appChat = startAppChat(app);
   const callRoutes = createCallRoutes({ desk: app.calls, voice: app.voice, readBody, logger: app.logger });
   const server = http.createServer(async (req, res) => {
     try {
@@ -634,6 +637,25 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         try { return send(res, 200, await photon.configure(input)); }
         catch (error) {
           return send(res, 400, { error: app.logger.redact(error instanceof Error ? error.message : "Photon setup failed.") });
+        }
+      }
+
+      // His phone by iMessage (ADR-0519): link the number, check the code, test, disconnect. The number is shown masked only.
+      if (route === "/v1/imessage" || route.startsWith("/v1/imessage/")) {
+        const link = app.imessageLink;
+        const view = (s: ReturnType<typeof link.status>) => ({ ...s, scheduled: app.schedule.list().filter((j) => reminderText(j) !== undefined).length });
+        try {
+          if (route === "/v1/imessage" && get) return send(res, 200, view(url.searchParams.get("fresh") === "1" ? await link.refresh() : link.status()));
+          if (route === "/v1/imessage" && req.method === "DELETE") { await link.disconnect(); return send(res, 200, view(link.status())); }
+          if (route === "/v1/imessage/link" && post) {
+            const input = await json(z.object({ phone: z.string().min(7).max(30) }).strict(), "Enter your phone number.", 512);
+            if (!input) return;
+            return send(res, 200, { ...(await link.begin(input.phone)), status: view(link.status()) });
+          }
+          if (route === "/v1/imessage/test" && post) { const sent = await link.test(); return send(res, 200, { sent, status: view(link.status()) }); }
+          return send(res, 404, { error: "Not found." });
+        } catch (error) {
+          return send(res, 400, { error: app.logger.redact(error instanceof Error ? error.message : "That did not work."), status: view(link.status()) });
         }
       }
 
@@ -1410,6 +1432,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       new Promise((resolve) => {
         for (const all of [...running.values()]) for (const ac of [...all]) ac.abort(RESTARTING); // interrupted, not cancelled: the next start carries it on
         photonChannel.close();
+        appChat.stop();
         forgetDoor();
         app.setLocalUrl(undefined);
         if (app.sessionRunner === runner) delete app.sessionRunner;

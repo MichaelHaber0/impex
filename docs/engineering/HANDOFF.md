@@ -17,6 +17,15 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-31: App reminders as iMessages on the owner's linked phone (Claude Code, branch claude/project-thread-cneu0z; ADR-0519, E-2880..E-2883)
+- Changed: new `src/public/app-link.ts` (the line: register, code, send into the tied chat only, state, wait), `src/notify/imessage-link.ts` (the app: number, code,
+  notifier channel `imessage`, kept retries, states), `src/photon/app-chat.ts` (his texts answered by his app after "use my app"), routes `/v1/imessage*`, a tile on
+  the Connections page, `IMPEX_IMESSAGE_URL`, the line's host in the egress list, one sentence in the schedule tool. Small additions in `imessage-os.ts`, `imessage.ts`, `outbox.ts`.
+- Verified: `imessage-link-adr0519.test.ts` 10 pass: the real line and app code over loopback with Photon as a stub, one of them in headless Chrome through the page
+  and the real scheduler. `npm run check`: see the PR.
+- Not verified: any real phone, Photon itself, the server's egress fence with the new host, delivery receipts from Photon (stubbed), a long two-way talk on a free model.
+- Open: E-2881 (the owner links his phone and presses the test button). The sender is the IMPEX number; his own Apple account needs an always-on Mac (E-2882).
+
 ## 2026-12-30: T3 Code inside the IMPEX app, with low memory use (Claude Code, branch claude/project-thread-u9pt2h, PR #438; E-2700..E-2703, ADR-0491)
 - Changed: new `src/desktop/electron/t3code/` (`release.cjs`: the pinned version and SHA-256 of each archive; `server.cjs`: start, stop, when it is unused; `t3code.cjs`: the window),
   `main.cjs` (tray menu "T3 Code", the link `impex://t3code`, its pages' own rules, no self-restart under it), a button in the app's page, `scripts/check-t3code.cjs`, `t3code.yml`.
@@ -31,6 +40,7 @@ Format:
 - Built: `dive/key.cjs` + the bar: "Open Google's key page", paste, "Use it"; IMPEX tries and stores the key over `/v1/models/key`; the settings point there when Live has no key.
 - Checked: `dive-window.test.ts` (new test), `dive-http.test.ts`, typecheck; the bar's page in Chromium with a pretend window (picture in the PR).
 - Not checked: the real Electron window with a real new key. Open: the owner's choice (card in the thread): a paid key for everybody, or stay with this.
+
 ## 2026-12-30: Dive goes on working while it is hidden (Claude Code, branch claude/project-thread-93wz15; E-2688)
 - Changed: `src/dive/session.ts` (`review`: while the bar is hidden a question that goes by itself after its seconds still does; one that needs a press still waits without an end),
   ADR-0472 and `docs/dive.md` say the new rule.
@@ -107,9 +117,3 @@ Format:
 - A flaw repaired on the way: a picture that came too soon after the last one was dropped, so the model could stay with an old screen; now it waits for its second.
 - Verified: Dive tests (mocked), real Electron on Linux (scrolling seen, the last seconds in one picture, eye off and on, hidden and brought back by the keys while sound and pictures went on), `check-phone`. Windows in CI (`dive-hands-check.ts`).
 - Not verified: Google's real model, the owner's PC.
-
-## 2026-12-28: One no-guardrails setting for all of IMPEX (Claude Code, branch claude/project-thread-rda6yq; E-2620, ADR-0478)
-- Changed: new `src/override/guardrails.ts`; `access.ts`, `gate.ts`, `safeword.ts`, `agent.ts` (`levelFor`), `orchestrator.ts`, `app.ts`, `server.ts`, `cloud.ts`, `account/saved.ts`, `dashboard.ts`, the Settings page. `src/dive/*` untouched: its store is wrapped in `app.ts`.
-- For whoever adds code: `fullAccessOpen()` / `openByWord()` mean his safeword; `fullAccess.open()` is true with the setting too.
-- Verified: `guardrails-adr0478.test.ts` and the safeword, account and settings tests (mocked); the button in a real headless Chrome.
-- Not verified: the change carried between the real PC and server.

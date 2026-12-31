@@ -226,6 +226,7 @@ import { SHORTCUTS_DESCRIPTION, SHORTCUTS_GROUP } from "./shortcuts/tools.ts";
 import { createApprovalDesk, type ApprovalDesk } from "./notify/approvals.ts";
 import { createSmsChannel } from "./notify/sms.ts";
 import { createNtfyChannel } from "./notify/ntfy.ts";
+import { createIMessageLink, type IMessageLink } from "./notify/imessage-link.ts";
 import { createWebPush, type WebPush } from "./notify/webpush.ts";
 import { createPrompts, promptTool, type Prompts } from "./notify/prompts.ts";
 import { contactFileTools } from "./memory/contact-import.ts";
@@ -412,6 +413,8 @@ export interface App {
   toldPrivate(text: string): void;
   /** Browser notifications on the PC and the iPhone app (ADR-0045). */
   webPush: WebPush;
+  /** His phone by iMessage (ADR-0519): the link to his chat on the IMPEX number, its state, and what waits. */
+  imessageLink: IMessageLink;
   /** Questions waiting for Michael in the chat window. */
   approvals: ApprovalDesk;
   /** Ask Michael to approve an action of background work (a goal, a schedule): on his phone when a channel can ask, else in the chat window. */
@@ -930,6 +933,17 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   }
   pushOn();
   if (config.ntfyTopic) notifier.addChannel(createNtfyChannel({ topic: config.ntfyTopic, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) }));
+  // His phone by iMessage (ADR-0519): the first way a reminder goes, once he has linked his number. The channel exists only while the link does.
+  const linkSealer = overrides.vaultSeal ?? windowsSealer() ?? serverKeySealer();
+  let leaveIMessage: (() => void) | undefined;
+  const imessageLink = createIMessageLink({
+    file: path.join(config.dataDir, "imessage-link.json"), ...(config.imessageUrl ? { origin: config.imessageUrl } : {}), ...(linkSealer ? { sealer: linkSealer } : {}),
+    ...(overrides.fetch ? { fetch: overrides.fetch } : {}), now, warn: (event, data) => logger.warn(event, data),
+    tell: (title, text) => { try { inbox.add({ kind: "alert", title, text }); } catch (e) { logger.error("inbox_failed", { detail: e instanceof Error ? e.message : String(e) }); } },
+    confirmed: (key, state) => { courier.confirm(key, "imessage", state); },
+    onLinked: (on) => { leaveIMessage?.(); leaveIMessage = on ? notifier.addChannel(imessageLink.channel) : undefined; },
+  });
+  imessageLink.start();
   const approvals = createApprovalDesk({ now });
   const askMichael = (req: ApprovalRequest, context: string): Promise<boolean> => {
     if (notifier.canAsk()) return notifier.ask(req, context);
@@ -2136,7 +2150,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     problem: () => !config.voice.calls ? "Live calls are switched off here (IMPEX_CALLS=off)."
       : !voice.canTranscribe() ? "I can't hear you on a call yet: speech-to-text isn't set up on this machine (a GROQ_API_KEY or a local Whisper server). Text works." : undefined,
   });
-  const closers: Array<() => void> = [() => talk.close(), () => dive.close(), () => clearInterval(wordWatch), () => pcNews?.stop(), () => guardrails.stop(), () => calls.close(), () => clearInterval(quietTimer), () => courier.stop(), () => proactive.stop(), () => sessionLog?.stop(), () => connections.close(), () => account.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), ...siteClosers, () => maintenanceJob.stop(), () => { processes.stopAll(); releaseOwn(protect.dataDir!); forgetDoor(); }];
+  const closers: Array<() => void> = [() => talk.close(), () => dive.close(), () => clearInterval(wordWatch), () => pcNews?.stop(), () => guardrails.stop(), () => calls.close(), () => clearInterval(quietTimer), () => imessageLink.close(), () => courier.stop(), () => proactive.stop(), () => sessionLog?.stop(), () => connections.close(), () => account.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), ...siteClosers, () => maintenanceJob.stop(), () => { processes.stopAll(); releaseOwn(protect.dataDir!); forgetDoor(); }];
   let closed = false;
   // Documents (ADR-0073): Word and web pages by code; PDFs printed by IMPEX's own Chrome.
   tools.add(ownFileTools({ dataDir: config.dataDir, workspace: path.resolve("workspace"), host: hostOn, ask: (req) => router.complete(req), hear: () => voice.canTranscribe() ? (a, m, s) => voice.transcribe(a, m, s) : undefined }));
@@ -2277,7 +2291,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
 
   const app: App = {
     dive, config, folderPlaces, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workspaces: workspaceStore.forTenant("owner"), workspaceOutputs, halt, workflows, vault, tools, modelPlan, grants,
-    get providers() { return registry.ids(); }, inbox, notifier, quiet, byEmail, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, people, changes, sendLater, followUps, lookFor, bills, records, meetings: meetingStore, dueTodos: () => { for (const s of [lists, people]) sayDueTodos(s, schedule, now()); sayHabitNudges(records, schedule, now()); }, webPush, approvals, askMichael, settings, autonomy, voice, calls, browser, connections, connectionSetup, observer,
+    get providers() { return registry.ids(); }, inbox, notifier, quiet, byEmail, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, people, changes, sendLater, followUps, lookFor, bills, records, meetings: meetingStore, dueTodos: () => { for (const s of [lists, people]) sayDueTodos(s, schedule, now()); sayHabitNudges(records, schedule, now()); }, webPush, imessageLink, approvals, askMichael, settings, autonomy, voice, calls, browser, connections, connectionSetup, observer,
     mailAccounts, processes, hands, contactNamed: (name) => contacts.resolve(name), contactPhoneConfirmed: (id, number) => contacts.confirmPhone(id, number),
     ...(pcControl ? { pcControl } : {}),
     pcScopes: { set: (sessionId, scopes) => void (scopes ? sessionScopes.set(sessionId, scopes) : sessionScopes.delete(sessionId)) },

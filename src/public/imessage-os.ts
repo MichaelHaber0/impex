@@ -17,7 +17,7 @@ import { assertPhotonSendBody, photonRequestAllowed } from "../photon/capabiliti
 import { inspectAttachment } from "../photon/attachments.ts";
 import { createPhotonDelivery } from "../photon/delivery.ts";
 import { createPhotonSignals } from "../photon/signals.ts";
-import { createPhotonOutbox, photonResult, type OutboundContent, type SubmitResult } from "../photon/outbox.ts";
+import { createPhotonOutbox, photonResult, type DeliveryState, type OutboundContent, type SubmitResult } from "../photon/outbox.ts";
 import { photonWebhook } from "../photon/webhook.ts";
 import type { BackgroundChoice } from "../photon/background.ts";
 import type { CallLine } from "../call/desk.ts";
@@ -768,6 +768,16 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
         if (d.exact && states.includes("failed")) return false;
       }
       return d.files?.length ? sendFiles(chat, d.files, stop.signal) : true;
+    },
+    /** One exact text of the account's own app into its chat (ADR-0519): what Photon said of each part. Undefined: no chat here. The same origin and words are never sent twice. */
+    async sendFrom(account: string, text: string, origin: string): Promise<DeliveryState[] | undefined> {
+      const chat = chatOf(account);
+      return chat ? delivery.sendText(chat, text, { origin, exact: true }) : undefined;
+    },
+    /** What is known now of a text sent with `sendFrom`. */
+    statesOf(account: string, origin: string): DeliveryState[] | undefined {
+      const chat = chatOf(account), states = chat ? outbox.statesOf(chat, origin) : [];
+      return states.length ? states : undefined;
     },
     /** Sets or clears this account's chat background; false when Photon refused it. */
     async background(account: string, choice: BackgroundChoice): Promise<boolean> {

@@ -422,6 +422,10 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   Words made with private data are spoken only on this computer or by a service whose terms keep them (`src/voice/private-words.ts`, E-1481);
   a spoken Telegram answer is spoken whole (E-1482); the doctor names the installed Piper voice and says when its licence rules out
   business use (E-1222).
+- His phone by iMessage (ADR-0519, `src/notify/imessage-link.ts`, `src/public/app-link.ts`; mocked, no phone yet: E-2881): the app links a phone number to its chat
+  on the IMPEX number by a code texted from that phone, then reminders go there as iMessages from the IMPEX number, once per key; what the line could not take is kept
+  and tried again for a day; "delivered" is said only when Photon reported it; after "use my app" in the chat his texts are answered by his own app. Not his own
+  Apple account as sender (needs an always-on Mac, E-2882).
 - Inbox and notifier (`src/notify/`, `notify_michael`, Windows toasts, Twilio SMS); a scheduled message reaches the phone
   through the notifier (ADR-0098).
 - Email to the owner only when urgent (ADR-0481, `src/notify/by-email.ts`): the rest waits in the IMPEX window and goes to the phone's channels; a one-time
