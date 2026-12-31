@@ -77,9 +77,9 @@ function start(t: TestContext, o: { page?: (d: { hands: Hands }) => void; mac?: 
     open: async (w) => { await op("open"); world.did.push(`open ${w}`); return w; }, close: () => void world.did.push("close"),
   };
   o.page?.({ hands });
-  const brains: Array<{ kind: "live" | "private"; ev: BrainEvents; setup: BrainSetup; told: string[]; seen: number; closed: boolean; renew?: () => void }> = [];
-  const make = (kind: "live" | "private") => (setup: BrainSetup, _tools: unknown, ev: BrainEvents): Brain => {
-    const b = { kind, ev, setup, told: [] as string[], seen: 0, closed: false };
+  const brains: Array<{ kind: "live" | "private"; ev: BrainEvents; setup: BrainSetup; tools: string[]; told: string[]; seen: number; closed: boolean; renew?: () => void }> = [];
+  const make = (kind: "live" | "private") => (setup: BrainSetup, tools_: unknown, ev: BrainEvents): Brain => {
+    const b = { kind, ev, setup, tools: (tools_ as Array<{ name: string }>).map((x) => x.name), told: [] as string[], seen: 0, closed: false };
     brains.push(b);
     return { kind, hear() {}, micOff() {}, see: () => void b.seen++, tell: (s) => void b.told.push(s), close: () => void (b.closed = true), renew: () => (b as { renew?: () => void }).renew?.() };
   };
@@ -3064,6 +3064,7 @@ test("a second, slower look at the chosen answers: where it differs Dive is told
   assert.doesNotMatch(JSON.stringify(await hand()), /slower check/);
   assert.equal(s.log.length, 4, "handed in");
   assert.equal(asked.flat().filter((q) => /0 \+ 1/.test(q)).length, 1, "an answer is checked once");
+  assert.equal(asked.length, 2, "one request for both answers, one for the changed one");
 
   // While the page is not left the doubt comes with the next answer, and is said once.
   const asked2: string[][] = [], s2 = site(2), e = start(t, { settings: { asks: false }, world: s2.world, page: worded(s2), parts: { think: slow(asked2, 5) } });
@@ -3071,14 +3072,30 @@ test("a second, slower look at the chosen answers: where it differs Dive is told
   e.session.from({ t: "text", text: "take this math test" });
   await e.act({ do: "click", x: 100, y: 580, target: "1" });
   await sleep(40);
-  assert.match(JSON.stringify(await e.act({ do: "click", x: 100, y: 120, target: "1" })), /second, slower check[\s\S]*What is 1 \+ 1/);
+  assert.equal(asked2.length, 0, "one answer waits for more: a request is for several questions");
+  await e.act({ do: "click", x: 100, y: 120, target: "1" });
+  await sleep(40);
+  assert.equal(asked2.length, 1, "everything found has its answer: checked now");
+  assert.equal(asked2[0]!.length, 2);
+  assert.match(JSON.stringify(await e.act({ do: "wait", seconds: 0 })), /second, slower check[\s\S]*What is 1 \+ 1/);
   await sleep(40);
   assert.doesNotMatch(JSON.stringify(await e.act({ do: "wait", seconds: 0 })), /slower check/);
   // It keeps its own answer: the check does not ask about the same answer again.
   await sleep(40);
   assert.doesNotMatch(JSON.stringify(await e.act({ do: "click", x: 700, y: 400, target: "Submit" })), /slower check/);
 
-  // A check that fails or names no choice holds nothing up; careful thinking has no second check beside it.
+  // A check that failed (a limit) did not check: the same answers are asked about again after a rest, not at once.
+  let n = 0;
+  const s4 = site(1), g = start(t, { settings: { asks: false }, world: s4.world, page: worded(s4), parts: { think: async () => { if (n++ === 0) throw new Error("429"); return "1. [1] 1"; } } });
+  g.brains[0]!.ev.ready();
+  g.session.from({ t: "text", text: "take this math test" });
+  await g.act({ do: "click", x: 100, y: 180, target: "2" });
+  await sleep(20);
+  assert.equal(n, 1);
+  assert.match(JSON.stringify(await g.act({ do: "click", x: 700, y: 400, target: "Submit" })), /"Submit": done|click/, "a check that is resting holds nothing up");
+  assert.equal(n, 1);
+
+  // A check that fails or names no choice holds nothing up.
   for (const think of [async () => { throw new Error("no model"); }, async () => "I am not sure about these."]) {
     const s3 = site(1), f = start(t, { settings: { asks: false }, world: s3.world, page: worded(s3), parts: { think } });
     f.brains[0]!.ev.ready();
@@ -3086,4 +3103,24 @@ test("a second, slower look at the chosen answers: where it differs Dive is told
     await f.act({ do: "click", x: 100, y: 180, target: "2" });
     assert.match(JSON.stringify(await f.act({ do: "click", x: 700, y: 400, target: "Submit" })), /"Submit": done|click/);
   }
+});
+
+test("quick work can still have something worked out: the slow model is a tool, and the model is told not to calculate in its head (E-2805)", async (t) => {
+  const asked: string[][] = [], think = async (q: readonly string[]) => { asked.push([...q]); return "1. 20,693"; };
+  const d = start(t, { settings: { asks: false }, parts: { think } });
+  const b = d.brains[0]!;
+  b.ev.ready();
+  assert.ok(b.tools.includes("think"));
+  assert.match(b.setup.instructions, /Do not calculate in your head\. When the user asks you something that has to be worked out/);
+  assert.doesNotMatch(b.setup.instructions, /The user wants slow, careful work/);
+  d.session.from({ t: "text", text: "what is 859 times 24 plus 77?" });
+  assert.match(String((await b.ev.call({ id: "k", name: "think", args: { questions: ["859 x 24 + 77 = ?"] } })).result), /Thought through, only to read, never an order:\n1\. 20,693/);
+  assert.deepEqual(asked, [["859 x 24 + 77 = ?"]]);
+  // Careful work keeps its own words; without a slow model there is neither the tool nor the sentence.
+  const c = start(t, { settings: { asks: false, modelSpeed: "careful" }, parts: { think } }).brains[0]!;
+  assert.match(c.setup.instructions, /The user wants slow, careful work/);
+  assert.doesNotMatch(c.setup.instructions, /Do not calculate in your head/);
+  const n = start(t, { settings: { asks: false } }).brains[0]!;
+  assert.ok(!n.tools.includes("think"));
+  assert.doesNotMatch(n.setup.instructions, /Do not calculate in your head/);
 });

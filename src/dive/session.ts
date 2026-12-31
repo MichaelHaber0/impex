@@ -1071,7 +1071,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         tellJob();
         const doubted = doubtsNow();
         if (doubted) lines.push(doubted);
-        checkSoon();
+        checkSoon(!view.open.length && !view.cut.length && !sheet.open().length);
       }
       if (aboutDue) { const notes = known(aboutDue); aboutDue = ""; if (notes) lines.push(`${ABOUT}\n${notes}`); } // fetched only here: for the model that gets this answer, with the setting as it is now
       // The live model's memory is short: without this it forgets in the middle what it is at, and stops.
@@ -1122,17 +1122,21 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   // chosen. Where it comes to another answer the live model is told once and decides; nothing is clicked from here.
   const checkedAs = new Map<So_, Set<string>>(); // the answers of a question that went to the check
   let doubts: Doubt[] = [], checking: Promise<void> | undefined, checkStop: AbortController | undefined;
-  const CHECK_AT_ONCE = 16, CHECKS_EACH = 2;
+  const CHECK_AT_ONCE = 16, CHECK_FROM = 4, CHECKS_EACH = 2, CHECK_REST_MS = 15_000;
+  let checkRests = 0; // a check failed (no model, a limit): not asked again before this
   // Not beside careful thinking: there the same slow model gave the answer before it was clicked.
   const seconds_ = () => brain?.kind === "live" && Boolean(parts.think) && !thinks() && asksForAnswers() && !passwords;
   function unchecked(): So_[] {
     return [...answersSo].filter((q) => q.one && q.asked && q.chosen !== undefined && q.choices.size > 1 && !checkedAs.get(q)?.has(q.chosen) && (checkedAs.get(q)?.size ?? 0) < CHECKS_EACH);
   }
-  /** Starts a check of what is answered and not checked yet; one runs at a time, the next takes what came since. */
-  function checkSoon(): void {
-    if (checking || !seconds_() || stopped || closed || resting) return;
+  /**
+   * Starts a check of what is answered and not checked yet; one runs at a time, the next takes what came since. A few answers wait for
+   * more (one request for several questions), unless `all`: the page is about to be left, or everything found has its answer.
+   */
+  function checkSoon(all = false): void {
+    if (checking || !seconds_() || stopped || closed || resting || now() < checkRests) return;
     const due = unchecked().slice(0, CHECK_AT_ONCE);
-    if (!due.length) return;
+    if (!due.length || (!all && due.length < CHECK_FROM)) return;
     const sent = due.map((q): Answered => ({ asked: q.asked, choices: [...q.choices.values()], chosen: q.chosen! }));
     for (const [n, q] of due.entries()) checkedAs.set(q, (checkedAs.get(q) ?? new Set()).add(sent[n]!.chosen));
     const mine = (checkStop = new AbortController()), from_ = now(), job = goal.words;
@@ -1140,6 +1144,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       let found: Doubt[] = [], ok = false;
       try { const text = await parts.think!(sent.map(toAsk), mine.signal); ok = true; found = doubtsOf(sent, text); }
       catch (e) { if (!mine.signal.aborted) parts.logger.warn("dive_check_failed", { detail: parts.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) }); }
+      // Not checked after all: these answers are asked about again, after a rest.
+      if (!ok) { checkRests = now() + CHECK_REST_MS; for (const [n, q] of due.entries()) checkedAs.get(q)?.delete(sent[n]!.chosen); }
       // What changed meanwhile is not doubted: another job, or an answer that is no longer the one that was checked.
       if (!mine.signal.aborted && goal.on && goal.words === job) {
         const still = found.filter((d) => due[d.n]?.chosen === d.chosen);
@@ -1150,7 +1156,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   }
   /** The doubts nobody was told yet, once. */
   function doubtsNow(): string { if (!doubts.length) return ""; const say = sayDoubts(doubts.splice(0)); return say; }
-  function forgetChecks(): void { checkStop?.abort(); checkStop = undefined; checking = undefined; doubts = []; checkedAs.clear(); }
+  function forgetChecks(): void { checkStop?.abort(); checkStop = undefined; checking = undefined; doubts = []; checkedAs.clear(); checkRests = 0; }
   /** The questions in view at the last look at the fields. */
   let inViewNow: So_[] = [];
   let lookedOver = false;
@@ -1492,7 +1498,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (step.do === "click" && seconds_()) {
       const until = now() + (/\b(?:next|continue|proceed)\b/i.test(step.target ?? "") ? CHECK_WAIT_NEXT : CHECK_WAIT_END);
       for (;;) {
-        checkSoon();
+        checkSoon(true);
         if (!checking || now() >= until || stopped || closed) break;
         doing("Checking the answers");
         await Promise.race([checking, sleep(Math.max(0, until - now()))]);
@@ -1612,7 +1618,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const setup: BrainSetup = {
       hands: withHands, speed: settings.modelSpeed,
       instructions: divePrompt({
-        hands: withHands, ...(hands?.mac ? { mac: true } : {}), ...(hands?.linux ? { linux: true } : {}), asks: settings.asks !== false, pictures: mode === "live", ...(mode === "live" && thinks() ? { thinks: true } : {}), ...(parts.find ? { finds: true } : {}), ...(parts.about && settings.memory !== false ? { knows: true } : {}), screens: count(), now: new Date(now()), notes: settings.memory ? parts.store.notes() : [],
+        hands: withHands, ...(hands?.mac ? { mac: true } : {}), ...(hands?.linux ? { linux: true } : {}), asks: settings.asks !== false, pictures: mode === "live", ...(mode === "live" && thinks() ? { thinks: true } : {}), ...(mode === "live" && !thinks() && parts.think ? { works: true } : {}), ...(parts.find ? { finds: true } : {}), ...(parts.about && settings.memory !== false ? { knows: true } : {}), screens: count(), now: new Date(now()), notes: settings.memory ? parts.store.notes() : [],
         instructions: [settings.instructions, ...(parts.rules?.() ?? []).slice(0, 12)].filter(Boolean).join("\n"),
         ...(typeof handsOrWhy === "string" ? { noHands: handsOrWhy } : {}),
       }),
@@ -1668,7 +1674,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       },
     };
     const make = mode === "live" ? parts.live : parts.private;
-    mine = make ? make(setup, toolsFor({ hands: withHands, pictures: mode === "live", screens: count(), thinks: mode === "live" && thinks(), finds: Boolean(parts.find), knows: Boolean(parts.about) && settings.memory !== false }), events) : "not available here";
+    mine = make ? make(setup, toolsFor({ hands: withHands, pictures: mode === "live", screens: count(), thinks: mode === "live" && thinks(), works: mode === "live" && !thinks() && Boolean(parts.think), finds: Boolean(parts.find), knows: Boolean(parts.about) && settings.memory !== false }), events) : "not available here";
     if (typeof mine === "string") {
       const reason = mine;
       if (soft) { soft = handedOver = false; clearTimeout(back); return think(undefined, undefined, true); }

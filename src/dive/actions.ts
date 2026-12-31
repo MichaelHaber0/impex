@@ -192,8 +192,8 @@ const STYLE: ToolSpec = {
 };
 
 /** The tools for this session: without hands (not Windows, or computer control is off) it can look, draw and explain. */
-export function toolsFor(o: { hands: boolean; pictures: boolean; screens?: number; thinks?: boolean; /** The web can be asked. */ finds?: boolean; /** IMPEX's memory about the user can be asked. */ knows?: boolean }): ToolSpec[] {
-  return [...(o.hands ? [ACT, CONTROLS, GOAL, LEARN] : []), ...(o.thinks ? [THINK] : []), ...(o.finds ? [LOOK_UP] : []), ...(o.knows ? [ABOUT_USER] : []), SHOW, ...(o.pictures || (o.screens ?? 1) > 1 ? [LOOK] : []), REMEMBER, STYLE];
+export function toolsFor(o: { hands: boolean; pictures: boolean; screens?: number; thinks?: boolean; /** The slow model can be asked to work something out, without the user having chosen careful work (E-2805). */ works?: boolean; /** The web can be asked. */ finds?: boolean; /** IMPEX's memory about the user can be asked. */ knows?: boolean }): ToolSpec[] {
+  return [...(o.hands ? [ACT, CONTROLS, GOAL, LEARN] : []), ...(o.thinks || o.works ? [THINK] : []), ...(o.finds ? [LOOK_UP] : []), ...(o.knows ? [ABOUT_USER] : []), SHOW, ...(o.pictures || (o.screens ?? 1) > 1 ? [LOOK] : []), REMEMBER, STYLE];
 }
 
 /** The same tool list in the form Google's Live API takes: types in capitals. */
