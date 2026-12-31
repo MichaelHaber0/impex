@@ -17,6 +17,11 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-31: Dive is right more often at the quick pace (Claude Code, branch claude/project-thread-93wz15; E-2804..E-2806)
+- Changed: new `src/dive/second.ts`; `session.ts` (`checkSoon`, the wait before a scroll or a press that leaves the page), `actions.ts` and `prompt.ts` (`think` at the quick pace), `policy.ts` (an answer naming a price), probes `scripts/probe-dive-test.ts` (`--ask`, WRONG lines) and new `scripts/probe-dive-check.ts`.
+- Verified: all `dive-*.test.ts` (fake brain, no network). Real, owner's PC, Google's live model, simulated hands, https://www.tests.com/practice/math-test: 71 of 80 right before, 75 of 80 after, one run each. The check alone through the app's router: 9 of 9 wrong caught, 0 of 9 right doubted.
+- Not verified / assumed: the gain over several runs; the real mouse; a real answer of `think` to a spoken calculation (Groq answered 429 to the probe twice); tests whose choices are not radio buttons.
+- Open: the probe calls Groq directly and meets its limit (9 of 28 checks lost); the app goes through the router. Window-check flakes (scroll "up,down" on Ubuntu, Intel Mac goal timing) and `public-records.test.ts:67` are still unrepaired.
 ## 2026-12-31: Connected accounts, part 3: a job goes on by itself after he signed in again (Claude Code, branch claude/project-thread-9du7qx; ADR-0514, E-2870)
 - Changed: new `src/accounts/go-on.ts`; `registry.ts` (`endedAt`, `onBack`), `src/app.ts` (the task-end hook, closing), `accounts-waiting.json` in the two data-file lists. After the review (E-2871..E-2875): the job keeps its limits (`agent.ts` marks the finished record), takes its turn (`hub.ts`, the window's runner), yields to Stop and another account, and has a note of its own (`carry-on.ts`).
 - Verified: `accounts-go-on.test.ts` 6 pass, `accounts-go-on-review.test.ts` 18 pass (all 18 fail on 8fda9296): the whole app, window and chat, with a pretend Google and a scripted model. The note alone with three free text models: right first call in 26 of 26 tries.
@@ -115,12 +120,3 @@ Format:
   (real X11 mouse and keyboard, GTK, a page in Chrome), `window-check "--only=Dive:"` 15 of 15, `linux-app.test.ts` and the Dive, pc-app and mac-app tests.
 - Not verified: a person's Linux computer or desktop, Wayland (no hands there by its design, ADR-0501), Google's real model on Linux, Firefox, Qt, the login in the Linux app.
 - Open: never name a commit from before this one in `deploy/live-pc.json` (nothing would be published). E-2765 (Wayland) only if the owner asks.
-
-## 2026-12-30: T3 Code inside the IMPEX app, with low memory use (Claude Code, branch claude/project-thread-u9pt2h, PR #438; E-2700..E-2703, ADR-0491)
-- Changed: new `src/desktop/electron/t3code/` (`release.cjs`: the pinned version and SHA-256 of each archive; `server.cjs`: start, stop, when it is unused; `t3code.cjs`: the window),
-  `main.cjs` (tray menu "T3 Code", the link `impex://t3code`, its pages' own rules, no self-restart under it), a button in the app's page, `scripts/check-t3code.cjs`, `t3code.yml`.
-  IMPEX ships none of T3 Code (github.com/pingdotgg/t3code, T3 Tools Inc.): the first opening downloads its own release.
-- Verified: `t3code.test.ts` 19 pass (stand-ins). The real Electron with T3 Code's real release on GitHub's Windows, Mac (Apple chip) and Linux: 15 of 15 steps each
-  (download and checksum, signed-in page, own store, stays at its address, memory, closed page, stopped server, reopened). Numbers: `docs/evals/t3code-memory-2026-12-30.md`.
-- Not verified: a coding agent run through it (none was signed in), a person's PC or Mac, T3 Code's own desktop app for comparison, the app's tray menu and button by hand.
-- Open: nothing. A newer T3 Code: change the version and the five checksums in `release.cjs` from that release's SHA256SUMS, then run the workflow.
