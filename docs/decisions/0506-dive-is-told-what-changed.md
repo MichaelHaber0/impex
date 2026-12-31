@@ -39,6 +39,11 @@ None of these is a fault of one page. The model reasons well enough once it know
   the model gave, and a made-up one would pass the policy unjudged.
 
 ## Not done here
+- The real runs used simulated hands inside a hidden window: the real mouse and keyboard on Windows were not part of them. The Mac and Linux
+  helpers were not tried with these answers at all.
+- Only what is in view is read: a price below the fold is not seen, and "Choose Gold or Silver" beside Subscribe, without a price, goes through.
+- Open, a failure a user would see: in one of 14 real runs Google's model announced the download, then talked about gravity for 120 s and made no
+  call. Dive has no cure for a model that leaves the subject.
 - The handover of what a finished job taught to IMPEX's shared knowledge (`found()`, ADR-0509) waits for that work to be on main.
 - The private model (`brain.kind === "private"`) keeps its own full list after each step, as before.
 - Only pages in one window were tried. A second program coming to the front is told by the line "In front:", as before.
