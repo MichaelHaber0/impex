@@ -317,7 +317,7 @@ export interface TaskOptions {
   /** IMPEX stopped in the middle of that task: an action it did or may have done is not done again in other words (ADR-0301). */
   afterStop?: boolean;
   /** IMPEX goes on by itself, no message from Michael: the note that starts the run is kept out of his conversation. */
-  carriedOn?: boolean;
+  carriedOn?: boolean | { signedIn: string };
   mode?: TaskMode;
   /** Nothing in this task is done (ADR-0438): the yes to its calls is not his, so none is kept, and a call that was written down is progress. */
   rehearsal?: boolean;
@@ -989,13 +989,18 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const connectionLinks = new Set<string>();
   const tokens: TokenCounts = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   const taskCategory = categoryOf(objective);
+  // Whose it is and what limits it has: whatever carries it on by itself reads them, after a restart from the journal, after a sign-in from the record (E-2871).
+  const marks: Pick<TaskRecord, "unattended" | "carriedOn" | "mode" | "noResume" | "freeOnly"> = {
+    ...(opts.unattended ? { unattended: opts.unattended } : {}), ...(opts.carriedOn ? { carriedOn: true } : {}), ...(opts.mode ? { mode: opts.mode } : {}),
+    ...(opts.noResume || opts.images?.length ? { noResume: true } : {}), ...(opts.freeOnly ? { freeOnly: true } : {}), // his pictures are not kept, so a task about them cannot go on
+  };
   const record: TaskRecord = {
     id: randomUUID(), sessionId: opts.sessionId, objective, status: "done",
     startedAt: new Date(started).toISOString(), endedAt: "", modelCalls: 0,
-    tokens: { input: 0, output: 0 }, costUsd: 0, steps: [], ...(opts.unattended ? { unattended: opts.unattended } : {}),
+    tokens: { input: 0, output: 0 }, costUsd: 0, steps: [], ...marks,
   };
   // Written down as it goes, so a restart in the middle leaves a trace of the task and of what it already did (B-10).
-  const openTask = beginOpenTask(opts.tasksFile, { id: record.id, sessionId: opts.sessionId, objective: opts.logger.redact(objective), startedAt: record.startedAt, ...(opts.unattended ? { unattended: opts.unattended } : {}), ...(opts.carriedOn ? { carriedOn: true } : {}), ...(opts.mode ? { mode: opts.mode } : {}), ...(opts.noResume || opts.images?.length ? { noResume: true } : {}), ...(opts.freeOnly ? { freeOnly: true } : {}) }); // his pictures are not kept, so a task about them cannot go on
+  const openTask = beginOpenTask(opts.tasksFile, { id: record.id, sessionId: opts.sessionId, objective: opts.logger.redact(objective), startedAt: record.startedAt, ...marks });
   // The plan goes into the journal redacted, as tasks.jsonl gets it (titles and notes may quote what was read).
   const journalPlan = (p: Plan) => { try { openTask.plan(redactValue(p, (t) => opts.logger.redact(t))); } catch { /* the journal is a safety net */ } };
   const addStep = (step: StepRecord) => {
@@ -1310,7 +1315,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   // What the task did, or may have done, before IMPEX stopped: held against the same thing in other words (ADR-0301).
   const beforeStop = opts.afterStop ? priorActions(continuedTask, opts.tools) : [];
   for (const a of beforeStop) if (a.state === "unknown") attempted.set(actionSignature(a.tool, a.input), { text: a.result.text, isError: true });
-  if (opts.carriedOn) newMessages.push({ role: "user", internal: true, text: afterRestartNote(beforeStop.filter((a) => a.state === "unknown")) });
+  if (opts.carriedOn) newMessages.push({ role: "user", internal: true, text: afterRestartNote(beforeStop.filter((a) => a.state === "unknown"), typeof opts.carriedOn === "object" ? opts.carriedOn.signedIn : undefined) });
   for (const message of continuedTask) {
     for (const call of message.toolCalls ?? []) {
       if (!opts.tools.get(call.name)?.noReplay) continue;

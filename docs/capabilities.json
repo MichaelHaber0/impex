@@ -2299,13 +2299,16 @@
     "src/connections/setup.ts",
     "src/tools/builtin/youtube.ts",
     "src/governor-refusals.ts",
-    "src/http/web/app.js"
+    "src/http/web/app.js",
+    "src/accounts/go-on.ts"
    ],
    "checks": {
     "units": [
      "test/unit/accounts-youtube.test.ts",
      "test/unit/accounts-review-e2857.test.ts",
-     "test/unit/accounts-page.test.ts"
+     "test/unit/accounts-page.test.ts",
+     "test/unit/accounts-go-on.test.ts",
+     "test/unit/accounts-go-on-review.test.ts"
     ]
    },
    "issues": [
@@ -2328,9 +2331,15 @@
     "E-2866",
     "E-2867",
     "E-2868",
-    "E-2869"
+    "E-2869",
+    "E-2870",
+    "E-2871",
+    "E-2872",
+    "E-2873",
+    "E-2874",
+    "E-2875"
    ],
-   "gaps": "Seen on the owner's PC on 2026-12-31: the list names his real Google account and seven connections. Everything else ran against a pretend Google: no YouTube channel, no revoked or expired sign-in was tried. Dive's line about accounts was tried with three free text models only (8 of 12 tries used the named account), never with its live model. Not built yet: who is signed in on a website, choosing a default account in the window, going on with a task after a new sign-in, Microsoft/Spotify/Dropbox by their own APIs."
+   "gaps": "Seen on the owner's PC on 2026-12-31: the list names his real Google account and seven connections. Everything else ran against a pretend Google: no YouTube channel, no revoked or expired sign-in was tried. Dive's line about accounts was tried with three free text models only (8 of 12 tries used the named account), never with its live model. Not built yet: who is signed in on a website, choosing a default account in the window, Microsoft/Spotify/Dropbox by their own APIs. Going on after a new sign-in is for Google and Gmail only and ran only against a pretend Google and a scripted model."
   },
   {
    "id": "knowledge-store",

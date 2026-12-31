@@ -37,7 +37,7 @@ export const OWN_STATE: readonly string[] = [
   "memory.json", "learning.json", "skills.json", "skill-proposals.json", "insights.json", "knowledge.json", "contacts.json", "lists.json", "people.json", "obligations.json", "records.json", "flashcards.json", "meetings.json", "writing-style.json", "places.json", "forgotten-talk.json", "memory-import.json", // what IMPEX knows of him, and what it is not to bring up again
   "photon-queue.json", "telegram-queue.json", "whatsapp-queue.json", "photon-chats.json", "imessage-link.json", "imessage-link-queue.json", "imessage-link-chats.json", "telegram.json", "whatsapp.json", "email.json", // his messages
   "inbox.json", "quiet-held.json", "quiet-hours.json", "email-wish.json", "notify-prefs.json", "push.json", "email-sent.json", // what reaches him, and what was sent
-  "connections.json", "connections.device.json", "accounts-health.json", "model-keys.json", "vault.json", "vault.json.sealed", "reminders-widget.key", "pc-bridge.key", "pc-bridge.ready", // what IMPEX is connected to
+  "connections.json", "connections.device.json", "accounts-health.json", "accounts-waiting.json", "model-keys.json", "vault.json", "vault.json.sealed", "reminders-widget.key", "pc-bridge.key", "pc-bridge.ready", // what IMPEX is connected to
   "account.json", "account.key", // his IMPEX account and this computer's login to it (ADR-0424)
   "paid-claude.json", // the locked key and the switch of the paid Claude models
   "backups/index.json", "restore/ready.json", // which backups are IMPEX's own, and the one that is put back at the next start (ADR-0419)

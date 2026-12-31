@@ -3,6 +3,11 @@
 Entries moved out of `docs/engineering/HANDOFF.md`, which keeps the newest 15. Newest first; history, not current state
 (some name files at the paths they had then).
 
+## 2026-12-31: Dive stands still when Google's live model goes silent (Claude Code, same branch, PR 439; E-2692)
+- Real runs on the owner's PC, Google's live model on the Free project, hidden window, simulated hands, https://www.tests.com/practice/math-test (80 questions): commit a3e7eb95 run A 2 answered in 5.5 min (silent 100 s after the second answer), run B 58 answered in 6 min (silent from 180 s on); commit 42b05d6 (push after 10 s, new talks after 12, 18, 27 s) 51 answered, 47 right, in 6 min, silent 120 s through three new talks. So faster pushes alone do not cure it.
+- Change: `DEAD_OWED_MS` 10 s, `DEAF_LIVE_MS` 12 s, growth by 1.5 up to `DEAF_STEADY_MS`; after `DEAF_HANDS_OVER` (2) fruitless new talks `think("private")` with `handedOver`, `takeOver()` tells the new model the job, `backSoon` brings Live back after a minute (not while a step runs; while the other model only thinks it does). Without a private model Live is kept and renewed as before.
+- Not known: why Google goes silent (no error, no close; a connection refused with 1006 five times in 30 s was seen once at the start of a run). Mocked: everything in `dive-session.test.ts`. Real: the runs above; results in the project files, dive/probe-pr439-real-runs.txt.
+
 ## 2026-12-30: Live Dive without hunting for a key: one's own free key, in the bar (Claude Code, branch claude/project-thread-rh66sx; ADR-0494, E-2720)
 - Owner asked to make his Gemini key public for all Dive users. Not done: read in Google's documentation, one free key carries about one Dive (65,000 tokens a minute per project) and its terms rule out other people's screens, EEA/UK users and under-18s on an unpaid key (ADR-0494).
 - Built: `dive/key.cjs` + the bar: "Open Google's key page", paste, "Use it"; IMPEX tries and stores the key over `/v1/models/key`; the settings point there when Live has no key.

@@ -975,8 +975,8 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         if (!b) return;
         const sid = b.session, a = running.get(sid);
         for (const ac of [...(a ?? [])]) ac.abort(); // what waits behind it too: he stops the conversation, and his words stay in it
-        // A task that waits to be carried on after a restart is stopped too (ADR-0301).
-        const waiting = !a ? app.resumes?.cancel(sid) : undefined;
+        // A task that waits to be carried on after a restart or a sign-in is stopped too (ADR-0301, ADR-0514).
+        const waiting = !a ? app.resumes?.cancel(sid) ?? app.goOn?.cancel(sid) : undefined;
         // Stop ends what the task started in the background too (ADR-0095).
         const processes = app.processes?.stopOwner(sid) ?? 0;
         return send(res, 200, { stopped: Boolean(a) || waiting !== undefined, processes });

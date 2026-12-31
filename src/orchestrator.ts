@@ -265,8 +265,9 @@ export interface HandleOptions {
   /**
    * With `resume`: IMPEX goes on by itself after a restart (ADR-0301). No message from Michael started this run, but the task
    * is his: his words in it still count, and the text that starts the run is kept out of his conversation.
+   * `signedIn`: it had stopped at an ended sign-in, and this account works again (ADR-0514, part 3).
    */
-  carriedOn?: boolean;
+  carriedOn?: boolean | { signedIn: string };
   /** Never carry this task on by itself after a restart: its limits live only as long as the process (a scoped PC job). */
   noResume?: boolean;
   /** The longest this run may take before it reports what it has: for a run nobody watches. In a chat only his Stop ends a task (ADR-0076). */
@@ -740,7 +741,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(firstCall ? { firstCall } : {}),
           ...(opts.checkAnswer ? { checkAnswer: (answer: string) => opts.checkAnswer!({ sessionId: h.talk ?? session.id, asked: continuing ? `${objective}\n${text}` : text, answer, since, said: saidBefore, answered: lastAnswer }) } : {}),
           ...(afterStop ? { afterStop: true } : {}),
-          ...(continuing && h.carriedOn ? { carriedOn: true } : {}),
+          ...(continuing && h.carriedOn ? { carriedOn: h.carriedOn } : {}),
           ...(deep || ultra ? { mode: deep ? "deepcode" as const : "ultracode" as const } : trial ? { mode: "rehearsal" as const, rehearsal: true } : {}),
           ...(h.noResume ? { noResume: true } : {}),
           ...(h.freeOnly ? { freeOnly: true } : {}),
