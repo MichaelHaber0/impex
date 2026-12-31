@@ -20,6 +20,8 @@ const IS_IT_SO = /(?:^|[.,;:!?\n]\s?|\b(?:and|but|or|so|then) )(?:(?:is|are|am|w
 const IF_SO = /\b(?:check|see|look|know|wonder|find out|figure out|verify|confirm|test|tell (?:me|us))(?: [\w'’-]+){0,2} (?:if|whether)\b/i;
 /** He asks whether something is so: "is ffmpeg installed", "do the tests pass?", "run them and tell me if they pass". A command that fails can be the answer to that (E-2743). */
 export const asksWhether = (said: string): boolean => { const text = theQuestion(said).replace(/\s+/g, " "); return IS_IT_SO.test(text) || IF_SO.test(ends(said).replace(/\s+/g, " ")); };
+/** Beside the question he orders the cure: "check whether the tests pass and fix any that fail", "is ffmpeg there? If not, install it". Then a check that says no is not the end (E-2750). */
+export const ordersTheCure = (said: string): boolean => /(?<!\b(?:the|a|an|this|that|my|your|its|last|latest) )\b(?:fix|repair|restart|reinstall|install|correct|resolve|patch|restore|make (?:it|them|that|sure) (?:\w+ ){0,2}?(?:pass(?:es)?|works?|runs?)|get (?:it|them) (?:working|running|passing|to (?:work|run|pass)))\b/i.test(said.slice(0, 2000) + said.slice(-2000));
 /** He gives no order: what he says was done is his own news. */
 export const ordersNothing = (said: string): boolean => { const text = ends(said); return !ORDERS.test(text) && !HOW_TO_SAY.test(text); };
 /** Of a long pasted text only the beginning and the end: what he wants stands there ("... and email it to dana"). */

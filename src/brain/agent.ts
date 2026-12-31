@@ -34,7 +34,7 @@ import { asksForWork, asksWhatHeMeant, GO_AHEAD_NUDGE, HESITATION_NUDGE, hesitat
 import { handsOverFile, needsFromHim } from "../shared/his-answer.ts";
 import type { Exchange } from "./kept-elsewhere.ts";
 import { besideTheText, forSomebody, messageAlone, onlySaysWritten, withoutAskedText, withoutWordClaims, wordsAlone, WROTE_VERBS } from "./own-words.ts";
-import { asksAboutTheWorld, asksInGeneral, asksToKnow, asksWhether, ordersNothing, withoutTheirNews } from "../shared/asks.ts";
+import { asksAboutTheWorld, asksInGeneral, asksToKnow, asksWhether, ordersNothing, ordersTheCure, withoutTheirNews } from "../shared/asks.ts";
 import { delivers, saysItWentOut } from "./went-out.ts";
 import { besideTheOrder, carriesOut, holdsFact, notDone, type Order, orderOf, promisesLater, readsAsDone, runsOn, saysForgotten, saysItWasDone, withoutPromises } from "./orders.ts";
 import { asksAboutPast, lookedUp, lookupShows, standsIn } from "./past-claims.ts";
@@ -1714,7 +1714,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   /** The next word is his, or a limit ends the job: nothing of IMPEX's sends the model on (E-2464). */
   const hisTurn = () => declined.size > 0 || ruledOut || steeredAt === record.steps.length || record.steps.some((s) => s.unanswered) || maybeDone() || !waitedFor() || endsHere() !== undefined;
   /** He asked whether something is so: a look or a test that fails says no, and where he wants nothing else any command does ("is ffmpeg installed?", "is my site up?"; E-2743). */
-  const saysNo = (u: Unsettled) => u.command !== undefined && asked.some(asksWhether) && (u.command === "looks" || (onlyAsks && !steered));
+  const saysNo = (u: Unsettled) => u.command !== undefined && asked.some(asksWhether) && !asked.some(ordersTheCure) && (u.command === "looks" || (onlyAsks && !steered)); // not when he orders the cure too (E-2750)
   /** What a job still owes, or undefined. `given`: the answer it would end with. */
   const owes = (given: string): { what: string; how: string; items: string[]; anew?: true } | undefined => {
     let left = openSteps();

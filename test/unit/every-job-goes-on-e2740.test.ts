@@ -117,8 +117,15 @@ test("E-2748: a long answer whose last 400 characters are one single question st
   const long = "Here are the flights I found for you: " + Array.from({ length: 40 }, (_, i) => `flight ${i} at ${i}:00 for ${100 + i} dollars`).join(", ") + ", so which one of these should I book for you?";
   assert.equal(lastSentences(long).length, 1);
   assert.equal(endsAskingHim(long), true);
+  const { wantsASay } = await import("../../src/brain/hesitation.ts");
   const t0 = process.hrtime.bigint();
   for (const said of ["don't ask me " + "word ".repeat(20_000), "never show me " + ", ".repeat(20_000)]) wantsASay(said);
   assert.ok(Number(process.hrtime.bigint() - t0) / 1e6 < 2_000, "hostile length costs no time");
-  async function wantsASay(said: string) { return (await import("../../src/brain/hesitation.ts")).wantsASay(said); }
+});
+
+// E-2750 (OpenCode's second review): beside the question he orders the cure, so a check that says no is not the end of the job.
+test("E-2750: \"check whether the tests pass and fix any that fail\" orders the cure; a bare question does not", async () => {
+  const { ordersTheCure, asksWhether } = await import("../../src/shared/asks.ts");
+  for (const said of ["Check whether the tests pass and fix any that fail", "See if the site is up and restart it if not", "Is ffmpeg installed? If not, install it", "check if the build passes, then repair what is broken", "Do the tests pass? Make them pass if not."]) assert.ok(asksWhether(said) && ordersTheCure(said), said);
+  for (const said of ["Is ffmpeg installed", "is my site up?", "Do the tests in shop pass?", "Run the tests and tell me if they pass", "check whether the printer answers", "Was the fix installed yesterday?"]) assert.equal(ordersTheCure(said), false, said);
 });
