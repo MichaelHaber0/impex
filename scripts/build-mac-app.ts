@@ -39,7 +39,7 @@ const run = (file: string, ...args: string[]) => execFileSync(file, args, { stdi
 const copy = (from: string, to: string) => { fs.mkdirSync(path.dirname(to), { recursive: true }); fs.cpSync(from, to, { recursive: true, verbatimSymlinks: true }); };
 
 /** What stands at an address, with two more tries: one lost connection would cost the whole release (Windows' too). */
-async function load(url: string): Promise<Buffer> {
+export async function load(url: string): Promise<Buffer> {
   for (let left = 2; ; left--) {
     try {
       const answer = await fetch(url);
@@ -54,7 +54,7 @@ async function load(url: string): Promise<Buffer> {
 }
 
 /** A file from the net, kept in `cache`, with the right sum or not at all. */
-async function fetched(url: string, sum: string, cache: string): Promise<string> {
+export async function fetched(url: string, sum: string, cache: string): Promise<string> {
   const file = path.join(cache, path.basename(url));
   if (!fs.existsSync(file) || sha256(fs.readFileSync(file)) !== sum) {
     fs.mkdirSync(cache, { recursive: true });
@@ -116,8 +116,9 @@ function image(file: string, bundle: string): void {
 
 // ---- the packages ----
 
-async function buildEngine(chip: Chip, stage: string, cache: string): Promise<string> {
-  const from = `https://nodejs.org/dist/${process.version}`, name = `node-${process.version}-darwin-${chip}`;
+/** `system`: "darwin", or "linux" for the Linux app (scripts/build-linux-app.ts). */
+export async function buildEngine(chip: Chip, stage: string, cache: string, system: "darwin" | "linux" = "darwin"): Promise<string> {
+  const from = `https://nodejs.org/dist/${process.version}`, name = `node-${process.version}-${system}-${chip}`;
   const sums = (await load(`${from}/SHASUMS256.txt`)).toString("utf8");
   const sum = sums.split("\n").find((l) => l.endsWith(`  ${name}.tar.gz`))?.split(" ")[0];
   if (!sum) throw new Error(`Node ${process.version} has no sum for ${chip}.`);
@@ -130,10 +131,10 @@ async function buildEngine(chip: Chip, stage: string, cache: string): Promise<st
   for (const where of runtimePackages(JSON.parse(lock))) if (fs.existsSync(path.join(ROOT, where))) copy(path.join(ROOT, where), path.join(engine, where));
   const native = fs.readdirSync(path.join(engine, "node_modules"), { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".node"));
   if (native.length) throw new Error(`Made for one kind of chip only: ${native.join(", ")}`); // both engines take the packages of this Mac
-  return sha256(`${ENGINE_FORM}\n${process.version}\n${chip}\n${lock}`).slice(0, 16);
+  return sha256(`${ENGINE_FORM}\n${process.version}\n${system === "darwin" ? "" : `${system}-`}${chip}\n${lock}`).slice(0, 16);
 }
 
-function pack(file: string, folder: string): { sha256: string; size: number } {
+export function pack(file: string, folder: string): { sha256: string; size: number } {
   fs.rmSync(file, { force: true });
   execFileSync("/usr/bin/tar", ["-czf", file, "-C", folder, ...fs.readdirSync(folder)], { stdio: "inherit", env: { ...process.env, COPYFILE_DISABLE: "1" } }); // without a Mac's own extra files
   return { sha256: sha256(fs.readFileSync(file)), size: fs.statSync(file).size };

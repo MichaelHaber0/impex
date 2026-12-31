@@ -1,4 +1,4 @@
-# The downloadable apps for Windows (ADR-0412) and Mac (ADR-0445). A pull request that touches them is checked end to end on real ones. A change of
+# The downloadable apps for Windows (ADR-0412), Mac (ADR-0445) and Linux (ADR-0500). A pull request that touches them is checked end to end on real ones. A change of
 # deploy/live-pc.json on main, which names the approved commit, builds that commit, checks it the same way and publishes it: every installed
 # app gets it at its next start. No key is kept anywhere: GitHub signs the release for this file on main, and the app takes nothing else.
 name: pc-app
@@ -18,6 +18,9 @@ on:
       - "scripts/build-mac-hands.ts"
       - "src/dive/mac/**"
       - "scripts/check-mac-app.ts"
+      - "scripts/build-linux-app.ts"
+      - "scripts/check-linux-app.ts"
+      - "src/dive/linux/**"
       - "scripts/pc-app-authority.ts"
       - "test/pc-app/**"
       - "deploy/pc-app/**"
@@ -190,13 +193,88 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3
 
-  # A release waits for Windows and the Mac that builds. A failure on the Apple chip stops it; no free machine there does not (`try-mac` looks
+  # Linux (ADR-0500): the package and the archive for both kinds of chip are built and checked here, on the usual kind.
+  linux:
+    needs: approved
+    if: always() && (github.event_name == 'pull_request' || needs.approved.outputs.commit != '')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      SIGNS: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.approved.outputs.commit }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends xvfb openbox x11-utils at-spi2-core imagemagick
+      - run: xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- node scripts/check-linux-app.ts
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pictures-linux
+          path: dist/linux-app-pictures/
+          if-no-files-found: ignore
+          retention-days: 3
+      - run: node scripts/build-linux-app.ts --version=1.0.${{ github.run_number }}
+      - id: sign
+        if: env.SIGNS == 'true'
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: dist/linux-app/manifest-linux.json
+      - if: env.SIGNS == 'true'
+        env:
+          BUNDLE: ${{ steps.sign.outputs.bundle-path }}
+        run: |
+          cp "$BUNDLE" dist/linux-app/manifest-linux.sigstore.json
+          node scripts/check-linux-app.ts --proof=dist/linux-app "--workflow=$GITHUB_WORKFLOW_REF"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-app
+          path: dist/linux-app/
+          compression-level: 0
+          retention-days: 3
+
+  # The same check on the other kind of chip. A pull request shows it; a release does not wait for it.
+  linux-arm:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends xvfb openbox x11-utils at-spi2-core imagemagick
+      - run: xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- node scripts/check-linux-app.ts
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pictures-linux-arm
+          path: dist/linux-app-pictures/
+          if-no-files-found: ignore
+          retention-days: 3
+
+  # A release waits for Windows, the Mac that builds and Linux. A failure on the Apple chip stops it; no free machine there does not (`try-mac` looks
   # at the published files on both).
-  # One release for both: the apps look for the newest one, so it always has to hold the files of both. To go back, revert on main and name
-  # that commit: one from before the Mac app (ADR-0445) has no scripts for it, and nothing is published.
+  # One release for all three: the apps look for the newest one, so it always has to hold the files of each. To go back, revert on main and name
+  # that commit: one from before the Mac app (ADR-0445) or the Linux app (ADR-0500) has no scripts for it, and nothing is published.
   publish:
-    needs: [approved, windows, mac, mac-apple]
-    if: always() && github.event_name == 'push' && needs.windows.result == 'success' && needs.mac.result == 'success' && contains(fromJSON('["success", "cancelled"]'), needs.mac-apple.result)
+    needs: [approved, windows, mac, mac-apple, linux]
+    if: always() && github.event_name == 'push' && needs.windows.result == 'success' && needs.mac.result == 'success' && needs.linux.result == 'success' && contains(fromJSON('["success", "cancelled"]'), needs.mac-apple.result)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -210,14 +288,41 @@ jobs:
         with:
           name: mac-app
           path: pc-app
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-app
+          path: pc-app
       # All files are there before the release becomes the latest one.
       - env:
           GH_TOKEN: ${{ github.token }}
           COMMIT: ${{ needs.approved.outputs.commit }}
           TAG: pc-v1.0.${{ github.run_number }}
         run: |
-          gh release create "$TAG" pc-app/* --repo "$GITHUB_REPOSITORY" --target "$COMMIT" --title "IMPEX 1.0.${{ github.run_number }}" --notes "IMPEX is a free, open source AI assistant for your computer: tell it in plain words what you need, and it works on your files, programs and websites. Windows: IMPEX-Setup.exe. Mac with an Apple chip: IMPEX-Mac.dmg. Mac with an Intel chip: IMPEX-Mac-Intel.dmg. An IMPEX that is installed already brings this version by itself at its next start. [Code signing policy](https://github.com/$GITHUB_REPOSITORY/blob/main/docs/code-signing.md) (not signed yet), [privacy](https://github.com/$GITHUB_REPOSITORY/blob/main/docs/store/privacy.md), [licence](https://github.com/$GITHUB_REPOSITORY/blob/main/LICENSE)." --draft
+          gh release create "$TAG" pc-app/* --repo "$GITHUB_REPOSITORY" --target "$COMMIT" --title "IMPEX 1.0.${{ github.run_number }}" --notes "IMPEX is a free, open source AI assistant for your computer: tell it in plain words what you need, and it works on your files, programs and websites. Windows: IMPEX-Setup.exe. Mac with an Apple chip: IMPEX-Mac.dmg. Mac with an Intel chip: IMPEX-Mac-Intel.dmg. Linux (Debian, Ubuntu, Mint): IMPEX-Linux.deb, on an Arm chip IMPEX-Linux-arm64.deb; any other Linux: IMPEX-Linux.tar.gz. An IMPEX that is installed already brings this version by itself at its next start. [Code signing policy](https://github.com/$GITHUB_REPOSITORY/blob/main/docs/code-signing.md) (not signed yet), [privacy](https://github.com/$GITHUB_REPOSITORY/blob/main/docs/store/privacy.md), [licence](https://github.com/$GITHUB_REPOSITORY/blob/main/LICENSE)." --draft
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+
+  # What a visitor does on Linux: the published package, from its public address, on both kinds of chip.
+  try-linux:
+    needs: publish
+    if: always() && (needs.publish.result == 'success' || github.event_name == 'pull_request')
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+      - run: npm ci --no-audit --no-fund
+      - run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends xvfb openbox x11-utils at-spi2-core imagemagick
+      - run: xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- node scripts/check-linux-app.ts --published
 
   try-mac:
     needs: publish

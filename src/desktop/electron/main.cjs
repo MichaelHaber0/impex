@@ -35,7 +35,9 @@ const handedKey = process.env.IMPEX_WINDOW_KEY; // from the IMPEX that opened th
 delete process.env.IMPEX_WINDOW_KEY; // no program this app starts finds it, but IMPEX
 
 const INSTALLED = installedAt(ROOT); // the downloaded app (ADR-0412): its launcher starts and updates it
-const MAC = process.platform === "darwin" ? globalThis.impexMac : undefined; // the Mac app this window belongs to (src/desktop/mac/main.cjs, ADR-0445)
+// The Mac app (ADR-0445) or the Linux app (ADR-0500) this window belongs to (src/desktop/mac/main.cjs): it is its own launcher.
+const LINUX = process.platform === "linux";
+const MAC = process.platform === "darwin" ? globalThis.impexMac : LINUX ? globalThis.impexLinux : undefined;
 const STORE = Boolean(INSTALLED?.store); // from the Microsoft Store (ADR-0460): Windows knows the app by itself, and the Store updates it
 const APP_ID = INSTALLED ? "IMPEX.App" : "IMPEX.Desktop";
 if (process.platform !== "darwin" && !STORE) app.setAppUserModelId(APP_ID);
@@ -337,7 +339,7 @@ async function checkForUpdates(byHand) {
 // ---------- tray ----------
 function makeTray() {
   const icon = nativeImage.createFromPath(ICON);
-  tray = new Tray(MAC ? icon.resize({ width: 18, height: 18 }) : icon);
+  tray = new Tray(LINUX ? icon.resize({ width: 24, height: 24 }) : MAC ? icon.resize({ width: 18, height: 18 }) : icon);
   tray.setToolTip("IMPEX");
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: "Open IMPEX", click: () => showWindow(false) },
@@ -348,12 +350,21 @@ function makeTray() {
     { label: "Restart IMPEX", click: () => void restartByHand().then((why) => { if (why) notify("IMPEX did not restart", why); }) },
     { type: "separator" },
     STORE ? { label: "Start with Windows…", click: () => shell.openExternal("ms-settings:startupapps") }
-      : { label: MAC ? "Open when I sign in" : "Start with Windows", type: "checkbox", checked: app.getLoginItemSettings(atLogin()).openAtLogin, click: (i) => app.setLoginItemSettings({ openAtLogin: i.checked, ...atLogin() }) },
+      : LINUX ? { label: "Open when I sign in", type: "checkbox", enabled: Boolean(INSTALLED), checked: fs.existsSync(AUTOSTART), click: (i) => { try { signIn(i.checked); } catch (error) { notify("IMPEX", `That could not be set: ${error.message}`); } } }
+        : { label: MAC ? "Open when I sign in" : "Start with Windows", type: "checkbox", checked: app.getLoginItemSettings(atLogin()).openAtLogin, click: (i) => app.setLoginItemSettings({ openAtLogin: i.checked, ...atLogin() }) },
     ...(STORE ? [{ label: "Report a problem or an answer", click: () => shell.openExternal("https://github.com/MichaelHaber0/impex/issues/new") }] : []),
     { type: "separator" },
     INSTALLED ? { label: "Quit IMPEX", click: () => handOver("--end") } : { label: "Quit the app (IMPEX keeps running)", click: () => { quitting = true; app.quit(); } },
   ]));
-  if (!MAC) tray.on("click", () => showWindow(false)); // there a click opens the menu
+  if (process.platform !== "darwin") tray.on("click", () => showWindow(false)); // there a click opens the menu
+}
+// A Linux desktop opens at sign-in what has a file in this folder; Electron's own switch does nothing there.
+const AUTOSTART = path.join(app.getPath("home"), ".config", "autostart", "impex.desktop");
+function signIn(on) {
+  if (!on) return void fs.rmSync(AUTOSTART, { force: true });
+  if (!INSTALLED || /[\n"\\`$]/.test(INSTALLED.launcher)) throw new Error("this IMPEX was not installed");
+  fs.mkdirSync(path.dirname(AUTOSTART), { recursive: true });
+  fs.writeFileSync(AUTOSTART, `[Desktop Entry]\nType=Application\nName=IMPEX\nExec="${INSTALLED.launcher}" --hidden\nTerminal=false\nX-GNOME-Autostart-enabled=true\n`, { mode: 0o644 });
 }
 // Electron writes the arguments as they are: without quotes a folder with a space ("C:\\Users\\John Smith") ended the start at sign-in (GitHub 262).
 const atLogin = () => (process.platform === "darwin" ? {} : INSTALLED ? { path: INSTALLED.launcher, args: ["--hidden"] } : { path: process.execPath, args: [`"${SELF}"`, `"--node=${NODE}"`, "--hidden"] });

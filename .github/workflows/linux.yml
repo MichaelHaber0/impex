@@ -1,0 +1,47 @@
+# IMPEX Dive on Linux (ADR-0501): its hands are the desktop's own mouse and keyboard (X11), so they are tried on a real screen of GitHub's Linux,
+# against GTK's own controls and a real page in Chrome. Offline: no secrets, no model, no deploy.
+name: linux
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/linux.yml"
+      - "src/dive/**"
+      - "src/desktop/electron/dive/**"
+      - "scripts/linux/**"
+      - "scripts/dive-hands-check-linux.ts"
+      - "scripts/dive-steps.ts"
+      - "scripts/window-check.ts"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends xvfb openbox xdotool x11-utils at-spi2-core libatspi2.0-0t64 libxtst6 libxi6 imagemagick python3-gi gir1.2-gtk-3.0
+      - run: xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- node scripts/dive-hands-check-linux.ts
+      - run: xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- node scripts/window-check.ts "--only=Dive:" --shots=dive-pictures/window
+        if: ${{ !cancelled() }}
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: dive-pictures-linux
+          path: dive-pictures
+          if-no-files-found: ignore
+          retention-days: 7
