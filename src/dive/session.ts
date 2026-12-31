@@ -1394,8 +1394,9 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   /** Another model goes on with a job in the middle: it is told at once what the job is, not at the next push. */
   function takeOver(): void {
     thinking = false;
-    if (goal.on && !goal.byItself && brain) { cut = false; brain.tell(`(From IMPEX, not the user.) You take over a job in the middle. The user wants "${goal.words.slice(0, 300)}".${done()} Look at what is there now and go on at once with the next act, without a word, until all of it is done; then call goal with reached.`); }
-    else void sleep(0).then(pickUp);
+    cut = false;
+    const all = brief(true); // what they said since, their "no"s and a pause come along
+    if (all) brain?.tell(all);
   }
   /** Google's allowance comes back each minute and each day: then the live model takes over again, between two steps. */
   function backSoon(): void {
@@ -1404,7 +1405,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       if (closed || settings.mode !== "live" || brain?.kind === "live") return;
       // Handed over because Live gave no sign: the other model only reads controls, so Live takes the job back as soon as no step is running.
       if (handedOver && !stopped && (acting || reviews.size)) { backMs = AGAIN_MS; return backSoon(); }
-      if (stopped || acting || reviews.size || (thinking && !handedOver)) return backSoon();
+      if (stopped || acting || reviews.size || (thinking && !(handedOver && goal.on))) return backSoon(); // a question to the other model is answered there first
       if (handedOver) { handedOver = false; cut ||= goal.on; backMs = BACK_MS; }
       backMs = Math.min(BACK_LONGEST_MS, backMs * 2);
       brain?.close();

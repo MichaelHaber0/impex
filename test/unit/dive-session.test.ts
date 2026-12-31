@@ -2314,14 +2314,17 @@ test("a live model that never takes the first step, or gives no sign after it wa
   assert.ok(d.of("note").some((n) => /gives no sign now/.test(n.text)), "and it says so");
   d.brains[1]!.ev.ready();
   await sleep(20);
-  assert.ok(d.brains[1]!.told.some((x) => /You take over a job in the middle.*take this math test/.test(x)), "the job goes on there");
+  assert.ok(d.brains[1]!.told.some((x) => /This is a new connection[^]*take this math test/.test(x)), "the job goes on there");
   // The other model reads only controls: Live takes the job back also while that one thinks.
+  d.session.from({ t: "text", text: "and do not hand it in" });
+  await sleep(20);
   d.brains[1]!.ev.thinking(true);
   minute.pop()!();
   assert.deepEqual(d.brains.map((x) => x.kind), ["live", "private", "live"]);
   d.brains[2]!.ev.ready();
   await sleep(20);
-  assert.ok(d.brains[2]!.told.some((x) => /You take over a job in the middle.*take this math test/.test(x)), "and it is told what the job is");
+  assert.ok(d.brains[2]!.told.some((x) => /This is a new connection[^]*take this math test/.test(x)), "and it is told what the job is");
+  assert.ok(d.brains[2]!.told.some((x) => /do not hand it in/.test(x)), "with what they said since (reviewer, 2026-12-31: the short text of its own dropped that)");
   const paused = await begin_("take this math test");
   await pass(30);
   paused.pause();
