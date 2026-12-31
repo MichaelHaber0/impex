@@ -45,6 +45,7 @@ export const Mark = z.object({
   x: some(place), y: some(place), to_x: some(place), to_y: some(place),
   control,
   size: some(z.coerce.number().transform((n) => Math.min(500, Math.max(5, n)))),
+  target: some(z.string().trim().transform((s) => s.slice(0, 120))),
   text: some(z.string().transform((s) => s.slice(0, 400))),
   color: some(z.enum(COLORS).catch("yellow")),
 }).strip();
@@ -125,7 +126,7 @@ const SHOW: ToolSpec = {
           type: "object", required: ["kind"], properties: {
             kind: str("arrow points from x,y to to_x,to_y. circle goes around x,y. box goes from x,y to to_x,to_y. text stands at x,y.", ["text", "arrow", "circle", "box", "line"]),
             x: num(X), y: num(Y), to_x: num(X), to_y: num(Y), control: num("instead of a place: a number from the last list of controls"),
-            size: num("circle: how wide, on the same 0 to 1000 scale"), text: str("a short label, or the note itself"), color: str("", COLORS),
+            size: num("circle: how wide, on the same 0 to 1000 scale"), target: str("circle or box around words on the screen: exactly these words as they stand there, and x and y about where; IMPEX then finds their exact place itself"), text: str("a short label, or the note itself"), color: str("", COLORS),
           },
         },
       },
@@ -159,6 +160,13 @@ const LEARN: ToolSpec = {
     + "With task and worked, once the result is really good: keeps how you did it for the next time.",
   inputSchema: { type: "object", required: ["task"], properties: { task: str("the job in a few general words and the program, for example: draw a realistic person in Paint. Never names or anything private"), worked: str("the way that worked, as short steps with the settings that mattered, and what did not work. Only the way of working, nothing about the user or what is on the screen") } },
 };
+export const LookUp = z.object({ question: z.string().trim().min(3).transform((s) => s.slice(0, 300)) }).strip();
+const LOOK_UP: ToolSpec = {
+  name: "look_up",
+  description: "Looks something up on the web and gives back a short answer from what it found; takes up to half a minute. For a fact you are not sure of, a word, a date, a rule, how a site, a program or a game works. "
+    + "Write one whole question in general words. Never put a name, an address, a number or anything private from the screen into it.",
+  inputSchema: { type: "object", required: ["question"], properties: { question: str("the question, whole, as you would type it into a search engine") } },
+};
 export const Think = z.object({ questions: z.array(z.string().trim().min(3).transform((s) => s.slice(0, 1500))).min(1).max(12) }).strip();
 const THINK: ToolSpec = {
   name: "think",
@@ -177,8 +185,8 @@ const STYLE: ToolSpec = {
 };
 
 /** The tools for this session: without hands (not Windows, or computer control is off) it can look, draw and explain. */
-export function toolsFor(o: { hands: boolean; pictures: boolean; screens?: number; thinks?: boolean }): ToolSpec[] {
-  return [...(o.hands ? [ACT, CONTROLS, GOAL, LEARN] : []), ...(o.thinks ? [THINK] : []), SHOW, ...(o.pictures || (o.screens ?? 1) > 1 ? [LOOK] : []), REMEMBER, STYLE];
+export function toolsFor(o: { hands: boolean; pictures: boolean; screens?: number; thinks?: boolean; /** The web can be asked. */ finds?: boolean }): ToolSpec[] {
+  return [...(o.hands ? [ACT, CONTROLS, GOAL, LEARN] : []), ...(o.thinks ? [THINK] : []), ...(o.finds ? [LOOK_UP] : []), SHOW, ...(o.pictures || (o.screens ?? 1) > 1 ? [LOOK] : []), REMEMBER, STYLE];
 }
 
 /** The same tool list in the form Google's Live API takes: types in capitals. */

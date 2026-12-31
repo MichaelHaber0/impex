@@ -98,3 +98,18 @@ test("names and numbers the model saw on the screen do not leave with a search o
   assert.equal(general("write 給王小明的信", ""), "write");
   assert.equal(general("draw ein Haus", "zeichne ein haus"), "draw ein Haus");
 });
+
+test("a fact from the web: a short answer out of the pages, nothing that looks like data goes into the search, addresses are cut", async () => {
+  const { createFinder } = await import("../../src/dive/learn.ts");
+  const searched: string[] = [];
+  const find = createFinder({
+    search: async (q) => { searched.push(q); return ["https://a.example/1", "https://a.example/2"]; }, read: async () => "The Moon is about 384,400 km from the Earth. ".repeat(10),
+    complete: async (req) => ({ text: /zorblat/.test(req.messages[0]!.text ?? "") ? "NOTHING" : "About 384,400 km, see https://a.example/1 for more." }) as never,
+  });
+  const got = await find("how far is the Moon from the Earth", new AbortController().signal);
+  assert.match(got, /384,400/);
+  assert.doesNotMatch(got, /https?:/);
+  assert.equal(await find("what is a zorblat", new AbortController().signal), "");
+  await assert.rejects(find("who is anna@example.com", new AbortController().signal), /general words/);
+  assert.deepEqual(searched, ["how far is the Moon from the Earth", "what is a zorblat"]);
+});

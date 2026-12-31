@@ -5,7 +5,7 @@ import type { Point, Rect } from "./actions.ts";
 import type { Listed } from "./hands.ts";
 
 /** A line of words read off the screen. */
-export interface Line { text: string; x: number; y: number; w: number; h: number }
+export interface Line { text: string; x: number; y: number; w: number; h: number; /** Each word of it with its own place, where the reader tells them. */ words?: Line[] }
 export interface Aim {
   at: Point;
   /** What found it: the window's list, the words on the screen, or nothing but the picture. */
@@ -77,6 +77,31 @@ export function inWords(lines: readonly Line[], target: string, at: Point): Aim 
   const hit = nearest(lines.filter((l) => sameName(l.text, target)).map((l) => ({ ...l, left: l.x, top: l.y, x: Math.round(l.x + l.w / 2), y: Math.round(l.y + l.h / 2) })), at, REACH);
   return hit && { at: { x: hit.x, y: hit.y }, by: "words", name: hit.text, box: { x: hit.left, y: hit.top, w: hit.w, h: hit.h } };
 }
+/**
+ * A word or a few words inside what was read off the screen, with their own box: for a circle around one word (owner, 2026-12-30: "i asked it to
+ * circle a word and it circled the word next to it"; the place came from the model's eye alone). Where the reader gives no single words, the
+ * place inside the line is taken from the count of letters. Of several the nearest to where the model pointed.
+ */
+export function inLine(lines: readonly Line[], target: string, at: Point): Aim | undefined {
+  const bare = (s: string) => plain(s).replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""), want = target.split(/\s+/).map(bare).filter(Boolean);
+  if (!want.length) return undefined;
+  const hits: Array<Point & { box: { x: number; y: number; w: number; h: number }; text: string }> = [];
+  for (const l of lines) {
+    let words = l.words?.filter((w) => w.text.trim());
+    if (!words?.length) {
+      // Letters are about equally wide: good enough to tell a word from its neighbour.
+      let from = 0;
+      words = l.text.split(/(\s+)/).flatMap((piece) => { const at_ = from; from += piece.length; return piece.trim() ? [{ text: piece, x: l.x + (l.w * at_) / Math.max(1, l.text.length), y: l.y, w: (l.w * piece.length) / Math.max(1, l.text.length), h: l.h }] : []; });
+    }
+    for (let i = 0; i + want.length <= words.length; i++) {
+      if (!want.every((x, k) => bare(words![i + k]!.text) === x)) continue;
+      const run = words.slice(i, i + want.length), x = Math.min(...run.map((w) => w.x)), y = Math.min(...run.map((w) => w.y)), right = Math.max(...run.map((w) => w.x + w.w)), bottom = Math.max(...run.map((w) => w.y + w.h));
+      hits.push({ x: Math.round((x + right) / 2), y: Math.round((y + bottom) / 2), box: { x: Math.round(x), y: Math.round(y), w: Math.round(right - x), h: Math.round(bottom - y) }, text: run.map((w) => w.text).join(" ") });
+    }
+  }
+  const hit = hits.sort((a, b) => far(a, at) - far(b, at))[0];
+  return hit && { at: { x: hit.x, y: hit.y }, by: "words", name: hit.text, box: hit.box };
+}
 /** The answer that lies there under another name than the one that is meant. */
 export const answerAt = (items: readonly Listed[], at: Point): Listed | undefined => items.find((c) => isAnswer(c) && within(c, at));
 /** So near that an answer is meant and not something else on the page. */
@@ -114,7 +139,16 @@ export function questionsOf(items: readonly Listed[], groups: readonly (readonly
     const above = Math.max(-Infinity, ...spans.filter((o) => o !== s && o.end < s.top && Math.abs(o.left - s.left) < 300).map((o) => o.end));
     const last = spans.find((o) => o.end === above);
     const over = words.filter((w) => w.y < s.top - 4 && w.y > above + 8 && s.top - w.y < 420 && !s.names.has(plain(w.name)) && !last?.names.has(plain(w.name)) && Math.abs(w.x - s.left) < 1100);
-    return over.sort((a, b) => a.y - b.y || a.x - b.x).slice(-12).map((w) => w.name.trim()).join(" ").replace(/\s+/g, " ").slice(-300);
+    // Upward from the answers, line by line, for as long as the lines stand together: a heading, an introduction or a list of links further up
+    // or beside it is not the question (tests.com, E-2689: question 1 was told as the page's introduction and its related links).
+    const near: Listed[] = [];
+    let at = s.top;
+    for (const w of over.filter((w) => w.x - (w.w ?? 0) / 2 < s.left + 700).sort((a, b) => b.y - a.y || b.x - a.x)) {
+      if (near.length && at - w.y > Math.max(56, 2.5 * (w.h ?? 0))) break;
+      near.push(w);
+      at = Math.min(at, w.y);
+    }
+    return near.reverse().slice(-12).map((w) => w.name.trim()).join(" ").replace(/\s+/g, " ").slice(-300);
   });
 }
 
@@ -126,8 +160,11 @@ export function cutOff(items: readonly Listed[], group: readonly number[], asked
     const first = Math.min(...g.map((c) => c.pos!)), last = Math.max(...g.map((c) => c.pos!)), size = g[0]!.size!, gap = g.length > 1 ? (end - top) / (g.length - 1) : 40;
     // Larger than the view it is never whole: down to its end, once, and what was seen is remembered (session.ts).
     if (size * gap + 150 > screen.h * 0.85) return last < size && !atEnd ? 4 : undefined;
-    if (first > 1 && top < screen.y + screen.h * 0.4) return -notches((first - 1) * gap + 150);
-    if (last < size && !atEnd && end > screen.y + screen.h * 0.6) return notches(top - screen.y - screen.h * 0.25);
+    // Only the edge cuts a question: choices that are missing while the ones in view stand far from it are simply not shown (a page that holds
+    // each choice twice, one copy out of sight: "4 of 8" for a whole question, tests.com, E-2689; it was sent up and down and answered nothing).
+    const edge = Math.max(1.5 * gap, 60);
+    if (first > 1 && top < screen.y + screen.h * 0.4 && top - edge < screen.y + 230) return -notches((first - 1) * gap + 150);
+    if (last < size && !atEnd && end > screen.y + screen.h * 0.6 && end + edge > screen.y + screen.h - 150) return notches(top - screen.y - screen.h * 0.25);
   }
   return !asked && others && top < screen.y + screen.h * 0.3 ? -2 : undefined;
 }
