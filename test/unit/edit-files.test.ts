@@ -26,6 +26,7 @@ import { editPhoto, sizeOf } from "../../src/shared/photo.ts";
 import { filmInfo } from "../../src/shared/video.ts";
 import { parseMarkdown } from "../../src/tools/builtin/docs.ts";
 import { bringMemoryTools, ownFileTools } from "../../src/tools/builtin/own-files.ts";
+import { createBringer } from "../../src/memory/bring.ts";
 import { toPdf } from "../../src/tools/builtin/pdf.ts";
 import type { ToolContext } from "../../src/tools/registry.ts";
 import { groupsFor } from "../../src/brain/intent.ts";
@@ -309,7 +310,7 @@ test("public number: memory is asked for, brought over and taken out again witho
 test("his own line: memory brought over keeps what he said himself, and can be undone", async () => {
   const memory = createMemoryStore(join(mkdtempSync(join(tmpdir(), "impex-bring-")), "memory.json"));
   let message = "import it";
-  const [ask, bring] = bringMemoryTools({ memory, said: () => message });
+  const [ask, bring] = bringMemoryTools({ bring: createBringer({ memory }), said: () => message });
   assert.match((await ask!.run({}, ctx) as { answer: string }).answer, /MEMORY FOR IMPEX/);
   await assert.rejects(async () => bring!.run({ action: "save" }, ctx), /holds no such list/);
   message = LIST;

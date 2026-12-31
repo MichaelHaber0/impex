@@ -451,6 +451,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - PDFs, photos, videos and memory from elsewhere (ADR-0451..0453, scripted models, both lines): `edit_pdf` joins, picks, removes, turns and splits pages, makes a PDF of photos and fills in forms
   (`src/pdf/`, no library); `edit_photo` crops, turns, sizes, recolours, writes on and puts two side by side (`src/shared/photo.ts`), iPhone HEIC too; a video is looked at in up to 12 moments and
   heard (`src/shared/video.ts`; `watch_video` on his own IMPEX, by itself on the public number); "import my memory from ChatGPT" gives a text to paste there and keeps the answer, by rule.
+  In the app the same is a card on Settings, Memory & skills and an entry of the Menu (ADR-0503, `/v1/memory/import`, `src/memory/bring.ts`): it also reads a list without the first line
+  (ChatGPT's saved memories, Claude's memory summary), and its undo outlasts a restart. Tried with answers written to the shape of real ones and in a headless Chrome; no live assistant's answer.
 - Flashcards and a quiz marked by code (ADR-0437, mocked): decks from text or a file, due again after 1 day, then 3, then longer as they are known (`src/study/`, `src/public/study.ts`).
 - "What did you do today?" is answered from the step records (`src/memory/activity.ts`, E-2300, mocked).
 - Putting off and moving (ADR-0421..0423, mocked, no real phone, Google account or calendar link): `reschedule_reminder` moves a waiting reminder or sets the one that just

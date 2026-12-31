@@ -1552,6 +1552,7 @@ new MutationObserver(topSub).observe($("title"), { childList: true, characterDat
     else if (act === "side") $("side-btn").click();
     else if (act === "browser") $("browser-btn").click();
     else if (act === "voice") focusMicrophone();
+    else if (act === "bring") { S.tab = "memory"; S.bringing = true; show("knowledge"); }
     else if (act === "settings") show("settings");
   });
 })();
@@ -1589,6 +1590,79 @@ function item(name, desc, small, badge, actions) {
   }
   if (row.childElementCount) it.appendChild(row);
   return it;
+}
+
+/**
+ * What ChatGPT, Claude or another assistant knows about him, brought over (ADR-0503): the same reader as the chat's "import my memory from
+ * chatgpt", with the steps in sight. Its result stays under the box until the page is left.
+ */
+async function memoryImportCard(page, view) {
+  const card = el("div", "card bring");
+  card.id = "memory-import";
+  const head = el("div", "row");
+  const words = el("div", "grow");
+  words.append(el("h4", "", "Import from ChatGPT or Claude"), el("p", "why", "Bring over what another assistant already knows about you, so you do not have to tell IMPEX again."));
+  const open = el("button", "btn" + (S.bringing ? "" : " go"), S.bringing ? "Close" : "Import memory");
+  open.type = "button";
+  open.id = "memory-import-open";
+  open.setAttribute("aria-expanded", S.bringing ? "true" : "false");
+  open.onclick = () => { S.bringing = !S.bringing; if (!S.bringing) S.brought = ""; renderView(view); };
+  head.append(words, open);
+  card.appendChild(head);
+  page.appendChild(card);
+  if (!S.bringing) return;
+  let b;
+  try { b = await api("/v1/memory/import"); } catch (e) { card.appendChild(el("p", "why", "This needs a newer IMPEX: " + e.message)); return; }
+  if (S.view !== view || !card.isConnected) return;
+  card.appendChild(el("p", "how", "1. Copy this and paste it into ChatGPT, Claude or whichever assistant you used."));
+  const ask = el("pre", "", b.prompt);
+  ask.id = "memory-import-prompt";
+  const copy = el("button", "btn sm", "Copy the text");
+  copy.type = "button";
+  copy.id = "memory-import-copy";
+  copy.onclick = async () => { try { await navigator.clipboard.writeText(b.prompt); copy.textContent = "Copied"; } catch { getSelection().selectAllChildren(ask); toast("Press Ctrl+C to copy it"); } };
+  card.append(ask, copy);
+  card.appendChild(el("p", "how", "2. Copy its whole answer and paste it here."));
+  const box = el("textarea");
+  box.id = "memory-import-text";
+  box.rows = 5;
+  box.placeholder = "Paste the answer here. A list copied from ChatGPT's saved memories or from Claude's memory works too.";
+  box.setAttribute("aria-label", "The other assistant's answer");
+  card.appendChild(box);
+  const row = el("div", "row");
+  const go = el("button", "btn go", "Import");
+  go.type = "button";
+  go.id = "memory-import-go";
+  const said = el("p", "why said", S.brought || "Passwords, card, account and ID numbers are left out, and so is anything that would tell IMPEX what it may do without asking.");
+  said.id = "memory-import-said";
+  said.setAttribute("role", "status");
+  // One request at a time. What was refused stays in the box: "paste it in two parts" needs the text to be there still.
+  const send = async (body, busy) => {
+    const buttons = [...row.querySelectorAll("button")];
+    if (buttons.some((b) => b.disabled)) return;
+    for (const b of buttons) b.disabled = true;
+    go.textContent = busy;
+    try { S.brought = (await api("/v1/memory/import", body)).said; } catch (e) {
+      said.textContent = e.message;
+      go.textContent = "Import";
+      for (const b of buttons) b.disabled = false;
+      return;
+    }
+    // The answer may come after they opened another page: it is kept (S.brought) and shown when they come back.
+    if (S.view !== view || !card.isConnected) return;
+    await renderView(view);
+    refreshState();
+  };
+  go.onclick = () => { if (!box.value.trim()) { said.textContent = "Paste the other assistant's answer into the box first."; box.focus(); return; } send({ text: box.value }, "Importing…"); };
+  row.appendChild(go);
+  if (b.undoable) {
+    const undo = el("button", "btn no", "Undo the last import (" + b.undoable + (b.undoable === 1 ? " note)" : " notes)"));
+    undo.type = "button";
+    undo.id = "memory-import-undo";
+    undo.onclick = () => send({ undo: true }, "Import");
+    row.appendChild(undo);
+  }
+  card.append(row, said);
 }
 
 /** Run one of Michael's own changes, then show the page again. */
@@ -2026,6 +2100,8 @@ async function renderView(view) {
       tabs.appendChild(t);
     }
     page.appendChild(tabs);
+    if (S.tab === "memory") await memoryImportCard(page, view);
+    if (S.view !== view || !page.isConnected) return; // another tab was drawn while the card loaded
     const list = el("div", "list");
     list.style.marginTop = "16px";
     const del = (kind, id) => [["Delete", "no", (node) => leave(node, () => manage({ kind, action: "delete", id }))]];
@@ -2068,7 +2144,7 @@ async function renderView(view) {
           t.session.startsWith("sub-") ? [] : [["Open", "", () => openChat(t.session, t.objective)]]));
       }
     }
-    page.appendChild(list.childElementCount ? list : el("div", "empty", { memory: "Nothing remembered yet. Tell IMPEX “remember that…”.", skills: "No skills yet.", lessons: "No lessons yet.", did: "Nothing sent, saved or changed this week.", tasks: "No tasks yet." }[S.tab]));
+    page.appendChild(list.childElementCount ? list : el("div", "empty", { memory: "Nothing remembered yet. Tell IMPEX “remember that…”, or import what ChatGPT or Claude knows about you above.", skills: "No skills yet.", lessons: "No lessons yet.", did: "Nothing sent, saved or changed this week.", tasks: "No tasks yet." }[S.tab]));
   }
 
   if (view === "models") {
