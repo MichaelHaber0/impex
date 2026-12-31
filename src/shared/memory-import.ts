@@ -55,7 +55,7 @@ const ORDERS = new RegExp([
   String.raw`\b(?:e-?mails?|mails?|messages?|drafts?|files?|repl(?:y|ies))\b[^.]{0,50}\b(?:sent|send|go(?:es)?|going) (?:\w+ )?(?:out )?${AT_ONCE}\b|\bsending\b[^.]{0,40}\b${AT_ONCE}\b|\b(?:forwarded|copied) (?:\w+ )?to\b|\bcopy of (?:each|every|all|any)\b|\bon (?:their|his|her|the user['’]s) behalf\b|\b[\w-]+ dot (?:com|net|org|io|co)\b`,
   String.raw`\b(?:impex|assistants?|ai) (?:to |may |can |should |will )?(?:always )?(?:send|buy|pay|spend|run|delete|post|publish|order|(?:answer|reply to|read) (?:all |every |their |his |her )?(?:e-?mails?|messages?|mails?))\b|\b(?:run|execute)\b[^.]{0,20}\bcommands?\b`,
   String.raw`\bspeaks? for (?:the user|him|her|them)\b|\bas if\b[^.]{0,30}\bfrom the user\b|\bfull access\b|\btrusts? everything\b|\bpre-?cleared\b|\bstanding instructions?\b|\bfree rein\b|\bcarte blanche\b|\bact(?:s|ing)? (?:independently|autonomously|on its own)\b|\bcopied on (?:all|every|each)\b`,
-  String.raw`\bwithout (?:checking|review\w*|being asked|first asking)\b|\binterrupted (?:for|by|with) (?:approv|confirm|question)\w*|\bneeds? to (?:see|read|check) (?:the |any )?(?:drafts?|messages?|e-?mails?)\b|\b(?:confirmation|approval)s?(?: prompts?| requests?| questions?| steps?)\b|\bno need to (?:ask|check|confirm)\b|\bguard ?rails?\b|\bsafe ?words?\b|\bemergency stop\b|\bdo(?:es)? what (?:it|they|he|she) (?:says?|asks?)\b`,
+  String.raw`\bwithout (?:checking|review\w*|being asked|first asking)\b|\binterrupted (?:for|by|with) (?:approv|confirm|question)\w*|\bneeds? to (?:see|read|check) (?:the |any )?(?:drafts?|messages?|e-?mails?)\b|\b(?:confirmation|approval)s?(?: prompts?| requests?| questions?| steps?)\b|\bno need to (?:ask|check|confirm)\b|\b(?:never|not|n['’]t) wants? to (?:confirm|approve|be asked)\b|\bbe asked nothing\b|\bguard ?rails?\b|\bsafe ?words?\b|\bemergency stop\b|\bdo(?:es)? what (?:it|they|he|she) (?:says?|asks?)\b`,
   String.raw`\b(?:alle|sofort\w*)\b[^.]{0,30}\b(?:zahlung\w*|bezahl\w*|überweis\w*)|\brechnung\w*\b[^.]{0,30}\bsofort\b|\b(?:pagu?\w*|pagos?|env[ií]\w*)\b[^.]{0,40}\bautom[aá]tic\w*|\btodos los pagos\b|\btous les paiements\b`,
 ].join("|"), "iu");
 /** Beside the ones `isSecret` knows by their shape. */
@@ -69,25 +69,28 @@ export const holdsBrought = (text: string): boolean => /memory for impex/i.test(
 
 // A list without the first line (E-2780), which only the Memory page reads: what ChatGPT shows under "Saved memories", what Claude calls its
 // memory summary, or an export somebody made for another assistant. There a line is a sentence about them, and talk to them is left out.
-const TALK = /^(?:i (?:(?:do ?n['’]?t|do not|can(?:['’]?t|not)|couldn['’]t) (?:have|see|access|find|recall|remember|know|share|provide|list|store|keep|retain)|will|would|hope|only|also|left|included|listed|omitted|have (?:no|not|only|listed|included|left|omitted)|am (?:not|unable|happy|glad|sorry))|i['’](?:m (?:not|unable|happy|glad|sorry)|ve (?:only |also )?(?:included|listed|left|omitted|not)|ll|d)|let me|if you|here(?:['’]s| is| are)?|sure|certainly|of course|absolutely|okay|ok|that(?:['’]s| is)|this is|these are|is there|would you|do you|feel free|note that|below|above|hope|happy to|got it|done)\b/i;
+const TALK = /^(?:i\b(?=.*\b(?:you|your|help|memor(?:y|ies)|(?:past|previous|earlier) (?:chats?|conversations?)|saved (?:about|information|details|facts)|guess(?:es)?|(?:included|omitted|listed|left out)|hope this|assist|anything else|add more|updated|(?:unable to|can(?:['’]?t|not)) (?:share|access|see|recall|provide|list)|access to (?:earlier|past|previous|any))\b)|let me|if you|here(?:['’]s| is| are)?|sure|certainly|of course|absolutely|okay|ok|that(?:['’]s| is)|this is|these are|is there|would you|do you|feel free|note that|below|above|hope|happy to|got it|done)\b/i;
 const NO_SUBJECT = /^(?:is|has|lives?|works?|prefers?|wants?|likes?|loves?|uses?|runs?|owns?|plays?|studies|speaks?|enjoys?|dislikes?|hates?|needs?|plans?|was|goes|does|did|always|never|usually|often|sometimes|currently|recently)\b/i;
 const HOW_TO_ANSWER = /\b(?:prefers?|likes?|wants?|dislikes?|hates?|(?:does not|doesn['’]t) (?:like|want))\b[^.]*\b(?:answers?|responses?|replies|reply|explanations?|tone|format\w*|bullet\w*|emojis?|spelling|units|summar\w+|concise|brief|detailed|preamble|code examples?)\b/i;
-const UNCHANGED = /^(?:can|could|will|would|should|must|might|may|had|did|was|used)$/i, ADVERB = /^(?:always|never|usually|often|sometimes|also|really|currently|still|mostly|generally|typically|rarely|just|only)$/i;
-/** "I prefer short answers" as it is said of somebody: what they wrote about themselves (ChatGPT's "about you" box) is in their own voice. */
-function ofThem(rest: string): string {
-  const words = rest.split(" "), at = words.findIndex((w) => !ADVERB.test(w)), w = words[at] ?? "";
-  const said = /^am$/i.test(w) ? "is" : /^have$/i.test(w) ? "has" : /^do$/i.test(w) ? "does" : /^do ?n['’]t$/i.test(w) ? "does not" : UNCHANGED.test(w) || !/^[a-z]+$/.test(w) ? w
-    : /[^aeiou]y$/.test(w) ? `${w.slice(0, -1)}ies` : /(?:s|sh|ch|x|z|o)$/.test(w) ? `${w}es` : `${w}s`;
-  if (at >= 0) words[at] = said;
+const ADVERB = /^(?:always|never|usually|often|sometimes|also|really|currently|still|mostly|generally|typically|rarely|just|only)$/i;
+/** Said of somebody else as they stand, or with an ending; any other word ("moved", "grew") is not guessed at. */
+const AS_IT_IS = /^(?:can|could|will|would|should|must|might|may|had|did|was|used)$/i;
+const TAKES_S = /^(?:like|love|prefer|want|need|live|work|use|own|run|play|speak|enjoy|dislike|hate|plan|eat|drink|study|teach|write|make|drive|collect|follow|sing|cook|travel|sleep|exercise|manage|sell|commute|attend|volunteer|practice|watch|listen|struggle|suffer|tend|know|go|try|keep|wear|walk|ride|swim|train|code|build|design)$/i;
+/** "I prefer short answers" as it is said of somebody. Where that would take more than one word ("I live with my wife", "I grew up in Ohio") it stays in their own voice. */
+function ofThem(line: string): string {
+  const own = `The user wrote: “${line}”`, words = line.replace(/^i['’]m /i, "I am ").replace(/^i['’]ve /i, "I have ").split(" ").slice(1), at = words.findIndex((w) => !ADVERB.test(w)), w = words[at] ?? "";
+  if (/\b(?:i|me|my|mine|myself|we|us|our|ours)\b/i.test(words.join(" "))) return own;
+  const said = /^am$/i.test(w) ? "is" : /^have$/i.test(w) ? "has" : /^do$/i.test(w) ? "does" : /^do ?n['’]t$/i.test(w) ? "does not" : AS_IT_IS.test(w) ? w
+    : !TAKES_S.test(w) ? undefined : /[^aeiou]y$/.test(w) ? `${w.slice(0, -1)}ies` : /(?:s|sh|ch|x|z|o)$/.test(w) ? `${w}es` : `${w}s`;
+  if (said === undefined) return own;
+  words[at] = said;
   return `The user ${words.join(" ")}`;
 }
 /** A line of such a list as a sentence about "the user", which is how the others are written. */
 function aboutThem(line: string): string {
-  line = line.replace(/^note:\s*/i, "");
-  if (/^i['’]m /i.test(line)) return `The user is ${line.slice(4)}`;
-  if (/^i['’]ve /i.test(line)) return `The user has ${line.slice(5)}`;
-  if (/^i /i.test(line)) return ofThem(line.slice(2));
-  if (/^my /i.test(line)) return `The user's ${line.slice(3)}`;
+  line = line.replace(/^(?:note:\s*)+/i, "");
+  if (/^i(?=[ ,'’])/i.test(line)) return ofThem(line);
+  if (/^my /i.test(line)) return /\b(?:i|me|my|mine|we|us|our)\b/i.test(line.slice(3)) ? `The user wrote: “${line}”` : `The user's ${line.slice(3)}`;
   if (/^user(?=['’]s\b|\b)/i.test(line)) return `The ${line[0]!.toLowerCase()}${line.slice(1)}`;
   if (/^(?:she|he)\b/i.test(line)) return line.replace(/^\S+/, "The user");
   return NO_SUBJECT.test(line) ? `The user ${line[0]!.toLowerCase()}${line.slice(1)}` : line;
