@@ -28,6 +28,10 @@ Missing were: YouTube; a way to ask Google for one more permission without a new
 - Microsoft, Spotify, Dropbox and GitLab by their own APIs: they connect today through a hosted connector, an API key or the website.
 - Learning from account content (with the learning thread).
 
+## Part 2 (2026-12-31)
+- The Connectors page begins with "Your accounts": each account with who is signed in, how, what he allowed, when it last worked and its state in a word. "Add YouTube" and "Sign in again" open the same setup page as the chat; connecting, removing and retrying stay on the rows that had them.
+- Dive works his real screen, so the browser there has sign-ins of its own. Its instructions begin with two lines made by code, never by a model: what IMPEX's own tools are signed in to (a connection by its stored short name, an address only if it has the shape of one), and that it reads on the screen which account is signed in before it changes, sends, buys or deletes anything, and stops when that is another account or cannot be seen. A sign-in page, a password, a code and a human check stay his. The lines go in through the rules Dive already takes from the app, so nothing in `src/dive/` changed.
+
 ## Limits
 - Disconnect deletes the sign-in from the vault. Google itself keeps the permission until he removes it on its page; IMPEX says so and does not do it for him, because Google then ends the sign-in on every computer of his at once (E-2864).
 - A second Google account can be added for Gmail only (ADR-0085), not for YouTube, Drive or Calendar.

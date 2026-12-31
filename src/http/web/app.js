@@ -1953,6 +1953,21 @@ async function renderView(view) {
 
   if (view === "connections") {
     const page = pageHead(root, "Connectors", "Connect a Google account, a hosted MCP connector, or an HTTPS API. You can also ask IMPEX to connect from chat.");
+    // His accounts in one place (ADR-0514, E-2855): who is signed in, how, what he allowed, when it last worked. The buttons below change them.
+    if (o.accounts?.length) {
+      page.appendChild(el("h3", "", "Your accounts"));
+      const acc = el("div", "list");
+      const HOW = { oauth: "signed in at the service", api_key: "a key you entered", connector: "connector", browser_session: "signed in in IMPEX's browser" };
+      const TONE = { connected: ["working", "ok"], unverified: ["not proven yet", "warn"], needs_sign_in: ["sign in needed", "warn"], locked: ["vault locked", "warn"], error: ["not working", "bad"] };
+      for (const a of o.accounts) {
+        const acts = [];
+        if (a.id === "google" && a.status === "needs_sign_in") acts.push(["Sign in again", "go", () => beginSetup({ name: "google" })]);
+        if (a.id === "google" && (a.status === "connected" || a.status === "unverified") && !a.capabilities.some((c) => /youtube/i.test(c))) acts.push(["Add YouTube", "", () => beginSetup({ name: "youtube" })]);
+        const facts = [HOW[a.method] || a.method, a.permissions.length ? "allowed: " + a.permissions.join("; ") : "", a.lastOkAt ? "last worked " + new Date(a.lastOkAt).toLocaleString() : ""].filter(Boolean).join(" · ");
+        acc.appendChild(item(a.service + (a.isDefault ? " (default)" : ""), a.identity ? "Signed in as " + a.identity : "Who is signed in: not known", facts + " · " + a.health, TONE[a.status] || [a.status, "warn"], acts));
+      }
+      page.appendChild(acc);
+    }
     // His phone by iMessage (ADR-0519): link the number with a code texted from the phone, test, disconnect. The sender is the IMPEX number.
     const im = el("details", "tile");
     im.appendChild(el("summary", "", "iMessage reminders"));

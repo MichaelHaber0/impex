@@ -2298,12 +2298,14 @@
     "src/connections/google-services.ts",
     "src/connections/setup.ts",
     "src/tools/builtin/youtube.ts",
-    "src/governor-refusals.ts"
+    "src/governor-refusals.ts",
+    "src/http/web/app.js"
    ],
    "checks": {
     "units": [
      "test/unit/accounts-youtube.test.ts",
-     "test/unit/accounts-review-e2857.test.ts"
+     "test/unit/accounts-review-e2857.test.ts",
+     "test/unit/accounts-page.test.ts"
     ]
    },
    "issues": [
@@ -2325,7 +2327,7 @@
     "E-2865",
     "E-2866"
    ],
-   "gaps": "Pretend Google only: no real Google account, YouTube channel, revoked or expired sign-in was tried. Not built yet: Dive's use of the list, the account page in the window, who is signed in on a website, going on with a task after a new sign-in, Microsoft/Spotify/Dropbox by their own APIs."
+   "gaps": "Seen on the owner's PC on 2026-12-31: the list names his real Google account and seven connections. Everything else ran against a pretend Google: no YouTube channel, no revoked or expired sign-in was tried. Dive's two account lines were not tried with a real model. Not built yet: who is signed in on a website, choosing a default account in the window, going on with a task after a new sign-in, Microsoft/Spotify/Dropbox by their own APIs."
   },
   {
    "id": "knowledge-store",
