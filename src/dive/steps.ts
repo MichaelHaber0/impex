@@ -154,6 +154,7 @@ const keyed = (chords: readonly string[][]) => chords.map((c) => c.join("+")).jo
 export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Outcome> {
   const lines: string[] = [];
   const sleep = w.sleep ?? ((ms: number) => pause(ms));
+  const HELD_BEFORE = "The field held text before";
   const selectsAll = (c: readonly string[]) => c.length === 2 && /^(?:ctrl|cmd|control|command|meta)$/i.test(c[0]!) && c[1]!.toLowerCase() === "a";
   const empties = (c: readonly string[]) => c.length === 1 && /^(?:backspace|delete|del)$/i.test(c[0]!);
   const WRITING = /^(?:Edit|ComboBox|Document)$/;
@@ -185,6 +186,12 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
       if (movesPage(step)) { moved = true; w.listed.clear(); }
       if (typeof seen === "object") return stopHere(seen.failed);
       if (typeof said === "string") { lines.push(`${label}${clean(said)}${seen ? ` ${seen}` : ""}`); done++; } else return stopHere(said.why);
+      // The text went in, but not as it was meant: what follows in this act (Save, Apply, Send) was planned for a field that reads right
+      // (real run, 2026-12-31: the old name with the new one behind it was saved in the same act).
+      if (typeof said === "string" && said.includes(HELD_BEFORE) && i + 1 < steps.length) {
+        lines.push(`The other ${steps.length - i - 1 === 1 ? "step was" : `${steps.length - i - 1} steps were`} not tried: put the field right first.`);
+        return { lines, done, all: false, ...(front ? { front } : {}) };
+      }
     } catch (e) {
       if (e instanceof HandsError && e.code === "taken") {
         const back = await w.untilIdle();
@@ -442,7 +449,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
     // A field of one line that held text before (real run, 2026-12-31: "sam_r" became "sam_rSam Rivers" and was saved as the new name): what it
     // reads now is said, so that an addition that was meant as a replacement is seen before anything is saved. Only when the text from before is
     // known and still there: a field that fills itself in ("Ber" becomes "Berlin, Germany", "50" becomes "50.00") held nothing before.
-    if (bare(now.value).includes(bare(text).slice(-200))) return now.lines === false && now.value.length <= 200 && bare(now.value) !== bare(text) && held?.trim() && now.value.includes(held.trim()) ? ` The field held text before and now reads “${now.value.replace(/\s+/g, " ").trim()}”. If the new text was meant to replace the old, type it again with keys ctrl+a on that step (on a Mac cmd+a) to select all first.` : "";
+    if (bare(now.value).includes(bare(text).slice(-200))) return now.lines === false && now.value.length <= 200 && bare(now.value) !== bare(text) && held?.trim() && now.value.includes(held.trim()) ? ` ${HELD_BEFORE} and now reads “${now.value.replace(/\s+/g, " ").trim()}”. If the new text was meant to replace the old, type it again with keys ctrl+a on that step (on a Mac cmd+a) to select all first.` : "";
     return " But the field does not hold all of it now: look at it, and write what is missing or write it anew.";
   }
 

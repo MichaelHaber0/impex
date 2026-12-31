@@ -2853,6 +2853,10 @@ test("typing into a one-line field that held text: what it reads now is said, so
   d.brains[0]!.ev.ready();
   d.session.from({ t: "text", text: "change my display name on this site to Sam Rivers" });
   assert.match(JSON.stringify(await d.act({ do: "type", text: "Sam Rivers" })), /held text before and now reads “sam_rSam Rivers”.*select all/);
+  // What was planned after it in the same act is not done: the wrong name is not saved.
+  d.world.did.length = 0;
+  assert.match(JSON.stringify(await d.act({ do: "type", text: "Sam Rivers" }, { do: "click", x: 500, y: 500, target: "Save" })), /held text before.*The other step was not tried: put the field right first/);
+  assert.equal(d.world.did.some((x) => x.startsWith("left")), false, "Save is not pressed");
   d.world.focus = { name: "Name shown to others", type: "Edit", value: "Sam Rivers", lines: false };
   assert.doesNotMatch(JSON.stringify(await d.act({ do: "type", text: "Sam Rivers" })), /held text before/);
   // A field that fills itself in held nothing before: nothing is said (review).
