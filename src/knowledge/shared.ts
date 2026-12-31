@@ -10,9 +10,11 @@ export interface SharedKnowledge {
   about(job: string, o?: { chars?: number; limit?: number; includePrivate?: boolean }): string;
   /**
    * Dive found out by doing how something works (a program's menu, a site's steps, a setting): kept as a skill "seen on the screen".
-   * `worked`: the job's own check said it was done. Returns the note's id, or why it was not kept.
+   * `worked`: "seen" when the window changed after Dive's own steps (recorded, but it never makes the note "tested": nobody
+   * checked the result), true when a check of the job passed, false when the job did not finish; left out when Dive only
+   * says so (the note is kept, and no try is recorded on it). Returns the note's id, or why it was not kept.
    */
-  found(o: { title: string; subject: string; what: string; how?: string; worked: boolean; tools?: string[]; private?: boolean }): { id?: string; note: string };
+  found(o: { title: string; subject: string; what: string; how?: string; worked?: boolean | "seen"; tools?: string[]; private?: boolean }): { id?: string; note: string };
   /** A kept procedure was used again: how it went this time. */
   tried(id: string, worked: boolean, note: string): void;
 }
@@ -28,7 +30,8 @@ export function sharedKnowledge(store: KnowledgeStore, now: () => number = Date.
       const at = new Date(now()).toISOString();
       const kept = store.keep({ title: o.title, subject: o.subject, category: "skill", explanation: o.what, ...(o.how ? { instructions: o.how } : {}), sources: [{ how: "screen", readAt: at }], ...(o.tools ? { tools: o.tools } : {}), by: "dive", ...(o.private ? { private: true } : {}) });
       if (kept.did === "refused") return { note: kept.note };
-      if (kept.did !== "doubt") store.tried(kept.item.id, o.worked, o.worked ? "Dive did it this way and the job's check passed." : "Dive did it this way and the job did not finish.", "dive");
+      if (kept.did !== "doubt" && o.worked === "seen") store.tried(kept.item.id, true, "The window changed after Dive's steps; the result was not checked.", "dive", { seen: true });
+      else if (kept.did !== "doubt" && typeof o.worked === "boolean") store.tried(kept.item.id, o.worked, o.worked ? "Dive did it this way and the job's check passed." : "Dive did it this way and the job did not finish.", "dive");
       return { id: kept.item.id, note: kept.note };
     },
     tried(id, worked, note) { store.tried(id, worked, note, "dive"); },
@@ -43,8 +46,9 @@ type TeacherParts = { search(query: string, signal: AbortSignal): Promise<string
  */
 export function teacherWithMemory<P extends TeacherParts>(make: (parts: P) => Teacher, parts: P, store: KnowledgeStore, now: () => number = Date.now): Teacher {
   return async (task, signal, secret) => {
-    const known = store.find(task, { limit: 2, category: "skill", ...(secret ? { includePrivate: true } : {}) })
-      .filter((f) => !f.related && !f.stale && f.standing !== "failed" && f.standing !== "disputed" && f.item.instructions);
+    // What IMPEX studied counts as well as what Dive found: any note with steps (a skill, commands, a fix), not only Dive's own.
+    const known = store.find(task, { limit: 4, ...(secret ? { includePrivate: true } : {}) })
+      .filter((f) => !f.related && !f.stale && f.standing !== "failed" && f.standing !== "disputed" && f.item.instructions && f.item.category !== "research" && f.item.category !== "concept").slice(0, 2);
     if (known.length) {
       for (const f of known) store.used(f.item.id);
       return store.show(known, 1_800);

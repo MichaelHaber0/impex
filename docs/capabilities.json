@@ -2357,9 +2357,12 @@
     "E-2825",
     "E-2826",
     "E-2827",
-    "E-2828"
+    "E-2828",
+    "E-2841",
+    "E-2843",
+    "E-2844"
    ],
-   "gaps": "Run live on keyless free models in a container on 2026-12-31: the learn-then-apply job failed in runs 1 and 2 and passed in run 3, the keeps-only-what-it-read job passed twice (docs/evals/learning-live-2026-12-31.md). Not seen on the owner's PC or the server. Dive's own session does not call the store yet, only its teacher does. No search by meaning, no try recorded from step records."
+   "gaps": "Live on keyless free models from a container on 2026-12-31 (docs/evals/learning-live-2026-12-31.md): learn-then-apply passed in run 3 of 3, keeps-only-what-it-read twice, newer-version in run 4 of 4, contradiction in run 3 of 3 (the model checked the hearsay before keeping it, so a doubt or history entry was never made live). On the owner's PC the jobs ended 0 of 3 once, for lack of free-model capacity. Dive: what it notes after doing something goes into the store and its teacher reads any note with steps, both proven by unit tests with a fake model only; never seen with Dive's live model on a real screen. No search by meaning."
   },
   {
    "id": "knowledge-videos",

@@ -41,7 +41,11 @@ export interface KnowledgeSource {
   readAt: string;
 }
 
-export interface Trial { at: string; ok: boolean; /** What was done and what came of it. */ note: string; by: Learner }
+export interface Trial {
+  at: string; ok: boolean; /** What was done and what came of it. */ note: string; by: Learner;
+  /** Only seen: the screen changed after the steps, nobody checked the result (Dive, E-2844). Such a try never makes a note "tested". */
+  seen?: true;
+}
 export interface Doubt { at: string; text: string; why: string; sources: KnowledgeSource[] }
 export interface Former { at: string; why: string; explanation: string; instructions?: string; standing: Standing }
 
@@ -100,7 +104,7 @@ export interface KnowledgeStore {
   get(id: string): KnowledgeItem | undefined;
   list(): KnowledgeItem[];
   /** A procedure was carried out: what came of it. */
-  tried(id: string, ok: boolean, note: string, by?: Learner): KnowledgeItem | undefined;
+  tried(id: string, ok: boolean, note: string, by?: Learner, o?: { seen?: boolean }): KnowledgeItem | undefined;
   /** Sources that disagree about it, or something that speaks against it: kept on the note until settled. */
   doubt(id: string, text: string, why: string, sources?: KnowledgeSource[]): KnowledgeItem | undefined;
   /** Checked again and still right: the date moves, open doubts stay. */
@@ -195,7 +199,7 @@ export function createKnowledgeStore(file: string, now: () => number = Date.now,
     const openDoubt = (k.doubts ?? []).some((d) => !last?.ok || d.at > last.at);
     if (last && !last.ok) return "failed";
     if (openDoubt) return "disputed";
-    if (last?.ok) return "tested";
+    if (last?.ok && !last.seen) return "tested";
     const solid = k.sources.filter((s) => s.how !== "video-metadata" && (k.grounded === undefined || k.grounded >= 0.5 || s.how === "owner" || s.how === "practice"));
     if (solid.some((s) => s.official && (s.how === "read" || s.how === "video-transcript" || s.how === "video-watched"))) return "verified";
     const publishers = new Set(solid.filter((s) => s.url).map((s) => { const h = hostOf(s.url!); return h ? registrableDomain(h) : s.url!; }));
@@ -250,13 +254,19 @@ export function createKnowledgeStore(file: string, now: () => number = Date.now,
         .map((k) => ({ k, title: jaccard(keywords(k.title), titleWords), text: jaccard(textOf(k), mine) }))
         .filter((x) => x.text >= 0.1 || x.title >= 0.3).sort((a, b) => b.title + b.text - (a.title + a.text))[0]);
 
-      if (same) {
+      // Nearly the same words AND the same numbers: "Node 18" turned into "Node 20" is a change, however alike the rest is.
+      const figures = (x: Pick<KnowledgeItem, "explanation" | "instructions">) => numbers(`${x.explanation} ${x.instructions ?? ""}`).join(",");
+      // What was only seen on a screen (Dive's own words about a third-party window) says nothing against a stronger note: it
+      // neither disputes it nor counts as a fresh check of it. It is kept as a note of its own beside it (review of PR 481).
+      const fromScreen = sources.length > 0 && sources.every((x) => x.how === "screen");
+      const repeats = same !== undefined && same.text >= 0.85 && figures(same.k) === figures(fresh);
+      const apart = same !== undefined && fromScreen && !repeats && RANK[standing({ ...fresh, id: "x" })] < RANK[standing(same.k)];
+
+      if (same && !apart) {
         const k = same.k;
-        // Nearly the same words AND the same numbers: "Node 18" turned into "Node 20" is a change, however alike the rest is.
-        const figures = (x: Pick<KnowledgeItem, "explanation" | "instructions">) => numbers(`${x.explanation} ${x.instructions ?? ""}`).join(",");
-        if (same.text >= 0.85 && figures(k) === figures(fresh)) {
+        if (repeats) {
           // The same thing learned again: one more source, checked today. Nothing is stored twice.
-          k.sources = mergeSources(k.sources, sources); k.verifiedAt = k.updatedAt = at;
+          k.sources = mergeSources(k.sources, sources); k.updatedAt = at; if (!fromScreen) k.verifiedAt = at;
           persist();
           return { did: "confirmed", item: k, note: `already known as ${k.id}; this source is added and it counts as checked today` };
         }
@@ -340,12 +350,12 @@ export function createKnowledgeStore(file: string, now: () => number = Date.now,
     get: (id) => items.find((k) => k.id === id),
     list: () => [...items],
 
-    tried(id, ok, note, by = "impex") {
+    tried(id, ok, note, by = "impex", o = {}) {
       const k = items.find((x) => x.id === id);
       if (!k) return undefined;
-      k.trials = [...(k.trials ?? []), { at: iso(), ok, note: note.trim().slice(0, 400), by }].slice(-LIMITS.trials);
+      k.trials = [...(k.trials ?? []), { at: iso(), ok, note: note.trim().slice(0, 400), by, ...(ok && o.seen ? { seen: true as const } : {}) }].slice(-LIMITS.trials);
       k.updatedAt = iso();
-      if (ok) k.verifiedAt = iso();
+      if (ok && !o.seen) k.verifiedAt = iso();
       persist();
       return k;
     },
