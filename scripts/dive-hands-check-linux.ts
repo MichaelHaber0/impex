@@ -287,26 +287,26 @@ const steps: Array<[string, () => Promise<string | void>]> = [
     try {
       let items: Awaited<ReturnType<typeof hands.controls>>["items"] = [];
       const ms = await until("the page's own description", 60_000, async () => { try { items = (await hands.controls(WHOLE, undefined, true)).items; } catch { items = []; } return items.some((i) => i.name === "Submit answer"); });
-      const by = (name: string, type: string) => { const i = items.find((x) => x.name === name && x.type === type); if (!i) throw new Error(`no ${type} "${name}" in ${JSON.stringify(items.map((x) => `${x.type} ${x.name}`))}`); return i; };
+      const by = (name: string, type: string) => { const i = items.find((x) => x.name === name && x.type === type); if (!i) throw new Error(`no ${type} "${name}" in ${JSON.stringify(items.map((x) => `${x.type} ${x.name}`))}`); return { x: i.x, y: i.y, pos: i.pos, size: i.size, set: i.set }; };
       const f = await hands.front();
       expect(f.app === "chrome" && /^Quiz page/.test(f.title), `the browser: ${JSON.stringify(f)}`);
       expect(items.some((i) => i.type === "Text" && i.name === "What is 2 + 2?"), "the question's words are not in the list");
       const four = by("4", "RadioButton"), name = by("Your name", "Edit"), secret = by("Secret", "Edit"), colour = by("Colour", "ComboBox"), send = by("Submit answer", "Button");
       expect(four.pos === 2 && four.size === 2 && four.set === false, `the answer 4: ${JSON.stringify(four)}`);
-      const s = await hands.at(secret), c = await hands.at(colour);
+      const s = await hands.at({ x: secret.x, y: secret.y }), c = await hands.at({ x: colour.x, y: colour.y });
       expect(s.password === true, `the password field: ${JSON.stringify(s)}`);
       expect(c.type === "ComboBox" && c.name === "Colour", `the closed list: ${JSON.stringify(c)}`);
-      await hands.click(four, "left", 1);
-      await hands.click(name, "left", 1);
+      await hands.click({ x: four.x, y: four.y }, "left", 1);
+      await hands.click({ x: name.x, y: name.y }, "left", 1);
       const has = await hands.focus();
       expect(has.control?.type === "Edit" && has.control.name === "Your name", `what has the keyboard: ${JSON.stringify(has.control)}`);
       await hands.type("Ada", "enter", was(has));
       const now = (await hands.controls(WHOLE)).items;
       expect(now.find((i) => i.name === "4" && i.type === "RadioButton")?.set === true && now.find((i) => i.name === "Your name" && i.type === "Edit")?.set === true, `after answering: ${JSON.stringify(now.filter((i) => i.set !== undefined))}`);
-      const box = await hands.box(send);
+      const box = await hands.box({ x: send.x, y: send.y });
       expect(box.texts.includes("What is 2 + 2?") && Boolean(box.fields?.includes("Ada")) && Boolean(box.fields?.includes("Red")) && !JSON.stringify(box).includes("hunter2"), `around the button: ${JSON.stringify(box)}`);
-      const looked = await hands.at(send);
-      await hands.click(send, "left", 1, was({ control: looked, front: looked.front }));
+      const looked = await hands.at({ x: send.x, y: send.y });
+      await hands.click({ x: send.x, y: send.y }, "left", 1, was({ control: looked, front: looked.front }));
       await until("the page took it", 5000, async () => /^sent Ada 4/.test((await hands.front()).title)).catch(async () => { throw new Error(`the page says: ${(await hands.front()).title}`); });
       return `${path.basename(path.dirname(browser))}/${path.basename(browser)} described its page after ${ms} ms`;
     } finally { chrome.kill(); await sleep(500); fs.rmSync(folder, { recursive: true, force: true }); await formToFront().catch(() => {}); }
