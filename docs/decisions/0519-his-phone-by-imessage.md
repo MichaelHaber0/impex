@@ -45,6 +45,9 @@ is Windows, and neither can send as him. Nothing here pretends otherwise.
 9. **At rest:** the app's key at the line and his number are sealed with the computer's own sealer where one exists (Windows DPAPI;
    the server's key file when `IMPEX_VAULT_REMEMBER=file`), otherwise they sit in a file only the account can read (mode 600), as
    `push.json` does. Not the vault: that is locked after every restart, and a reminder must go out with nobody there.
+   **Limit, said plainly (E-2890):** only Windows encrypts them (DPAPI, bound to the Windows account). On a Mac, on Linux and on
+   the server they are protected by the file's rights alone: whoever gets into that account can read the number and use the
+   link to text that one chat. The key opens nothing else, and "unlink my app" from the phone ends it.
 10. `IMPEX_IMESSAGE_URL` (default the IMPEX line; `off` switches the whole thing off). The server's egress list names the host.
 
 ## Consequences
@@ -59,3 +62,13 @@ is Windows, and neither can send as him. Nothing here pretends otherwise.
 - Twilio or any SMS gateway: paid, and not iMessage.
 - Reconnecting the private number: switched off at his word.
 - Putting the Photon key of the line into the app: every app could then text anybody.
+
+## After the independent review (2026-12-31, E-2884..E-2889)
+- An app's words never start the iPhone shortcut: the line hides those words in everything an app sends (as it does in a model's reply).
+- A text for the app that the app did not take within 40 seconds is not dropped: the person is told once in the chat, and the
+  line answers again until the app asks again. Texts handed over to a connection that broke wait again.
+- A text taken first and reported failed later is said in the window. One the line never confirmed as sent becomes
+  "not confirmed" after four checks (about 70 minutes) and is said once; it is never counted as sent.
+- More than 50 waiting texts: the oldest is given up and said, not pushed out silently.
+- An answer of the app (two-way) made while the line is away waits like a reminder and goes out once under the same key.
+- Known limit: a text handed to the app's connection just before the app dies is lost with it; the line cannot see that.

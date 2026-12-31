@@ -1896,7 +1896,7 @@ async function renderView(view) {
     const imActions = el("div", "row");
     const imCheck = el("button", "btn sm", "Check now"), imTest = el("button", "btn sm go", "Send a test iMessage"), imOff = el("button", "btn sm", "Disconnect"), imReminders = el("button", "btn sm", "Scheduled reminders");
     for (const b of [imCheck, imTest, imOff, imReminders]) { b.type = "button"; imActions.appendChild(b); }
-    const IM_STATE = { sending: "sending", retry: "waits, tried again", accepted_by_line: "accepted by the IMPEX line", sent_to_apple: "handed to Apple's network, not confirmed", delivered: "delivered", read: "read", failed: "failed", gave_up: "not sent" };
+    const IM_STATE = { sending: "sending", retry: "waits, tried again", accepted_by_line: "accepted by the IMPEX line", sent_to_apple: "handed to Apple's network, not confirmed", delivered: "delivered", read: "read", failed: "failed", gave_up: "not sent", unconfirmed: "taken by the IMPEX line, never confirmed as sent" };
     const showIm = (s) => {
       const linked = s.state === "linked";
       imStatus.textContent = ({

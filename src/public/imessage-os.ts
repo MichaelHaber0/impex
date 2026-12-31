@@ -7,6 +7,7 @@
 // What a texter gets: their messages marked read, typing while IMPEX really works, several short texts read as one,
 // plain "stop", plain-text answers, a native reply when an answer comes after newer messages, and tracked sends that
 // are never repeated. Files and voice notes get a plain note: the public assistant reads text only. Unknown numbers get nothing.
+import { hideCode } from "../iphone/jobs.ts";
 import { createHash } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import { DatabaseSync } from "node:sqlite";
@@ -772,7 +773,8 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
     /** One exact text of the account's own app into its chat (ADR-0519): what Photon said of each part. Undefined: no chat here. The same origin and words are never sent twice. */
     async sendFrom(account: string, text: string, origin: string): Promise<DeliveryState[] | undefined> {
       const chat = chatOf(account);
-      return chat ? delivery.sendText(chat, text, { origin, exact: true }) : undefined;
+      // Exact, so that nothing is read as Markdown; but an app's words are not the line's own, so they never start the iPhone shortcut (E-1507, E-2884).
+      return chat ? delivery.sendText(chat, hideCode(text), { origin, exact: true }) : undefined;
     },
     /** What is known now of a text sent with `sendFrom`. */
     statesOf(account: string, origin: string): DeliveryState[] | undefined {

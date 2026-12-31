@@ -10,8 +10,8 @@ import type { DatabaseSync } from "node:sqlite";
 const MIN = 60_000, DAY = 24 * 60 * MIN;
 const POLL_MS = 25_000, CODE_MS = 15 * MIN, AWAY_MS = 75_000;
 /** How long a text of the person waits for the app, and how many may wait. */
-const KEEP_MS = 3 * MIN, MAX_WAITING = 20;
-/** An app that leaves a text lying this long is not there: the line answers the next one itself. */
+const MAX_WAITING = 20;
+/** An app that leaves a text lying this long is not there: the person is told, and the line answers the next one itself. */
 const STALE_MS = 40_000;
 const MAX_BODY = 8 * 1024, MAX_TEXT = 2000, WRONG_CODES = 5;
 /** Texts one app may put into its chat. */
@@ -47,7 +47,8 @@ export interface AppLinkOptions {
 }
 
 interface Waiting { at: number; id: string; text: string }
-interface Box { items: Waiting[]; wake?: (() => void) | undefined; seen: number }
+interface Box { items: Waiting[]; wake?: (() => void) | undefined; seen: number; account?: string }
+const MISSED = "Your IMPEX app did not pick up what you just texted, so nobody answered it. Send it again: I answer here until your app is back.";
 interface Row { id: string; account: string | null; two_way: number }
 
 export type AppLinks = ReturnType<typeof createAppLinks>;
@@ -58,7 +59,21 @@ export function createAppLinks(o: AppLinkOptions) {
   o.db.exec("CREATE INDEX IF NOT EXISTS app_links_account ON app_links (account)");
   const codes = new Map<string, { app: string; phone: string; until: number }>(), wrong = new Map<string, { n: number; until: number }>();
   const hits = new Map<string, { n: number; until: number }>(), boxes = new Map<string, Box>();
-  let closed = false;
+  let closed = false, watch: NodeJS.Timeout | undefined;
+  /** A text the app did not take in time is never dropped without a word (E-2885): the person is told once, and the line answers until the app asks again. */
+  function sweep(): void {
+    let left = 0;
+    for (const [app, b] of boxes) {
+      if (!b.items.length) continue;
+      if (now() - b.items[0]!.at <= STALE_MS) { left++; continue; }
+      const account = b.account, id = b.items[0]!.id;
+      b.items = []; b.seen = 0;
+      log("public_app_text_missed");
+      if (account) void o.send(account, MISSED, `app-missed:${app}:${id}`).catch(() => {});
+    }
+    if (!left && watch) { clearInterval(watch); watch = undefined; }
+  }
+  const watching = () => { if (!watch && !closed) { watch = setInterval(sweep, 1000); watch.unref?.(); } };
 
   function limit(key: string, n: number, ms = MIN): void {
     const t = now(), h = hits.get(key);
@@ -126,7 +141,7 @@ export function createAppLinks(o: AppLinkOptions) {
   async function take(box: Box, gone: AbortSignal): Promise<Waiting[]> {
     box.seen = now();
     box.wake?.();
-    const fresh = () => { box.items = box.items.filter((l) => now() - l.at < KEEP_MS); return box.items.length > 0; };
+    const fresh = () => box.items.length > 0;
     if (!fresh()) await new Promise<void>((resolve) => {
       const done = () => { clearTimeout(timer); if (box.wake === done) box.wake = undefined; resolve(); };
       const timer = setTimeout(done, pollMs);
@@ -135,7 +150,6 @@ export function createAppLinks(o: AppLinkOptions) {
     });
     box.seen = now();
     if (gone.aborted) return [];
-    fresh();
     return box.items.splice(0);
   }
 
@@ -162,10 +176,11 @@ export function createAppLinks(o: AppLinkOptions) {
       const to = taker(account);
       if (!to) return { handled: false };
       const box = boxOf(to.id);
-      box.items = box.items.filter((l) => now() - l.at < KEEP_MS);
+      box.account = account;
       if (box.items.length >= MAX_WAITING) return done("Your IMPEX app has not picked up your last texts. Wait a moment, or send \"use IMPEX here\".");
       box.items.push({ at: now(), id: randomBytes(9).toString("base64url"), text: text.slice(0, 8000) });
       box.wake?.();
+      watching();
       return { handled: true };
     },
     /** Whether a plain "stop" is for the person's app now. */
@@ -222,7 +237,8 @@ export function createAppLinks(o: AppLinkOptions) {
             o.db.prepare("UPDATE app_links SET seen = ? WHERE id = ?").run(now(), app);
             let states: readonly string[] | undefined;
             try { states = await o.send(account, text, `app:${app}:${key}`); }
-            catch { return json(200, { states: ["failed"] }); }
+            // Refused before anything was written down: failed. Written down and not out yet: its row says what it is, and it may still go.
+            catch { return json(200, { states: o.states(account, `app:${app}:${key}`) ?? ["failed"] }); }
             if (!states) throw new Refused(503, "The chat of this phone is not active on the line now. Text IMPEX from the phone once.");
             return json(200, { states });
           }
@@ -236,8 +252,9 @@ export function createAppLinks(o: AppLinkOptions) {
           case "GET wait": {
             const app = signedIn(req);
             limit(`wait ${app}`, 240);
-            const items = await take(boxOf(app), gone.signal);
-            if (gone.signal.aborted) return true;
+            const box = boxOf(app), items = await take(box, gone.signal);
+            // The app left while its texts were handed over: they wait again, and the sweep speaks if it stays away.
+            if (gone.signal.aborted || res.destroyed) { box.items.unshift(...items); if (items.length) watching(); return true; }
             const row = rowOf(app);
             return json(200, { linked: Boolean(row?.account), twoWay: row?.two_way === 1, items: items.map((i) => ({ id: i.id, text: i.text, at: i.at })) });
           }
@@ -250,6 +267,6 @@ export function createAppLinks(o: AppLinkOptions) {
         return res.headersSent || json(e instanceof Refused ? e.status : 500, { error: e instanceof Refused ? e.message : "That did not work." });
       }
     },
-    close(): void { closed = true; for (const b of boxes.values()) b.wake?.(); },
+    close(): void { closed = true; if (watch) clearInterval(watch); watch = undefined; for (const b of boxes.values()) b.wake?.(); },
   };
 }

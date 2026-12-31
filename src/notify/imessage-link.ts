@@ -12,7 +12,7 @@ import path from "node:path";
 import type { Sealer } from "../secrets/seal.ts";
 import type { Channel, ChannelReceipt } from "./notifier.ts";
 
-export type TextState = "sending" | "retry" | "accepted_by_line" | "sent_to_apple" | "delivered" | "read" | "failed" | "gave_up";
+export type TextState = "sending" | "retry" | "accepted_by_line" | "sent_to_apple" | "delivered" | "read" | "failed" | "gave_up" | "unconfirmed";
 export interface TextRecord { key: string; at: string; title?: string; state: TextState; tries: number; detail?: string; checked?: number }
 interface Pending { key: string; body: string; title?: string; at: number; tries: number; next: number }
 interface Secret { id: string; secret: string; phone: string }
@@ -77,7 +77,7 @@ export function normalizePhone(input: string): string {
 export const maskPhone = (phone: string): string => `${phone.slice(0, phone.length > 8 ? 2 : 1)} ••• ••• ${phone.slice(-4)}`;
 
 /** One state for what the line said of the parts of a text. */
-export function textState(states: readonly string[]): Exclude<TextState, "sending" | "retry" | "gave_up"> {
+export function textState(states: readonly string[]): Exclude<TextState, "sending" | "retry" | "gave_up" | "unconfirmed"> {
   if (!states.length) return "accepted_by_line";
   if (states.includes("failed")) return "failed";
   if (states.every((s) => s === "read")) return "read";
@@ -85,7 +85,7 @@ export function textState(states: readonly string[]): Exclude<TextState, "sendin
   if (states.every((s) => s === "read" || s === "delivered" || s === "accepted" || s === "dispatched")) return "sent_to_apple";
   return "accepted_by_line";
 }
-const SETTLED = new Set<TextState>(["delivered", "read", "failed", "gave_up"]);
+const SETTLED = new Set<TextState>(["delivered", "read", "failed", "gave_up", "unconfirmed"]);
 
 class LineSays extends Error { readonly status: number; constructor(status: number, message: string) { super(message); this.status = status; } }
 
@@ -162,8 +162,17 @@ export function createIMessageLink(o: IMessageLinkOptions) {
     if (s.twoWay !== twoWay) { s.twoWay = twoWay; save(); }
   }
 
+  /** Keeps a text for later tries. More than fit: the oldest is given up, and that is said (E-2888). */
+  function queue(p: Pending): void {
+    s.pending.push(p);
+    while (s.pending.length > MAX_PENDING) {
+      const old = s.pending.shift()!;
+      record({ key: old.key, at: new Date(old.at).toISOString(), ...(old.title ? { title: old.title } : {}), state: "gave_up", tries: old.tries, detail: "too many were waiting" });
+      o.tell?.("Not sent by iMessage", `"${old.title ?? "A message"}" was not sent to your phone by iMessage: more than ${MAX_PENDING} messages were waiting for the line. It is in the IMPEX window.`);
+    }
+  }
   /** One try of one text. Returns its state; throws LineSays or a network error. */
-  async function post(key: string, body: string): Promise<Exclude<TextState, "sending" | "retry" | "gave_up">> {
+  async function post(key: string, body: string): Promise<Exclude<TextState, "sending" | "retry" | "gave_up" | "unconfirmed">> {
     const v = await ask("POST", "send", { key, text: body });
     return textState(Array.isArray(v.states) ? v.states.map(String) : []);
   }
@@ -212,7 +221,18 @@ export function createIMessageLink(o: IMessageLinkOptions) {
         try {
           const v = await ask("GET", `status?key=${encodeURIComponent(r.key)}`), states = Array.isArray(v.states) ? v.states.map(String) : [];
           const state = states.length ? textState(states) : r.state;
-          if (state !== r.state) { r.state = state; if (state === "delivered" || state === "read") s.lastDelivered = new Date(now()).toISOString(); if (state === "delivered" || state === "read" || state === "failed") o.confirmed?.(r.key, state); }
+          if (state !== r.state) {
+            r.state = state;
+            if (state === "delivered" || state === "read") s.lastDelivered = new Date(now()).toISOString();
+            if (state === "delivered" || state === "read" || state === "failed") o.confirmed?.(r.key, state);
+            // Taken first and refused later: said in the window, where the message itself is (E-2886).
+            if (state === "failed") o.tell?.("Not sent by iMessage", `iMessage took "${r.title ?? "a message"}" and then reported that it failed. It is in the IMPEX window.`);
+          }
+          // Asked four times over more than an hour, and the line never saw it leave: said once, never counted as sent (E-2887).
+          if (r.state === "accepted_by_line" && (r.checked ?? 0) >= CHECK_MS.length) {
+            r.state = "unconfirmed";
+            o.tell?.("iMessage not confirmed", `The IMPEX line took "${r.title ?? "a message"}" but never confirmed that it went out by iMessage. It is in the IMPEX window.`);
+          }
         } catch (e) { if (e instanceof LineSays && (e.status === 401 || e.status === 409)) { ended(e.message); break; } }
         save();
       }
@@ -261,7 +281,7 @@ export function createIMessageLink(o: IMessageLinkOptions) {
         if (e instanceof LineSays && (e.status === 401 || e.status === 409)) { ended(e.message); throw e; }
         if (lasting(e) || (e instanceof Error && e.message === "iMessage did not accept the message.")) { record({ key: k, at, ...named, state: "failed", tries: 1, detail: e instanceof Error ? e.message.slice(0, 160) : "error" }); save(); throw e; }
         // The line is not there now: kept and tried again with the same key. The other channels are told meanwhile, because this throws.
-        if (!s.pending.some((p) => p.key === k)) s.pending = [...s.pending, { key: k, body, ...named, at: now(), tries: 1, next: now() + RETRY_MIN[0]! * MIN }].slice(-MAX_PENDING);
+        if (!s.pending.some((p) => p.key === k)) queue({ key: k, body, ...named, at: now(), tries: 1, next: now() + RETRY_MIN[0]! * MIN });
         record({ key: k, at, ...named, state: "retry", tries: 1, detail: e instanceof Error ? e.message.slice(0, 160) : "error" });
         save(); plan();
         throw new Error(`${e instanceof Error ? e.message : "The iMessage line cannot be reached."} Kept, and tried again by iMessage.`);
@@ -323,10 +343,21 @@ export function createIMessageLink(o: IMessageLinkOptions) {
     /** One answer of this IMPEX into his chat (two-way). */
     async say(text: string): Promise<void> {
       if (!s.linked) throw new Error("No phone is linked for iMessage.");
+      const id = randomUUID();
+      let part = 0, late = false;
       for (let rest = text.trim(); rest; rest = rest.slice(MAX_TEXT)) {
-        const state = await post(`say-${randomUUID()}`, rest.slice(0, MAX_TEXT));
-        if (state === "failed") throw new Error("iMessage did not accept the message.");
+        const key = `say-${id}-${part++}`, body = rest.slice(0, MAX_TEXT);
+        // Once one part waits, the later ones wait behind it, so that the answer arrives in order.
+        if (late) { queue({ key, body, title: "Answer", at: now(), tries: 0, next: now() + RETRY_MIN[0]! * MIN }); continue; }
+        try { if (await post(key, body) === "failed") throw new LineSays(400, "iMessage did not accept the message."); }
+        catch (e) {
+          if (lasting(e)) throw e;
+          // The line is restarting or away: the answer is kept and goes out with the same key, once (E-2889).
+          late = true;
+          queue({ key, body, title: "Answer", at: now(), tries: 1, next: now() + RETRY_MIN[0]! * MIN });
+        }
       }
+      if (late) { save(); plan(); }
     },
     /** Ends the link here and at the line, and forgets the number. */
     async disconnect(): Promise<void> {
