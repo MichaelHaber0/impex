@@ -43,4 +43,7 @@ test("it types like a person unless the user wants it quick, and both helpers kn
   store.change({ typing: "quick" });
   assert.equal(createDiveStore(dir).settings().typing, "quick");
   for (const f of ["src/dive/windows/Hands.cs", "src/dive/mac/Hands.swift"]) assert.match(fs.readFileSync(f, "utf8"), /"typing"\) == "person"/, f);
+  store.change({ typing: "slow" }); // owner, 2026-12-31: "slow writing so it writes like a human"
+  assert.equal(createDiveStore(dir).settings().typing, "slow");
+  for (const f of ["src/dive/windows/Hands.cs", "src/dive/mac/Hands.swift"]) assert.match(fs.readFileSync(f, "utf8"), /"typing"\) == "slow"/, f);
 });

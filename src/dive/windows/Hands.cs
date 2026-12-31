@@ -107,6 +107,7 @@ public static class ImpexHands
     static volatile bool armed, stopped, taken, watching = true;
     static int speed = 1; // 0 deliberate, 1 balanced, 2 fast
     static bool person = false; // letters come as from somebody's fingers
+    static bool slow = false; // and those of somebody who types slowly and stops to think
     static readonly Random finger = new Random();
     static HashSet<uint> own = new HashSet<uint>();
     static IntPtr lastOutside = IntPtr.Zero; // the last window in front that is not IMPEX's
@@ -1537,7 +1538,7 @@ public static class ImpexHands
             case "arm":
                 own = Pids(m);
                 speed = Str(m, "speed") == "deliberate" ? 0 : Str(m, "speed") == "fast" ? 2 : 1;
-                person = Str(m, "typing") == "person";
+                slow = Str(m, "typing") == "slow"; person = slow || Str(m, "typing") == "person";
                 taken = false; stopped = false; armed = true;
                 if (apps == null) WarmUp();
                 if (apps == null) { apps = new List<KeyValuePair<string, string>>(); ThreadPool.QueueUserWorkItem(delegate(object o) { apps = InStartMenu(); }); }
@@ -1648,7 +1649,7 @@ public static class ImpexHands
                     done++;
                     // Some programs lose letters that come faster than they draw.
                     // About five letters a second, never two alike, a breath after a sentence (owner, 2026-12-30: "like a normal human (normal speed)").
-                    if (person && !code) Pause(110 + finger.Next(130) + (c == '\n' || ((c == '.' || c == '?' || c == '!' || c == ',') && done < text.Length) ? 180 + finger.Next(220) : 0));
+                    if (person && !code) Pause((slow ? 260 + finger.Next(340) + (c == ' ' && finger.Next(6) == 0 ? 500 + finger.Next(900) : 0) : 110 + finger.Next(130)) + (c == '\n' || ((c == '.' || c == '?' || c == '!' || c == ',') && done < text.Length) ? (slow ? 2 : 1) * (180 + finger.Next(220)) : 0));
                     else if (speed == 0) Thread.Sleep(30); else if (speed == 1 && text.Length < 400) Thread.Sleep(8); else if (done % 12 == 0) Thread.Sleep(10);
                 }
                 return Map("typed", done);

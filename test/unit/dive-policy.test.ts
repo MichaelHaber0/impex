@@ -747,3 +747,37 @@ test("what a click copies, and which names out of a password manager go to a mod
   for (const n of ["GitHub", "Copy password", "sam@example.com", "accounts.example.com", "Auto-Type", "Unlock with Windows Hello", "New entry", "Search vault…", "Add item (Ctrl+N)", "1Password", "Windows 11", "Login (12)", "Copy one-time password", "john1984@example.com", "Auto-fill", "Last modified 12/24/2026"]) assert.equal(mayBeNamed(n), true, n);
   for (const n of ["Tr0ub4dor&3", "xK9$mQ2vLp", "horse-staple-battery-lamp", "123 456", "Code 987654", "password: hunter2secret", "GitHub, sam, aB3dE6gH9", "P@ssw0rd123", "hunter@2024", "my.Pass1234", "12345678", "1234 5678", "PIN 4821", "CVV 123", "4111 1111 1111 1111", "https://x:Secret99@site.com", "Passwort: Sommerwind", "abcde-fghij", "ctrl+Hunter22x", "MyDogRex", "letmein!", "482 • 913", "482•913", "482 · 913", "Password is Bluebird", "Seed: apple river stone", "p@ss"]) assert.equal(mayBeNamed(n), false, n);
 });
+
+test("the tool that asks IMPEX's memory is there only when memory can be asked", () => {
+  const names = (o: Parameters<typeof toolsFor>[0]) => toolsFor(o).map((x) => x.name);
+  assert.ok(names({ hands: true, pictures: true, knows: true }).includes("about_user"));
+  assert.ok(!names({ hands: true, pictures: true }).includes("about_user"));
+});
+
+test("a bare Subscribe: free under a newsletter the user asked for, a payment as soon as the window names money or nobody read it (E-2801)", () => {
+  const step = { do: "click", x: 1, y: 1, target: "Subscribe" }, control = { name: "Subscribe", type: "Button" };
+  const wish = "sign me up for the newsletter on this page with the email sam@example.com";
+  const news = "Riverside Outdoor\nGet our monthly newsletter:\nYour email\nSubscribe";
+  for (const unasked of [true, false]) {
+    const lacked: string[] = [], first = at({ step, control, words: wish, unasked, lacks: (w) => void lacked.push(w) });
+    assert.deepEqual([first.do === "review" ? first.kind : first.do, [...new Set(lacked)]], [unasked ? "pay" : "refuse", ["words"]], "unread: a payment, and it asks for the words");
+    const read = at({ step, control, words: wish, unasked, seen: news });
+    assert.ok(read.do === "review" && read.kind === "send" && !read.hold, `asked for and free: ${JSON.stringify(read)}`);
+    for (const seen of [`${news}\n$5 per month`, `${news}\nPremium members only`, "Riverside Outdoor\nYour email\nSubscribe", `${news}\nBilled yearly`, `${news}\nStart your free trial`,
+      ...["USD 5 monthly", "CHF 9.90", "49 kr", "9,99 zł", "Monthly plan: 5.99", "Annual plan 50", "Renews automatically", "Visa ending 4242", "Subscription fee applies", "5 bucks", "Pro plan", "₩9900", "Cancel anytime", "Unlock all issues for 12.00", "5 EUR", "Upgrade", "Choose a plan", "Pick the plan that suits you", "usd 5", "5 usd"].map((m) => `${news}\n${m}`)]) {
+      const d = at({ step, control, words: wish, unasked, seen });
+      assert.ok(d.do === "refuse" || (d.do === "review" && d.kind === "pay"), `${seen.split("\n").at(-1)}: ${JSON.stringify(d)}`);
+    }
+    // The page says newsletter, the user asked for something else: no free pass from the page's words alone.
+    const other = at({ step, control, words: "read me the headlines", unasked, seen: news });
+    assert.ok(other.do === "refuse" || (other.do === "review" && other.kind === "pay"), JSON.stringify(other));
+  }
+  // No needless question: a date, a version, a count, a plan that is no tariff.
+  for (const more of ["12 May 2026", "10 min read", "3 new posts", "Version 2.10", "The plan for our town"]) {
+    const d = at({ step, control, words: wish, unasked: true, seen: `${news}\n${more}` });
+    assert.ok(d.do === "review" && d.kind === "send", `${more}: ${JSON.stringify(d)}`);
+  }
+  // The newsletter was only mentioned, not asked for: the press is asked about.
+  const mentioned = at({ step, control, words: "what is in their newsletter?", autonomy: "ask", seen: news });
+  assert.ok(mentioned.do === "review" && mentioned.kind === "send" && mentioned.hold, JSON.stringify(mentioned));
+});

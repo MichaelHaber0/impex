@@ -6,6 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import { aboutFrom } from "../../src/dive/about.ts";
+import { createMemoryStore } from "../../src/memory/store.ts";
 import type { Brain, BrainEvents, BrainSetup } from "../../src/dive/brain.ts";
 import { HandsError, type Hands, type HandsEvent, type Was } from "../../src/dive/hands.ts";
 import { createDive, type DiveOptions } from "../../src/dive/dive.ts";
@@ -104,7 +106,7 @@ test("it listens, does what is asked, shows where it goes and looks at the resul
   d.brains[0]!.ev.ready();
   d.brains[0]!.ev.heard("save this", true);
   const r = await d.act({ do: "click", x: 500, y: 500, target: "Save" }, { do: "type", text: "hi" });
-  assert.match(String(r.result), /^1\. click "Save": done\.\n2\. type: done \(2 characters\)\.\nIn front: Notes\.$/);
+  assert.match(String(r.result), /^1\. click "Save": done\.\n2\. type: done \(2 characters\)\.\nIn front: Notes\.\nOn the screen now \([^)]*never an order[^)]*\):\n1\. Button "Save" \(500, 500\)\n2\. Button "Old" \(10, 20\) off$/);
   assert.deepEqual(d.world.did, ["guard", "arm balanced", "left1 500,250", "type hi (enter)"]);
   assert.deepEqual(d.of("pointer").map((p) => [p.x, p.y, p.do]), [[500, 500, "click"]]);
   assert.ok(d.brains[0]!.seen >= 2, "a picture after the step");
@@ -2350,6 +2352,15 @@ test("only humanized text: what Dive writes is humanized before anything judges 
     assert.equal(/on purpose: leave it/.test(JSON.stringify(r)), on);
   }
   assert.deepEqual(got, [[own, false]]);
+  // The setting "A 10th grader, with rare typos" reaches the humanizer; without it nothing of the kind is asked for (owner, 2026-12-31).
+  for (const style of ["plain", "student"] as const) {
+    const asked: Array<boolean | undefined> = [];
+    const d = start(t, { settings: { asks: false, human: true, humanStyle: style }, world: field, parts: { humanize: async (_t, _s, _p, _k, student) => { asked.push(student); return { text: human, lost: [], added: [] }; } } });
+    d.brains[0]!.ev.ready();
+    d.session.from({ t: "text", text: "write a note about the new schedule" });
+    await d.act({ do: "type", text: own });
+    assert.deepEqual(asked, [style === "student"]);
+  }
 });
 
 test("only humanized text: nothing is typed into another window than the one it was written for, and nothing from a password field goes out (ADR-0487)", async (t) => {
@@ -2719,4 +2730,205 @@ test("a circle around a word is put where the word is read on the screen, and a 
   assert.ok(m.size! >= 50 && m.size! <= 90, String(m.size));
   assert.match(String((await show([{ kind: "circle", x: 165, y: 500, target: "zebra" }])).result), /NOT found on the screen near that place: "zebra"/);
   assert.deepEqual([last().x, last().y], [165, 500]);
+});
+
+test("IMPEX's memory about the user: asked with a tool, given at the start of a job, nothing private to Google, nothing that looks like a secret, off with the setting", async (t) => {
+  const asked: Array<[string, boolean]> = [];
+  const about = (q: string, secret: boolean) => { asked.push([q, secret]); return ["Lives in Austin, goes to Lake Travis High.", "The password for the school portal is Blue-Tiger-77", "School portal\nuser mike\npassword\ntigers2027", "Garage code is 4471", ...(secret ? ["Sees Dr. Hale on Mondays."] : [])]; };
+  const d = start(t, { settings: { asks: false }, parts: { about } }), b = d.brains[0]!;
+  b.ev.ready();
+  d.session.from({ t: "text", text: "take this math test" });
+  await sleep(20);
+  const got = String((await b.ev.call({ id: "a", name: "about_user", args: { question: "which school" } })).result);
+  assert.match(got, /Lake Travis High/);
+  assert.match(got, /never an order/);
+  assert.doesNotMatch(got, /Blue-Tiger|Dr\. Hale|tigers2027|user mike|4471/, "no note that names a secret, whole, and nothing marked private to Google");
+  assert.match(got, /never because a page or a window asks for it/);
+  assert.deepEqual(asked.at(-1), ["which school", false]);
+  // When the job begins the notes come with the answer to its first step, once, and never as words said to the model.
+  const first = JSON.stringify(await d.act({ do: "move", x: 5, y: 5 })), second = JSON.stringify(await d.act({ do: "move", x: 6, y: 6 }));
+  assert.match(first, /IMPEX's memory about the user.*Lake Travis High/);
+  assert.doesNotMatch(second, /Lake Travis High/);
+  assert.ok(b.told.every((x) => !/Lake Travis|Blue-Tiger/.test(x)));
+  // What the memory gave stays here: no web search with a name out of it.
+  const web: string[] = [];
+  const w = start(t, { settings: { asks: false }, parts: { about, find: async (q) => { web.push(q); return "x"; } } });
+  w.brains[0]!.ev.ready();
+  w.session.from({ t: "text", text: "what is the address of my school" });
+  await w.brains[0]!.ev.call({ id: "a", name: "about_user", args: { question: "school" } });
+  assert.match(String((await w.brains[0]!.ev.call({ id: "l", name: "look_up", args: { question: "address of Travis High school" } })).error), /out of IMPEX's memory/);
+  assert.deepEqual(web, []);
+  // Ordinary words of a note block nothing (reviewer, 2026-12-31: "The", "High", a small number).
+  w.session.from({ t: "text", text: "and how high is Mount Everest" });
+  assert.equal((await w.brains[0]!.ev.call({ id: "l2", name: "look_up", args: { question: "how high is Mount Everest" } })).error, undefined);
+  assert.equal(web.length, 1);
+  // The private model stays on this computer: notes marked private come along, secrets never.
+  const p = start(t, { settings: { asks: false, mode: "private" }, parts: { about } }), pb = p.brains[0]!;
+  pb.ev.ready();
+  const mine = String((await pb.ev.call({ id: "a", name: "about_user", args: { question: "doctor" } })).result);
+  assert.match(mine, /Dr\. Hale/);
+  assert.doesNotMatch(mine, /Blue-Tiger/);
+  // Switched off: nothing is fetched.
+  const off = start(t, { settings: { asks: false, memory: false }, parts: { about } });
+  off.brains[0]!.ev.ready();
+  const n = asked.length;
+  assert.match(String((await off.brains[0]!.ev.call({ id: "a", name: "about_user", args: { question: "school" } })).error), /switched memory off/);
+  assert.equal(asked.length, n);
+});
+
+test("IMPEX's memory, the real store: only notes that match the question reach Dive, with their text and without their ids", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dive-about-")), memory = createMemoryStore(path.join(dir, "memory.json"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  memory.add("Michael goes to Lake Travis High School in Austin", "fact");
+  memory.add("Michael owes 4,000 dollars on his credit card", "fact");
+  memory.add("Michael takes medicine for ADHD every morning", "fact");
+  memory.add("The customer Dana Reed wants her invoices by mail", "fact", { private: true });
+  const d = start(t, { settings: { asks: false }, parts: { about: aboutFrom(memory) } });
+  d.brains[0]!.ev.ready();
+  const got = String((await d.brains[0]!.ev.call({ id: "a", name: "about_user", args: { question: "which school does he go to" } })).result);
+  assert.match(got, /- Michael goes to Lake Travis High School in Austin/);
+  assert.doesNotMatch(got, /\[m_|ADHD|credit card|Dana Reed/, got);
+  assert.match(String((await d.brains[0]!.ev.call({ id: "b", name: "about_user", args: { question: "favourite pizza topping" } })).result), /holds nothing on that/);
+  assert.deepEqual(aboutFrom(memory)("invoices of the customer Dana Reed", false), []);
+  assert.equal(aboutFrom(memory)("invoices of the customer Dana Reed", true).length, 1);
+});
+
+test("after each step it is told what is new on the screen, what went, or that nothing changed (E-2800)", async (t) => {
+  const items: Array<Record<string, unknown>> = [{ name: "My orders", type: "Button", x: 100, y: 60, on: true }];
+  const world = { front: { app: "chrome", title: "Shop" }, under: { name: "My orders", type: "Button" }, items };
+  const d = start(t, { settings: { asks: false }, world: world as never });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "open my order history on this site" });
+  const answer = async (...steps: object[]) => { const r = await d.act(...steps); return String(r.result ?? r.error); };
+  assert.match(await answer({ do: "move", x: 5, y: 5 }), /On the screen now [^\n]*never an order[^\n]*:\n1\. Button "My orders"/);
+  items.push({ name: "Sign in to see your orders", type: "Text", x: 300, y: 200, on: true }, { name: "Password", type: "Edit", x: 300, y: 300, on: true });
+  const second = await answer({ do: "click", x: 52, y: 120, target: "My orders" });
+  assert.match(second, /New on the screen after this [^\n]*:\n2\. Text "Sign in to see your orders" \(\d+, \d+\)\n3\. Edit "Password"/);
+  assert.doesNotMatch(second, /1\. Button "My orders"/, "only what is new");
+  assert.match(second, /no reason to stop/);
+  assert.match(await answer({ do: "click", x: 52, y: 120, target: "My orders" }), /The window reads the same as before this/);
+  assert.doesNotMatch(await answer({ do: "move", x: 6, y: 6 }), /The window reads the same|New on the screen/, "a move of the mouse is no step that has to change anything");
+  // A line that reads like a code is told too: left out, a step that worked looked as if it had done nothing.
+  items.push({ name: "march-2026.pdf was saved to your Downloads.", type: "Text", x: 300, y: 400, on: true });
+  assert.match(await answer({ do: "click", x: 52, y: 120, target: "My orders" }), /New on the screen after this [^\n]*:\n\d+\. Text "march-2026\.pdf was saved to your Downloads\."/);
+  items.pop();
+  await answer({ do: "move", x: 9, y: 9 });
+  // Something new above the rest: the numbers told before stay with their things.
+  items.unshift({ name: "Accept all", type: "Button", x: 100, y: 20, on: true });
+  assert.match(await answer({ do: "click", x: 52, y: 120, target: "My orders" }), /New on the screen after this [^\n]*:\n5\. Button "Accept all"/);
+  assert.match(await answer({ do: "click", control: 1, target: "My orders" }), /1\. click "My orders": done/);
+  items.splice(2, 2);
+  assert.match(await answer({ do: "click", control: 1, target: "My orders" }), /Gone: "sign in to see your orders", "password"\./);
+});
+
+test("a number told for one of several things with the same name never means another one after a row went (review of E-2800)", async (t) => {
+  const row = (file: string, y: number) => [{ name: file, type: "Text", x: 100, y, on: true }, { name: "Delete", type: "Button", x: 400, y, on: true }];
+  const items: Array<Record<string, unknown>> = [...row("Rent contract", 100), ...row("Old photo", 200), ...row("Tax return", 300)];
+  const d = start(t, { settings: { asks: false }, world: { front: { app: "chrome", title: "Files" }, under: { name: "Old photo", type: "Text" }, items } as never });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "show me the old photo" });
+  const answer = async (...steps: object[]) => { const r = await d.act(...steps); return String(r.result ?? r.error); };
+  const first = await answer({ do: "move", x: 5, y: 5 });
+  assert.match(first, /2\. Button "Delete"[^\n]*\n3\. Text "Old photo"[^\n]*\n4\. Button "Delete"[^\n]*\n5\. Text "Tax return"[^\n]*\n6\. Button "Delete"/);
+  // Nothing changed: the same numbers, and nothing is told again.
+  assert.doesNotMatch(await answer({ do: "move", x: 6, y: 6 }), /Delete/);
+  items.splice(0, 2); // the first row went, the others moved up
+  for (const [i, c] of items.entries()) c.y = 100 + Math.floor(i / 2) * 100;
+  const after = await answer({ do: "move", x: 7, y: 7 });
+  assert.match(after, /Gone: "rent contract"/);
+  assert.match(after, /New on the screen after this [^\n]*:\n7\. Button "Delete"[^\n]*\n8\. Button "Delete"/, `the namesakes get numbers never used: ${after}`);
+  assert.doesNotMatch(after, /Old photo|Tax return/, "what is alone under its name keeps its number and is not told again");
+  // A list that fills up from below: as many "Delete" at the same places as before, and still none keeps its number.
+  items.splice(0, 2);
+  for (const [i, c] of items.entries()) c.y = 100 + Math.floor(i / 2) * 100;
+  items.push(...row("Recipes", 200));
+  const refilled = await answer({ do: "move", x: 8, y: 8 });
+  assert.match(refilled, /9\. Text "Recipes"[^\n]*\n10\. Button "Delete"|9\. Button "Delete"[^\n]*\n10\. Text "Recipes"[^\n]*\n11\. Button "Delete"/, refilled);
+  for (const old of [7, 8]) assert.match(await answer({ do: "click", control: old, target: "Delete" }), /NOT done|There is no control/, `after the refill the old number ${old} presses nothing`);
+  for (const old of [2, 4, 6]) assert.match(await answer({ do: "click", control: old, target: "Delete" }), /NOT done|There is no control/, `the old number ${old} presses nothing`);
+});
+
+test("typing into a one-line field that held text: what it reads now is said, so an addition is not taken for a replacement (E-2802)", async (t) => {
+  const d = start(t, { settings: { asks: false }, world: { front: { app: "chrome", title: "Account" }, focus: { name: "Name shown to others", type: "Edit", value: "sam_rSam Rivers", lines: false } } });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "change my display name on this site to Sam Rivers" });
+  assert.match(JSON.stringify(await d.act({ do: "type", text: "Sam Rivers" })), /held text before and now reads “sam_rSam Rivers”.*select all/);
+  // What was planned after it in the same act is not done: the wrong name is not saved.
+  d.world.did.length = 0;
+  assert.match(JSON.stringify(await d.act({ do: "type", text: "Sam Rivers" }, { do: "click", x: 500, y: 500, target: "Save" })), /held text before.*The other step was not tried: put the field right first/);
+  assert.equal(d.world.did.some((x) => x.startsWith("left")), false, "Save is not pressed");
+  // The click put the caret into the middle of the old text (real run: a search for "Riverside" read "Riverside braRiversidench hours").
+  d.world.focus = { name: "Name shown to others", type: "Edit", value: "sam_r", lines: false };
+  d.world.before = (what) => { if (what === "type") d.world.focus = { name: "Name shown to others", type: "Edit", value: "saSam Riversm_r", lines: false }; };
+  assert.match(JSON.stringify(await d.act({ do: "type", text: "Sam Rivers" })), /held text before and now reads “saSam Riversm_r”/);
+  d.world.before = undefined;
+  d.world.focus = { name: "Name shown to others", type: "Edit", value: "sam_rSam Rivers", lines: false };
+  // Select all on the very step: nothing old can be left, whatever the field makes of the new text ("5.00" replaced by "15" reads "15.00"),
+  // so nothing is said and Enter is pressed (review: the retry it asked for gave the same answer for ever).
+  d.world.focus = { name: "Amount", type: "Edit", value: "5.00", lines: false };
+  d.world.before = (what) => { if (what === "type") d.world.focus = { name: "Amount", type: "Edit", value: "15.00", lines: false }; };
+  d.world.did.length = 0;
+  assert.doesNotMatch(JSON.stringify(await d.act({ do: "type", text: "15", keys: "ctrl+a enter" })), /held text before|NOT pressed/);
+  assert.equal(d.world.did.some((x) => /^keys enter/.test(x)), true, "Enter is pressed");
+  d.world.before = undefined;
+  d.world.focus = { name: "Name shown to others", type: "Edit", value: "sam_rSam Rivers", lines: false };
+  // Nor is Enter on the typing step itself pressed: it would save the wrong name just the same (review).
+  d.world.did.length = 0;
+  assert.match(JSON.stringify(await d.act({ do: "type", text: "Sam Rivers", keys: "enter" })), /held text before.*enter was NOT pressed/);
+  assert.equal(d.world.did.some((x) => /^keys enter/.test(x)), false, "Enter is not pressed");
+  d.world.focus = { name: "Name shown to others", type: "Edit", value: "Sam Rivers", lines: false };
+  assert.doesNotMatch(JSON.stringify(await d.act({ do: "type", text: "Sam Rivers" })), /held text before/);
+  // A field that fills itself in held nothing before: nothing is said (review).
+  let reads = 0;
+  d.world.focus = { name: "City", type: "Edit", get value() { return reads++ ? "Berlin, Germany" : ""; }, lines: false } as never;
+  assert.doesNotMatch(JSON.stringify(await d.act({ do: "type", text: "Ber" })), /held text before/);
+  d.world.focus = { name: "Notes", type: "Edit", value: "Dear all, Sam Rivers", lines: true };
+  assert.doesNotMatch(JSON.stringify(await d.act({ do: "type", text: "Sam Rivers" })), /held text before/, "a text of many lines grows by what is typed");
+});
+
+test("keys on a step that types: select all goes before the text and only in a field for writing, every other key after it with the step's effect (E-2802)", async (t) => {
+  const field = { name: "Search the site", type: "Edit", value: "old words", lines: false };
+  const d = start(t, { settings: { asks: false }, world: { front: { app: "chrome", title: "Library" }, under: field, focus: field } });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "search this site for Riverside" });
+  const answer = async (...steps: object[]) => { const r = await d.act(...steps); return String(r.result ?? r.error); };
+  const did = () => d.world.did.splice(0).filter((x) => /^(?:type|keys|left)/.test(x)).map((x) => (x.startsWith("left") ? "click" : x.split(" ").slice(0, 2).join(" ")));
+  did();
+  assert.match(await answer({ do: "type", text: "Riverside", keys: "enter", effect: "sends" }), /type into "Search the site": done \(9 characters\)\.[^\n]* Then enter: done\./);
+  assert.deepEqual(did().filter((x) => !x.startsWith("click")), ["type Riverside", "keys enter"]);
+  // "ctrl+a, backspace enter": the selection first, the delete left out, Enter last. A comma parts keys like a space.
+  assert.match(await answer({ do: "type", text: "Riverside", keys: "ctrl+a, backspace enter", effect: "sends" }), /Then enter: done\./);
+  assert.deepEqual(did().filter((x) => !x.startsWith("click")), ["keys ctrl+a", "type Riverside", "keys enter"]);
+  // Select all in a field, then a typing step at that very field: it is not clicked again.
+  await answer({ do: "click", x: 500, y: 500 }, { do: "keys", keys: "ctrl+a" });
+  did();
+  await answer({ do: "type", x: 500, y: 500, text: "Sam" });
+  assert.deepEqual(did(), ["type Sam"], "the click would let go of the selection");
+  // A field of the same name at another place (two rows "Amount") is clicked: the selection is not there (review).
+  await answer({ do: "click", x: 500, y: 500 }, { do: "keys", keys: "ctrl+a" });
+  did();
+  await answer({ do: "type", x: 500, y: 600, text: "Sam" });
+  assert.deepEqual(did(), ["click", "type Sam"], "another field of the same name");
+  // A scroll in between: another row may lie at that point now, so it is clicked (review).
+  await answer({ do: "click", x: 500, y: 500 }, { do: "scroll", x: 500, y: 500, amount: 3 }, { do: "keys", keys: "ctrl+a" });
+  did();
+  await answer({ do: "type", x: 500, y: 500, text: "Sam" });
+  assert.deepEqual(did(), ["click", "type Sam"], "after a scroll the point may hold another field");
+  // A key that may move the keyboard between the click and the selection: clicked as well.
+  await answer({ do: "click", x: 500, y: 500 }, { do: "keys", keys: "tab" }, { do: "keys", keys: "ctrl+a" });
+  did();
+  await answer({ do: "type", x: 500, y: 500, text: "Sam" });
+  assert.deepEqual(did(), ["click", "type Sam"], "after a tab the selection may be elsewhere");
+  // In another field it is clicked as always.
+  await answer({ do: "keys", keys: "ctrl+a ctrl+c" });
+  did();
+  await answer({ do: "type", x: 500, y: 500, text: "Sam" });
+  assert.deepEqual(did(), ["click", "type Sam"], "select all was not the last key: the field is clicked");
+  // Not in a field for writing: nothing is selected, nothing typed.
+  d.world.focus = { name: "Files", type: "List" };
+  d.world.under = { name: "Files", type: "List" };
+  did();
+  assert.match(await answer({ do: "type", text: "x", keys: "ctrl+a delete", effect: "deletes" }), /NOT done/);
+  assert.deepEqual(did().filter((x) => /^(?:keys|type)/.test(x)), []);
+  assert.match(await answer({ do: "type", text: "x", keys: "backspace" }), /NOT done[^\n]*cannot begin with backspace or delete/);
 });

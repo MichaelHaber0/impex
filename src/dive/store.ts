@@ -18,7 +18,7 @@ const FIELDS = {
   shortcut: z.string().regex(SHORTCUT, "Use Ctrl, Alt, Shift or the Windows key (on a Mac Command) with one other key."),
   instructions: z.string().max(2000),
   mouseSpeed: z.enum(["deliberate", "balanced", "fast"]),
-  typing: z.enum(["person", "quick"]),
+  typing: z.enum(["slow", "person", "quick"]),
   modelSpeed: z.enum(["fast", "careful"]),
   keepFocus: z.enum(["automatic", "on", "off"]),
   textColor: z.enum(COLORS),
@@ -35,6 +35,8 @@ const FIELDS = {
   asks: z.boolean(),
   /** What Dive writes goes through the humanizer first (ADR-0487). */
   human: z.boolean(),
+  /** How the humanizer writes for Dive: "student" = a tenth grader's grammar and rare typos (owner, 2026-12-31). */
+  humanStyle: z.enum(["plain", "student"]),
 };
 /** "live": Google's free live model sees and hears. "private": no Google; words, typed or spoken, and the names of controls. */
 const Mode = z.enum(["live", "private"]);
@@ -54,6 +56,7 @@ export const DiveSettings = z.object({
   preview: FIELDS.preview.default(false),
   hideKeys: FIELDS.hideKeys.default(DEFAULT_HIDE),
   human: FIELDS.human.default(false),
+  humanStyle: FIELDS.humanStyle.default("plain"), // typos in somebody's cover letter are nothing to begin by itself
   asks: FIELDS.asks.optional(), // not chosen: as free as IMPEX itself (IMPEX_AUTONOMY)
 }).strip();
 export type DiveSettings = z.infer<typeof DiveSettings>;

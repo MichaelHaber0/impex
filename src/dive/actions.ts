@@ -167,6 +167,13 @@ const LOOK_UP: ToolSpec = {
     + "Write one whole question in general words. Never put a name, an address, a number or anything private from the screen into it.",
   inputSchema: { type: "object", required: ["question"], properties: { question: str("the question, whole, as you would type it into a search engine") } },
 };
+export const AboutUser = z.object({ question: z.string().trim().min(2).transform((s) => s.slice(0, 300)) }).strip();
+const ABOUT_USER: ToolSpec = {
+  name: "about_user",
+  description: "What IMPEX's long-term memory holds about the user: who they are, their people, places, work or school, tastes, how they write, what they told IMPEX to keep. "
+    + "Ask before you fill in, write or choose something that depends on them, instead of guessing or asking them again.",
+  inputSchema: { type: "object", required: ["question"], properties: { question: str("what you need to know about them, in a few words") } },
+};
 export const Think = z.object({ questions: z.array(z.string().trim().min(3).transform((s) => s.slice(0, 1500))).min(1).max(12) }).strip();
 const THINK: ToolSpec = {
   name: "think",
@@ -185,8 +192,8 @@ const STYLE: ToolSpec = {
 };
 
 /** The tools for this session: without hands (not Windows, or computer control is off) it can look, draw and explain. */
-export function toolsFor(o: { hands: boolean; pictures: boolean; screens?: number; thinks?: boolean; /** The web can be asked. */ finds?: boolean }): ToolSpec[] {
-  return [...(o.hands ? [ACT, CONTROLS, GOAL, LEARN] : []), ...(o.thinks ? [THINK] : []), ...(o.finds ? [LOOK_UP] : []), SHOW, ...(o.pictures || (o.screens ?? 1) > 1 ? [LOOK] : []), REMEMBER, STYLE];
+export function toolsFor(o: { hands: boolean; pictures: boolean; screens?: number; thinks?: boolean; /** The web can be asked. */ finds?: boolean; /** IMPEX's memory about the user can be asked. */ knows?: boolean }): ToolSpec[] {
+  return [...(o.hands ? [ACT, CONTROLS, GOAL, LEARN] : []), ...(o.thinks ? [THINK] : []), ...(o.finds ? [LOOK_UP] : []), ...(o.knows ? [ABOUT_USER] : []), SHOW, ...(o.pictures || (o.screens ?? 1) > 1 ? [LOOK] : []), REMEMBER, STYLE];
 }
 
 /** The same tool list in the form Google's Live API takes: types in capitals. */
