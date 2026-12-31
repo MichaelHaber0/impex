@@ -1648,6 +1648,8 @@ async function memoryImportCard(page, view) {
       for (const b of buttons) b.disabled = false;
       return;
     }
+    // The answer may come after they opened another page: it is kept (S.brought) and shown when they come back.
+    if (S.view !== view || !card.isConnected) return;
     await renderView(view);
     refreshState();
   };
