@@ -62,7 +62,7 @@ const withoutInner = (command: string): string => command.replace(/\$\([^()]*\)|
 /** Programs and calls that press keys or click for whoever runs them: IMPEX's own hands look at the window first, these do not (ADR-0408). */
 const PRESSES = /\bsendkeys\b|\bsendwait\b|\bkeybd_event\b|\bmouse_event\b|\bsendinput\b|\bpyautogui\b|\bpynput\b|\bpywinauto\b|\bautohotkey|\.ahk\b|\bnircmd|\bxdotool\b|\bydotool\b|\bwtype\b|\brobotjs\b|\b(?:invoke|value)pattern\b|\bpostmessage[aw]?\s*\(|\bto\s+keystroke\b|\bkey code\s+\d|\bcliclick\b|\bclick\s+(button|menu|at|ui element|checkbox)\b|\bkeystroke\s+"/i;
 /** Files of secrets by a pattern: `.e*`, `./.[e]nv`, `data/*.json`. A name of its own part only, or everything in IMPEX's data folder. */
-const SECRET_FILES = [".env", "model-keys.json", "vault.json", "vault.json.sealed", "account.key", "connections.json", "push.json", "id_rsa", "id_ed25519"];
+const SECRET_FILES = [".env", "model-keys.json", "vault.json", "vault.json.sealed", "account.key", "connections.json", "push.json", "imessage-link.json", "id_rsa", "id_ed25519"];
 function patternOfSecrets(command: string): boolean {
   for (const word of command.split(/[\s"'`()=,;|&<>]+/)) {
     if (!/[*?[]/.test(word) || word.length > 300) continue;

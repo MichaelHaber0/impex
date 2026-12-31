@@ -46,7 +46,7 @@ async function linked(t: TestContext, s: S, more: Partial<IMessageLinkOptions> =
 
 test("a phone number is normalized and checked, shown masked, and states are told apart", () => {
   for (const ok of ["(202) 555-0111", "202.555.0111", "1 202 555 0111", "+1 202-555-0111", "0012025550111"]) assert.equal(normalizePhone(ok), alice, ok);
-  assert.equal(normalizePhone("+44 7700 900123"), "+447700900123");
+  assert.equal(normalizePhone("+49 151 12340111"), "+4915112340111");
   for (const bad of ["", "555-0111", "202 555 011", "+1 102 555 0111", "call me", "+0 123456789", "2025550111 ext 4"]) assert.throws(() => normalizePhone(bad), /phone number|country code/, bad);
   assert.equal(maskPhone(alice), "+1 ••• ••• 0111");
   assert.equal(textState(["dispatched"]), "sent_to_apple");

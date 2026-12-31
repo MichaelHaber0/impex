@@ -35,7 +35,7 @@ export const OWN_STATE: readonly string[] = [
   ...PERMISSION_STATE,
   "schedule.json", "goals.json", "workflows.json", "opportunities.json", "observers.json", "initiative.json", "recovery.json", "followups.json", "rehearsals.json", // what is planned
   "memory.json", "learning.json", "skills.json", "skill-proposals.json", "insights.json", "contacts.json", "lists.json", "people.json", "obligations.json", "records.json", "flashcards.json", "meetings.json", "writing-style.json", "places.json", "forgotten-talk.json", // what IMPEX knows of him, and what it is not to bring up again
-  "photon-queue.json", "telegram-queue.json", "whatsapp-queue.json", "photon-chats.json", "telegram.json", "whatsapp.json", "email.json", // his messages
+  "photon-queue.json", "telegram-queue.json", "whatsapp-queue.json", "photon-chats.json", "imessage-link.json", "imessage-link-queue.json", "imessage-link-chats.json", "telegram.json", "whatsapp.json", "email.json", // his messages
   "inbox.json", "quiet-held.json", "quiet-hours.json", "email-wish.json", "notify-prefs.json", "push.json", "email-sent.json", // what reaches him, and what was sent
   "connections.json", "connections.device.json", "model-keys.json", "vault.json", "vault.json.sealed", "reminders-widget.key", "pc-bridge.key", "pc-bridge.ready", // what IMPEX is connected to
   "account.json", "account.key", // his IMPEX account and this computer's login to it (ADR-0424)
