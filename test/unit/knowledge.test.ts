@@ -308,9 +308,14 @@ test("E-2826: what IMPEX kept, Dive finds; what Dive found out, IMPEX finds; Div
   assert.ok(said.id);
   assert.equal(s.store.get(said.id!)!.trials, undefined);
   assert.notEqual(s.store.standing(s.store.get(said.id!)!), "tested");
-  const shown = dive.found({ title: "How to rotate a picture in Paint", subject: "rotate a picture in Paint", what: "How Dive did this with mouse and keyboard on the screen, noted in its own words after the window showed the result.", how: "Image group, Rotate, Rotate right 90.", worked: true });
-  assert.equal(s.store.standing(s.store.get(shown.id!)!), "tested");
-  assert.equal(s.store.get(shown.id!)!.by, "dive");
+  const shown = dive.found({ title: "How to rotate a picture in Paint", subject: "rotate a picture in Paint", what: "How Dive did this with mouse and keyboard on the screen, noted in its own words after the window showed the result.", how: "Image group, Rotate, Rotate right 90.", worked: "seen" });
+  // The window changed after Dive's steps: recorded, but a page Dive only clicked on cannot plant a "tested" note.
+  const seen = s.store.get(shown.id!)!;
+  assert.equal(seen.trials!.at(-1)!.seen, true);
+  assert.match(seen.trials!.at(-1)!.note, /window changed after Dive's steps; the result was not checked/);
+  assert.notEqual(s.store.standing(seen), "tested");
+  assert.ok(s.store.confidence(seen) < 80, String(s.store.confidence(seen)));
+  assert.equal(seen.by, "dive");
 
   // The teacher: the first job searches, reads and asks a model; the same job again costs nothing.
   const calls = { search: 0, read: 0, complete: 0 };

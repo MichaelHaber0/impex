@@ -135,7 +135,8 @@ export interface DiveParts {
   teach?: Teacher;
   /**
    * A way of working that Dive just kept for itself (it passed the store's own refusals), offered to the knowledge IMPEX shares with
-   * Dive (ADR-0509). `shown`: the window showed something new after a click or keys of this job, so it was done, not only said.
+   * Dive (ADR-0509). `shown`: the window showed something new after a click or keys of THIS wish (it starts over with each new
+   * one), so something was done, not only said. It is no proof that the lesson is right.
    */
   found?(task: string, how: string, o: { shown: boolean; secret: boolean }): void;
   /** A fact from the web, for the model that sees the screen. */
@@ -309,7 +310,9 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (text !== told) { told = text; say(job); }
   }
   const twice = (kind: Kind, talks = false) => ownTry && (goal.byItself || pickedUp) && deeds.list.includes(kind) && !meansMany(goal.words || wish()) && !(kind === "send" && !talks && goal.on && manyAnswers(goal.words));
-  function pursue(text: string, byItself = false): void { const mine = wished(); if (deeds.for !== mine) deeds = { for: mine, list: [] }; goal.set(text, byItself); tellJob(); if (!aboutFor.has(text)) { aboutFor.add(text); aboutDue = text; } }
+  let effectAt = 0; // when the window last showed something new after a step of Dive's own
+  let effectFor: Said | undefined; // and for which wish: a click in one job says nothing for a lesson of the next
+  function pursue(text: string, byItself = false): void { effectAt = 0; const mine = wished(); if (deeds.for !== mine) deeds = { for: mine, list: [] }; goal.set(text, byItself); tellJob(); if (!aboutFor.has(text)) { aboutFor.add(text); aboutDue = text; } }
   const aboutFor = new Set<string>(); // jobs for which the notes of IMPEX's memory were given already
   /** The job they asked for that is no goal yet, because no step was done for it. */
   const unbegun = (): string => { const w = goal.on ? "" : wish(); return w && !forWish && isJob(w) && pursues(w) && !takesBack(w) && !from.has(w) ? w : ""; };
@@ -884,7 +887,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (l.worked) {
       const why = parts.store.learned(l.task, l.worked);
       // The same lesson for IMPEX (one shared store): never with a password in view, and marked as done only when the window showed it.
-      if (!why && !passwords) { try { parts.found?.(l.task, l.worked, { shown: effectAt > 0 && now() - effectAt < 15 * 60_000, secret: settings.mode !== "live" }); } catch { /* Dive's own note is kept; the shared one is extra */ } effectAt = 0; }
+      if (!why && !passwords) { try { parts.found?.(l.task, l.worked, { shown: effectAt > 0 && effectFor !== undefined && effectFor === wished() && now() - effectAt < 15 * 60_000, secret: settings.mode !== "live" }); } catch { /* Dive's own note is kept; the shared one is extra */ } effectAt = 0; }
       return why ? { error: why } : { result: "Kept for the next time." };
     }
     const known = settings.memory ? parts.store.knows(l.task) : undefined;
@@ -1057,7 +1060,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       }
       // What is there now that was not there before the step (owner, 2026-12-31: something nobody mentioned, a banner, a sign-in form, "No results",
       // must be seen and understood, not run into). For a test the open questions below say it already.
-      if (brain?.kind === "live" && !asksForAnswers() && !passwords && !none) { const acted = wanted.some((x) => x.do === "click" || x.do === "type" || x.do === "keys"); const news = await whatChanged(acted); if (news) { lines.push(news); if (acted) effectAt = now(); } }
+      if (brain?.kind === "live" && !asksForAnswers() && !passwords && !none) { const acted = wanted.some((x) => x.do === "click" || x.do === "type" || x.do === "keys"); const news = await whatChanged(acted); if (news) { lines.push(news); if (acted) { effectAt = now(); effectFor = wished(); } } }
       const view = asksForAnswers() && brain?.kind !== "private" ? await answerFields(true) : undefined;
       if (view) {
         lines.push(view.open.length ? [openNow(view.open), ...view.cut.map((c) => c.text)].join("\n") : view.cut.length ? view.cut.map((c) => c.text).join("\n") : view.maybe.length ? maybeNow(view.maybe) : `Every field in view ${view.unsure ? "seems to have" : "has"} an answer. ${atEnd ? "The page goes no further here: if nothing below is still loading, press its button (Next, Submit), or call goal with reached when all is done." : "Check them in the picture, then scroll on (amount 4)."}`);
@@ -1308,7 +1311,6 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     peeks = setTimeout(async () => { if (!acting && !stopped && watches()) { const got = await readList(1500); if (got) showSight(got.items, got.front); } peek(); }, 1000);
     peeks.unref?.();
   }
-  let effectAt = 0; // when the window last showed something new after a step of Dive's own
   let numbersTop = 0; // the highest number told in this job: none is used twice by whatChanged
   let sightAll = ""; // every name with its place, as whatChanged last read them
   let sight: Set<string> | undefined; // what the window held after the last step, as the model was told

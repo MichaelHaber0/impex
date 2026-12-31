@@ -2355,7 +2355,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     }, knowledge, now),
     // What Dive notes for itself after doing something is IMPEX's knowledge too (owner, 2026-12-31: "when Skydive learns something, IMPEX should benefit").
     found(task, how, o) {
-      shared.found({ title: `How to ${task}`.slice(0, 120), subject: task.slice(0, 60), what: `How Dive did this with mouse and keyboard on the screen, noted in its own words ${o.shown ? "after the window showed the result" : "without a result seen on the screen"}.`, how, ...(o.shown ? { worked: true } : {}), ...(o.secret ? { private: true } : {}) });
+      shared.found({ title: `How to ${task}`.slice(0, 120), subject: task.slice(0, 60), what: `How Dive did this with mouse and keyboard on the screen, noted in its own words ${o.shown ? "after the window changed following its steps" : "without a change seen on the screen"}.`, how, ...(o.shown ? { worked: "seen" as const } : {}), ...(o.secret ? { private: true } : {}) });
     },
     find: createFinder({
       search: (query, signal) => searchUrls(webSearch, query, 5, { signal, fetch: overrides.fetch ?? fetch, now }),

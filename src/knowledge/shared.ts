@@ -10,10 +10,11 @@ export interface SharedKnowledge {
   about(job: string, o?: { chars?: number; limit?: number; includePrivate?: boolean }): string;
   /**
    * Dive found out by doing how something works (a program's menu, a site's steps, a setting): kept as a skill "seen on the screen".
-   * `worked`: true when the screen showed that it was done, false when the job did not finish; left out when Dive only says so
-   * (the note is kept, and no try is recorded on it). Returns the note's id, or why it was not kept.
+   * `worked`: "seen" when the window changed after Dive's own steps (recorded, but it never makes the note "tested": nobody
+   * checked the result), true when a check of the job passed, false when the job did not finish; left out when Dive only
+   * says so (the note is kept, and no try is recorded on it). Returns the note's id, or why it was not kept.
    */
-  found(o: { title: string; subject: string; what: string; how?: string; worked?: boolean; tools?: string[]; private?: boolean }): { id?: string; note: string };
+  found(o: { title: string; subject: string; what: string; how?: string; worked?: boolean | "seen"; tools?: string[]; private?: boolean }): { id?: string; note: string };
   /** A kept procedure was used again: how it went this time. */
   tried(id: string, worked: boolean, note: string): void;
 }
@@ -29,7 +30,8 @@ export function sharedKnowledge(store: KnowledgeStore, now: () => number = Date.
       const at = new Date(now()).toISOString();
       const kept = store.keep({ title: o.title, subject: o.subject, category: "skill", explanation: o.what, ...(o.how ? { instructions: o.how } : {}), sources: [{ how: "screen", readAt: at }], ...(o.tools ? { tools: o.tools } : {}), by: "dive", ...(o.private ? { private: true } : {}) });
       if (kept.did === "refused") return { note: kept.note };
-      if (kept.did !== "doubt" && o.worked !== undefined) store.tried(kept.item.id, o.worked, o.worked ? "Dive did it this way and the screen showed the result." : "Dive did it this way and the job did not finish.", "dive");
+      if (kept.did !== "doubt" && o.worked === "seen") store.tried(kept.item.id, true, "The window changed after Dive's steps; the result was not checked.", "dive", { seen: true });
+      else if (kept.did !== "doubt" && typeof o.worked === "boolean") store.tried(kept.item.id, o.worked, o.worked ? "Dive did it this way and the job's check passed." : "Dive did it this way and the job did not finish.", "dive");
       return { id: kept.item.id, note: kept.note };
     },
     tried(id, worked, note) { store.tried(id, worked, note, "dive"); },

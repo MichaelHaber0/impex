@@ -41,7 +41,11 @@ export interface KnowledgeSource {
   readAt: string;
 }
 
-export interface Trial { at: string; ok: boolean; /** What was done and what came of it. */ note: string; by: Learner }
+export interface Trial {
+  at: string; ok: boolean; /** What was done and what came of it. */ note: string; by: Learner;
+  /** Only seen: the screen changed after the steps, nobody checked the result (Dive, E-2844). Such a try never makes a note "tested". */
+  seen?: true;
+}
 export interface Doubt { at: string; text: string; why: string; sources: KnowledgeSource[] }
 export interface Former { at: string; why: string; explanation: string; instructions?: string; standing: Standing }
 
@@ -100,7 +104,7 @@ export interface KnowledgeStore {
   get(id: string): KnowledgeItem | undefined;
   list(): KnowledgeItem[];
   /** A procedure was carried out: what came of it. */
-  tried(id: string, ok: boolean, note: string, by?: Learner): KnowledgeItem | undefined;
+  tried(id: string, ok: boolean, note: string, by?: Learner, o?: { seen?: boolean }): KnowledgeItem | undefined;
   /** Sources that disagree about it, or something that speaks against it: kept on the note until settled. */
   doubt(id: string, text: string, why: string, sources?: KnowledgeSource[]): KnowledgeItem | undefined;
   /** Checked again and still right: the date moves, open doubts stay. */
@@ -195,7 +199,7 @@ export function createKnowledgeStore(file: string, now: () => number = Date.now,
     const openDoubt = (k.doubts ?? []).some((d) => !last?.ok || d.at > last.at);
     if (last && !last.ok) return "failed";
     if (openDoubt) return "disputed";
-    if (last?.ok) return "tested";
+    if (last?.ok && !last.seen) return "tested";
     const solid = k.sources.filter((s) => s.how !== "video-metadata" && (k.grounded === undefined || k.grounded >= 0.5 || s.how === "owner" || s.how === "practice"));
     if (solid.some((s) => s.official && (s.how === "read" || s.how === "video-transcript" || s.how === "video-watched"))) return "verified";
     const publishers = new Set(solid.filter((s) => s.url).map((s) => { const h = hostOf(s.url!); return h ? registrableDomain(h) : s.url!; }));
@@ -340,12 +344,12 @@ export function createKnowledgeStore(file: string, now: () => number = Date.now,
     get: (id) => items.find((k) => k.id === id),
     list: () => [...items],
 
-    tried(id, ok, note, by = "impex") {
+    tried(id, ok, note, by = "impex", o = {}) {
       const k = items.find((x) => x.id === id);
       if (!k) return undefined;
-      k.trials = [...(k.trials ?? []), { at: iso(), ok, note: note.trim().slice(0, 400), by }].slice(-LIMITS.trials);
+      k.trials = [...(k.trials ?? []), { at: iso(), ok, note: note.trim().slice(0, 400), by, ...(ok && o.seen ? { seen: true as const } : {}) }].slice(-LIMITS.trials);
       k.updatedAt = iso();
-      if (ok) k.verifiedAt = iso();
+      if (ok && !o.seen) k.verifiedAt = iso();
       persist();
       return k;
     },

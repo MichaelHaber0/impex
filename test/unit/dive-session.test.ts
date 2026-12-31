@@ -2962,3 +2962,28 @@ test("what Dive keeps for itself after doing something is offered to the knowled
   await p.brains[0]!.ev.call({ id: "l", name: "learn", args: { task: "sort photos by date", worked: "Click the column with the date twice." } });
   assert.equal(offered.length, 1, "nothing while passwords are in view");
 });
+
+test("a lesson counts as seen on the screen only within the wish whose step changed the window: a click in one job says nothing for the next (review of PR 481)", async (t) => {
+  const offered: Array<{ task: string; shown: boolean }> = [];
+  const items: Array<Record<string, unknown>> = [{ name: "My orders", type: "Button", x: 100, y: 60, on: true }];
+  const world = { front: { app: "chrome", title: "Shop" }, under: { name: "My orders", type: "Button" }, items };
+  const d = start(t, { settings: { asks: false }, world: world as never, parts: { found: (task, _how, o) => { offered.push({ task, shown: o.shown }); } } });
+  const ev = d.brains[0]!.ev, learn = (args: object) => ev.call({ id: "l", name: "learn", args });
+  ev.ready();
+  d.session.from({ t: "text", text: "open my order history on this site" });
+  await d.act({ do: "move", x: 5, y: 5 });
+  items.push({ name: "Order history", type: "Text", x: 300, y: 200, on: true });
+  assert.match(String((await d.act({ do: "click", x: 52, y: 120, target: "My orders" })).result), /New on the screen after this/);
+  assert.match(String((await learn({ task: "open the order history of a shop", worked: "The button for the orders is in the top bar; the history opens below it." })).result), /Kept/);
+  assert.deepEqual(offered, [{ task: "open the order history of a shop", shown: true }]);
+  // The mark is used up by the lesson it belonged to.
+  await learn({ task: "sort a list of orders by date", worked: "Click the column with the date twice." });
+  assert.equal(offered[1]!.shown, false);
+  // A click that changed the window, then another wish: the earlier click says nothing for it.
+  items.push({ name: "Details", type: "Text", x: 300, y: 260, on: true });
+  await d.act({ do: "click", x: 52, y: 120, target: "My orders" });
+  d.session.from({ t: "text", text: "draw a tree in Paint" });
+  await sleep(5);
+  await learn({ task: "draw a tree in a painting program", worked: "Brush for the trunk, then the spray can for the leaves." });
+  assert.deepEqual(offered[2], { task: "draw a tree in a painting program", shown: false });
+});
