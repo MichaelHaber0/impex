@@ -389,3 +389,25 @@ test("E-2843: remembering how a technology is set up answers with where such kno
   const other = { name: "forget", run: async () => "ok" } as never;
   assert.equal(pointsToKnowledge(other), other);
 });
+
+test("review of PR 481: what Dive only saw on a screen neither disputes a stronger note nor counts as a fresh check of it", () => {
+  let t = T0;
+  const k = createKnowledgeStore(tmp(), () => t);
+  const official = k.keep(ASTRO);
+  assert.ok(official.did === "created");
+  assert.equal(k.standing(official.item), "verified");
+  const dive = sharedKnowledge(k, () => t);
+  t = T0 + 5 * 86_400_000;
+  // Nearly the same steps with one thing said differently: before, this became a doubt and the official note went "disputed".
+  const other = dive.found({ title: ASTRO.title, subject: ASTRO.subject, what: ASTRO.explanation, how: ASTRO.instructions!.replace("localhost:4321", "localhost:3000"), worked: "seen" });
+  assert.ok(other.id && other.id !== official.item.id, other.note);
+  const still = k.get(official.item.id)!;
+  assert.equal(still.doubts, undefined);
+  assert.equal(k.standing(still), "verified");
+  assert.match(still.instructions!, /4321/);
+  assert.notEqual(k.standing(k.get(other.id!)!), "tested");
+  // Word for word the same: one more source on the note, but its verified date does not move.
+  const again = dive.found({ title: ASTRO.title, subject: ASTRO.subject, what: ASTRO.explanation, how: ASTRO.instructions! });
+  assert.equal(again.id, official.item.id);
+  assert.equal(k.get(official.item.id)!.verifiedAt, official.item.acquiredAt);
+});

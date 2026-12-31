@@ -254,13 +254,19 @@ export function createKnowledgeStore(file: string, now: () => number = Date.now,
         .map((k) => ({ k, title: jaccard(keywords(k.title), titleWords), text: jaccard(textOf(k), mine) }))
         .filter((x) => x.text >= 0.1 || x.title >= 0.3).sort((a, b) => b.title + b.text - (a.title + a.text))[0]);
 
-      if (same) {
+      // Nearly the same words AND the same numbers: "Node 18" turned into "Node 20" is a change, however alike the rest is.
+      const figures = (x: Pick<KnowledgeItem, "explanation" | "instructions">) => numbers(`${x.explanation} ${x.instructions ?? ""}`).join(",");
+      // What was only seen on a screen (Dive's own words about a third-party window) says nothing against a stronger note: it
+      // neither disputes it nor counts as a fresh check of it. It is kept as a note of its own beside it (review of PR 481).
+      const fromScreen = sources.length > 0 && sources.every((x) => x.how === "screen");
+      const repeats = same !== undefined && same.text >= 0.85 && figures(same.k) === figures(fresh);
+      const apart = same !== undefined && fromScreen && !repeats && RANK[standing({ ...fresh, id: "x" })] < RANK[standing(same.k)];
+
+      if (same && !apart) {
         const k = same.k;
-        // Nearly the same words AND the same numbers: "Node 18" turned into "Node 20" is a change, however alike the rest is.
-        const figures = (x: Pick<KnowledgeItem, "explanation" | "instructions">) => numbers(`${x.explanation} ${x.instructions ?? ""}`).join(",");
-        if (same.text >= 0.85 && figures(k) === figures(fresh)) {
+        if (repeats) {
           // The same thing learned again: one more source, checked today. Nothing is stored twice.
-          k.sources = mergeSources(k.sources, sources); k.verifiedAt = k.updatedAt = at;
+          k.sources = mergeSources(k.sources, sources); k.updatedAt = at; if (!fromScreen) k.verifiedAt = at;
           persist();
           return { did: "confirmed", item: k, note: `already known as ${k.id}; this source is added and it counts as checked today` };
         }
