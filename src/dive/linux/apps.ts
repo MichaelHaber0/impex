@@ -26,7 +26,7 @@ export function linuxApp(app: string, window = ""): string {
 export const onWayland = (env: NodeJS.ProcessEnv = process.env): boolean => env.XDG_SESSION_TYPE === "wayland" || Boolean(env.WAYLAND_DISPLAY);
 /** Why Dive has no mouse, keyboard and reader on this Linux desktop; undefined: it has them. */
 export function noLinuxHands(env: NodeJS.ProcessEnv = process.env): string | undefined {
-  if (onWayland(env)) return "this desktop runs on Wayland, which lets no program move the mouse or read other windows. Where the sign-in screen offers a session called X11 or Xorg, the mouse and keyboard work there";
+  if (onWayland(env)) return "this desktop runs on Wayland, where IMPEX cannot move the mouse or press keys yet: its helper is built for X11. Where the sign-in screen offers a session called X11 or Xorg, the mouse and keyboard work there";
   if (!env.DISPLAY) return "this computer shows no desktop";
   return undefined;
 }

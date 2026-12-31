@@ -10,7 +10,7 @@ Dive's brain and bar already ran on Linux; it had no hands there (no mouse, no k
    desktop's own libraries through `ctypes`: libX11 and XTest (mouse and keys), XInput 2 (to notice the user), XFixes (the clipboard's number), AT-SPI (what
    programs say about their windows), gdk-pixbuf for picture files where it is there. Nothing is compiled or installed: it is a file in the app's package,
    started as `python3 -I`.
-2. **X11 only.** On Wayland no program may move the mouse, press keys in or read other programs' windows; that is Wayland's design, not a gap of IMPEX.
+2. **X11 only.** On Wayland a program cannot move the mouse, press keys in or place other programs' windows by itself. GNOME and KDE give mouse and keyboard through their permission dialog (`org.freedesktop.portal.RemoteDesktop`, asked once, remembered by a token; read 2026-12-31, not tried), but no program learns where other windows stand, so a control found by name has no place on the screen there. That way is not built (E-2765).
    There Dive says so (`noLinuxHands`) and shows where to click instead, as it did before. A way through the desktop's own "remote desktop" permission
    would be a second helper and is not built.
 3. **One set of rules.** The helper names controls as Windows does; `linux/apps.ts` gives programs the names `policy.ts` knows (every file manager is

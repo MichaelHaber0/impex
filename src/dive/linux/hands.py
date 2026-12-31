@@ -5,7 +5,7 @@
 # What it finds is said in the words of Windows' reader (Button, Edit, ListItem ...), so that the rules in policy.ts are one set for all three.
 #
 # Only Python's own library and the libraries every X11 desktop has (libX11, libXtst, libXi, libatspi): nothing is installed or compiled.
-# It needs an X11 session. On Wayland no program may move the mouse or see other windows, so IMPEX does not start it there.
+# It needs an X11 session. On Wayland a program reaches the mouse and keyboard only through the desktop's own permission (the RemoteDesktop portal), which this helper does not speak: IMPEX does not start it there.
 import base64, collections, ctypes, json, math, os, re, subprocess, sys, threading, time
 from ctypes import POINTER, Structure, byref, c_char_p, c_double, c_int, c_long, c_ubyte, c_uint, c_ulong, c_void_p, cast, string_at
 
