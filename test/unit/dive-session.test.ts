@@ -2855,6 +2855,10 @@ test("typing into a one-line field that held text: what it reads now is said, so
   assert.match(JSON.stringify(await d.act({ do: "type", text: "Sam Rivers" })), /held text before and now reads “sam_rSam Rivers”.*select all/);
   d.world.focus = { name: "Name shown to others", type: "Edit", value: "Sam Rivers", lines: false };
   assert.doesNotMatch(JSON.stringify(await d.act({ do: "type", text: "Sam Rivers" })), /held text before/);
+  // A field that fills itself in held nothing before: nothing is said (review).
+  let reads = 0;
+  d.world.focus = { name: "City", type: "Edit", get value() { return reads++ ? "Berlin, Germany" : ""; }, lines: false } as never;
+  assert.doesNotMatch(JSON.stringify(await d.act({ do: "type", text: "Ber" })), /held text before/);
   d.world.focus = { name: "Notes", type: "Edit", value: "Dear all, Sam Rivers", lines: true };
   assert.doesNotMatch(JSON.stringify(await d.act({ do: "type", text: "Sam Rivers" })), /held text before/, "a text of many lines grows by what is typed");
 });

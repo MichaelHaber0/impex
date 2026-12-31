@@ -376,7 +376,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
 
   /** Text, in as many pieces as there are keys in it that could press or send something: a tab, and a line break where enter does more than begin a new line. */
   async function type(step: Step, text: string): Promise<string | { why: string }> {
-    let typed = 0, into = "";
+    let typed = 0, into = "", held: string | undefined;
     const some = (why: string) => ({ why: typed ? `The first ${typed} characters were written. Then: ${why}` : why });
     // A click on "Reply" opens the field a moment later: until then the button has the keyboard.
     const field = async (): Promise<Seen> => {
@@ -417,6 +417,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
           if (lined(seen) && before !== undefined) w.draft.line = { in: mine, text: (before + piece).slice(-2000) };
         });
         if (typeof ok === "string") return some(ok);
+        if (!into) held = ok.seen.control?.value; // what the field held before the first letter; undefined: nobody knows
         into ||= ok.seen.control?.name ?? "";
       } catch (e) {
         if (e instanceof HandsError && e.code === "moved") return some(e.message);
@@ -424,16 +425,17 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
       }
       rest = rest.slice(piece.length);
     }
-    return `${into ? ` into ${quoted(into)}` : ""}: done (${typed} characters).${await arrived_(text, into)}`;
+    return `${into ? ` into ${quoted(into)}` : ""}: done (${typed} characters).${await arrived_(text, into, held)}`;
   }
   /** What was typed is in the field, as far as the computer can say what stands in it. */
-  async function arrived_(text: string, into: string): Promise<string> {
+  async function arrived_(text: string, into: string, held?: string): Promise<string> {
     const bare = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
     const now = into && !text.includes("\n") ? (await focus().catch(() => undefined))?.control : undefined;
     if (now?.name !== into || now.password || now.value === undefined || now.value.length > 1900) return "";
     // A field of one line that held text before (real run, 2026-12-31: "sam_r" became "sam_rSam Rivers" and was saved as the new name): what it
-    // reads now is said, so that an addition that was meant as a replacement is seen before anything is saved.
-    if (bare(now.value).includes(bare(text).slice(-200))) return now.lines === false && now.value.length <= 200 && bare(now.value) !== bare(text) ? ` The field held text before and now reads “${now.value.replace(/\s+/g, " ").trim()}”. If the new text was meant to replace the old, select all in the field (keys ctrl+a, on a Mac cmd+a) and type it again.` : "";
+    // reads now is said, so that an addition that was meant as a replacement is seen before anything is saved. Only when the text from before is
+    // known and still there: a field that fills itself in ("Ber" becomes "Berlin, Germany", "50" becomes "50.00") held nothing before.
+    if (bare(now.value).includes(bare(text).slice(-200))) return now.lines === false && now.value.length <= 200 && bare(now.value) !== bare(text) && held?.trim() && now.value.includes(held.trim()) ? ` The field held text before and now reads “${now.value.replace(/\s+/g, " ").trim()}”. If the new text was meant to replace the old, select all in the field (keys ctrl+a, on a Mac cmd+a) and type it again.` : "";
     return " But the field does not hold all of it now: look at it, and write what is missing or write it anew.";
   }
 
