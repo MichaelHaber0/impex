@@ -688,6 +688,16 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         res.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "content-disposition": `attachment; filename="impex-memory-${new Date(at).toISOString().slice(0, 10)}.json"` });
         return void res.end(JSON.stringify(exportMemory(app.memory, at), null, 2));
       }
+      // What IMPEX and Dive studied and kept (ADR-0509): every note with what it has earned and where it came from; ?q= finds like the tool does.
+      if (route === "/v1/knowledge" && get) {
+        const k = app.knowledge, q = url.searchParams.get("q")?.trim();
+        const notes = (q ? k.find(q, { limit: 20, includePrivate: true }).map((f) => f.item) : k.list().reverse()).slice(0, 500);
+        return send(res, 200, { count: k.list().length, notes: notes.map((n) => ({ ...n, standing: k.standing(n), confidence: k.confidence(n), stale: k.stale(n) })) });
+      }
+      if (route.startsWith("/v1/knowledge/") && req.method === "DELETE") {
+        const id = decodeURIComponent(route.slice("/v1/knowledge/".length));
+        return app.knowledge.remove(id) ? send(res, 200, { removed: id }) : send(res, 404, { error: "There is no note with that id." });
+      }
       // Backups of what IMPEX knows (GitHub 303, ADR-0419): the list, a new one, one as a file to keep, and putting one back at a restart.
       if (route === "/v1/backups" || route.startsWith("/v1/backups/")) {
         const place = { dataDir: app.config.dataDir, dir: app.config.backups.dir };

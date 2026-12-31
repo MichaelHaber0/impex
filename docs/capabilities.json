@@ -2258,6 +2258,35 @@
     "E-2703"
    ],
    "gaps": "The real Electron with T3 Code's real release ran on GitHub's Windows, Mac (Apple chip) and Linux; no coding agent was signed in or run through it, and no person's PC or Mac was seen. No build for Intel Macs."
+  },
+  {
+   "id": "knowledge-store",
+   "area": "memory",
+   "name": "What IMPEX and Dive studied is kept in one store, found again after a restart and applied; code decides what each note has earned (ADR-0509)",
+   "status": "partially-verified",
+   "paths": [
+    "src/knowledge/store.ts",
+    "src/knowledge/tools.ts",
+    "src/knowledge/shared.ts",
+    "evals/learning-live.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/knowledge.test.ts"
+    ]
+   },
+   "issues": [
+    "E-2820",
+    "E-2821",
+    "E-2822",
+    "E-2823",
+    "E-2824",
+    "E-2825",
+    "E-2826",
+    "E-2827",
+    "E-2828"
+   ],
+   "gaps": "Run live on keyless free models in a container on 2026-12-31 (docs/evals/learning-live-2026-12-31.md); not seen on the owner's PC or the server. Dive's own session does not call the store yet, only its teacher does. No search by meaning, no videos, no try recorded from step records."
   }
  ]
 }

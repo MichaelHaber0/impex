@@ -208,6 +208,9 @@ import { createBusinessOs, unsafeReason, type BusinessContext, type BusinessOs }
 import { BUSINESS_GROUP, businessTools } from "./business-os/tools.ts";
 import { RESEARCH_GROUP, researchTools } from "./research/tools.ts";
 import { createResearchCache } from "./research/cache.ts";
+import { createKnowledgeStore, type KnowledgeStore } from "./knowledge/store.ts";
+import { KNOWLEDGE_DESCRIPTION, KNOWLEDGE_GROUP, knowledgeFits, knowledgeHint, knowledgeTools } from "./knowledge/tools.ts";
+import { teacherWithMemory, sharedKnowledge, type SharedKnowledge } from "./knowledge/shared.ts";
 import { connectProviders } from "./business-os/connect.ts";
 import type { Providers as BusinessProviders } from "./business-os/runtime.ts";
 import { currentTaskOrigin, fullAccessOpen, requestWords } from "./brain/initiative.ts";
@@ -281,6 +284,10 @@ export interface App {
   memory: MemoryStore;
   /** Saved procedures (data/skills.json). */
   skills: SkillStore;
+  /** What IMPEX and Dive studied and kept (data/knowledge.json, ADR-0509). */
+  knowledge: KnowledgeStore;
+  /** The same store as Dive uses it. */
+  sharedKnowledge: SharedKnowledge;
   /** Skill and lesson drafts from reflection, waiting for Michael (ADR-0019, ADR-0021). */
   proposals: ProposalStore;
   /** Accept or discard a draft. Returns what was saved, or undefined when the draft is gone. */
@@ -1035,6 +1042,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const skills = reloading(path.join(config.dataDir, "skills.json"), () => createSkillStore(path.join(config.dataDir, "skills.json"), now));
   const contacts = reloading(path.join(config.dataDir, "contacts.json"), () => createContactStore(path.join(config.dataDir, "contacts.json"), now));
   const people = reloading(path.join(config.dataDir, "people.json"), () => createPeople(path.join(config.dataDir, "people.json"), contacts));
+  const knowledge = reloading(path.join(config.dataDir, "knowledge.json"), () => createKnowledgeStore(path.join(config.dataDir, "knowledge.json"), now, (detail) => logger.warn("knowledge_file", { detail })));
   const proposals = createProposalStore(path.join(config.dataDir, "skill-proposals.json"), now);
   // The starter lessons and the built-in skills come with self-improvement (ADR-0021, ADR-0025).
   const insights = reloading(path.join(config.dataDir, "insights.json"), () => createInsightStore(path.join(config.dataDir, "insights.json"), now, { seed: config.selfImprove }));
@@ -1577,7 +1585,14 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const activity = createActivityLog({ file: tasksFile, now, changes: () => changes.list(), redact: (t) => logger.redact(t) });
   const tools = createToolRegistry([
     ...ruleTools(directives, { now, businesses: () => businessIds() }),
-    ...research.tools,
+    ...research.tools, ...knowledgeTools({
+      store: knowledge, ledgerFor: research.ledgerFor, now,
+      async readSource(url, ctx) {
+        const l = research.ledgerFor(ctx.sessionId), before = l.sources.length;
+        await research.tools[0]!.run({ url }, ctx);
+        return l.source(url) ?? (l.sources.length > before ? l.sources.at(-1) : undefined); // a redirect files it under where it landed
+      },
+    }),
     ...authzTools(standing, { now, knows: (kind, id) => (kind === "mission" ? goalsRef?.get(id)?.title : kind === "job" && id.startsWith("maint-") ? maintenance.get(id.slice(6))?.name : schedule.list().find((j) => j.id === id)?.objective) }),
     ...muteTools(mutes, RULES_GROUP),
     ...businessTools(businessOs, { origin: () => (currentTaskOrigin()?.unattended ? "agent" : "owner") }),
@@ -1680,6 +1695,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(MODELS_GROUP, MODELS_DESCRIPTION);
   tools.describeGroup(DASHBOARD_GROUP, DASHBOARD_DESCRIPTION);
   tools.describeGroup(RESEARCH_GROUP, "reports from several checked sources, not for one quick fact");
+  tools.describeGroup(KNOWLEDGE_GROUP, KNOWLEDGE_DESCRIPTION);
   tools.describeGroup(BUSINESS_GROUP, "the businesses IMPEX runs: reports, customers, spending, lead and campaign review, setup, stop");
   // The sub-agent borrows the registry's read-only tools at call time, so it is added after the registry exists.
   tools.add([healthTool({ config })]);
@@ -2021,6 +2037,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     preload: (objective) => {
       // "dog" is an answer while a quiz waits for one (ADR-0437).
       const wanted = [...new Set([...groupsFor(objective, tools.groups()), ...(cards.asking(now()) ? [STUDY_GROUP] : [])])];
+      // What was studied before is at hand when notes fit the request, and when it is research (what is learned gets kept): ADR-0509.
+      if (wanted.includes(RESEARCH_GROUP) || knowledgeFits(knowledge, objective, { includePrivate: true })) wanted.push(KNOWLEDGE_GROUP);
       return [...wanted, ...makerGroups(objective, wanted, tools.groups())];
     },
     command: async (text, { freeOnly, sessionId }) => slashGoal(goals, text, { now, freeOnly, sessionId, maxRounds: config.goals.maxRounds, halted: () => Boolean(halt.refusal("background")), elsewhere: () => Boolean(cloudRunner) && executionMode() === "cloud" })
@@ -2045,7 +2063,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       messages: asked.messages, ...(asked.pointsAt ? { pointsAt: asked.pointsAt } : {}), shown,
       private: settings.get().privateRouting === "off" || asked.messages.some((m) => m.privateData === true),
     })),
-    skillsBlock: (objective, sessionId) => [skills.relevantBlock(objective, 4, { includePrivate: sessionHoldsPrivate(sessionId) }), customTools?.promptBlock() ?? ""].filter(Boolean).join("\n\n"),
+    skillsBlock: (objective, sessionId) => [skills.relevantBlock(objective, 4, { includePrivate: sessionHoldsPrivate(sessionId) }), knowledgeHint(knowledge, objective, { includePrivate: sessionHoldsPrivate(sessionId) }), customTools?.promptBlock() ?? ""].filter(Boolean).join("\n\n"),
     compactAboveChars: config.compactChars,
     onCompact: (id, replaced) => {
       // Nothing is lost: the full conversation is kept beside the sessions before the summary replaces it.
@@ -2262,11 +2280,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       ...(voice.canTranscribe() ? { transcribe: async (wav: Buffer, signal: AbortSignal) => safeword.clean(await voice.transcribe(wav, "audio/wav", signal)) } : {}),
     }),
     // Learning and drawing (ADR-0444): general words go to a web search and a free model, and to the free picture service.
-    teach: createTeacher({
+    teach: teacherWithMemory(createTeacher, {
       search: (query, signal) => searchUrls(webSearch, query, 5, { signal, fetch: overrides.fetch ?? fetch, now }),
       async read(url, signal) { const page = await fetchUrl.run({ url, maxChars: 5000 }, { signal, fetch: overrides.fetch ?? fetch, now }); return typeof page === "string" ? page : page.failed ? "" : page.text; },
       complete: (req) => router.complete(req),
-    }),
+    }, knowledge, now),
     think: createThinker((req) => router.complete(req)),
     picture: createPictureMaker({ fetch: overrides.fetch ?? fetch }),
     humanize: (text, signal, secret, keep) => humanize(humanAsk("dive", secret), text, { signal, keep }),
@@ -2276,7 +2294,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   });
 
   const app: App = {
-    dive, config, folderPlaces, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workspaces: workspaceStore.forTenant("owner"), workspaceOutputs, halt, workflows, vault, tools, modelPlan, grants,
+    dive, config, folderPlaces, machines, orchestrator, usage, router, logger, memory, skills, knowledge, sharedKnowledge: sharedKnowledge(knowledge, now), proposals, sessions, experience, insights, schedule, schedules, goals, workspaces: workspaceStore.forTenant("owner"), workspaceOutputs, halt, workflows, vault, tools, modelPlan, grants,
     get providers() { return registry.ids(); }, inbox, notifier, quiet, byEmail, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, people, changes, sendLater, followUps, lookFor, bills, records, meetings: meetingStore, dueTodos: () => { for (const s of [lists, people]) sayDueTodos(s, schedule, now()); sayHabitNudges(records, schedule, now()); }, webPush, approvals, askMichael, settings, autonomy, voice, calls, browser, connections, connectionSetup, observer,
     mailAccounts, processes, hands, contactNamed: (name) => contacts.resolve(name), contactPhoneConfirmed: (id, number) => contacts.confirmPhone(id, number),
     ...(pcControl ? { pcControl } : {}),
