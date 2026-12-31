@@ -163,6 +163,20 @@ for (const [said, command, output, answer] of [
   });
 }
 
+test("E-2752: \"don't fix anything\" keeps the no as the answer; \"if not start it\" sends the job on until it is started", async () => {
+  const no = "No: 1 of 12 tests fails, the one for the total.";
+  const told = computer("npm test", "1 of 12 failed: the total is wrong", say(no), call("run_command", { command: "node fix.js" }), say("They pass now."));
+  const r = await told.run("Do the tests in shop pass? Do not fix them, just tell me.");
+  assert.equal(told.pushes(), 0);
+  assert.ok(r.text.startsWith(no), r.text);
+  assert.deepEqual(told.ran, ["node --version", "npm test"]);
+  const start = computer("docker info", "Cannot connect to the Docker daemon", say("Docker is not running."), call("run_command", { command: "systemctl start docker" }), say("Docker was not running. It runs now."));
+  const s = await start.run("Is docker running? If not start it");
+  assert.equal(start.pushes(), 1);
+  assert.ok(start.ran.includes("systemctl start docker"), start.ran.join(" | "));
+  assert.match(s.text, /It runs now/);
+});
+
 test("E-2743: he asks whether something is so, or he does not", () => {
   for (const said of ["Is ffmpeg installed", "is my site up?", "Do the tests in shop pass?", "Can you check if python 2 is still on this machine", "check whether the printer answers", "Run the tests and tell me if they pass", "I want to know if nginx runs", "look on my computer, is Node there?", "Did anything change in the repo?", "Hasn't the backup run yet?"])
     assert.equal(asks.asksWhether?.(said), true, said);

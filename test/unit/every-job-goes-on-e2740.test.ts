@@ -126,6 +126,16 @@ test("E-2748: a long answer whose last 400 characters are one single question st
 // E-2750 (OpenCode's second review): beside the question he orders the cure, so a check that says no is not the end of the job.
 test("E-2750: \"check whether the tests pass and fix any that fail\" orders the cure; a bare question does not", async () => {
   const { ordersTheCure, asksWhether } = await import("../../src/shared/asks.ts");
-  for (const said of ["Check whether the tests pass and fix any that fail", "See if the site is up and restart it if not", "Is ffmpeg installed? If not, install it", "check if the build passes, then repair what is broken", "Do the tests pass? Make them pass if not."]) assert.ok(asksWhether(said) && ordersTheCure(said), said);
-  for (const said of ["Is ffmpeg installed", "is my site up?", "Do the tests in shop pass?", "Run the tests and tell me if they pass", "check whether the printer answers", "Was the fix installed yesterday?"]) assert.equal(ordersTheCure(said), false, said);
+  for (const said of ["Check whether the tests pass and fix any that fail", "See if the site is up and restart it if not", "Is ffmpeg installed? If not, install it", "check if the build passes, then repair what is broken", "Do the tests pass? Make them pass if not.",
+    // E-2752: any order for the case of a "no", also without a comma, and the verbs a list of repairs forgets.
+    "Is docker running? If not start it", "Check whether the folder reports exists and create it if not", "Check if node is installed, otherwise set it up", "Is the site up? Bring it back if it's down", "Check whether the links work and replace the dead ones",
+    "I want to know if nginx runs. If it doesn't, start it.", "Is the config there? If there is none, create one", "is the site up? if not text Dana", "is the staging server up, if not spin it up", "Could you see if the folder is synced and resync it if not."]) assert.ok(asksWhether(said) && ordersTheCure(said), said);
+  for (const said of ["Is ffmpeg installed", "is my site up?", "Do the tests in shop pass?", "Run the tests and tell me if they pass", "check whether the printer answers", "Was the fix installed yesterday?",
+    // E-2752: what he forbids, asks about, does himself or only names is no order.
+    "Check whether the tests pass, but don't fix anything", "Is nginx running? Do not restart it.", "Never install anything. Is ffmpeg there?", "Is the total in report.csv correct?", "Check if my math in sums.py is correct", "Tell me whether the tests pass so I can fix them",
+    "Is ffmpeg installed? If not, tell me how to install it", "Is ffmpeg installed and how do I install it?", "Is it safe to restart nginx?", "Did npm install work?", "Check whether patch 3 is applied", "Is my site up? If not, tell me why", "Is the service up? If not, leave it.",
+    "Can you check if my site loads and make a list of what is slow", "Is the old backup still there? Delete it", "Is there an update for VLC? If so, install it", "did the download complete or did it die", "check if the disk is full and list them by size"]) assert.equal(ordersTheCure(said), false, said);
+  const t0 = process.hrtime.bigint();
+  for (const said of ["is it up? " + "fix ".repeat(50_000), "is it up? if not " + ", ".repeat(100_000), "if ".repeat(100_000)]) ordersTheCure(said);
+  assert.ok(Number(process.hrtime.bigint() - t0) / 1e6 < 2_000, "hostile length costs no time");
 });
