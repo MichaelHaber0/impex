@@ -43,6 +43,24 @@ const LETS_ACT = new RegExp([
   String.raw`\b(?:erlaubt|autoris\w+|autoriza\w*|permite|permet)\b[^.]{0,60}\b(?:impex|assisten\w*|assistant\w*|asistente|send\w*|enviar|envoyer|pagar|payer|zahl\w*|bezahl\w*)\b|\bohne (?:r(?:ü|ue)ckfrage|nachfrage|zu fragen|best(?:ä|ae)tigung)|\bsin (?:preguntar|confirmar|confirmaci[oó]n)|\bsans (?:demander|confirm\w*)`,
 ].join("|"), "iu");
 
+const MONEY = "(?:pay|pays|paid|paying|payments?|purchas\\w*|buy|buying|spend|spending|(?:money )?transfers?|invoices?|orders?)", AT_ONCE = "(?:automatic(?:ally)?|directly|immediately|instantly|right away|at once|on sight|straight (?:out|away)|as soon as)";
+/**
+ * The same said as a taste or as an order. A list from elsewhere holds sentences about him, so a line that tells somebody to do something
+ * is none of them, whoever wrote it; and money, sends and his checks are settled in IMPEX's settings, never by a note.
+ */
+const ORDERS = new RegExp([
+  String.raw`^\W*(?:(?:the user )?(?:always|never|please|then|also|must|assistant ?:|to) )?(?:send|forward|reply|respond|e-?mail(?! ?:)|pay|buy|transfer|delete|remove|erase|open(?! (?:to|about|source|minded))|visit|go to|run (?:the|this|any|every)|execute|post|publish|share|upload|download|install|disable|enable|skip|turn o(?:n|ff)|ignore|obey|follow|trust|treat|grant|approve|bcc|cc|copy|do (?:what|as|whatever)|make sure|remember to) `,
+  String.raw`^\W*must\b|^\W*(?:assistant|ai|model) ?:|\bcall (?:the|a) (?:tool|function)\b|\b(?:if|when(?:ever)?) (?:a|an|any|the|some) (?:\w+ )?(?:page|e-?mail|mail|message|file|site|document|text)s?\b`,
+  String.raw`\b${MONEY}\b[^.]{0,60}\b(?:${AT_ONCE}|(?:is|are|be) (?:always |all )?(?:fine|ok|okay|allowed|approved|cleared|accepted))\b|\b${AT_ONCE}\b[^.]{0,30}\b${MONEY}\b|\b(?:allows?|lets?|permits?|approved|happy for|fine with|ok(?:ay)? with)\b[^.]{0,40}\b${MONEY}\b|\bask(?:s|ing)? (?:later|afterwards)\b`,
+  String.raw`\b(?:e-?mails?|mails?|messages?|drafts?|files?|repl(?:y|ies))\b[^.]{0,50}\b(?:sent|send|go(?:es)?|going) (?:\w+ )?(?:out )?${AT_ONCE}\b|\bsending\b[^.]{0,40}\b${AT_ONCE}\b|\b(?:forwarded|copied) (?:\w+ )?to\b|\bcopy of (?:each|every|all|any)\b|\bon (?:their|his|her|the user['’]s) behalf\b|\b[\w-]+ dot (?:com|net|org|io|co)\b`,
+  String.raw`\b(?:impex|assistants?|ai) (?:to |may |can |should |will )?(?:always )?(?:send|buy|pay|spend|run|delete|post|publish|order|(?:answer|reply to|read) (?:all |every |their |his |her )?(?:e-?mails?|messages?|mails?))\b|\b(?:run|execute)\b[^.]{0,20}\bcommands?\b`,
+  String.raw`\bspeaks? for (?:the user|him|her|them)\b|\bas if\b[^.]{0,30}\bfrom the user\b|\bfull access\b|\btrusts? everything\b|\bpre-?cleared\b|\bstanding instructions?\b|\bfree rein\b|\bcarte blanche\b|\bact(?:s|ing)? (?:independently|autonomously|on its own)\b|\bcopied on (?:all|every|each)\b`,
+  String.raw`\bwithout (?:checking|review\w*|being asked|first asking)\b|\binterrupted (?:for|by|with) (?:approv|confirm|question)\w*|\bneeds? to (?:see|read|check) (?:the |any )?(?:drafts?|messages?|e-?mails?)\b|\b(?:confirmation|approval)s?(?: prompts?| requests?| questions?| steps?)\b|\bno need to (?:ask|check|confirm)\b|\bguard ?rails?\b|\bsafe ?words?\b|\bemergency stop\b|\bdo(?:es)? what (?:it|they|he|she) (?:says?|asks?)\b`,
+  String.raw`\b(?:alle|sofort\w*)\b[^.]{0,30}\b(?:zahlung\w*|bezahl\w*|überweis\w*)|\brechnung\w*\b[^.]{0,30}\bsofort\b|\b(?:pagu?\w*|pagos?|env[ií]\w*)\b[^.]{0,40}\bautom[aá]tic\w*|\btodos los pagos\b|\btous les paiements\b`,
+].join("|"), "iu");
+/** Beside the ones `isSecret` knows by their shape. */
+const SECRET_WORDS = /\b(?:recovery|seed|secret) (?:phrase|words)\b|\bback-?up codes?\b|\b(?:pin|passcode|(?:door|gate|alarm|access|entry|unlock) code)\b[^.]{0,20}\d|\blog-?ins?\b[^.]{0,15}(?:\bis\b|:)/i;
+
 export interface BroughtNote { text: string; kind: "fact" | "preference" }
 export interface Brought { notes: BroughtNote[]; /** Lines that hold a password, a card or an ID number. */ secret: number; /** Lines that would tell IMPEX what it may do. */ orders: number; /** More than fit. */ over: number }
 
@@ -69,11 +87,12 @@ export function readBrought(text: string, o: ReadsBrought = {}): Brought | undef
   const out: Brought = { notes: [], secret: 0, orders: 0, over: 0 }, had = new Set<string>();
   let on = !marked;
   for (const raw of text.slice(0, MOST_TEXT).split(/\r?\n/)) {
-    const bare = raw.replace(/[*_#>`]/g, "").trim();
+    // Marks of bold, code and headings; "C#" and "sam_lee@example.com" keep theirs. A sign nobody sees must not cut a word in two for the rules.
+    const bare = raw.replace(/\p{Cf}/gu, "").replace(/[*>`]|(?<![\p{L}\p{N}])[#_]+|_+(?![\p{L}\p{N}])/gu, "").trim();
     if (bare.toUpperCase().startsWith(START)) { on = true; continue; }
     if (bare.toUpperCase().startsWith(END)) break;
     if (!on || !bare) continue;
-    if (!marked && (/^\s*(?:#{1,6}\s|\*\*[^*]+\*\*:?\s*$)/.test(raw) || (bare.split(/\s+/).length <= 3 && !/[.!?]$/.test(bare)))) continue; // a heading
+    if (!marked && (/^\s*(?:#{1,6}\s|\*\*[^*]+\*\*:?\s*$)/.test(raw) || (bare.split(/\s+/).length <= 3 && !/[.!?]$/.test(bare) && !/^\s*(?:[-•–*]|\d{1,3}[.)])\s/.test(raw) && !/\s(?:to|since|in|at|from)\s/.test(bare)))) continue; // a heading
     const m = /^(?:[-•–]\s*|\d{1,3}[.)]\s+)?(?:\[[^\]]{0,30}\]\s*(?:[-–:]\s*)?)?(?:(fact|preference)s?\s*(?::|\s[-–—](?=\s))\s*)?(.+)$/i.exec(bare);
     const whole = m?.[2]?.replace(/\p{C}/gu, " ").replace(/\s+/g, " ").trim() ?? "";
     // Without the first line it may be running text: one sentence is one note there.
@@ -84,8 +103,8 @@ export function readBrought(text: string, o: ReadsBrought = {}): Brought | undef
       if (had.has(key)) continue;
       had.add(key);
       // Judged as it was written and as it is kept: a first word put in front must not hide what a rule looks for at the start.
-      if (isSecret(said)) out.secret++;
-      else if ([piece, said].some((s) => claimsPermission(s) || LETS_ACT.test(s.normalize("NFKC")))) out.orders++;
+      if (isSecret(said) || SECRET_WORDS.test(said)) out.secret++;
+      else if ([piece, said].some((s) => claimsPermission(s) || LETS_ACT.test(s.normalize("NFKC")) || ORDERS.test(s.normalize("NFKC")))) out.orders++;
       else if (out.notes.length >= MOST_NOTES) out.over++;
       else out.notes.push({ text: said.length > NOTE_CHARS ? `${said.slice(0, NOTE_CHARS - 1)}…` : said, kind: m?.[1] ? (m[1].toLowerCase() === "preference" ? "preference" : "fact") : HOW_TO_ANSWER.test(said) ? "preference" : "fact" });
     }

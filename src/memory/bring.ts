@@ -2,7 +2,7 @@
 // chatgpt", "undo the import") and for the Memory page (ADR-0503), so that either undoes what the other brought, after a restart too.
 import { jsonFile, listIn, objectOf } from "../shared/json-store.ts";
 import { type Brought, readBrought, saidOfBrought } from "../shared/memory-import.ts";
-import { type MemoryStore, supersedes } from "./store.ts";
+import { type MemoryItem, type MemoryStore, supersedes } from "./store.ts";
 
 export interface BroughtOver { said: string; saved: number; known: number; left: Pick<Brought, "secret" | "orders" | "over"> }
 export interface Bringer {
@@ -22,7 +22,9 @@ export function createBringer(o: { memory: MemoryStore; file?: string }): Bringe
   });
   let last: string[] = disk?.read().last ?? [];
   const keep = (ids: string[]) => { last = ids; disk?.write({ last }); };
-  const there = () => { const now = new Set(o.memory.current().map((m) => m.id)); return last.filter((id) => now.has(id)); };
+  // A note he has confirmed or rewritten since is his own word by now, however long ago the import was: undo leaves it.
+  const his = (m: MemoryItem) => m.confidence === "confirmed" || Date.parse(m.updatedAt) - Date.parse(m.createdAt) > 1_000;
+  const there = () => { const now = new Set(o.memory.current().filter((m) => !his(m)).map((m) => m.id)); return last.filter((id) => now.has(id)); };
   return {
     save(text, { loose } = {}) {
       const b = readBrought(text, loose ? { loose } : {});
@@ -39,8 +41,9 @@ export function createBringer(o: { memory: MemoryStore; file?: string }): Bringe
       return { said: saidOfBrought(b, made.length, known, "Say “undo the import” and I take them out again."), saved: made.length, known, left: { secret: b.secret, orders: b.orders, over: b.over } };
     },
     undo() {
-      if (!there().length) return undefined;
-      const gone = last.filter((id) => o.memory.remove(id)).length;
+      const those = there();
+      if (!those.length) return undefined;
+      const gone = those.filter((id) => o.memory.remove(id)).length;
       keep([]);
       return gone;
     },
