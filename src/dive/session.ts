@@ -167,8 +167,8 @@ const QUIET_FREE_MS = 60 * 60_000;
 const BACK_MS = 60_000, BACK_LONGEST_MS = 15 * 60_000;
 /** How soon Live is tried when it was asked for by hand in the middle of a step. */
 const AGAIN_MS = 2_000;
-/** How long a press that leaves the page waits for the second look at the answers (E-2804): a page further on, and the end of a test. */
-const CHECK_WAIT_NEXT = 25_000, CHECK_WAIT_END = 100_000;
+/** How long a step that leaves what is in view waits for the second look at the answers (E-2804): a scroll, a page further on, and the end of a test. */
+const CHECK_WAIT_SCROLL = 8_000, CHECK_WAIT_NEXT = 25_000, CHECK_WAIT_END = 100_000;
 const LISTED = 90;
 /** A picture is a moment older than the time it came onto the film. */
 const FILM_MS = 1000;
@@ -1495,8 +1495,9 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const left = step.do === "click" && !/\bnext\b/i.test(step.target ?? "") ? sheet.open() : [];
     if (left.length && handed++ < (sheet.written ? (held ? 0 : 1) : 2)) return { why: `Before this: of ${sheet.found} questions found, ${left.length} had no answer when they were last seen: ${numbers(left)}, counted from the top. Go back up in small steps and answer them first. If one cannot be answered, say so and do this step again.` };
     // Before the page is left for good the second look has its say: a "Next" cannot be taken back, and a test that is handed in is over.
-    if (step.do === "click" && seconds_()) {
-      const until = now() + (/\b(?:next|continue|proceed)\b/i.test(step.target ?? "") ? CHECK_WAIT_NEXT : CHECK_WAIT_END);
+    // A scroll waits a moment as well: while the questions are still in view, a wrong answer is one click away.
+    if (seconds_()) {
+      const until = now() + (step.do === "scroll" ? CHECK_WAIT_SCROLL : /\b(?:next|continue|proceed)\b/i.test(step.target ?? "") ? CHECK_WAIT_NEXT : CHECK_WAIT_END);
       for (;;) {
         checkSoon(true);
         if (!checking || now() >= until || stopped || closed) break;
@@ -1504,7 +1505,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         await Promise.race([checking, sleep(Math.max(0, until - now()))]);
       }
       const doubted = doubtsNow();
-      if (doubted) return { why: `Not pressed yet. ${doubted} When that is done, do this step again.` };
+      if (doubted) return { why: `Not ${step.do === "scroll" ? "scrolled" : "pressed"} yet. ${doubted} When that is done, do this step again.` };
     }
     // One look over all answers with their questions, in words.
     if (step.do === "click" && !/\b(?:next|continue|proceed)\b/i.test(step.target ?? "") && !lookedOver && brain?.kind === "live" && [...answersSo].filter((q) => q.asked).length > 1) {

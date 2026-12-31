@@ -626,6 +626,10 @@ function rules(s: Situation): Decision {
       if (s.seen === undefined) s.lacks?.("words");
       else if (FREE_LIST.test(s.seen) && namesNoMoney(s.seen)) return review("send", `Press “${short(name)}”${inApp(front)}`, JOINS.test(said("send")));
     }
+    // One of several answers or options that names a price ("a. $12.98" in a test, "Standard shipping $4.99") is chosen, not paid: money
+    // moves at the button that sends the form, and that one is judged when it is pressed (a real run stood still for two minutes, E-2806).
+    // Only a price made it one: a name with a word for paying ("Buy for $5") stays a payment whatever the control is.
+    if (m.kind === "money" && control !== undefined && /^(?:RadioButton|CheckBox)$/i.test(control.type) && meaning(raw, place(control.type))?.kind !== "money") return allow;
     if (m.kind === "money") return pays(`Press “${short(name)}”${inApp(front)}: it costs money`, `"${short(name)}" costs money. The user has to press that one: point at it with show and tell them.`);
     if (m.kind === "password" && s.unasked && /^(?:copy|kopieren|copiar|copier)\b/i.test(name)) return allow; // on the clipboard nobody reads it
     if (m.kind === "password") return refuse("That would show a password on the screen. Only the user does that.");

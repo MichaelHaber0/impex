@@ -3084,6 +3084,17 @@ test("a second, slower look at the chosen answers: where it differs Dive is told
   await sleep(40);
   assert.doesNotMatch(JSON.stringify(await e.act({ do: "click", x: 700, y: 400, target: "Submit" })), /slower check/);
 
+  // Before the questions scroll out of view: the scroll waits for the check, and a wrong answer is still one click away.
+  const asked5: string[][] = [], s5 = site(4), k = start(t, { settings: { asks: false }, world: s5.world, page: worded(s5), parts: { think: slow(asked5, 5) } });
+  k.brains[0]!.ev.ready();
+  k.session.from({ t: "text", text: "take this math test" });
+  const stay = JSON.stringify(await k.act({ do: "click", x: 100, y: 120, target: "1" }, { do: "click", x: 100, y: 580, target: "1" }, { do: "scroll", amount: 4 }));
+  assert.match(stay, /scroll: NOT done\. Not scrolled yet\. A second, slower check[\s\S]*What is 1 \+ 1/);
+  assert.equal((s5.items()[0] as { y: number }).y, 60, "the page did not move");
+  await k.act({ do: "click", x: 100, y: 640, target: "2" });
+  assert.match(JSON.stringify(await k.act({ do: "scroll", amount: 4 })), /scroll: done/);
+  assert.notEqual((s5.items()[0] as { y: number }).y, 60, "it scrolled on");
+
   // A check that failed (a limit) did not check: the same answers are asked about again after a rest, not at once.
   let n = 0;
   const s4 = site(1), g = start(t, { settings: { asks: false }, world: s4.world, page: worded(s4), parts: { think: async () => { if (n++ === 0) throw new Error("429"); return "1. [1] 1"; } } });

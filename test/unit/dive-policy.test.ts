@@ -781,3 +781,15 @@ test("a bare Subscribe: free under a newsletter the user asked for, a payment as
   const mentioned = at({ step, control, words: "what is in their newsletter?", autonomy: "ask", seen: news });
   assert.ok(mentioned.do === "review" && mentioned.kind === "send" && mentioned.hold, JSON.stringify(mentioned));
 });
+
+test("an answer or option that names a price is chosen, not paid; a button with a price, or a choice with a word for paying, still is (E-2806)", () => {
+  const front = { app: "chrome", title: "Free Math Practice Tests" };
+  for (const autonomy of ["auto", "full"] as const) {
+    // A real run stood still for two minutes at this answer of a test: the model named it in target, and it was judged as a button.
+    assert.equal(at({ front, autonomy, control: { name: "a. $12.98", type: "RadioButton" }, step: { do: "click", control: 4, target: "a. $12.98" } }).do, "allow");
+    assert.equal(at({ front, autonomy, control: { name: "Standard shipping $4.99", type: "RadioButton" }, step: { do: "click", x: 1, y: 1, target: "Standard shipping $4.99" } }).do, "allow");
+    assert.equal(at({ front, autonomy, control: { name: "Gift wrap (+€2,50)", type: "CheckBox" }, step: { do: "click", x: 1, y: 1, target: "Gift wrap (+€2,50)" } }).do, "allow");
+    for (const [name, type] of [["a. $12.98", "Button"], ["Buy now $12.98", "RadioButton"], ["Pay $12.98", "CheckBox"], ["Get it for $3", "Button"]] as const)
+      assert.notEqual(at({ front, autonomy, control: { name, type }, step: { do: "click", x: 1, y: 1, target: name } }).do, "allow", `${name} as ${type}`);
+  }
+});
