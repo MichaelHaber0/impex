@@ -2101,7 +2101,7 @@ async function renderView(view) {
     }
     page.appendChild(tabs);
     if (S.tab === "memory") await memoryImportCard(page, view);
-    if (S.view !== view) return;
+    if (S.view !== view || !page.isConnected) return; // another tab was drawn while the card loaded
     const list = el("div", "list");
     list.style.marginTop = "16px";
     const del = (kind, id) => [["Delete", "no", (node) => leave(node, () => manage({ kind, action: "delete", id }))]];
