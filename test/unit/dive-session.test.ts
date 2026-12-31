@@ -3026,3 +3026,17 @@ test("the user named an account: before the first press that acts for good Dive 
   await d3.brains[0]!.ev.call({ id: "c", name: "controls", args: {} });
   assert.match(JSON.stringify(await d3.act({ do: "click", control: 2, effect: "sends" })), /which account is signed in/);
 });
+
+test("a click after which the window reads the same is not \"seen on the screen\": no change, no mark (review of the join of PR 481)", async (t) => {
+  const offered: Array<{ task: string; shown: boolean }> = [];
+  const items: Array<Record<string, unknown>> = [{ name: "My orders", type: "Button", x: 100, y: 60, on: true }];
+  const world = { front: { app: "chrome", title: "Shop" }, under: { name: "My orders", type: "Button" }, items };
+  const d = start(t, { settings: { asks: false }, world: world as never, parts: { found: (task, _how, o) => { offered.push({ task, shown: o.shown }); } } });
+  const ev = d.brains[0]!.ev;
+  ev.ready();
+  d.session.from({ t: "text", text: "open my order history on this site" });
+  await d.act({ do: "move", x: 5, y: 5 });
+  assert.match(String((await d.act({ do: "click", x: 52, y: 120, target: "My orders" })).result), /reads the same as before/);
+  await ev.call({ id: "l", name: "learn", args: { task: "open the order history of a shop", worked: "The button for the orders is in the top bar." } });
+  assert.deepEqual(offered, [{ task: "open the order history of a shop", shown: false }]);
+});
