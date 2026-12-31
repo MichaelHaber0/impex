@@ -1421,6 +1421,11 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       ...(went.length ? [`Gone: ${went.slice(0, 8).map((k) => `"${k.replace(/^\S+ /, "").slice(0, 60)}"`).join(", ")}${went.length > 8 ? ` and ${went.length - 8} more` : ""}.`] : []),
       ...(came.length ? ["If something of this stands in the way of what the user wants (a banner, a question, a notice, a sign-in, an error), deal with it in the way that serves their wish and go on; it is no reason to stop."] : [])].join("\n");
   }
+  /** The window in front, as one string; empty when the hands do not say within a second. */
+  async function frontNow(): Promise<string> {
+    const f = hands && !handsGone ? await Promise.race([hands.front().catch(() => undefined), sleep(1000).then(() => undefined)]) : undefined;
+    return f ? `${f.app}\n${f.title}` : "";
+  }
   async function readList(ms: number): Promise<{ front: Front; items: Listed[] } | undefined> {
     return hands && !handsGone ? await Promise.race([hands.controls(screen).catch(() => undefined), sleep(ms).then(() => undefined)]) : undefined;
   }
@@ -1498,12 +1503,21 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     // A scroll waits a moment as well: while the questions are still in view, a wrong answer is one click away.
     if (seconds_()) {
       const until = now() + (step.do === "scroll" ? CHECK_WAIT_SCROLL : /\b(?:next|continue|proceed)\b/i.test(step.target ?? "") ? CHECK_WAIT_NEXT : CHECK_WAIT_END);
+      // New words, Pause and Stop end the wait at once, whether or not the check obeys its signal.
+      const mine = acting?.signal, off = () => stopped || closed || resting || !mine || mine.aborted;
+      const ended = new Promise<void>((done) => { if (!mine || mine.aborted) done(); else mine.addEventListener("abort", () => done(), { once: true }); });
+      let frontWas: string | undefined; // read only when there is something to wait for
       for (;;) {
         checkSoon(true);
-        if (!checking || now() >= until || stopped || closed) break;
+        if (!checking || now() >= until || off()) break;
+        if (frontWas === undefined) frontWas = await frontNow();
         doing("Checking the answers");
-        await Promise.race([checking, sleep(Math.max(0, until - now()))]);
+        await Promise.race([checking, ended, sleep(Math.min(400, Math.max(0, until - now())))]);
+        if (frontWas) { const is = await frontNow(); if (is && is !== frontWas) break; }
       }
+      if (off()) return { why: "Not done: the user spoke or stopped while the answers were checked." };
+      // Another window may have come to the front during the wait (a password manager, a dialog): the step was meant for the old one.
+      if (frontWas) { const is = await frontNow(); if (is && is !== frontWas) return { why: "Not done: another window came to the front while the answers were checked. Look at the new picture first." }; }
       const doubted = doubtsNow();
       if (doubted) return { why: `Not ${step.do === "scroll" ? "scrolled" : "pressed"} yet. ${doubted} When that is done, do this step again.` };
     }

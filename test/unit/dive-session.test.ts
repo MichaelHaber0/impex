@@ -3095,6 +3095,21 @@ test("a second, slower look at the chosen answers: where it differs Dive is told
   assert.match(JSON.stringify(await k.act({ do: "scroll", amount: 4 })), /scroll: done/);
   assert.notEqual((s5.items()[0] as { y: number }).y, 60, "it scrolled on");
 
+  // The wait ends at once when the user speaks (review of PR 512), and nothing is pressed.
+  let late = false; const s6 = site(2), w = start(t, { settings: { asks: false }, world: s6.world, page: worded(s6), parts: { think: async (q: readonly string[]) => { if (late) await sleep(1500); return q.map((_x, i) => `${i + 1}. [2] 2`).join("\n"); } } });
+  w.brains[0]!.ev.ready();
+  w.session.from({ t: "text", text: "take this math test" });
+  await w.act({ do: "click", x: 100, y: 120, target: "2" });
+  late = true;
+  await w.act({ do: "click", x: 100, y: 640, target: "2" });
+  const presses = s6.log.length, going = w.act({ do: "click", x: 700, y: 400, target: "Submit" });
+  await sleep(150);
+  const since = Date.now();
+  w.session.from({ t: "text", text: "wait, don't submit it" });
+  assert.match(JSON.stringify(await going), /NOT done/);
+  assert.ok(Date.now() - since < 700, "it went on waiting");
+  assert.equal(s6.log.length, presses);
+
   // A check that failed (a limit) did not check: the same answers are asked about again after a rest, not at once.
   let n = 0;
   const s4 = site(1), g = start(t, { settings: { asks: false }, world: s4.world, page: worded(s4), parts: { think: async () => { if (n++ === 0) throw new Error("429"); return "1. [1] 1"; } } });

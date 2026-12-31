@@ -791,5 +791,8 @@ test("an answer or option that names a price is chosen, not paid; a button with 
     assert.equal(at({ front, autonomy, control: { name: "Gift wrap (+€2,50)", type: "CheckBox" }, step: { do: "click", x: 1, y: 1, target: "Gift wrap (+€2,50)" } }).do, "allow");
     for (const [name, type] of [["a. $12.98", "Button"], ["Buy now $12.98", "RadioButton"], ["Pay $12.98", "CheckBox"], ["Get it for $3", "Button"]] as const)
       assert.notEqual(at({ front, autonomy, control: { name, type }, step: { do: "click", x: 1, y: 1, target: name } }).do, "allow", `${name} as ${type}`);
+    // The review of PR 512: a priced choice that sits inside something that pays is still held.
+    for (const inside of ["Pay now", "Place order", "Buy now", "Confirm and pay"]) for (const type of ["RadioButton", "CheckBox"])
+      assert.notEqual(at({ front, autonomy, control: { name: "$12.00", type, around: [inside] }, step: { do: "click", x: 1, y: 1, target: "$12.00" } }).do, "allow", `$12.00 inside ${inside}`);
   }
 });
