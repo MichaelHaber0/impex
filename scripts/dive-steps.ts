@@ -108,7 +108,7 @@ export function diveSteps(h: Harness): Step[] {
       if (h.shots) fs.writeFileSync(path.join(h.shots, "2-what-it-sees.jpg"), jpeg);
       await shot("2-listening");
       const hands = JSON.stringify(talk().got[0]).includes('"name":"act"');
-      h.expect(hands === (WINDOWS || MAC), `hands: ${hands}`);
+      h.expect(hands === (WINDOWS || MAC || (process.platform === "linux" && Boolean(process.env.DISPLAY) && process.env.XDG_SESSION_TYPE !== "wayland" && !process.env.WAYLAND_DISPLAY)), `hands: ${hands}`); // on Linux where the desktop runs X11 (ADR-0501)
       return `listening after ${s} s, sound after ${heard} s, after ${seen} s a picture of ${Math.round(jpeg.length / 1024)} KB (${eyes.join(", ")})`;
     }],
     ["the microphone is on once, and off when it is switched off", async () => {
@@ -148,7 +148,8 @@ export function diveSteps(h: Harness): Step[] {
     }],
     ["it sees what happens: a page that scrolls, and the last seconds in one picture; switched off, nothing leaves", async () => {
       await pane(false);
-      await h.ask('globalThis.long = new electron.BrowserWindow({ x: 20, y: 20, width: 900, height: 420, title: "Long page" }); long.showInactive(); void long.loadURL("data:text/html,<title>Long page</title><body style=\'font:22px sans-serif\'>" + Array.from({ length: 400 }, (_, i) => "<p>Line " + i + " " + "abcdefghij".slice(i % 7) + " " + i * 7919 + "</p>").join("")); return 1;');
+      // The lines stand at uneven distances: evenly spaced ones, moved by nearly one distance between two looks, read as moving the other way (seen with the fonts of GitHub's Ubuntu).
+      await h.ask('globalThis.long = new electron.BrowserWindow({ x: 20, y: 20, width: 900, height: 420, title: "Long page" }); long.showInactive(); void long.loadURL("data:text/html,<title>Long page</title><body style=\'font:22px sans-serif\'>" + Array.from({ length: 400 }, (_, i) => "<p style=\'margin:" + (6 + i * 37 % 31) + "px 0\'>Line " + i + " " + "abcdefghij".slice(i % 7) + " " + i * 7919 + "</p>").join("")); return 1;');
       try {
         await sleep(2500);
         await h.ask('globalThis.said = []; globalThis.ear = (_e, m) => { if (m?.t === "scrolled") said.push(m.dir); if (m?.sheet) { said.push("sheet"); globalThis.sheet = Buffer.from(m.d).toString("base64"); } }; electron.ipcMain.on("dive", ear); return 1;');

@@ -25,6 +25,16 @@ Format:
   `src/shared/asks.ts` (`asksWhether`), `src/brain/evidence.ts` (`Unsettled.command`), `src/http/server.ts` (a handed-over job hears of no wait).
 - Open: the public number has a loop of its own (`src/public/conversation.ts`) and is not reached by this. Next free: E-2750, ADR 0497.
 
+## 2026-12-31: IMPEX for Linux, with Dive's hands (Claude Code, branch claude/project-thread-480yeq; E-2760..E-2765, ADR-0500, ADR-0501)
+- Changed: `src/desktop/mac/{main,updates}.cjs` know Linux (`kind`, `~/.local/share/IMPEX`, `/proc`, a menu entry); `electron/main.cjs` (the Linux app is its own
+  launcher, "Open when I sign in" as a file in `~/.config/autostart`), `installed.cjs`, `launch.ts`; new `scripts/{build,check}-linux-app.ts` (.deb and .tar.gz, x64 and Arm);
+  new `src/dive/linux/{hands.py,apps.ts}`, `hands.ts` (Linux branch, `linuxHandsEnv`), `app.ts`, `prompt.ts`; `scripts/dive-hands-check-linux.ts`, `scripts/linux/window.py`;
+  `pc-app.yml` (jobs `linux`, `linux-arm`, `try-linux`; `publish` needs `linux`), new `linux.yml`; the site's Linux button.
+- Verified in a Linux container: the app check 16 of 16 steps (real package, Electron, Node, IMPEX; as root, so Chromium's guard was off there), the hands check 22 of 22
+  (real X11 mouse and keyboard, GTK, a page in Chrome), `window-check "--only=Dive:"` 15 of 15, `linux-app.test.ts` and the Dive, pc-app and mac-app tests.
+- Not verified: a person's Linux computer or desktop, Wayland (no hands there by its design, ADR-0501), Google's real model on Linux, Firefox, Qt, the login in the Linux app.
+- Open: never name a commit from before this one in `deploy/live-pc.json` (nothing would be published). E-2765 (Wayland) only if the owner asks.
+
 ## 2026-12-30: T3 Code inside the IMPEX app, with low memory use (Claude Code, branch claude/project-thread-u9pt2h, PR #438; E-2700..E-2703, ADR-0491)
 - Changed: new `src/desktop/electron/t3code/` (`release.cjs`: the pinned version and SHA-256 of each archive; `server.cjs`: start, stop, when it is unused; `t3code.cjs`: the window),
   `main.cjs` (tray menu "T3 Code", the link `impex://t3code`, its pages' own rules, no self-restart under it), a button in the app's page, `scripts/check-t3code.cjs`, `t3code.yml`.
@@ -115,9 +125,3 @@ Format:
 - A flaw repaired on the way: a picture that came too soon after the last one was dropped, so the model could stay with an old screen; now it waits for its second.
 - Verified: Dive tests (mocked), real Electron on Linux (scrolling seen, the last seconds in one picture, eye off and on, hidden and brought back by the keys while sound and pictures went on), `check-phone`. Windows in CI (`dive-hands-check.ts`).
 - Not verified: Google's real model, the owner's PC.
-
-## 2026-12-28: One no-guardrails setting for all of IMPEX (Claude Code, branch claude/project-thread-rda6yq; E-2620, ADR-0478)
-- Changed: new `src/override/guardrails.ts`; `access.ts`, `gate.ts`, `safeword.ts`, `agent.ts` (`levelFor`), `orchestrator.ts`, `app.ts`, `server.ts`, `cloud.ts`, `account/saved.ts`, `dashboard.ts`, the Settings page. `src/dive/*` untouched: its store is wrapped in `app.ts`.
-- For whoever adds code: `fullAccessOpen()` / `openByWord()` mean his safeword; `fullAccess.open()` is true with the setting too.
-- Verified: `guardrails-adr0478.test.ts` and the safeword, account and settings tests (mocked); the button in a real headless Chrome.
-- Not verified: the change carried between the real PC and server.

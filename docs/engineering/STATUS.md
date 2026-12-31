@@ -25,7 +25,7 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
   The real window, IMPEX Dive with real hands, and the browser on a real Windows (jobs `window`, `dive`, `browser`): green. The last release has the same checks on its own commit (PR 400).
 - Skipped on Linux: what needs a real Windows (`.cmd` shim, account sealer, PowerShell). Skipped on Windows: mostly tests that need symbolic links (E-11, E-403, E-432, E-437, E-441) or Linux's `/proc`.
 - CI: `check.yml` (Linux) on every pull request and push to `main`; `windows.yml` on pushes to `main` and on pull requests that touch
-  Windows-sensitive code; `pc-app.yml` builds and tries the downloads for Windows and Mac; `store-app.yml` the package for the Microsoft Store; `opencode-review.yml` comments and never blocks.
+  Windows-sensitive code; `pc-app.yml` builds and tries the downloads for Windows, Mac and Linux; `linux.yml` tries Dive's hands on a Linux screen; `store-app.yml` the package for the Microsoft Store; `opencode-review.yml` comments and never blocks.
 
 ## Benchmark baseline (2026-12-13, main a1ed6ad + benchmark; details `docs/benchmark/RESULTS.md`, gates `docs/benchmark/GATES.md`)
 - `npm run benchmark`: 368 cases, weighted 90.8 with the live record (92.5 over measured cases; mocked only 85.3 / 95.5). Target 95, each category 90: not met.

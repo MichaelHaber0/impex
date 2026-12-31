@@ -1,4 +1,4 @@
-// The hands of IMPEX Dive (ADR-0393; on a Mac ADR-0463, mac/Hands.swift with the same lines). On Windows: one small helper that stays open while Dive is, because starting PowerShell for
+// The hands of IMPEX Dive (ADR-0393; on a Mac ADR-0463, mac/Hands.swift, and on Linux ADR-0501, linux/hands.py, with the same lines). On Windows: one small helper that stays open while Dive is, because starting PowerShell for
 // every click (as the PC tools do) takes about a second. Hands.cs moves the mouse, types, reads the controls and notices at once when
 // the user takes over or presses Esc twice; this file starts it and speaks JSON lines with it. It holds no key and sees no words of the user.
 import type { Line } from "./aim.ts";
@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { childEnv } from "../tools/builtin/pc.ts";
 import type { Rect } from "./actions.ts";
+import { linuxApp } from "./linux/apps.ts";
 import { macApp } from "./mac/apps.ts";
 import type { Grey, Stroke } from "./sketch.ts";
 import { SECRET_WINDOWS, type Box, type Control, type FileThere, type Front } from "./policy.ts";
@@ -58,6 +59,8 @@ export interface Eyes {
 export interface Hands extends Eyes {
   /** A Mac: Command is the key for shortcuts (mac/keys.ts). */
   mac?: boolean;
+  /** Linux (ADR-0501): keys as on Windows. */
+  linux?: boolean;
   /** From now on: whose windows are never touched, how fast, and which screen. Ends an earlier stop. */
   arm(o: { own: number[]; speed: "deliberate" | "balanced" | "fast" }): Promise<void>;
   /** Nothing moves any more until the next arm. Returns at once. */
@@ -138,10 +141,24 @@ export function macHandsCommand(eyesOnly = false, helper = MAC_HELPER, source = 
   return ["/bin/sh", ["-c", 'mkdir -p "$(dirname "$1")" && /usr/bin/xcrun swiftc -O -swift-version 5 "$2" -o "$1.$$" >&2 && mv "$1.$$" "$1" && helper="$1" && shift 2 && exec "$helper" "$@"', "sh", made, source, ...more]];
 }
 
+/** Linux' helper (ADR-0501) is a script for the Python every desktop has: nothing is compiled. `-I`: it takes nothing from the folder it is started in or from the user's own settings. */
+export const LINUX_HELPER = path.join(import.meta.dirname, "linux", "hands.py");
+export function linuxHandsCommand(eyesOnly = false, helper = LINUX_HELPER): [string, string[]] {
+  return [fs.existsSync("/usr/bin/python3") ? "/usr/bin/python3" : "python3", ["-I", helper, ...(eyesOnly ? ["--eyes"] : [])]];
+}
+
+/** What the Linux helper needs to reach the screen and the programs' descriptions of their windows: names the wall of `childEnv` takes for
+ *  secrets by their letters (a file's path, a socket's address, the word "x11"). */
+export function linuxHandsEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const out = childEnv(env);
+  for (const k of ["XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_SESSION_TYPE", "WAYLAND_DISPLAY"]) { const v = env[k]; if (v && v.length < 600 && !/\s/.test(v)) out[k] = v; }
+  return out;
+}
 export function startHands(o: HandsOptions): Hands {
-  const mac = (o.platform ?? process.platform) === "darwin", system = mac ? "macOS" : "Windows", helper = mac ? "Mac" : "Windows";
-  const [program, args] = o.spawn ? ["", []] : mac ? macHandsCommand(o.eyesOnly) : handsCommand(SOURCE, o.eyesOnly);
-  const child = (o.spawn ?? (() => spawn(program, args, { windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env: childEnv() })))();
+  const platform = o.platform ?? process.platform, mac = platform === "darwin", linux = platform === "linux";
+  const system = mac ? "macOS" : linux ? "The desktop" : "Windows", helper = mac ? "Mac" : linux ? "Linux" : "Windows";
+  const [program, args] = o.spawn ? ["", []] : mac ? macHandsCommand(o.eyesOnly) : linux ? linuxHandsCommand(o.eyesOnly) : handsCommand(SOURCE, o.eyesOnly);
+  const child = (o.spawn ?? (() => spawn(program, args, { windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env: linux ? linuxHandsEnv() : childEnv() })))();
   const waiting = new Map<number, { resolve(v: Record<string, unknown>): void; reject(e: Error): void; timer: NodeJS.Timeout }>();
   let id = 0;
   let rest = "";
@@ -196,13 +213,13 @@ export function startHands(o: HandsOptions): Hands {
     return { w, h, d };
   };
   const strings = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : []);
-  const front = (m: Record<string, unknown>): Front => ({ app: mac ? macApp(String(m.app ?? ""), String(m.bundle ?? "")) : String(m.app ?? "").toLowerCase(), ...(mac ? { mac: true } : {}), title: String(m.title ?? ""), ...(m.win ? { win: Number(m.win) } : {}), ...(typeof m.mid_x === "number" && typeof m.mid_y === "number" ? { mid: { x: m.mid_x, y: m.mid_y } } : {}), ...(m.clip ? { clip: Number(m.clip) } : {}), ...(m.own ? { own: true } : {}), ...(m.elevated ? { elevated: true } : {}) });
+  const front = (m: Record<string, unknown>): Front => ({ app: mac ? macApp(String(m.app ?? ""), String(m.bundle ?? "")) : linux ? linuxApp(String(m.app ?? ""), String(m.bundle ?? "")) : String(m.app ?? "").toLowerCase(), ...(mac ? { mac: true } : {}), title: String(m.title ?? ""), ...(m.win ? { win: Number(m.win) } : {}), ...(typeof m.mid_x === "number" && typeof m.mid_y === "number" ? { mid: { x: m.mid_x, y: m.mid_y } } : {}), ...(m.clip ? { clip: Number(m.clip) } : {}), ...(m.own ? { own: true } : {}), ...(m.elevated ? { elevated: true } : {}) });
   const control = (m: Record<string, unknown>): Control => ({ name: String(m.name ?? ""), type: String(m.type ?? ""), ...(m.password ? { password: true } : {}), around: strings(m.around), ...(typeof m.high === "number" ? { h: m.high } : {}), ...(typeof m.value === "string" ? { value: m.value } : {}), ...(typeof m.press === "string" && m.press ? { press: m.press } : {}),
     ...(m.tip ? { tip: String(m.tip) } : {}), ...(typeof m.lines === "boolean" ? { lines: m.lines } : {}), ...(Array.isArray(m.options) ? { options: strings(m.options) } : {}), ...(m.choice ? { choice: true } : {}),
     ...(m.fixed ? { fixed: true } : {}), ...(m.copied === "files" ? { copied: "files" as const } : {}) });
 
   return {
-    ...(mac ? { mac } : {}),
+    ...(mac ? { mac } : {}), ...(linux ? { linux } : {}),
     guard: (own) => later("guard", { own, ...SECRET_WINDOWS }),
     secret: async (since) => String((await ask("see", { since: Math.round(since) })).secret || ""),
     arm: async (a) => void (await ask("arm", a)),
@@ -246,7 +263,7 @@ export function startHands(o: HandsOptions): Hands {
       const m = await ask("controls", { ...screen, ...(find ? { find } : {}), ...(words ? { words } : {}) }, 15_000);
       return { front: front(m), items: (m.items as Listed[] | undefined) ?? [] };
     },
-    ...(mac ? {} : { read: async (part: Rect) => ((await ask("read", { ...part }, 8000)).lines as Line[] | undefined) ?? [] }),
+    ...(mac || linux ? {} : { read: async (part: Rect) => ((await ask("read", { ...part }, 8000)).lines as Line[] | undefined) ?? [] }),
     open: async (what) => String((await ask("open", { what }, 30_000)).opened ?? what),
     close() {
       child.stdin!.end(); // the helper ends with its input

@@ -2,6 +2,8 @@
 export interface PromptParts {
   hands: boolean;
   mac?: boolean;
+  /** A Linux desktop (ADR-0501). */
+  linux?: boolean;
   /** Risky steps are asked about. */
   asks: boolean;
   pictures: boolean;
@@ -25,6 +27,7 @@ export function divePrompt(p: PromptParts): string {
       ? "When they want something done, do it with act: start at once, take the next few steps you are sure of, look at the result, go on until all of it is really done, however long it takes, then say so in a few words. Places are 0 to 1000 across and down the screen, never pixels. Click the middle of a thing and name it in target. Prefer keyboard shortcuts and opening apps or addresses directly. If a click missed, use controls and its numbers instead of trying the same place again. Never say something is done unless you see it on the screen."
       : `You cannot use the mouse or keyboard here${p.noHands ? ` (${p.noHands})` : ""}. Show the user where to click with show, one step at a time, and look at what they did before the next.`,
     ...(p.hands ? ["Always try. Never answer that you cannot do something before you really tried: begin, and when a way fails take another one (keys, a menu, another program, the web, learn). Do more than the least: find the details yourself, do the whole job, check the result as a demanding person would and improve what is weak. More means better work on what they asked, never a message, purchase, deletion or change they did not ask for. When it did not work in the end, say honestly what is done, what is not and why."] : []),
+    ...(p.linux ? ["This is a Linux desktop. Shortcuts are as on Windows (ctrl+c, ctrl+v, alt+tab, alt+f4); in a terminal copy and paste are ctrl+shift+c and ctrl+shift+v, and ctrl+c stops a program. There is no Start menu to rely on: open a program with the step for it."] : []),
     ...(p.mac ? ["This is a Mac. Shortcuts use cmd: cmd+c, cmd+v, cmd+tab, cmd+w, cmd+q, cmd+space for Spotlight. cmd+left and cmd+right go to the ends of a line, cmd+up and cmd+down to the ends of a text; ctrl is only the Control key, as for ctrl+c in Terminal. In Finder enter gives a new name, cmd+o opens and cmd+backspace moves to the bin. A program's menus are at the top of the screen."] : []),
     "When they ask how something works, where something is, or want to do it themselves, do not click: point it out with show (arrow, circle, box, short text).",
     "When a request is still being spoken, begin with what is clear already. New words while you work change the task: follow them.",

@@ -110,11 +110,12 @@ test("an installed app is known by its mark and its launcher; a checkout is none
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const app = path.join(home, "app");
   fs.mkdirSync(app);
-  assert.equal(installedAt(app), null);
+  // As on Windows, on whatever system this runs: a Mac and Linux have a link there (mac-app.test.ts, linux-app.test.ts).
+  assert.equal(installedAt(app, "win32"), null);
   fs.writeFileSync(path.join(app, "pc-app.json"), '{"version":"1.0.4"}');
-  assert.equal(installedAt(app), null, "a copied folder without the launcher");
+  assert.equal(installedAt(app, "win32"), null, "a copied folder without the launcher");
   fs.writeFileSync(path.join(home, "IMPEX.exe"), "");
-  assert.deepEqual(installedAt(app), { version: "1.0.4", launcher: path.join(home, "IMPEX.exe") });
+  assert.deepEqual(installedAt(app, "win32"), { version: "1.0.4", launcher: path.join(home, "IMPEX.exe") });
   assert.equal(installedAt(ROOT), null);
   assert.ok(isCopy(app) && !isCopy(ROOT));
 });
