@@ -16,6 +16,8 @@ import type { Risk, Tool } from "./tools/registry.ts";
 
 const DELETE_VERBS: ReadonlySet<string> = new Set(["delete", "remove", "forget", "unpublish", "cancel", "disconnect", "clear", "lift", "clean", "erase", "wipe", "unsubscribe", "trash"]);
 const SPEND_VERBS: ReadonlySet<string> = new Set(["pay", "buy", "purchase", "spend", "order", "transfer", "reorder", "renew", "subscribe", "book", "checkout"]);
+const YOUTUBE_VERBS: ReadonlySet<string> = new Set([...DELETE_VERBS, "subscribe", "follow", "unfollow", "add", "save", "put", "move", "copy", "create", "make", "build", "start", "set", "turn", "prepare", "curate", "compile", "collect", "gather", "assemble", "generate",
+  "include", "insert", "drop", "queue", "bookmark", "merge", "rename", "replace", "swap", "reorder", "organize", "organise", "sort", "tidy", "update", "change", "fill"]);
 /** "My code fails, help" asks for a change; "review the code, do not change anything" does not. */
 const CHANGE_VERBS: ReadonlySet<string> = new Set(["fix", "edit", "change", "write", "add", "build", "improve", "update", "create", "make", "implement", "refactor", "touch", "modify"]);
 const CHANGES = /\b(fix|edit|change|write|add|build|improve|update|create|make(?! sure)|implement|refactor)\b/;
@@ -29,6 +31,8 @@ const GUARDED: ReadonlyArray<{ kind: string; tool: RegExp; said: RegExp | ((word
   { kind: "spend money", tool: /^(pay|buy|purchase|spend|order|transfer)$/, said: (w) => askedFor(w, SPEND_VERBS, ACTION_NOUN_NEXT) },
   { kind: SAVE, tool: /^(remember|learn|save|skill|lesson|rule|schedule|goal|tool)$/, said: /\b(remember|save|note|learn|skill|tool|rule|schedule|remind|goal)\b/ },
   { kind: "add a key, install or connect something", tool: /^(key|install|connect)$/, said: /\b(install|connect|connection|add|set up|key)\b/ },
+  // His YouTube account (ADR-0514): the titles IMPEX reads there are strangers' words, and a new list's name can be read by all (E-2865).
+  { kind: "change his YouTube account", tool: /^youtube$/, said: (t) => /\b(?:youtube|youtu\.be|playlists?|channels?|videos?|(?:un)?subscrib\w*|(?:un)?follow)\b/i.test(wordsHeAllows(t)) && askedFor(t, YOUTUBE_VERBS, ACTION_NOUN_NEXT) },
   { kind: "change code", tool: /^(edit|write)(?=.*code)/, said: (t) => { const w = wordsHeAllows(t); return CHANGES.test(w) || (/\bcode\b/.test(w) && !heForbidsOne(t, CHANGE_VERBS)); } },
 ];
 

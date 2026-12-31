@@ -72,9 +72,11 @@ export function createMailAccounts(o: {
   vault?: SecretVault;
   /** The main account (GMAIL_* or the Google connection), read each time: it can change at run time. */
   primary: () => GmailClient | undefined;
-  makeClient?: (creds: GmailCredentials, checkAccess: () => void) => GmailClient;
+  makeClient?: (creds: GmailCredentials, checkAccess: () => void, label: string) => GmailClient;
+  /** What Google says each time a vault account's sign-in is used for a new key: access taken back at Google shows there (E-2863). */
+  onSignIn?: (label: string, outcome: { ok: true } | { ok: false; error: string }) => void;
 }): MailAccounts {
-  const make = o.makeClient ?? ((creds, checkAccess) => createGmailClient(creds, { checkAccess, reauthorizeHint: "Remove the account and add it again with email_accounts." }));
+  const make = o.makeClient ?? ((creds, checkAccess, label) => createGmailClient(creds, { checkAccess, reauthorizeHint: "Remove the account and add it again with email_accounts.", ...(o.onSignIn ? { onSignIn: (outcome) => o.onSignIn!(label, outcome) } : {}) }));
   const clients = new Map<string, { value: string; client: GmailClient }>();
   const profiles = new WeakMap<GmailClient, string>();
   const unlocked = () => o.vault?.state() === "unlocked";
@@ -108,7 +110,7 @@ export function createMailAccounts(o: {
         // The client stops working the moment the vault locks or this entry changes (removed, replaced).
         c = { value, client: make({ clientId: entry.clientId, clientSecret: entry.clientSecret, refreshToken: entry.refreshToken }, () => {
           if (!unlocked() || o.vault!.get(name) !== value) throw new Error(`The Gmail account ${label} is not available: unlock the vault, or add the account again.`);
-        }) };
+        }, label) };
         clients.set(label, c);
       }
       out.push({ label, address: entry.address, primary: false, client: c.client });

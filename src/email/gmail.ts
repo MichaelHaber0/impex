@@ -74,8 +74,8 @@ export interface OutgoingMail {
 }
 
 export interface GmailClient {
-  /** A current access token for Google APIs (Drive uses the same sign-in). */
-  token(signal?: AbortSignal): Promise<string>;
+  /** A current access token for Google APIs (Drive uses the same sign-in). `refused`: the one a Google service has just turned away, so a new one is fetched. */
+  token(signal?: AbortSignal, refused?: string): Promise<string>;
   /** Ids of matching messages, newest first: one API call per 100 (no per-message fetch). */
   listIds(query: string, max: number, signal?: AbortSignal): Promise<string[]>;
   search(query: string, max: number, signal?: AbortSignal): Promise<MailSummary[]>;
@@ -243,9 +243,9 @@ export function createGmailClient(creds: GmailCredentials, opts: GmailOptions = 
   };
   const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-  async function accessToken(signal?: AbortSignal): Promise<string> {
+  async function accessToken(signal?: AbortSignal, refused?: string): Promise<string> {
     opts.checkAccess?.();
-    if (cached && now() < cached.expiresAt) return cached.token;
+    if (cached && cached.token !== refused && now() < cached.expiresAt) return cached.token;
     const form = new URLSearchParams({
       grant_type: "refresh_token", refresh_token: creds.refreshToken, client_id: creds.clientId, client_secret: creds.clientSecret,
     });

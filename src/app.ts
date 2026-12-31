@@ -256,6 +256,7 @@ import { createInitiativeLedger, restrained, type InitiativeKind, type Initiativ
 import { createConnectionSetup, extrasFor, isGoogle, type ConnectionSetup } from "./connections/setup.ts";
 import { createAccounts, type Accounts } from "./accounts/registry.ts";
 import { YOUTUBE_GROUP, youtubeTools } from "./tools/builtin/youtube.ts";
+import { NotAttempted } from "./tools/outcome.ts";
 import { createObserver, type Observer } from "./observer/observer.ts";
 import { OBSERVE_DESCRIPTION, OBSERVE_GRANTED, OBSERVE_GROUP, observerTools } from "./observer/tools.ts";
 import { CONNECTIONS_DESCRIPTION, CONNECTIONS_GRANTED, CONNECTIONS_GROUP, connectionTools } from "./connections/tools.ts";
@@ -1210,7 +1211,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   }
   // Michael's Gmail accounts (ADR-0085): the main one is whichever client the email tools use now.
   let mailPrimary: GmailClient | undefined = legacyGmail;
-  const mailAccounts = createMailAccounts({ vault, primary: () => mailPrimary });
+  const mailAccounts = createMailAccounts({ vault, primary: () => mailPrimary,
+    onSignIn: (label, outcome) => (outcome.ok ? accounts?.worked(`gmail:${label}`) : accounts?.failed(`gmail:${label}`, outcome.error)) });
   /** A file of its own source is kept as it was. `was`: what it held, when a command has changed it already. */
   function keepOwn(file: string, was?: Buffer | null): void {
     if (!journal) return;
@@ -1388,8 +1390,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   let accounts: Accounts | undefined;
   function googleTools(client: GmailClient, access: { gmail: boolean; driveRead: boolean; driveFile: boolean; calendar: boolean; youtube?: boolean; youtubeManage?: boolean } = { gmail: true, driveRead: true, driveFile: true, calendar: true }) {
     // His YouTube account, only with the permission he gave for it (ADR-0514). What its calls say about the sign-in is kept for the account list.
-    const youtube = access.youtube ? youtubeTools({ token: (signal) => client.token(signal), manage: access.youtubeManage === true, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })
-      .map((t) => ({ ...t, run: async (i: unknown, ctx: Parameters<typeof t.run>[1]) => { try { return await t.run(i, ctx); } catch (e) { accounts?.failed("google", e instanceof Error ? e.message : String(e)); throw e; } } })) : [];
+    const youtube = access.youtube ? youtubeTools({ token: (signal, refused) => client.token(signal, refused), manage: access.youtubeManage === true, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })
+      .map((t) => ({ ...t, run: async (i: unknown, ctx: Parameters<typeof t.run>[1]) => { try { return await t.run(i, ctx); } catch (e) { if (!(e instanceof NotAttempted)) accounts?.failed("google", e instanceof Error ? e.message : String(e)); throw e; } } })) : []; // "no playlist of that name" is no word about the sign-in (E-2861)
     // Everyone IMPEX emails becomes a contact, with the last contact recorded (ADR-0077).
     // Sent emails are remembered (hashes only) so no later task, retry or restart sends the same one again (audit P8).
     const mail = access.gmail ? emailTools(mailAccounts, { ledger: sentLedger, later: laterSends, scans, style: writingStyle, saveIn: path.resolve("workspace", "downloads"), own: config.email.owner,
@@ -1758,9 +1760,14 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     },
     // The main account's address is learned first: a second label for the same mailbox is refused.
     addGmailAccount: async (label, grant, address) => { await mailAccounts.learnAddresses(); mailAccounts.add(label, grant, address); },
-    onGmailAccount: (label, outcome) => void notifier.deliver("address" in outcome
-      ? `Gmail account ${label} <${outcome.address}> is connected. IMPEX can now read it and, with your approval, send from it.`
-      : `Adding the Gmail account ${label} did not finish: ${outcome.error}`, { title: "Gmail" }).catch(() => {}),
+    onGmailAccount: (label, outcome) => {
+      if ("address" in outcome) accounts?.worked(`gmail:${label}`);
+      void notifier.deliver("address" in outcome
+        ? `Gmail account ${label} <${outcome.address}> is connected. IMPEX can now read it and, with your approval, send from it.`
+        : `Adding the Gmail account ${label} did not finish: ${outcome.error}`, { title: "Gmail" }).catch(() => {});
+    },
+    googleEnded: () => accounts?.list().find((a) => a.id === "google")?.status === "needs_sign_in",
+    envMail: () => legacyGmail,
     ...(googleId && googleSecret ? { googleConfig: { clientId: googleId, clientSecret: googleSecret } } : {}),
   });
   const connections: Connections = {
@@ -1774,8 +1781,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       if (isGoogle(spec.name) && !spec.url) {
         const google = connectionSetup.googleView();
         // Connected, and every permission this request names is held: nothing to ask. A permission he has not given yet gets its own question on Google's page.
-        const ended = accounts?.list().find((a) => a.id === "google")?.status === "needs_sign_in"; // Google refused the sign-in: the same account signs in again
-        return google?.status === "connected" && !ended && !connectionSetup.lacking(extrasFor(spec)).length ? google : connectionSetup.request({ ...spec, ...(ended ? { renew: true } : {}) });
+        const ended = google?.status === "sign_in" && connectionSetup.account() !== undefined; // Google refused the sign-in: the same account signs in again
+        return google?.status === "connected" && !connectionSetup.lacking(extrasFor(spec)).length ? google : connectionSetup.request({ ...spec, ...(ended ? { renew: true } : {}) });
       }
       return hostedConnections.add(spec);
     },
@@ -1790,7 +1797,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     file: path.join(config.dataDir, "accounts-health.json"), now, vaultState: () => vault.state(),
     google: () => connectionSetup.account(),
     googleIdentity: (signal) => connectionSetup.identity(signal),
-    extraMail: () => { const d = mailAccounts.defaultLabel(); return mailAccounts.list().filter((a) => !a.primary).map((a) => ({ label: a.label, ...(a.address ? { address: a.address } : {}), isDefault: a.label === d })); },
+    // The main mailbox is the Google connection's, or the one of .env while there is none: then it stands here (E-2859).
+    extraMail: () => { const d = mailAccounts.defaultLabel(), google = connectionSetup.account() !== undefined; return mailAccounts.list().filter((a) => !a.primary || !google).map((a) => ({ label: a.label, ...(a.address ? { address: a.address } : {}), isDefault: a.label === d, ...(a.primary ? { env: true } : {}) })); },
     mainMailIsDefault: () => { const d = mailAccounts.defaultLabel(); return mailAccounts.list().some((a) => a.primary && a.label === d); },
     connections: () => hostedConnections.list(),
     warn: (detail) => logger.warn("accounts_health_file", { detail: logger.redact(detail).slice(0, 200) }),

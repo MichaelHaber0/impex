@@ -1,7 +1,7 @@
 // One list of every account of Michael's that IMPEX can act with (ADR-0514): the Google sign-in with each permission it
 // holds, further Gmail accounts, every connection (an official API with a key, a hosted connector, a website signed in to
 // in IMPEX's own browser). It owns no sign-in and keeps no secret: it reads what the existing parts already know and says it
-// in one shape, for the model (`my_accounts`), for the window (GET /v1/accounts) and for Dive. A new service needs no change
+// in one shape, for the model (`my_accounts`), for the window (`accounts` in GET /v1/overview) and for Dive. A new service needs no change
 // here: it arrives as a connection.
 // What is kept (data/accounts-health.json): for each account the time of the last request that worked and of the last one the
 // service refused, and a word for why. Never a token, a key, a cookie or an answer of the service.
@@ -39,7 +39,8 @@ export interface GoogleState {
   address?: string;
   scopes: string[]; gmail: boolean; driveRead: boolean; driveFile: boolean; calendar: boolean; youtube: boolean; youtubeManage: boolean;
 }
-export interface ExtraMail { label: string; address?: string; isDefault: boolean }
+/** `env`: the mailbox set up in .env (GMAIL_*), whose sign-in nobody watches. */
+export interface ExtraMail { label: string; address?: string; isDefault: boolean; env?: boolean }
 
 export interface AccountsDeps {
   file: string;
@@ -86,7 +87,8 @@ export function createAccounts(o: AccountsDeps) {
     savedAt = o.now();
     try { store.write(health); } catch (e) { o.warn?.(e instanceof Error ? e.message : String(e)); }
   };
-  let identity: { scopes: string; who?: string; at: number } | undefined;
+  /** Who a sign-in without a kept address is, for that very sign-in: the next account may hold the same permissions (E-2862). */
+  let identity: { of: GoogleState; who?: string; at: number } | undefined;
 
   /** A request with this account's sign-in worked. */
   function worked(id: string): void {
@@ -113,7 +115,7 @@ export function createAccounts(o: AccountsDeps) {
   function googleView(g: GoogleState): AccountView {
     const h = health.google ?? {};
     const caps = [...(g.gmail ? ["email (Gmail)"] : []), ...(g.driveRead || g.driveFile ? ["email (Drive: drive_search, drive_read)"] : []), ...(g.calendar ? ["schedule (Google Calendar)"] : []), ...(g.youtube ? ["youtube"] : [])];
-    const who = g.address ?? (identity?.scopes === g.scopes.join(" ") ? identity.who : undefined);
+    const who = g.address ?? (identity?.of === g ? identity.who : undefined);
     const ended = h.why === "sign_in_ended" || h.why === "refused";
     return {
       id: "google", service: "Google Account", ...(who ? { identity: who } : {}), method: "oauth",
@@ -136,7 +138,7 @@ export function createAccounts(o: AccountsDeps) {
       ...(c.evidence ? { lastOkAt: c.evidence.at } : {}),
       health: status === "locked" ? "Its key is in the vault, which is locked."
         : status === "needs_sign_in" ? c.needs ?? "He has to sign in on the service's own page."
-        : status === "error" ? (c.error ?? "Not working.").slice(0, 200)
+        : status === "error" ? `Not working. check_connection {"name":"${c.name}"} tries it now and says why.` // the reason can be the other server's own words (E-2860)
         : status === "connected" ? (method === "browser_session" ? "A sign-in was completed in IMPEX's browser on this computer." : "Working: a real request succeeded.")
         : "Set up; the first request that succeeds proves it. Who is signed in was not checked.",
     };
@@ -150,10 +152,10 @@ export function createAccounts(o: AccountsDeps) {
     for (const m of o.extraMail()) {
       const id = `gmail:${m.label}`;
       const h = health[id] ?? {};
-      out.push({ id, service: "Gmail", ...(m.address ? { identity: m.address } : {}), method: "oauth", status: h.why ? "needs_sign_in" : "connected",
+      out.push({ id, service: "Gmail", ...(m.address ? { identity: m.address } : {}), method: "oauth", status: h.why ? "needs_sign_in" : m.env ? "unverified" : "connected",
         permissions: [GOOGLE_SCOPE_ABOUT["https://www.googleapis.com/auth/gmail.modify"]!], capabilities: [`email (account "${m.label}")`],
         ...(h.okAt ? { lastOkAt: h.okAt } : {}), ...(h.refusedAt ? { lastRefusedAt: h.refusedAt } : {}),
-        health: h.why ? "Google refused this account's sign-in. He adds the account again (email_account_add)." : "Signed in; the address was confirmed by Gmail when it was added.",
+        health: h.why ? "Google refused this account's sign-in. He adds the account again (email_accounts, action add)." : m.env ? "Set up in .env (GMAIL_*); the first request that succeeds proves it." : "Signed in; the address was confirmed by Gmail when it was added.",
         ...(m.isDefault ? { isDefault: true } : {}) });
     }
     for (const c of o.connections()) if (c.name !== "google") out.push(connectionView(c));
@@ -164,14 +166,13 @@ export function createAccounts(o: AccountsDeps) {
   async function learnIdentity(signal?: AbortSignal): Promise<void> {
     const g = o.google();
     if (!g) return void (identity = undefined);
-    const scopes = g.scopes.join(" ");
-    if (g.address || (identity?.scopes === scopes && (identity.who || o.now() - identity.at < 600_000))) return;
+    if (g.address || (identity?.of === g && (identity.who || o.now() - identity.at < 600_000))) return;
     try {
       const who = await o.googleIdentity(signal);
-      identity = { scopes, at: o.now(), ...(who ? { who } : {}) };
+      identity = { of: g, at: o.now(), ...(who ? { who } : {}) };
       if (who) worked("google");
     } catch (e) {
-      identity = { scopes, at: o.now() };
+      identity = { of: g, at: o.now() };
       failed("google", e instanceof Error ? e.message : String(e));
     }
   }

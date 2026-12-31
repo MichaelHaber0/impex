@@ -15,7 +15,8 @@ const SITE_ONLY = { watch_later: "https://www.youtube.com/playlist?list=WL", his
 
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 export interface YouTubeDeps {
-  token: (signal?: AbortSignal) => Promise<string>;
+  /** The key for the next request. `refused`: the one YouTube has just turned away. */
+  token: (signal?: AbortSignal, refused?: string) => Promise<string>;
   /** Whether his sign-in includes changing playlists and subscriptions. */
   manage: boolean;
   fetch?: typeof globalThis.fetch;
@@ -41,12 +42,16 @@ const videoIdOf = (s: string): string | undefined =>
 export function youtubeTools(deps: YouTubeDeps): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   const fetchFn = deps.fetch ?? globalThis.fetch;
   async function call(path: string, query: Record<string, string>, signal: AbortSignal, init: { method?: string; body?: unknown } = {}): Promise<Json> {
-    const res = await fetchFn(`${API}/${path}?${new URLSearchParams(query).toString()}`, {
+    const ask = (token: string) => fetchFn(`${API}/${path}?${new URLSearchParams(query).toString()}`, {
       method: init.method ?? "GET", redirect: "error",
-      headers: { authorization: `Bearer ${await deps.token(signal)}`, ...(init.body !== undefined ? { "content-type": "application/json" } : {}) },
+      headers: { authorization: `Bearer ${token}`, ...(init.body !== undefined ? { "content-type": "application/json" } : {}) },
       ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
       signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
     });
+    const token = await deps.token(signal);
+    let res = await ask(token);
+    // Turned away before its hour was over: one new key, as the Gmail client does. A sign-in that really ended says so when the key is asked for (E-2861).
+    if (res.status === 401) res = await ask(await deps.token(signal, token));
     if (res.status === 204) return {};
     const body = (await res.json().catch(() => ({}))) as Json;
     if (!res.ok) throw new Error(refusal(res.status, body));

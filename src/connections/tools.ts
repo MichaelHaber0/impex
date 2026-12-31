@@ -22,6 +22,9 @@ export function describeConnection(c: ConnectionView): string {
   return `${c.name} (${c.title}): ${state}. ${c.about}`;
 }
 
+/** "Not working: ..." can hold the other server's own words: such an answer counts as read from outside (E-2860). */
+const theirWords = { untrustedOutput: true, trustedResult: (text: string) => !text.includes("not working: ") } as const;
+
 export function connectionTools(connections: Connections, deps: { fetch?: typeof globalThis.fetch; setup?: (spec: SetupSpec) => ConnectionView; canSetup?: () => boolean } = {}): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   const findInput = z.object({ query: z.string().min(2).max(80).describe('The service or the kind of thing wanted, e.g. "notion", "calendar", "image generation".') }).strict();
   const find: Tool<z.infer<typeof findInput>> = {
@@ -116,6 +119,7 @@ export function connectionTools(connections: Connections, deps: { fetch?: typeof
     name: "check_connection",
     description: "Check a connection now instead of repeating its last known state: one harmless read with its key, or a look at the open tab for a website sign-in. Says what only Michael can do when something is missing.",
     risk: "read_only",
+    ...theirWords,
     input: checkInput,
     async run({ name }) {
       const all = connections.list(), near = called(name) ?? all.find((c) => c.title === nearest(name, all.map((x) => x.title)));
@@ -130,6 +134,7 @@ export function connectionTools(connections: Connections, deps: { fetch?: typeof
     name: "list_connections",
     description: "List the services IMPEX is connected to and their state.",
     risk: "read_only",
+    ...theirWords,
     input: none,
     async run() {
       const all = connections.list();
@@ -146,7 +151,8 @@ export function connectionTools(connections: Connections, deps: { fetch?: typeof
     async run({ name }) {
       const c = called(name);
       if (!c || !connections.remove(c.name)) throw noConnection(name, ", so nothing was removed");
-      return `Disconnected ${c.title}.`;
+      // Google keeps the permission until he takes it back there; IMPEX does not do it for him, because that ends the sign-in on every computer of his at once (E-2864).
+      return `Disconnected ${c.title}.${c.name === "google" ? " Its sign-in is deleted from the vault. Google still lists IMPEX as allowed until he removes it at https://myaccount.google.com/permissions (that ends it for every computer of his with IMPEX)." : ""}`;
     },
   };
 

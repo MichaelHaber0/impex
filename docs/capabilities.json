@@ -2268,11 +2268,13 @@
     "src/accounts/registry.ts",
     "src/connections/google-services.ts",
     "src/connections/setup.ts",
-    "src/tools/builtin/youtube.ts"
+    "src/tools/builtin/youtube.ts",
+    "src/governor-refusals.ts"
    ],
    "checks": {
     "units": [
-     "test/unit/accounts-youtube.test.ts"
+     "test/unit/accounts-youtube.test.ts",
+     "test/unit/accounts-review-e2857.test.ts"
     ]
    },
    "issues": [
@@ -2282,7 +2284,17 @@
     "E-2853",
     "E-2854",
     "E-2855",
-    "E-2856"
+    "E-2856",
+    "E-2857",
+    "E-2858",
+    "E-2859",
+    "E-2860",
+    "E-2861",
+    "E-2862",
+    "E-2863",
+    "E-2864",
+    "E-2865",
+    "E-2866"
    ],
    "gaps": "Pretend Google only: no real Google account, YouTube channel, revoked or expired sign-in was tried. Not built yet: Dive's use of the list, the account page in the window, who is signed in on a website, going on with a task after a new sign-in, Microsoft/Spotify/Dropbox by their own APIs."
   }
