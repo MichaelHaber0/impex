@@ -251,7 +251,7 @@ export function buildTodaySummary(data: TodayData, now: number = Date.now()): st
   return `Today, ${day}\n\n${sections.join("\n\n")}`;
 }
 
-interface Item { /** When it was received. */ at?: number; text: string; attachments?: Attachments; /** The IMPEX messages it is an inline reply to. */ quoted?: readonly Quoted[]; /** Runs alongside the main task, in a session of its own. */ side?: boolean; messageId?: number; /** Its entry in the queue file. */ entry?: string; /** Work a restart cut off, carried on in the conversation it was in. */ resume?: Claim; session?: string; /** Said on a live call; `added` holds what he said next, for the running task to take in. */ call?: { added: string[] };
+interface Item { /** When it was received. */ at?: number; text: string; attachments?: Attachments; /** The IMPEX messages it is an inline reply to. */ quoted?: readonly Quoted[]; /** Runs alongside the main task, in a session of its own. */ side?: boolean; messageId?: number; /** Its entry in the queue file. */ entry?: string; /** Work a restart cut off, carried on in the conversation it was in. */ resume?: Claim; session?: string; /** With `resume`: it goes on in this chat's own conversation, so it waits its turn there (ADR-0514). */ inTurn?: boolean; /** Said on a live call; `added` holds what he said next, for the running task to take in. */ call?: { added: string[] };
   /** What he wrote about this request while it ran ("no, make it 6 pm"): the task reads it at its next step (E-1525). */ about?: Item[]; /** In the conversation record already. */ noted?: boolean; /** What this message answers, when the conversation does not show it. */ hint?: string; /** Counts from when he sent it, however long it waits its turn. */ fullAccess?: FullAccessTask }
 interface QueueEntry<K> { id: string; chat: K; text: string; files?: string[]; quoted?: readonly Quoted[]; messageId?: number; state: "queued" | "running"; at: string; /** The conversation it runs in and when it began, once it does. */ session?: string; began?: string }
 /** A message that waited longer than this across a restart is reported, not run: it may no longer be wanted. */
@@ -979,6 +979,8 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
           forget([entry]);
           return [`"${what}"`];
         });
+        const signIn = app.goOn?.cancel(sessionOf[String(chat)] ?? ""); // one that waits for a sign-in of his (ADR-0514)
+        if (signIn !== undefined) waiting.push(`"${signIn}"`);
         if (waiting.length || held.length) void send(chat, `Stopped. I won't go on with ${[...held, ...waiting].join(", ")}.`);
         else if (!any) void send(chat, "Nothing is running.");
         return;
@@ -1026,7 +1028,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       if (opts.fullAccess && !item.call) item.fullAccess ??= opts.fullAccess();
       if (!item.resume && !item.noted) opts.sessionLog?.inbound(rec(chat), { text, ...(attachments?.files?.length ? { files: attachments.files.length } : {}), outcome: text.trim().startsWith("/") ? "command" : "task" });
       item.noted = true;
-      if (!item.entry) keep(chat, item);
+      if (!item.entry && !item.inTurn) keep(chat, item);
   }
 
   /** What he wrote about a request that is being answered: that task reads it at its next step (E-1525). */
@@ -1050,7 +1052,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       state.inbox.push(item);
       // Busy with another task: a new request starts right away alongside it (up to MAX_SIDE), instead of waiting.
       // Commands and attachments keep the queue; so does everything once MAX_SIDE side tasks are running.
-      if (state.running && !text.trim().startsWith("/") && !attachments && state.side.size < MAX_SIDE && !opts.signal.aborted) {
+      if (state.running && !item.inTurn && !text.trim().startsWith("/") && !attachments && state.side.size < MAX_SIDE && !opts.signal.aborted) {
         state.inbox.pop();
         const side: Item = { text, side: true, ...(item.quoted ? { quoted: item.quoted } : {}), ...(item.at ? { at: item.at } : {}), ...(messageId !== undefined ? { messageId } : {}), ...(item.entry ? { entry: item.entry } : {}), ...(item.resume ? { resume: item.resume, session: item.session! } : {}), ...(item.call ? { call: item.call } : {}), ...(item.hint ? { hint: item.hint } : {}), ...(item.fullAccess ? { fullAccess: item.fullAccess } : {}) };
         now(side);
@@ -1071,6 +1073,14 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         s.running = undefined;
       })();
   }
+
+  // A job of this chat that stopped at an ended sign-in goes on here, behind what is running, and is answered here (ADR-0514, E-2872).
+  app.goOn?.chats.add((sessionId, resume) => {
+    const chat = [...chats.keys()].find((c) => sessionOf[String(c)] === sessionId);
+    if (chat === undefined || opts.signal.aborted) return false;
+    enqueue(chat, { text: resume.text, resume, session: sessionId, inTurn: true });
+    return true;
+  });
 
   // What the last run left behind (B-10).
   if (opts.queueFile && fs.existsSync(opts.queueFile)) {

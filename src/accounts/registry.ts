@@ -55,7 +55,7 @@ export interface AccountsDeps {
   mainMailIsDefault: () => boolean;
   connections: () => ConnectionView[];
   warn?: (detail: string) => void;
-  /** A sign-in the service had ended works again. */
+  /** A request with this account's sign-in worked. Told each time: a job may have waited for it over a restart (E-2874). */
   onBack?: (id: string) => void;
 }
 
@@ -95,11 +95,11 @@ export function createAccounts(o: AccountsDeps) {
   /** A request with this account's sign-in worked. */
   function worked(id: string): void {
     const h = (health[id] ??= {});
-    const cleared = h.refusedAt !== undefined, back = h.why === "sign_in_ended";
+    const cleared = h.refusedAt !== undefined;
     h.okAt = new Date(o.now()).toISOString();
     delete h.refusedAt; delete h.why;
     save(cleared);
-    if (back) o.onBack?.(id); // a job that waited for this sign-in can go on (src/accounts/go-on.ts)
+    o.onBack?.(id); // a job that waited for this sign-in can go on (src/accounts/go-on.ts)
   }
   /** The service refused this account's sign-in or permission. Other failures (a timeout, a 500) say nothing about the account. */
   function failed(id: string, message: string): void {

@@ -46,7 +46,7 @@ test("only a job that a step record and the account's state both say stopped at 
   w.ended.google = iso(T0 + 30_000);
   // A read that failed and was reported honestly counts as done (ADR-0094): he still waits for its answer.
   assert.deepEqual(goOn.taskEnded(record({ status: "done" }), ["github", "google"]), { account: "google", sessionId: "s1", objective: "add the three videos to my playlist Cooking", at: iso(T0 + 61_000), tries: 0 });
-  assert.equal(fs.statSync(w.file).mode & 0o077, 0, "his words in the file are his alone");
+  if (process.platform !== "win32") assert.equal(fs.statSync(w.file).mode & 0o077, 0, "his words in the file are his alone"); // Windows has no such bits
 });
 
 test("after he signed in again the job goes on once in its own conversation, and he is told with the result", async () => {
@@ -57,6 +57,7 @@ test("after he signed in again the job goes on once in its own conversation, and
   w.clock += 600_000;
   assert.equal(goOn.signedIn("google"), 1);
   assert.equal(goOn.signedIn("google"), 0, "not twice while it runs");
+  assert.deepEqual(w.runs, [], "not in the same moment: the tools of the new sign-in are made right after it");
   await goOn.idle();
   assert.deepEqual(w.runs, ["s1"]);
   assert.match(w.told[0]!, /^IMPEX: went on after the sign-in \| Google Account is signed in again, so I went on with "add the three videos to my playlist Cooking":\n\nAdded all three to Cooking\.$/);
@@ -82,6 +83,19 @@ test("it does not go on by itself when he wrote there since, after hours, or whi
   wrote.goOn.signedIn("google");
   await wrote.goOn.idle();
   assert.deepEqual([wrote.runs, wrote.told, wrote.goOn.waiting()], [[], [], []]);
+
+  const stopped = world({ runner: (_id, work) => work(AbortSignal.abort()) }); // his Stop of that conversation, while the job waited behind another there
+  stopped.goOn.taskEnded(record(), ["google"]);
+  stopped.goOn.signedIn("google");
+  await stopped.goOn.idle();
+  assert.deepEqual([stopped.runs, stopped.told, stopped.goOn.waiting()], [[], [], []]);
+
+  const added = world();
+  added.w.messages.push({ role: "user", text: "and make it public please", at: iso(T0 + 20_000) }); // while the job ran, so it is part of it
+  added.goOn.taskEnded(record(), ["google"]);
+  added.goOn.signedIn("google");
+  await added.goOn.idle();
+  assert.deepEqual(added.runs, ["s1"]);
 
   const late = world();
   late.goOn.taskEnded(record(), ["google"]);

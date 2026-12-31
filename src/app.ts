@@ -67,6 +67,7 @@ import { approvalQuestion, whatFor } from "./shared/approval.ts";
 import { createHalt, type Halt } from "./shared/halt.ts";
 import { besideAnother } from "./shared/running.ts";
 import { setOwnerName } from "./shared/owner.ts";
+import { RESTARTING } from "./shared/stopping.ts";
 import { goalTools, GOALS_DESCRIPTION, GOALS_GRANTED, GOALS_GROUP } from "./goals/tools.ts";
 import { goalCommand, goalLine, slashGoal } from "./goals/words.ts";
 import { memoryTools, MEMORY_TOOL_NAMES } from "./memory/tools.ts";
@@ -489,6 +490,8 @@ export interface App {
   sessionRunner?: <T>(sessionId: string, work: (signal: AbortSignal) => Promise<T>) => Promise<T>;
   /** Tasks a restart cut off that IMPEX carries on by itself (ADR-0301); set by the long-running entry point. */
   resumes?: ResumeDesk;
+  /** Jobs that wait until he has signed in again (ADR-0514, part 3). */
+  goOn?: GoOn;
 }
 
 export interface AppOverrides {
@@ -1796,7 +1799,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     tools.add(activeGoogleTools);
   }
   const connectionSetup: ConnectionSetup = createConnectionSetup({
-    vault, connections: hostedConnections, baseUrl: () => localUrl, now, fetch: overrides.fetch, refreshTools: () => { refreshGoogleTools(); if (connectionSetup.account()) goOn?.signedIn("google"); }, // a job that waited for Google goes on (part 3)
+    vault, connections: hostedConnections, baseUrl: () => localUrl, now, fetch: overrides.fetch, refreshTools: refreshGoogleTools,
     openWebsite: (url) => browser.act({ do: "go", to: url }),
     onGoogleSignIn: (outcome) => (outcome.ok ? accounts?.worked("google") : accounts?.failed("google", outcome.error)),
     startGmailAccount: (label) => {
@@ -2227,15 +2230,15 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const goOnStop = new AbortController();
   goOn = createGoOn({
     file: path.join(config.dataDir, "accounts-waiting.json"), now, signal: goOnStop.signal,
-    endedAt: (id) => accounts?.endedAt(id), title: (id) => accounts?.list().find((x) => x.id === id)?.service ?? "The account",
-    load: (id) => sessions.load(id),
-    carryOn: (session, o) => orchestrator.handle(session as Session, "continue", { signal: o.signal, approve: o.approve, resume: true, carriedOn: true }),
+    endedAt: (id) => accounts?.endedAt(id), title: (id) => accounts?.list().find((x) => x.id === id)?.service ?? "The account", who: (id) => accounts?.list().find((x) => x.id === id)?.identity,
+    load: (id) => sessions.load(id), redact: (t) => logger.redact(t),
+    carryOn: (session, { say: _say, mode, signedIn, ...o }) => orchestrator.handle(session as Session, "continue", { ...o, ...(mode === "deepcode" ? { deepcode: true } : mode === "ultracode" ? { ultracode: true } : {}), resume: true, carriedOn: { signedIn } }),
     ask: askMichael, halted: () => halt.refusal("background"),
     tell: (text, title, session) => notifier.notify(text, { title, kind: "message", session }),
     runner: (id, work) => (app.sessionRunner ? app.sessionRunner(id, work) : work(goOnStop.signal)),
     warn: (event, detail) => logger.warn(event, { detail: logger.redact(detail).slice(0, 200) }),
   });
-  const closers: Array<() => void> = [() => goOnStop.abort(), () => talk.close(), () => dive.close(), () => clearInterval(wordWatch), () => pcNews?.stop(), () => guardrails.stop(), () => calls.close(), () => clearInterval(quietTimer), () => imessageLink.close(), () => courier.stop(), () => proactive.stop(), () => sessionLog?.stop(), () => connections.close(), () => account.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), ...siteClosers, () => maintenanceJob.stop(), () => { processes.stopAll(); releaseOwn(protect.dataDir!); forgetDoor(); }];
+  const closers: Array<() => void> = [() => goOnStop.abort(RESTARTING), () => talk.close(), () => dive.close(), () => clearInterval(wordWatch), () => pcNews?.stop(), () => guardrails.stop(), () => calls.close(), () => clearInterval(quietTimer), () => imessageLink.close(), () => courier.stop(), () => proactive.stop(), () => sessionLog?.stop(), () => connections.close(), () => account.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), ...siteClosers, () => maintenanceJob.stop(), () => { processes.stopAll(); releaseOwn(protect.dataDir!); forgetDoor(); }];
   let closed = false;
   // Documents (ADR-0073): Word and web pages by code; PDFs printed by IMPEX's own Chrome.
   tools.add(ownFileTools({ dataDir: config.dataDir, workspace: path.resolve("workspace"), host: hostOn, ask: (req) => router.complete(req), hear: () => voice.canTranscribe() ? (a, m, s) => voice.transcribe(a, m, s) : undefined, watched: videos.watched }));
@@ -2388,7 +2391,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     dive, config, folderPlaces, machines, orchestrator, usage, router, logger, memory, bring, skills, knowledge, sharedKnowledge: sharedKnowledge(knowledge, now), proposals, sessions, experience, insights, schedule, schedules, goals, workspaces: workspaceStore.forTenant("owner"), workspaceOutputs, halt, workflows, vault, tools, modelPlan, grants,
     get providers() { return registry.ids(); }, inbox, notifier, quiet, byEmail, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, people, changes, sendLater, followUps, lookFor, bills, records, meetings: meetingStore, dueTodos: () => { for (const s of [lists, people]) sayDueTodos(s, schedule, now()); sayHabitNudges(records, schedule, now()); }, webPush, imessageLink, approvals, askMichael, settings, autonomy, voice, calls, browser, connections, connectionSetup, accounts, observer,
     mailAccounts, processes, hands, contactNamed: (name) => contacts.resolve(name), contactPhoneConfirmed: (id, number) => contacts.confirmPhone(id, number),
-    ...(pcControl ? { pcControl } : {}),
+    ...(pcControl ? { pcControl } : {}), goOn,
     pcScopes: { set: (sessionId, scopes) => void (scopes ? sessionScopes.set(sessionId, scopes) : sessionScopes.delete(sessionId)) },
     get gmail() {
       const account = connectionSetup.account();

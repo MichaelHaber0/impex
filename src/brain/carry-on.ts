@@ -146,13 +146,20 @@ export const REPEAT_REFUSED: Record<PriorAction["state"], (tool: string) => stri
   done: (tool) => `Not run: before IMPEX restarted, this task already ran ${tool} for the same person, successfully. Running it again could send or pay twice. Go on with the rest. If his request really asks for a second one, say in your answer that it is still to do.`,
 };
 
-/** What a task carried on by itself is told, out of Michael's sight and never as his words. */
-export function afterRestartNote(unknown: readonly PriorAction[]): string {
+/**
+ * What a task carried on by itself is told, out of Michael's sight and never as his words. `signedIn`: it had stopped at the ended sign-in of this
+ * account, which works again (ADR-0514); told only of a restart, free models first went looking at the connection in 22 of 27 tries (E-2875).
+ */
+export function afterRestartNote(unknown: readonly PriorAction[], signedIn?: string): string {
   const names = [...new Set(unknown.map((a) => a.tool))];
-  return "[IMPEX - automatic note, not a message from Michael] IMPEX stopped (a restart or a crash) in the middle of this task and is carrying it on by itself. "
-    + "Everything above already happened; nothing was undone and none of it is to be repeated. Programs you had started in the background ended with IMPEX, and open browser pages are gone. "
+  return "[IMPEX - automatic note, not a message from Michael] "
+    + (signedIn
+      ? `This task stopped because ${signedIn} no longer accepted the sign-in. Michael has signed in again since then: ${signedIn} works now, and what is said above about signing in is over. IMPEX is carrying the task on by itself. `
+        + "What was done above stays done and is not to be repeated; a call that only failed because of the sign-in is to be made again now. "
+      : "IMPEX stopped (a restart or a crash) in the middle of this task and is carrying it on by itself. "
+        + "Everything above already happened; nothing was undone and none of it is to be repeated. Programs you had started in the background ended with IMPEX, and open browser pages are gone. ")
     + (names.length ? `Not known: whether ${names.join(", ")} (marked "Outcome unknown" above) happened. Look at the real state with a tool that only reads; never do it again yourself. ` : "")
-    + "Do what is left of his request now and report the finished result. Do not ask whether to go on.";
+    + `Do what is left of his request now and report the finished result. Do not ask ${signedIn ? "him to sign in and do not ask " : ""}whether to go on.`;
 }
 
 const SETTLE_TIMEOUT_MS = 30_000;
