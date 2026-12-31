@@ -118,7 +118,9 @@ const THICK = 2.7;
 const AT_ONCE = 40, TRIAL = 80;
 const WRITTEN_IN = /^(?:Edit|ComboBox|Group|Custom|Pane|Text)$/i;
 /** What a key or a click meets. */
-interface Seen { control?: Control; front: Front; at?: Point; end?: Point; to?: { control: Control; front: Front }; listed?: { name: string; type: string }; item?: Control }
+/** With this many entries the window's list may be cut: what cannot be seen whole counts as unread (the policy then stays careful). */
+const WHOLE_MOST = 400;
+interface Seen { control?: Control; front: Front; at?: Point; end?: Point; to?: { control: Control; front: Front }; listed?: { name: string; type: string }; item?: Control; /** The window's names and words, read for this step. */ words?: string }
 /** "(3) Inbox" and "(4) Inbox" are one window. */
 const uncounted = (s: string) => s.replace(/\s*\(\d+\+?\)\s*|[●•*]/g, " ").replace(/\s+/g, " ").trim();
 /** Seconds went by while the user was asked: it must still be the same thing, with the same words in it and around it. */
@@ -236,13 +238,14 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
       let lacks: Lacking | undefined;
       const command = line(seen.front);
       const d = judge({
-        step, ...(seen.control ? { control: seen.control } : {}), front: seen.front, ...(seen.to ? { to: seen.to } : {}), ...(seen.listed ? { listed: seen.listed } : {}), ...(seen.item ? { item: seen.item } : {}), composed: composed(seen.front), ...(command !== undefined ? { command } : {}),
+        step, ...(seen.control ? { control: seen.control } : {}), front: seen.front, ...(seen.to ? { to: seen.to } : {}), ...(seen.listed ? { listed: seen.listed } : {}), ...(seen.item ? { item: seen.item } : {}), composed: composed(seen.front), ...(command !== undefined ? { command } : {}), ...(seen.words !== undefined ? { seen: seen.words } : {}),
         words: (kind) => w.words(kind), autonomy: w.autonomy(), ...(w.unasked?.() ? { unasked: true } : {}), ...(secretCopied(seen.front) ? { secretCopied: true } : {}), ...(w.draft.secretBefore ? { secretBefore: true } : {}), lacks: (what) => { lacks ??= what; },
       });
       if (!lacks || !seen.control || got.has(lacks)) return d;
       got.add(lacks);
       if (lacks === "there") { if (seen.to && seen.end) seen.to = { ...seen.to, control: { ...seen.to.control, box: await w.hands.box(seen.end, true) } }; }
       else if (lacks === "item") { const item = w.draft.item; if (item) seen.item = { ...item.control, files: await w.hands.files(item.win, item.control.name) }; }
+      else if (lacks === "words") { const read = await Promise.race([w.hands.controls(w.screen(), undefined, true).then((r) => (r.items.length >= WHOLE_MOST ? undefined : r.items.map((i) => i.name).join("\n")), () => undefined), sleep(3000).then(() => undefined)]); if (read !== undefined) seen.words = read; }
       else if (lacks === "options") { const options = await w.hands.options(); if (options) seen.control = { ...seen.control, options }; }
       else if (lacks === "box") seen.control = { ...seen.control, box: await w.hands.box(seen.at) };
       else seen.control = { ...seen.control, files: seen.front.win === undefined ? [] : await w.hands.files(seen.front.win, seen.control.name) };

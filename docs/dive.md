@@ -97,6 +97,11 @@ See this PC on FaceTime and tell it what to do, from anywhere (ADR-0457). The PC
 Switch on "Only humanized text" in its settings and every longer text it writes for you is written again first, so that it sounds like a person. Or say it for one job: "write it so it sounds human".
 What you gave it word for word, code, searches, short answers and passwords stay as they are. If you go to another window while it rewrites, it types nothing there. It does not promise what an AI detector will show (`docs/evals/humanizer-2026-12-30.md`).
 
+## When something is in the way
+Pages rarely look the way you described them. A cookie banner covers the form, the setting sits in a menu you did not name, the button says "Save a copy" and not "Download", the page has moved, the search finds nothing. After every step Dive is told what is new on the screen, what went away, or that nothing changed, and goes on from there: it closes what is only in the way, takes the button that means the same, looks in the menu where such a thing usually is, changes its search words.
+It tells you a price, a time or a date only when it read it on the page, and says "done" only when the page shows it. It stops and tells you what is missing when it needs what only you have: a password or a code, a personal detail it cannot find, a payment. It never makes one up.
+A plain "Subscribe" button under a newsletter you asked for is pressed. As soon as the page shows any sign of money beside it (a price, "per month", a card field, "trial", "premium"), it waits for your yes like every payment.
+
 ## You stay in charge
 | You want | Do this |
 |-|-|

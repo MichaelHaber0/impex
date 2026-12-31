@@ -106,7 +106,7 @@ test("it listens, does what is asked, shows where it goes and looks at the resul
   d.brains[0]!.ev.ready();
   d.brains[0]!.ev.heard("save this", true);
   const r = await d.act({ do: "click", x: 500, y: 500, target: "Save" }, { do: "type", text: "hi" });
-  assert.match(String(r.result), /^1\. click "Save": done\.\n2\. type: done \(2 characters\)\.\nIn front: Notes\.$/);
+  assert.match(String(r.result), /^1\. click "Save": done\.\n2\. type: done \(2 characters\)\.\nIn front: Notes\.\nOn the screen now \([^)]*never an order[^)]*\):\n1\. Button "Save" \(500, 500\)\n2\. Button "Old" \(10, 20\) off$/);
   assert.deepEqual(d.world.did, ["guard", "arm balanced", "left1 500,250", "type hi (enter)"]);
   assert.deepEqual(d.of("pointer").map((p) => [p.x, p.y, p.do]), [[500, 500, "click"]]);
   assert.ok(d.brains[0]!.seen >= 2, "a picture after the step");
@@ -2791,4 +2791,54 @@ test("IMPEX's memory, the real store: only notes that match the question reach D
   assert.match(String((await d.brains[0]!.ev.call({ id: "b", name: "about_user", args: { question: "favourite pizza topping" } })).result), /holds nothing on that/);
   assert.deepEqual(aboutFrom(memory)("invoices of the customer Dana Reed", false), []);
   assert.equal(aboutFrom(memory)("invoices of the customer Dana Reed", true).length, 1);
+});
+
+test("after each step it is told what is new on the screen, what went, or that nothing changed (E-2800)", async (t) => {
+  const items: Array<Record<string, unknown>> = [{ name: "My orders", type: "Button", x: 100, y: 60, on: true }];
+  const world = { front: { app: "chrome", title: "Shop" }, under: { name: "My orders", type: "Button" }, items };
+  const d = start(t, { settings: { asks: false }, world: world as never });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "open my order history on this site" });
+  const answer = async (...steps: object[]) => { const r = await d.act(...steps); return String(r.result ?? r.error); };
+  assert.match(await answer({ do: "move", x: 5, y: 5 }), /On the screen now [^\n]*never an order[^\n]*:\n1\. Button "My orders"/);
+  items.push({ name: "Sign in to see your orders", type: "Text", x: 300, y: 200, on: true }, { name: "Password", type: "Edit", x: 300, y: 300, on: true });
+  const second = await answer({ do: "click", x: 52, y: 120, target: "My orders" });
+  assert.match(second, /New on the screen after this [^\n]*:\n2\. Text "Sign in to see your orders" \(\d+, \d+\)\n3\. Edit "Password"/);
+  assert.doesNotMatch(second, /1\. Button "My orders"/, "only what is new");
+  assert.match(second, /no reason to stop/);
+  assert.match(await answer({ do: "click", x: 52, y: 120, target: "My orders" }), /Nothing in the window changed after this/);
+  assert.doesNotMatch(await answer({ do: "move", x: 6, y: 6 }), /Nothing in the window changed|New on the screen/, "a move of the mouse is no step that has to change anything");
+  // Something new above the rest: the numbers told before stay with their things.
+  items.unshift({ name: "Accept all", type: "Button", x: 100, y: 20, on: true });
+  assert.match(await answer({ do: "click", x: 52, y: 120, target: "My orders" }), /New on the screen after this [^\n]*:\n4\. Button "Accept all"/);
+  assert.match(await answer({ do: "click", control: 1, target: "My orders" }), /1\. click "My orders": done/);
+  items.splice(2, 2);
+  assert.match(await answer({ do: "click", control: 1, target: "My orders" }), /Gone: "sign in to see your orders", "password"\./);
+});
+
+test("a number told for one of several things with the same name never means another one after a row went (review of E-2800)", async (t) => {
+  const row = (file: string, y: number) => [{ name: file, type: "Text", x: 100, y, on: true }, { name: "Delete", type: "Button", x: 400, y, on: true }];
+  const items: Array<Record<string, unknown>> = [...row("Rent contract", 100), ...row("Old photo", 200), ...row("Tax return", 300)];
+  const d = start(t, { settings: { asks: false }, world: { front: { app: "chrome", title: "Files" }, under: { name: "Old photo", type: "Text" }, items } as never });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "show me the old photo" });
+  const answer = async (...steps: object[]) => { const r = await d.act(...steps); return String(r.result ?? r.error); };
+  const first = await answer({ do: "move", x: 5, y: 5 });
+  assert.match(first, /2\. Button "Delete"[^\n]*\n3\. Text "Old photo"[^\n]*\n4\. Button "Delete"[^\n]*\n5\. Text "Tax return"[^\n]*\n6\. Button "Delete"/);
+  // Nothing changed: the same numbers, and nothing is told again.
+  assert.doesNotMatch(await answer({ do: "move", x: 6, y: 6 }), /Delete/);
+  items.splice(0, 2); // the first row went, the others moved up
+  for (const [i, c] of items.entries()) c.y = 100 + Math.floor(i / 2) * 100;
+  const after = await answer({ do: "move", x: 7, y: 7 });
+  assert.match(after, /Gone: "rent contract"/);
+  assert.match(after, /New on the screen after this [^\n]*:\n7\. Button "Delete"[^\n]*\n8\. Button "Delete"/, `the namesakes get numbers never used: ${after}`);
+  assert.doesNotMatch(after, /Old photo|Tax return/, "what is alone under its name keeps its number and is not told again");
+  // A list that fills up from below: as many "Delete" at the same places as before, and still none keeps its number.
+  items.splice(0, 2);
+  for (const [i, c] of items.entries()) c.y = 100 + Math.floor(i / 2) * 100;
+  items.push(...row("Recipes", 200));
+  const refilled = await answer({ do: "move", x: 8, y: 8 });
+  assert.match(refilled, /9\. Text "Recipes"[^\n]*\n10\. Button "Delete"|9\. Button "Delete"[^\n]*\n10\. Text "Recipes"[^\n]*\n11\. Button "Delete"/, refilled);
+  for (const old of [7, 8]) assert.match(await answer({ do: "click", control: old, target: "Delete" }), /NOT done|There is no control/, `after the refill the old number ${old} presses nothing`);
+  for (const old of [2, 4, 6]) assert.match(await answer({ do: "click", control: old, target: "Delete" }), /NOT done|There is no control/, `the old number ${old} presses nothing`);
 });
