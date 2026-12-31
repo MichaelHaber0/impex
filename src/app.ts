@@ -209,7 +209,8 @@ import { BUSINESS_GROUP, businessTools } from "./business-os/tools.ts";
 import { RESEARCH_GROUP, researchTools } from "./research/tools.ts";
 import { createResearchCache } from "./research/cache.ts";
 import { createKnowledgeStore, type KnowledgeStore } from "./knowledge/store.ts";
-import { KNOWLEDGE_DESCRIPTION, KNOWLEDGE_GROUP, knowledgeFits, knowledgeHint, knowledgeTools } from "./knowledge/tools.ts";
+import { KNOWLEDGE_DESCRIPTION, KNOWLEDGE_GROUP, VIDEO_WORDS, knowledgeFits, knowledgeHint, knowledgeTools } from "./knowledge/tools.ts";
+import { videoLearning } from "./knowledge/video.ts";
 import { teacherWithMemory, sharedKnowledge, type SharedKnowledge } from "./knowledge/shared.ts";
 import { connectProviders } from "./business-os/connect.ts";
 import type { Providers as BusinessProviders } from "./business-os/runtime.ts";
@@ -1043,6 +1044,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const contacts = reloading(path.join(config.dataDir, "contacts.json"), () => createContactStore(path.join(config.dataDir, "contacts.json"), now));
   const people = reloading(path.join(config.dataDir, "people.json"), () => createPeople(path.join(config.dataDir, "people.json"), contacts));
   const knowledge = reloading(path.join(config.dataDir, "knowledge.json"), () => createKnowledgeStore(path.join(config.dataDir, "knowledge.json"), now, (detail) => logger.warn("knowledge_file", { detail })));
+  const videos = videoLearning({ now });
   const proposals = createProposalStore(path.join(config.dataDir, "skill-proposals.json"), now);
   // The starter lessons and the built-in skills come with self-improvement (ADR-0021, ADR-0025).
   const insights = reloading(path.join(config.dataDir, "insights.json"), () => createInsightStore(path.join(config.dataDir, "insights.json"), now, { seed: config.selfImprove }));
@@ -1586,13 +1588,13 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const tools = createToolRegistry([
     ...ruleTools(directives, { now, businesses: () => businessIds() }),
     ...research.tools, ...knowledgeTools({
-      store: knowledge, ledgerFor: research.ledgerFor, now,
+      store: knowledge, ledgerFor: research.ledgerFor, now, otherSources: videos.sourcesFor,
       async readSource(url, ctx) {
         const l = research.ledgerFor(ctx.sessionId), before = l.sources.length;
         await research.tools[0]!.run({ url }, ctx);
         return l.source(url) ?? (l.sources.length > before ? l.sources.at(-1) : undefined); // a redirect files it under where it landed
       },
-    }),
+    }), videos.tool,
     ...authzTools(standing, { now, knows: (kind, id) => (kind === "mission" ? goalsRef?.get(id)?.title : kind === "job" && id.startsWith("maint-") ? maintenance.get(id.slice(6))?.name : schedule.list().find((j) => j.id === id)?.objective) }),
     ...muteTools(mutes, RULES_GROUP),
     ...businessTools(businessOs, { origin: () => (currentTaskOrigin()?.unattended ? "agent" : "owner") }),
@@ -2038,7 +2040,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       // "dog" is an answer while a quiz waits for one (ADR-0437).
       const wanted = [...new Set([...groupsFor(objective, tools.groups()), ...(cards.asking(now()) ? [STUDY_GROUP] : [])])];
       // What was studied before is at hand when notes fit the request, and when it is research (what is learned gets kept): ADR-0509.
-      if (wanted.includes(RESEARCH_GROUP) || knowledgeFits(knowledge, objective, { includePrivate: true })) wanted.push(KNOWLEDGE_GROUP);
+      if (wanted.includes(RESEARCH_GROUP) || VIDEO_WORDS.test(objective) || knowledgeFits(knowledge, objective, { includePrivate: true })) wanted.push(KNOWLEDGE_GROUP);
       return [...wanted, ...makerGroups(objective, wanted, tools.groups())];
     },
     command: async (text, { freeOnly, sessionId }) => slashGoal(goals, text, { now, freeOnly, sessionId, maxRounds: config.goals.maxRounds, halted: () => Boolean(halt.refusal("background")), elsewhere: () => Boolean(cloudRunner) && executionMode() === "cloud" })
@@ -2157,7 +2159,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const closers: Array<() => void> = [() => talk.close(), () => dive.close(), () => clearInterval(wordWatch), () => pcNews?.stop(), () => guardrails.stop(), () => calls.close(), () => clearInterval(quietTimer), () => courier.stop(), () => proactive.stop(), () => sessionLog?.stop(), () => connections.close(), () => account.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), ...siteClosers, () => maintenanceJob.stop(), () => { processes.stopAll(); releaseOwn(protect.dataDir!); forgetDoor(); }];
   let closed = false;
   // Documents (ADR-0073): Word and web pages by code; PDFs printed by IMPEX's own Chrome.
-  tools.add(ownFileTools({ dataDir: config.dataDir, workspace: path.resolve("workspace"), host: hostOn, ask: (req) => router.complete(req), hear: () => voice.canTranscribe() ? (a, m, s) => voice.transcribe(a, m, s) : undefined }));
+  tools.add(ownFileTools({ dataDir: config.dataDir, workspace: path.resolve("workspace"), host: hostOn, ask: (req) => router.complete(req), hear: () => voice.canTranscribe() ? (a, m, s) => voice.transcribe(a, m, s) : undefined, watched: videos.watched }));
   tools.describeGroup(EDIT_GROUP, EDIT_DESCRIPTION);
   tools.add([transcribeTool({ workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, transcribe: (a, m, s) => voice.transcribe(a, m, s), can: () => voice.canTranscribe() })]);
   tools.add([compareTool({ workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, windows: platform === "win32", ...(hostOn ? { exec: hostShell } : {}) })]);

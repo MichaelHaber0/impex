@@ -27,6 +27,8 @@ export interface OwnFiles {
   ask: AskModel;
   /** Writes down what is said; undefined where that is not set up. */
   hear: () => ((audio: Buffer, mime: string, signal?: AbortSignal) => Promise<string>) | undefined;
+  /** A video was looked at and heard: files it as a source for what is learned from it and gives its number (ADR-0510). */
+  watched?: (sessionId: string | undefined, name: string, text: string) => string;
 }
 
 export function ownFileTools(o: OwnFiles): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -68,7 +70,8 @@ export function ownFileTools(o: OwnFiles): Tool<any>[] { // eslint-disable-line 
         }
       }
       parts.push(await heard(bytes, film.sound, film.long, ctx.signal));
-      return { text: `${name}\n${parts.join("\n\n")}`, private: true };
+      const took = parts.join("\n\n"), n = film.pictures || film.sound ? o.watched?.(ctx.sessionId, name, took) : undefined;
+      return { text: `${name}\n${took}${n ? `\n\n[Filed as video ${n}: what it teaches can be kept with knowledge_keep, sources ["${n}"]. It was seen at single moments and heard, not watched through.]` : ""}`, private: true };
     },
   };
   const heard = async (bytes: Buffer, sound: boolean, long: number, signal: AbortSignal): Promise<string> => {

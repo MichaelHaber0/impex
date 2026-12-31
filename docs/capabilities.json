@@ -2079,7 +2079,7 @@
    },
    "gaps": "No answer of a real ChatGPT or Claude was pasted yet."
   },
- {
+  {
    "id": "compare-documents",
    "area": "operations",
    "name": "What changed between two documents, on both lines (ADR-0436)",
@@ -2286,7 +2286,28 @@
     "E-2827",
     "E-2828"
    ],
-   "gaps": "Run live on keyless free models in a container on 2026-12-31 (docs/evals/learning-live-2026-12-31.md); not seen on the owner's PC or the server. Dive's own session does not call the store yet, only its teacher does. No search by meaning, no videos, no try recorded from step records."
+   "gaps": "Run live on keyless free models in a container on 2026-12-31: the learn-then-apply job failed in runs 1 and 2 and passed in run 3, the keeps-only-what-it-read job passed twice (docs/evals/learning-live-2026-12-31.md). Not seen on the owner's PC or the server. Dive's own session does not call the store yet, only its teacher does. No search by meaning, no try recorded from step records."
+  },
+  {
+   "id": "knowledge-videos",
+   "area": "memory",
+   "name": "IMPEX learns from a video's address (YouTube data, transcript with times) and says whether it read the transcript or only the title (ADR-0510)",
+   "status": "experimental",
+   "paths": [
+    "src/knowledge/video.ts",
+    "src/tools/builtin/own-files.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/knowledge-video.test.ts"
+    ]
+   },
+   "issues": [
+    "E-2829",
+    "E-2830",
+    "E-2831"
+   ],
+   "gaps": "Mocked tests only (stub fetch). From the cloud container YouTube answers 429, so only the metadata path was seen with the real site. No real transcript was read by IMPEX yet, no model used the tool in a conversation. No frames of a YouTube video; other video sites give metadata only."
   }
  ]
 }

@@ -338,8 +338,13 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   note has earned (tested, verified, supported, unverified, disputed, failed) and its confidence; a weaker source never overwrites a
   stronger note, another version is its own note, an old note says so. When notes fit a request the prompt gets one code-built line
   and the group `knowledge`; the text comes only through `knowledge_find` (untrusted, like the page). `GET /v1/knowledge` lists
-  everything. Live on keyless free models 2026-12-31 (`npm run eval:learning:live`); not on the PC or the server yet. No search by
-  meaning, no videos, and no try recorded from step records yet.
+  everything. Live on keyless free models 2026-12-31 (`npm run eval:learning:live`: the learn-then-apply job failed twice and passed
+  on the third run, `docs/evals/learning-live-2026-12-31.md`); not on the PC or the server yet. No search by meaning and no try
+  recorded from step records yet.
+- Learning from videos (ADR-0510, `src/knowledge/video.ts`): `learn_video` reads a YouTube video's own data and, when it has captions,
+  its transcript with times and its sections; the answer's first line says whether the transcript was read or only title and
+  description ("NOT watched"). A note can rest on a transcript ("v1") or on a file `watch_video` saw and heard, never on a title.
+  Mocked tests only; YouTube refuses data-centre addresses, so from the server a video is metadata only. No frames of a YouTube video.
 - Memory, research and mistakes (ADR-0255 to 0259, mocked, not deployed): notes have one of ten topics, say when they were last
   confirmed and, when old or unconfirmed, that they may be outdated or are an assumption (`src/shared/memory-topics.ts`);
   public accounts' notes can expire and are tested apart per account; a mistake fixed inside the same task becomes a four-part

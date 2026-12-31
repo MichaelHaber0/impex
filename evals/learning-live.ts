@@ -18,6 +18,7 @@ const notes = (e: Evidence) => {
   const k = onDisk(e);
   return [
     ...k.list().map((x) => `note ${x.id}: "${x.title}" [${x.subject}] ${k.standing(x)} ${k.confidence(x)}/100, grounded ${x.grounded ?? "-"}, sources ${x.sources.map((s) => `${s.publisher}${s.official ? " (official)" : ""}`).join(", ")}, used ${x.uses}`),
+    ...e.steps.filter((s) => !s.ok && /^(?:knowledge_|learn_video)/.test(s.tool)).map((s) => `refused ${s.tool} (sources ${JSON.stringify((s.input as { sources?: unknown } | null)?.sources ?? null)}): ${s.output.slice(0, 220)}`),
     ...e.replies.map((r, i) => `conversation ${i + 1}: ${r.steps.map((s) => `${s.tool}${s.ok ? "" : "!"}`).join(" ") || "no tool"}`),
   ];
 };

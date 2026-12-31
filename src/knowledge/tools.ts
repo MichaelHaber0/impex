@@ -37,6 +37,9 @@ export function copiedFrom(note: string, texts: readonly string[], run = 180): b
   return false;
 }
 
+/** A request that is about learning from a video: the group with learn_video comes up. */
+export const VIDEO_WORDS = /\b(?:youtube|youtu\.be|video (?:tutorial|lesson|course|lecture|walkthrough)|(?:tutorial|lecture|walkthrough|how-?to) video|(?:watch|learn from|study) (?:a|an|the|this|that|some) (?:\w+ )?video)/i;
+
 /** Do notes fit this request? */
 export const knowledgeFits = (store: KnowledgeStore, request: string, o: { includePrivate?: boolean } = {}): boolean => store.find(request, { limit: 1, ...o }).length > 0;
 
@@ -80,7 +83,7 @@ export function knowledgeTools(o: KnowledgeToolsOptions): Tool<any>[] { // eslin
     category: z.enum(KNOWLEDGE_CATEGORIES).describe("concept: what something is and how it works. skill: how to do a task. technical: commands, code patterns, APIs, configuration. troubleshooting: a problem, its cause, what fixes it and what does not. research: a finding with its evidence. experience: what was tried and how it went."),
     explanation: z.string().trim().min(40).max(1500).describe("In your own words: what it is, how it works, what it depends on, when it applies. Never copied text."),
     instructions: z.string().trim().max(3000).optional().describe("For something one does: prerequisites, numbered steps with exact commands or settings, the expected result, how to check it, common mistakes and their fix."),
-    sources: z.array(z.union([z.number().int().min(1), z.string().regex(/^(?:v\d+|https?:\/\/\S+)$/)])).max(8).optional().describe("Where it is from: source numbers of research_read, or the addresses of pages you read in this task. Only what was really read counts."),
+    sources: z.array(z.union([z.number().int().min(1), z.string().regex(/^(?:v\d+|https?:\/\/\S+)$/)])).max(8).optional().describe("Where it is from: the addresses of the pages you read in this task, or research_read's source numbers, or a video's number like 'v1'. Only what was really read counts."),
     from: z.enum(["practice", "owner"]).optional().describe("Without a source: practice = you found it out by doing it in this task; owner = he said it in his message."),
     tools: z.array(z.string().trim().min(1).max(40)).max(12).optional().describe("Programs or commands on the computer that it needs (node, git, Excel), not your own tools."),
     version: z.string().trim().max(20).optional().describe("The version of the subject it holds for, when instructions differ between versions."),
