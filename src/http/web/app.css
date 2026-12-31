@@ -244,6 +244,9 @@ details.trace summary:hover { color: var(--text); }
 
 /* ---------- cards: approvals, proposals ---------- */
 .card { border: 1px solid var(--line); background: var(--panel); border-radius: var(--radius); padding: 14px 16px; margin: 14px 0; box-shadow: var(--shadow); animation: pop .32s var(--ease); }
+.card.bring .grow { flex: 1 1 260px; min-width: 0; } .card.bring .why { margin: 0; } .card.bring .how { margin: 14px 0 6px; font-weight: 600; font-size: 14px; } .card.bring .said { margin-top: 10px; }
+.card.bring pre { margin: 0 0 8px; max-height: 150px; } .card.bring textarea { width: 100%; box-sizing: border-box; margin: 0 0 10px; border: 1px solid var(--line-2); background: var(--bg); color: var(--text); border-radius: 10px; padding: 9px 12px; font: 14px/1.5 inherit; resize: vertical; outline: 0; }
+.card.bring textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .card.ask { border-color: color-mix(in srgb, var(--warn) 60%, var(--line)); }
 @keyframes pop { from { opacity: 0; transform: scale(.97) translateY(6px); } to { opacity: 1; transform: none; } }
 .card h4 { margin: 0 0 4px; font-size: 15px; } .card .why { color: var(--dim); font-size: 13.5px; margin: 0 0 8px; }

@@ -42,6 +42,7 @@ export const WINDOW_PARITY: Record<string, Way> = {
   "/v1/vault": only("the vault's passphrase is typed in the window, never in a text; vault_status tells whether it is open"),
   "/v1/proposals": tools("proposals_show", "proposal_decide"),
   "/v1/memory/export": tools("memory_export"),
+  "/v1/memory/import": tools("memory_request", "bring_memory"),
   "/v1/backups": tools("data_backup"),
   "/v1/backups/": tools("data_backup"),
   "/v1/costs": tools("cost_report"),

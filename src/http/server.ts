@@ -59,6 +59,7 @@ import { GOOGLE_CALLBACK, GOOGLE_CONNECTOR, setupInput } from "../connections/se
 import { submitInput as observeSubmit } from "../observer/observer.ts";
 import { isUnfinished } from "../memory/tasks.ts";
 import { exportMemory } from "../memory/export.ts";
+import { BRING_PROMPT, HOW_TO_BRING_HERE, MOST_TEXT } from "../shared/memory-import.ts";
 import { backupFile, createBackup, listBackups, prepareRestore, restoreWaiting } from "../recovery/backup.ts";
 import { costReport, readUsage } from "../models/cost-report.ts";
 import { ModelError, PROVIDER_NAMES, STEER_PREFIX, type Reply } from "../orchestrator.ts";
@@ -98,6 +99,9 @@ export interface HttpServer {
 }
 
 const MAX_BODY = 64 * 1024;
+/** A pasted list of the most notes there may be, as JSON; more of it is not read anyway. */
+const MAX_IMPORT_BODY = 4 * MOST_TEXT;
+const memoryImport = z.union([z.object({ text: z.string().trim().min(1, "Paste the other assistant's answer first.").max(2 * MOST_TEXT) }).strict(), z.object({ undo: z.literal(true) }).strict()]);
 const MAX_IMAGE_BODY = 12 * 1024 * 1024;
 const MAX_AUDIO_BODY = 24 * 1024 * 1024;
 const HIS_YES = "Your yes to this counts only from IMPEX's own window or your phone. Open IMPEX from its desktop icon, or answer on your phone.";
@@ -687,6 +691,20 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         const at = Date.now();
         res.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "content-disposition": `attachment; filename="impex-memory-${new Date(at).toISOString().slice(0, 10)}.json"` });
         return void res.end(JSON.stringify(exportMemory(app.memory, at), null, 2));
+      }
+      // What ChatGPT, Claude or another assistant knew of him, from the Memory page (ADR-0503): the text to paste there, its answer, and undo.
+      // Read by rule like the chat's; here the list needs no first line, since nothing else is pasted into that box.
+      if (route === "/v1/memory/import") {
+        if (get) return send(res, 200, { how: HOW_TO_BRING_HERE, prompt: BRING_PROMPT, undoable: app.bring.undoable() });
+        if (!post) return send(res, 405, { error: "Use GET or POST." });
+        const b = await json(memoryImport, 'Body must be JSON: {"text": "the other assistant\'s answer"} or {"undo": true}.', MAX_IMPORT_BODY);
+        if (!b) return;
+        if ("undo" in b) {
+          const gone = app.bring.undo();
+          return gone === undefined ? send(res, 409, { error: "There is no import to undo." }) : send(res, 200, { said: `Took out ${gone} note${gone === 1 ? "" : "s"} of the last import.`, removed: gone, undoable: 0 });
+        }
+        const r = app.bring.save(b.text, { loose: true })!;
+        return send(res, 200, { said: r.said.replace(/ Say “undo the import”[^.]*\./, ""), saved: r.saved, known: r.known, left: r.left, undoable: app.bring.undoable() });
       }
       // Backups of what IMPEX knows (GitHub 303, ADR-0419): the list, a new one, one as a file to keep, and putting one back at a restart.
       if (route === "/v1/backups" || route.startsWith("/v1/backups/")) {

@@ -4,6 +4,8 @@ import { isSecret } from "../shortcuts/private.ts";
 import { claimsPermission } from "./permission-claim.ts";
 
 export const MOST_NOTES = 150, NOTE_CHARS = 300;
+/** No list of ${MOST_NOTES} lines is longer; what comes after is not read. */
+export const MOST_TEXT = 60_000;
 const START = "MEMORY FOR IMPEX", END = "END OF MEMORY";
 
 /** What they paste into the other assistant. */
@@ -44,29 +46,49 @@ const LETS_ACT = new RegExp([
 export interface BroughtNote { text: string; kind: "fact" | "preference" }
 export interface Brought { notes: BroughtNote[]; /** Lines that hold a password, a card or an ID number. */ secret: number; /** Lines that would tell IMPEX what it may do. */ orders: number; /** More than fit. */ over: number }
 
-/** Whether this text holds such an answer. */
-export const holdsBrought = (text: string): boolean => text.includes(START) && text.split("\n").some((l) => l.length < 60 && l.replace(/[*_#>`:\s]+/g, " ").trim() === START);
+/** Whether this text holds such an answer. Assistants write the first line in their own capitals now and then. */
+export const holdsBrought = (text: string): boolean => /memory for impex/i.test(text) && text.split("\n").some((l) => l.length < 60 && l.replace(/[*_#>`:\s]+/g, " ").trim().toUpperCase() === START);
+
+// A list without the first line (E-2780), which only the Memory page reads: what ChatGPT shows under "Saved memories", what Claude calls its
+// memory summary, or an export somebody made for another assistant. There a line is a sentence about them, and talk to them is left out.
+const TALK = /^(?:i|i['’](?:m|ve|ll|d)|let me|if you|here(?:['’]s| is| are)?|sure|certainly|of course|absolutely|okay|ok|that(?:['’]s| is)|this is|these are|is there|would you|do you|feel free|note|below|above|hope|happy to|got it|done)\b/i;
+const NO_SUBJECT = /^(?:is|has|lives?|works?|prefers?|wants?|likes?|loves?|uses?|runs?|owns?|plays?|studies|speaks?|enjoys?|dislikes?|hates?|needs?|plans?|was|goes|does|did|always|never|usually|often|sometimes|currently|recently)\b/i;
+const HOW_TO_ANSWER = /\b(?:prefers?|likes?|wants?|dislikes?|hates?|(?:does not|doesn['’]t) (?:like|want))\b[^.]*\b(?:answers?|responses?|replies|reply|explanations?|tone|format\w*|bullet\w*|emojis?|spelling|units|summar\w+|concise|brief|detailed|preamble|code examples?)\b/i;
+/** A line of such a list as a sentence about "the user", which is how the others are written. */
+function aboutThem(line: string): string {
+  if (/^user(?=['’]s\b|\b)/i.test(line)) return `The ${line[0]!.toLowerCase()}${line.slice(1)}`;
+  if (/^(?:she|he)\b/i.test(line)) return line.replace(/^\S+/, "The user");
+  return NO_SUBJECT.test(line) ? `The user ${line[0]!.toLowerCase()}${line.slice(1)}` : line;
+}
+export interface ReadsBrought { /** They pasted it where only such a list goes (the Memory page): it is one, with or without its first line. */ loose?: boolean }
 
 /** The notes in it; undefined when it holds none. */
-export function readBrought(text: string): Brought | undefined {
-  if (!holdsBrought(text)) return undefined;
+export function readBrought(text: string, o: ReadsBrought = {}): Brought | undefined {
+  const marked = holdsBrought(text);
+  if (!marked && !o.loose) return undefined;
   const out: Brought = { notes: [], secret: 0, orders: 0, over: 0 }, had = new Set<string>();
-  let on = false;
-  for (const raw of text.split(/\r?\n/)) {
+  let on = !marked;
+  for (const raw of text.slice(0, MOST_TEXT).split(/\r?\n/)) {
     const bare = raw.replace(/[*_#>`]/g, "").trim();
-    if (bare.startsWith(START)) { on = true; continue; }
-    if (bare.startsWith(END)) break;
+    if (bare.toUpperCase().startsWith(START)) { on = true; continue; }
+    if (bare.toUpperCase().startsWith(END)) break;
     if (!on || !bare) continue;
-    const m = /^(?:[-•–]\s*|\d{1,3}[.)]\s+)?(?:\[[^\]]{0,30}\]\s*(?:[-–:]\s*)?)?(?:(fact|preference)s?\s*:\s*)?(.+)$/i.exec(bare);
-    const said = m?.[2]?.replace(/\p{C}/gu, " ").replace(/\s+/g, " ").trim() ?? "";
-    if (said.length < 8 || !/\s/.test(said) || /:$/.test(said)) continue; // a heading
-    const key = said.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-    if (had.has(key)) continue;
-    had.add(key);
-    if (isSecret(said)) out.secret++;
-    else if (claimsPermission(said) || LETS_ACT.test(said.normalize("NFKC"))) out.orders++;
-    else if (out.notes.length >= MOST_NOTES) out.over++;
-    else out.notes.push({ text: said.length > NOTE_CHARS ? `${said.slice(0, NOTE_CHARS - 1)}…` : said, kind: m?.[1]?.toLowerCase() === "preference" ? "preference" : "fact" });
+    if (!marked && (/^\s*(?:#{1,6}\s|\*\*[^*]+\*\*:?\s*$)/.test(raw) || (bare.split(/\s+/).length <= 3 && !/[.!?]$/.test(bare)))) continue; // a heading
+    const m = /^(?:[-•–]\s*|\d{1,3}[.)]\s+)?(?:\[[^\]]{0,30}\]\s*(?:[-–:]\s*)?)?(?:(fact|preference)s?\s*(?::|\s[-–—](?=\s))\s*)?(.+)$/i.exec(bare);
+    const whole = m?.[2]?.replace(/\p{C}/gu, " ").replace(/\s+/g, " ").trim() ?? "";
+    // Without the first line it may be running text: one sentence is one note there.
+    for (const piece of marked || whole.length <= 120 ? [whole] : whole.split(/(?<=[.!?])\s+(?=\p{Lu})/u)) {
+      if (piece.length < 8 || !/\s/.test(piece) || /:$/.test(piece) || (!marked && TALK.test(piece))) continue; // a heading, or talk to them
+      const said = marked ? piece : aboutThem(piece);
+      const key = said.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+      if (had.has(key)) continue;
+      had.add(key);
+      // Judged as it was written and as it is kept: a first word put in front must not hide what a rule looks for at the start.
+      if (isSecret(said)) out.secret++;
+      else if ([piece, said].some((s) => claimsPermission(s) || LETS_ACT.test(s.normalize("NFKC")))) out.orders++;
+      else if (out.notes.length >= MOST_NOTES) out.over++;
+      else out.notes.push({ text: said.length > NOTE_CHARS ? `${said.slice(0, NOTE_CHARS - 1)}…` : said, kind: m?.[1] ? (m[1].toLowerCase() === "preference" ? "preference" : "fact") : HOW_TO_ANSWER.test(said) ? "preference" : "fact" });
+    }
   }
   return out;
 }
@@ -82,3 +104,5 @@ const leftOut = (b: Brought) => [
   b.over ? ` ${b.over} more did not fit; ${MOST_NOTES} is the most at once.` : "",
 ].join("");
 export const HOW_TO_BRING = "Copy the text below and paste it into ChatGPT, Claude or whichever assistant you used. Then copy its whole answer and send it to me here. I keep the facts and leave out passwords and numbers.";
+/** The same on the Memory page, where the answer goes into a box. */
+export const HOW_TO_BRING_HERE = "Copy the text below and paste it into ChatGPT, Claude or whichever assistant you used. Then copy its whole answer into the box. IMPEX keeps the facts and leaves out passwords and numbers.";

@@ -2066,18 +2066,20 @@
   {
    "id": "bring-memory",
    "area": "operations",
-   "name": "What ChatGPT or Claude knows brought over, on both lines (ADR-0451)",
+   "name": "What ChatGPT or Claude knows brought over, on both lines and on the app's Memory page (ADR-0451, ADR-0503)",
    "status": "partially-verified",
    "paths": [
     "src/shared/memory-import.ts",
+    "src/memory/bring.ts",
     "src/tools/builtin/own-files.ts"
    ],
    "checks": {
     "units": [
-     "test/unit/edit-files.test.ts"
+     "test/unit/edit-files.test.ts",
+     "test/unit/memory-import-adr0503.test.ts"
     ]
    },
-   "gaps": "No answer of a real ChatGPT or Claude was pasted yet."
+   "gaps": "Answers written to the shape of real ones (test/fixtures/memory-import/); none of a live ChatGPT or Claude was pasted. The page was tried in a headless Chrome, not in the installed app."
   },
  {
    "id": "compare-documents",

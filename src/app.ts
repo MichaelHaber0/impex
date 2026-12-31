@@ -118,6 +118,7 @@ import { LINKS_DESCRIPTION, LINKS_GROUP, LOOKUP_DESCRIPTION, LOOKUP_GROUP, looku
 import { SONG_DESCRIPTION, SONG_GROUP, songCall, songCheck, SongDesk, songTool } from "./tools/builtin/song.ts";
 import { bringMemoryTools, EDIT_DESCRIPTION, EDIT_GROUP, ownFileTools } from "./tools/builtin/own-files.ts";
 import { asksToBring } from "./shared/memory-import.ts";
+import { type Bringer, createBringer } from "./memory/bring.ts";
 import { LIBRARY_DESCRIPTION, LIBRARY_GROUP, libraryTools } from "./tools/builtin/library.ts";
 import { imageTools } from "./tools/builtin/image.ts";
 import { officeTools } from "./tools/builtin/office.ts";
@@ -279,6 +280,8 @@ export interface App {
   router: Router;
   logger: Logger;
   memory: MemoryStore;
+  /** What another assistant knew of him, brought over and taken out again: the chat and the Memory page share it (ADR-0503). */
+  bring: Bringer;
   /** Saved procedures (data/skills.json). */
   skills: SkillStore;
   /** Skill and lesson drafts from reflection, waiting for Michael (ADR-0019, ADR-0021). */
@@ -1548,6 +1551,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     system, messages: [{ role: "user", text, untrusted: true, ...(secret ? { privateData: true } : {}) }], tools: [], maxTokens, sessionId, signal, strongFirst: true, freeOnly: true,
     maxRateLimitWaitMs: 15_000, ...(secret ? { privateData: true, privateAlways: true } : {}),
   });
+  const bring = createBringer({ memory, file: path.join(config.dataDir, "memory-import.json") });
   const hisWords = (): string => { const o = currentTaskOrigin(); return withoutSteer(o?.unattended ? o.objective ?? "" : o?.said[0] ?? ""); };
   // Research ledger (ADR-0256): sources read, claims checked against their quotes, one ledger per conversation.
   const research = researchTools({ cache: createResearchCache({ file: path.join(config.dataDir, "research-cache.json"), now, warn: (detail) => logger.warn("research_cache", { detail }) }), now });
@@ -1581,7 +1585,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...authzTools(standing, { now, knows: (kind, id) => (kind === "mission" ? goalsRef?.get(id)?.title : kind === "job" && id.startsWith("maint-") ? maintenance.get(id.slice(6))?.name : schedule.list().find((j) => j.id === id)?.objective) }),
     ...muteTools(mutes, RULES_GROUP),
     ...businessTools(businessOs, { origin: () => (currentTaskOrigin()?.unattended ? "agent" : "owner") }),
-    getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), ...ownerMakers({ dataDir: config.dataDir, said: hisWords }), humanizeTool({ ask: humanAsk("humanize"), said: hisWords, group: WRITING_GROUP }), ...bringMemoryTools({ memory, said: hisWords }), getWeather, createWebSearch({ agentSearch: true, encyclopedia: true, ...searchService }), fetchUrl,
+    getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), ...ownerMakers({ dataDir: config.dataDir, said: hisWords }), humanizeTool({ ask: humanAsk("humanize"), said: hisWords, group: WRITING_GROUP }), ...bringMemoryTools({ bring, said: hisWords }), getWeather, createWebSearch({ agentSearch: true, encyclopedia: true, ...searchService }), fetchUrl,
     ...memoryTools(memory, undefined, { crossProject: () => config.crossProjectLinks, talk, privateOpen: () => settings.get().privateRouting === "off" }), ...contactTools(contacts), ...ownerPeopleTools(people, contacts).map(restrain),
     ...contactFileTools({ store: contacts, people, workspace: path.resolve("workspace"), keep(f) {
       const name = artifactName(f.name), kept = storeArtifact(config.dataDir, { name, bytes: f.bytes, contentType: f.mime, tenant: "owner" });
@@ -2276,7 +2280,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   });
 
   const app: App = {
-    dive, config, folderPlaces, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workspaces: workspaceStore.forTenant("owner"), workspaceOutputs, halt, workflows, vault, tools, modelPlan, grants,
+    dive, config, folderPlaces, machines, orchestrator, usage, router, logger, memory, bring, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workspaces: workspaceStore.forTenant("owner"), workspaceOutputs, halt, workflows, vault, tools, modelPlan, grants,
     get providers() { return registry.ids(); }, inbox, notifier, quiet, byEmail, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, people, changes, sendLater, followUps, lookFor, bills, records, meetings: meetingStore, dueTodos: () => { for (const s of [lists, people]) sayDueTodos(s, schedule, now()); sayHabitNudges(records, schedule, now()); }, webPush, approvals, askMichael, settings, autonomy, voice, calls, browser, connections, connectionSetup, observer,
     mailAccounts, processes, hands, contactNamed: (name) => contacts.resolve(name), contactPhoneConfirmed: (id, number) => contacts.confirmPhone(id, number),
     ...(pcControl ? { pcControl } : {}),

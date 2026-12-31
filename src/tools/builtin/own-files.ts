@@ -3,10 +3,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import { type MemoryStore, supersedes } from "../../memory/store.ts";
 import { toSpeechM4a } from "../../public/media.ts";
 import { readChecked } from "../../shell/opened.ts";
-import { BRING_PROMPT, HOW_TO_BRING, readBrought, saidOfBrought } from "../../shared/memory-import.ts";
+import { BRING_PROMPT, HOW_TO_BRING } from "../../shared/memory-import.ts";
+import type { Bringer } from "../../memory/bring.ts";
 import { filmInfo, moments } from "../../shared/video.ts";
 import { NotAttempted } from "../outcome.ts";
 import type { Risk, Tool } from "../registry.ts";
@@ -86,8 +86,7 @@ export function ownFileTools(o: OwnFiles): Tool<any>[] { // eslint-disable-line 
 }
 
 /** What another assistant knows of Michael, kept as notes. `said`: his own message, where the pasted list stands. */
-export function bringMemoryTools(o: { memory: MemoryStore; said: () => string }): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
-  let last: string[] = [];
+export function bringMemoryTools(o: { bring: Bringer; said: () => string }): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   const none = z.object({}).strict(), input = z.object({ action: z.enum(["save", "undo"]) }).strict();
   return [
     {
@@ -101,23 +100,13 @@ export function bringMemoryTools(o: { memory: MemoryStore; said: () => string })
       description: "save: keep the list another assistant wrote about Michael, which he has just pasted here (it begins with MEMORY FOR IMPEX). It is read from his message by itself. undo: take the last one out again.",
       async run({ action }) {
         if (action === "undo") {
-          if (!last.length) throw new NotAttempted("There is no import from this session to undo. Single notes are deleted with forget or on the Memory page.");
-          const gone = last.filter((id) => o.memory.remove(id)).length;
-          last = [];
+          const gone = o.bring.undo();
+          if (gone === undefined) throw new NotAttempted("There is no import to undo. Single notes are deleted with forget or on the Memory page.");
           return `Took out ${gone} notes of the last import.`;
         }
-        const b = readBrought(o.said());
-        if (!b) throw new NotAttempted("His message holds no such list. It begins with a line MEMORY FOR IMPEX; memory_request gives him the text to paste.");
-        const made: string[] = [];
-        let known = 0;
-        for (const n of b.notes) {
-          const text = n.text.replace(/\bthe user(?=['’]s\b|\b)/gi, "Michael");
-          // What he told IMPEX himself stays: an older list from elsewhere never replaces it.
-          if (o.memory.current().some((m) => m.kind === n.kind && supersedes(text, m.text))) { known++; continue; }
-          try { const r = o.memory.add(text, n.kind, { source: "model", confidence: "strong" }); if (r.created) made.push(r.item.id); else known++; } catch { b.secret++; }
-        }
-        last = made;
-        return saidOfBrought(b, made.length, known, "Say “undo the import” and I take them out again.");
+        const r = o.bring.save(o.said());
+        if (!r) throw new NotAttempted("His message holds no such list. It begins with a line MEMORY FOR IMPEX; memory_request gives him the text to paste, and the Memory page in Settings reads a list without that line.");
+        return r.said;
       },
     } satisfies Tool<z.infer<typeof input>>,
   ];

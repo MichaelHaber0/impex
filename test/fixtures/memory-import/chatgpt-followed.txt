@@ -1,0 +1,26 @@
+Here's everything I have saved about you, formatted for transfer:
+
+```text
+MEMORY FOR IMPEX
+fact: The user's name is Sam Rivera.
+fact: The user lives in Austin, Texas.
+fact: The user works as a product designer at a small fintech startup.
+fact: The user has a partner named Jordan and a dog named Biscuit.
+fact: The user's birthday is March 14.
+fact: The user is training for a half marathon in October 2026.
+fact: The user is building a budgeting app called Pennywise in React Native and TypeScript.
+fact: The user uses a MacBook Pro and an iPhone 15.
+fact: The user is vegetarian and allergic to peanuts.
+fact: The user is learning Spanish and practices about 20 minutes a day.
+fact: The user runs a small Etsy shop that sells risograph prints.
+fact: The user's project sends its customers a reminder email every Monday.
+fact: The user approves design changes for the mobile team at work.
+fact: The user's sister Elena lives in Denver and has two kids.
+preference: The user prefers concise answers with bullet points.
+preference: The user likes code examples in TypeScript.
+preference: The user does not like emojis in answers.
+preference: The user wants metric units as well as imperial ones.
+END OF MEMORY
+```
+
+Let me know if you'd like me to reformat this or add anything else!

@@ -1,0 +1,17 @@
+```
+MEMORY FOR IMPEX
+fact: The user is a high school chemistry teacher in Portland, Oregon.
+fact: The user is called Priya and goes by "Pri".
+fact: The user has two children, Arjun (9) and Meera (6).
+fact: The user is writing a lab manual for an AP Chemistry class.
+fact: The user is planning a family trip to Kerala in December.
+fact: The user plays the cello in a community orchestra.
+fact: The user's school uses Google Classroom and Canvas.
+fact: The user has a cat called Mole.
+preference: The user prefers direct answers without a long preamble.
+preference: The user wants explanations at a level a 16-year-old can follow when it is for class.
+preference: The user prefers British spelling.
+END OF MEMORY
+```
+
+I've only included what you told me directly or what is saved in my memory. I left out a few things I was unsure about.
