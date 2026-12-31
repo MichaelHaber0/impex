@@ -152,7 +152,7 @@ let pretend: BrainEvents | undefined;
 const store = createDiveStore(tmp);
 store.change({ mode: "live", asks: false, modelSpeed: level, ...(essay ? { human: true } : {}) });
 const session = openDive("probe", { screen: { x: 0, y: 0, w: 1920, h: 1040 }, screens: 1, own: [] }, {
-  store, logger, autonomy: () => "full", halted: () => undefined, hands: () => hands, ...(level === "careful" && !dry ? { think } : {}), ...(essay && !dry ? { humanize: (text: string, signal: AbortSignal, _secret: boolean, keep: readonly string[]) => { print("first text", JSON.stringify(text)); return humanize(groqAsk, text, { signal, keep }); } } : {}),
+  store, logger, autonomy: () => "full", halted: () => undefined, hands: () => hands, ...(!dry && groq ? { think } : {}), ...(essay && !dry ? { humanize: (text: string, signal: AbortSignal, _secret: boolean, keep: readonly string[]) => { print("first text", JSON.stringify(text)); return humanize(groqAsk, text, { signal, keep }); } } : {}),
   live(setup, tools, ev) {
     if (dry) { pretend = ev; return { kind: "live", hear() {}, micOff() {}, see() {}, tell() {}, close() {} }; }
     const events: BrainEvents = { ...ev, call: async (c) => { if (++acts > 80) { why = "80 acts"; over = true; } const t = Date.now(), r = await ev.call(c); print(c.name, JSON.stringify(c.args).slice(0, 400), "->", JSON.stringify(r).slice(0, 200), `(${Date.now() - t} ms)`); return r; }, said: (text, done) => { if (text) print("said", text); ev.said(text, done); } };
