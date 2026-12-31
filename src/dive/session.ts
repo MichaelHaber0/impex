@@ -1050,7 +1050,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       // What it did, without a word of what stood there: a fault on the owner's PC left no trace at all (2026-12-29).
       if (resting) return { error: PAUSED };
       parts.logger.info("dive_act", { steps: wanted.map((s) => s.do).join(" ").slice(0, 200), done: out.done, all: out.all, goal: goal.on ? (goal.byItself ? "own" : "asked") : "none", brain: brain?.kind ?? "none", tokens: perMinute() });
-      await sleep(350); // what a click opens needs a moment to be there
+      await sleep(tookAnswer ? 80 : 350); // what a click opens needs a moment to be there; an answer the window shows as chosen opened nothing
       const lines = [...out.lines, ...(written ? ["IMPEX wrote your text again so that it sounds human. What it typed differs from yours on purpose: leave it as it stands."] : [])];
       if (out.front?.title && !isPasswordWindow(out.front)) lines.push(`In front: ${out.front.title.slice(0, 120)}.${where(out.front)}`);
       const none = brain?.kind === "private" ? undefined : await look(undefined, wanted.some((s) => s.do === "open")); // it may open on any screen
@@ -1071,7 +1071,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         tellJob();
         const doubted = doubtsNow();
         if (doubted) lines.push(doubted);
-        checkSoon(!view.open.length && !view.cut.length && !sheet.open().length);
+        checkSoon(!view.open.length && !view.cut.length);
       }
       if (aboutDue) { const notes = known(aboutDue); aboutDue = ""; if (notes) lines.push(`${ABOUT}\n${notes}`); } // fetched only here: for the model that gets this answer, with the setting as it is now
       // The live model's memory is short: without this it forgets in the middle what it is at, and stops.
@@ -1190,7 +1190,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       written: open.length && open.every((i) => items[i]!.type !== "RadioButton") ? open.map((i) => items[i]!.id ?? line(i)) : undefined };
   }
   const maybeNow = (maybe: readonly string[]) => `Perhaps without an answer (only guessed from the distances, an answer on two lines can look like this). Look at the picture and never change an answer that is right:\n${maybe.slice(0, 40).join("\n")}`;
-  const openNow = (open: readonly string[]) => `In view without an answer (the numbers work as control in act). Work them out and click the right answer of each question, all in one act. Never guess: read what is asked and all of its choices first:\n${open.slice(0, 40).join("\n")}`;
+  const openNow = (open: readonly string[]) => `In view without an answer (the numbers work as control in act). Work them out and click the right answer of each question, all in one act, with a scroll (amount 4) as its last step when no question is cut off. Never guess: read what is asked and all of its choices first:\n${open.slice(0, 40).join("\n")}`;
   /** The name they give belongs to another control of the list, or is a button's while the number is an answer's. */
   function otherThan(target: string, number: number): boolean {
     const plain = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim(), t = plain(target), it = listed.get(number)!, name = plain(it.name);
@@ -1212,6 +1212,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     doing(DOING[step.do] ?? "");
     pressed = undefined;
     aimed = undefined;
+    if (!tookAnswer) afterList = undefined;
+    tookAnswer = false;
     let way: { why?: string; amount?: number; at?: Point; aim?: Aim } | undefined = asksForAnswers() ? await onPage(step) : undefined;
     if (way?.why) return way;
     if (step.do === "click" || step.do === "double_click" || step.do === "right_click") {
@@ -1236,6 +1238,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   }
   /** What the click of this step is for, as the window lists it. */
   let pressed: Listed | undefined;
+  /** The last step was a click on an answer, and the window shows it as chosen. */
+  let tookAnswer = false;
   let aimed: Aim | undefined;
   /** The window's list just before the last press. */
   let before_: readonly Listed[] = [];
@@ -1285,7 +1289,9 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (!raw || (!old && !target)) return undefined;
     const app = slowIn ? (await hands.front().catch(() => undefined))?.app ?? "" : "";
     if (slowIn && slowIn === app && !asksForAnswers()) return undefined;
-    const from_ = now(), got = await readList(1500), items = got?.items ?? [];
+    const kept = afterList && now() - afterList.at <= LIST_YOUNG_MS ? afterList.got : undefined;
+    afterList = undefined;
+    const from_ = now(), got = kept ?? await readList(1500), items = got?.items ?? [];
     slowIn = got && now() - from_ < 700 ? "" : got?.front.app ?? app;
     if (got) showSight(items, got.front);
     before_ = items;
@@ -1431,10 +1437,18 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   }
   async function fieldsNow(): Promise<Listed[]> {
     const got = await readList(2000);
+    afterList = got && !isPasswordWindow(got.front) ? { got, at: now() } : undefined;
     if (!got || isPasswordWindow(got.front)) return [];
     showSight(got.items, got.front);
     return got.items;
   }
+  /**
+   * The window's list as it was read right after the last step, to see whether the answer took. The next step of the same act aims by it
+   * instead of reading the window again: each reading of a long test page costs about half a second, and nothing touched the page in
+   * between (E-3000). Used once, and only while it is young.
+   */
+  let afterList: { got: { front: Front; items: Listed[] }; at: number } | undefined;
+  const LIST_YOUNG_MS = 250;
   /** Whether the answer that was clicked is chosen now, from the window itself: a click is no proof. Undefined: it does not say. */
   async function chosenNow(step: Step): Promise<boolean | undefined> {
     const it = pressed;
@@ -1456,6 +1470,14 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     doing(step.do === "scroll" ? "Looking at the next part" : "Checking what it did");
     const handsIn = step.do === "click" && leaves(step) && asksForAnswers();
     const chosen = await chosenNow(step);
+    tookAnswer = chosen === true;
+    if (chosen !== true) afterList = undefined; // the page may still be changing: the next step reads it anew
+    // The second look can begin while Dive goes on: as soon as each question in view has its answer (E-3000).
+    if (chosen && pressed?.type === "RadioButton") {
+      const q = inViewNow.find((x) => x.one && (pressed!.id !== undefined ? x.choices.has(pressed!.id) : [...x.choices.values()].includes(pressed!.name)));
+      if (q && (pressed.id !== undefined || inViewNow.filter((x) => [...x.choices.values()].includes(pressed!.name)).length === 1)) q.chosen = pressed.name;
+      if (inViewNow.length && inViewNow.every((x) => x.chosen !== undefined)) checkSoon(true);
+    }
     const seen = await checks.after(step, handsIn ? 5000 : chosen ? 0 : undefined);
     if (chosen !== undefined) seen.say = pressed?.type === "CheckBox" ? (chosen ? "It is ticked now." : "It has NO tick now: the press took it away, or did not take. Look at the picture, and press it once more only if it should be ticked.")
       : chosen ? "It is chosen." : "The window does not show it as chosen. Look at the picture: if the page went on to another question by itself, answer that one; if it is still the same question, choose it again.";

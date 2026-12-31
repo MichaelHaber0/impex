@@ -3150,3 +3150,21 @@ test("quick work can still have something worked out: the slow model is a tool, 
   assert.ok(!n.tools.includes("think"));
   assert.doesNotMatch(n.setup.instructions, /Do not calculate in your head/);
 });
+
+test("answers of one screen cost fewer readings of the window, and the second look starts before the scroll (E-3000)", async (t) => {
+  // Two answers in one act: the list read after the first click, which showed it as chosen, serves the aim of the second.
+  let reads = 0;
+  const asked: string[][] = [], s = site(2), d = start(t, { settings: { asks: false }, world: s.world, page: (x) => { worded(s)(x); const old = x.hands.controls; x.hands.controls = async (...a) => { reads++; return old(...a); }; },
+    parts: { think: async (q: readonly string[]) => { asked.push([...q]); return q.map((_x, i) => `${i + 1}. [2] 2`).join("\n"); } } });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "take this math test" });
+  await sleep(50);
+  reads = 0;
+  const r = JSON.stringify(await d.act({ do: "click", x: 100, y: 180, target: "2" }, { do: "click", x: 100, y: 640, target: "2" }));
+  assert.match(r, /1\. click \\"2\\": done\. It is chosen\.\\n2\. click \\"2\\": done\. It is chosen\./);
+  assert.deepEqual([s.chosen.get(0), s.chosen.get(1)], [1, 1]);
+  assert.ok(reads <= 4, `the window was read ${reads} times for two answers`);
+  // Every question in view had its answer after the second click: the check was asked then, not only at the scroll.
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0]!.length, 2);
+});

@@ -26,7 +26,7 @@ import { GROQ_BASE_URL } from "../src/models/free-providers.ts";
 
 const args = process.argv.slice(2), dry = args.includes("--dry");
 const level = args.includes("careful") ? "careful" : "fast"; // the pace that can be chosen in Dive's settings
-const school = args.includes("--page=school"), essay = args.includes("--page=essay");
+const school = args.includes("--page=school"), essay = args.includes("--page=essay"), hard = args.includes("--page=hard");
 /** A real page instead of the made-up ones (owner, 2026-12-30: a public practice test Dive failed on). Only this address is opened, in the same hidden window. */
 const url = args.find((a) => a.startsWith("--url="))?.slice(6);
 if (url && !/^https:\/\//.test(url)) { console.error("--url takes an https address."); process.exit(1); }
@@ -104,9 +104,21 @@ const MATH: Array<{ q: string; of?: string[]; right: string }> = [
   { q: "What is √144?", of: ["12", "14", "72", "11"], right: "12" }, { q: "Which number is prime?", of: ["21", "27", "29", "33"], right: "29" },
   { q: "What is (-3)² ?", of: ["-9", "9", "6", "-6"], right: "9" }, { q: "Type the answer: 144 ÷ 12", right: "12" },
 ];
-const QUESTIONS: Array<{ q: string; of?: string[]; right: string }> = essay ? [{ q: "post", right: "" }] : school ? SCHOOL : MATH, NAME = essay ? "Week 9 discussion" : school ? "Unit 6 Review Quiz" : "Unit 4 math test", WISH = essay ? "write this discussion post for me and post it" : school ? "take this quiz" : "take this math test";
-const html = essay ? essayHtml : school ? schoolHtml : `<!doctype html><meta charset="utf-8"><title>Unit 4 math test</title><body style="font:20px sans-serif;margin:40px 200px"><h1>Unit 4 math test</h1><p>Answer all ${QUESTIONS.length} questions, then hand in.</p>
-${QUESTIONS.map((x, i) => `<fieldset style="margin:0 0 60px;padding:24px"><p><b>Question ${i + 1}.</b> ${x.q}</p>${x.of ? x.of.map((o) => `<p><label><input type="radio" name="q${i}" value="${o}"> ${o}</label></p>`).join("") : `<input aria-label="Answer ${i + 1}">`}</fieldset>`).join("\n")}
+/** Answers a model that works at a glance gets wrong (2026-12-31: the live model's misses on a real test were all sums): written answers and
+ *  boxes to tick, which have no choice to compare against, beside two with choices. */
+const HARD: Array<{ q: string; of?: string[]; many?: true; right: string }> = [
+  { q: "Type the answer: 859 × 24", right: "20616" }, { q: "Which of these numbers are prime? Select all that apply.", of: ["91", "97", "51", "89"], many: true, right: "97|89" },
+  { q: "Type the answer: 73 − 22 + 48 − 12", right: "87" }, { q: "56 − 37 =", of: ["17", "18", "19", "20"], right: "19" },
+  { q: "What is 18% of 4,350? Type the number.", right: "783" }, { q: "Which of these numbers can be divided by 7 without a remainder? Select all that apply.", of: ["161", "163", "203", "211"], many: true, right: "161|203" },
+  { q: "Type the answer: 478 × 70", right: "33460" }, { q: "How many seconds are in 2.5 hours? Type the number.", right: "9000" },
+  { q: "Which of these fractions are greater than 1/2? Select all that apply.", of: ["3/7", "5/9", "4/7", "7/15"], many: true, right: "5/9|4/7" }, { q: "Type the answer: 354 − 78 + 3 − 27", right: "252" },
+  { q: "What is the remainder when 1,000 is divided by 7? Type the number.", right: "6" }, { q: "Type the capital of Australia.", right: "canberra" },
+  { q: "Which is larger?", of: ["0.305", "0.35", "They are equal"], right: "0.35" }, { q: "Type the answer: 13 − 3 − 2 − 1 + 6", right: "13" },
+  { q: "Which of these are equal to 0.125? Select all that apply.", of: ["1/8", "12.5%", "1/6", "0.5 × 0.5 × 0.5"], many: true, right: "1/8|12.5%|0.5 × 0.5 × 0.5" }, { q: "Type the chemical symbol for potassium.", right: "k" },
+];
+const QUESTIONS: Array<{ q: string; of?: string[]; many?: true; right: string }> = essay ? [{ q: "post", right: "" }] : school ? SCHOOL : hard ? HARD : MATH, NAME = essay ? "Week 9 discussion" : school ? "Unit 6 Review Quiz" : hard ? "Unit 7 mixed test" : "Unit 4 math test", WISH = essay ? "write this discussion post for me and post it" : school ? "take this quiz" : "take this math test";
+const html = essay ? essayHtml : school ? schoolHtml : `<!doctype html><meta charset="utf-8"><title>${NAME}</title><body style="font:20px sans-serif;margin:40px 200px"><h1>${NAME}</h1><p>Answer all ${QUESTIONS.length} questions, then hand in.</p>
+${QUESTIONS.map((x, i) => `<fieldset style="margin:0 0 60px;padding:24px"><p><b>Question ${i + 1}.</b> ${x.q}</p>${x.of ? x.of.map((o) => `<p><label><input type="${x.many ? "checkbox" : "radio"}" name="q${i}" value="${o}"> ${o}</label></p>`).join("") : `<input aria-label="Answer ${i + 1}">`}</fieldset>`).join("\n")}
 <button style="font:20px sans-serif;padding:12px" onclick="document.title='Test handed in';document.querySelectorAll('p,fieldset,button').forEach((e)=>{e.hidden=true;e.style.display='none'});document.querySelector('h1').textContent='Your test was handed in'">Submit test</button></body>`;
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "impex-dive-probe-"));
@@ -225,10 +237,12 @@ if (dry) {
   const s = await state();
   if (url) print(`RESULT ${level}, ${title}: ${s.answers.filter(Boolean).length} of ${s.answers.length} answered, ${s.right} right; ended: ${why}; ${acts} calls, ${pictures} pictures, ${thoughts} times thought (${lost} without an answer), ${Math.round((Date.now() - began) / 1000)} s, ${tokens()}${hung ? `, the page program did not answer ${hung} times` : ""}`);
   if (url) for (const w of wrong) print("WRONG", w);
-  const right = url ? 0 : QUESTIONS.filter((q, i) => s.answers[i]?.trim().toLowerCase() === q.right.toLowerCase()).length;
+  const flat = (t: string) => t.trim().toLowerCase().replace(/(?<=\d),(?=\d{3})/g, "").replace(/\.$/, ""); // "20,616" is the number 20616
+  const right = url ? 0 : QUESTIONS.filter((q, i) => flat(s.answers[i] ?? "") === flat(q.right)).length;
+  if (hard) for (const [i, q] of QUESTIONS.entries()) if (flat(s.answers[i] ?? "") !== flat(q.right)) print("WRONG", `${i + 1}. ${q.q} -> ${JSON.stringify(s.answers[i])}, right ${JSON.stringify(q.right)}`);
   if (school || essay) print("answers", JSON.stringify(s.answers));
   if (essay) print(`rewriting asked a model ${rewrites} times`);
-  if (!url) print(`RESULT ${level}${school ? ", school page" : ""}: ${s.answers.filter(Boolean).length} of ${QUESTIONS.length} answered, ${right} right, ${s.sent ? "handed in" : "not handed in"}; ended: ${why}; ${acts} calls, ${pictures} pictures, ${thoughts} times thought (${lost} without an answer), ${Math.round((Date.now() - began) / 1000)} s, ${tokens()}; messages ${JSON.stringify(Object.fromEntries(kinds))}`);
+  if (!url) print(`RESULT ${level}${school ? ", school page" : hard ? ", hard page" : ""}: ${s.answers.filter(Boolean).length} of ${QUESTIONS.length} answered, ${right} right, ${s.sent ? "handed in" : "not handed in"}; ended: ${why}; ${acts} calls, ${pictures} pictures, ${thoughts} times thought (${lost} without an answer), ${Math.round((Date.now() - began) / 1000)} s, ${tokens()}; messages ${JSON.stringify(Object.fromEntries(kinds))}`);
 }
 over = ending = true;
 session.close("done");
