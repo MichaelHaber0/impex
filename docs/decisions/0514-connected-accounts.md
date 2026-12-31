@@ -34,6 +34,12 @@ Missing were: YouTube; a way to ask Google for one more permission without a new
 - That line names no account of his: `my_accounts` is private, and Dive's live model is Google's free one, which may learn from what it gets (E-2868).
 - Measured on 2026-12-31 with three free text models, Dive's real instructions and made-up windows ("hand in my essay with my school account", another account signed in, the school account in the menu): without a line 3 of 9 tries used the school account; with a first version (list of accounts, stop on another account) 3 of 21; with this line 8 of 12, the other four all by the weakest model; with a one-time hold in code before the press 12 of 12. So a line alone does not make it certain: the hold belongs in `src/dive/session.ts` (E-2854 stays open for it).
 
+## Part 3 (2026-12-31): going on after he signed in again
+- A task whose step records hold a call refused in the words of an ended sign-in, with no later call of that tool that worked, waits for that account when the service ended its sign-in while the task ran. The task's status does not decide: a read that failed and was reported honestly counts as done (ADR-0094), and he still wants its answer. Kept in `data/accounts-waiting.json` (his request in short, readable by him alone; five jobs at most), so a restart loses nothing.
+- When the account works again (the sign-in page finished, or a request with it succeeded), the job is carried on in its own conversation with the same call as after a restart (ADR-0301): what was done is not repeated, a change that needs his yes is asked of him, and he gets a notification with the result.
+- It does not go on by itself after six hours, when he wrote in that conversation since, while the emergency stop is on, or a third time at the same sign-in; then it says so, or stays silent where he has taken over. Scheduled jobs are left to their own next turn.
+- Left out: other providers by their own APIs (Microsoft, Spotify, Dropbox, GitLab). They connect today through a hosted connector, a key or the website; an API integration of its own each needs an app registered by him at that provider, so none was built without that.
+
 ## Limits
 - Disconnect deletes the sign-in from the vault. Google itself keeps the permission until he removes it on its page; IMPEX says so and does not do it for him, because Google then ends the sign-in on every computer of his at once (E-2864).
 - A second Google account can be added for Gmail only (ADR-0085), not for YouTube, Drive or Calendar.

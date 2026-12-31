@@ -264,6 +264,7 @@ import { createConnections, type Connections } from "./connections/manager.ts";
 import { createInitiativeLedger, restrained, type InitiativeKind, type InitiativeMode } from "./brain/initiative.ts";
 import { createConnectionSetup, extrasFor, isGoogle, type ConnectionSetup } from "./connections/setup.ts";
 import { createAccounts, forDive, type Accounts } from "./accounts/registry.ts";
+import { createGoOn, type GoOn } from "./accounts/go-on.ts";
 import { YOUTUBE_GROUP, youtubeTools } from "./tools/builtin/youtube.ts";
 import { NotAttempted } from "./tools/outcome.ts";
 import { createObserver, type Observer } from "./observer/observer.ts";
@@ -1420,6 +1421,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const styleFor = (request: string, sessionId?: string) => orNothing(() => (tools.get("email_draft") ? writingStyle.note(request, { private: sessionHoldsPrivate(sessionId) }) : ""));
   // Set once the account list exists (below): until then a Google call is not recorded.
   let accounts: Accounts | undefined;
+  let goOn: GoOn | undefined;
   function googleTools(client: GmailClient, access: { gmail: boolean; driveRead: boolean; driveFile: boolean; calendar: boolean; youtube?: boolean; youtubeManage?: boolean } = { gmail: true, driveRead: true, driveFile: true, calendar: true }) {
     // His YouTube account, only with the permission he gave for it (ADR-0514). What its calls say about the sign-in is kept for the account list.
     const youtube = access.youtube ? youtubeTools({ token: (signal, refused) => client.token(signal, refused), manage: access.youtubeManage === true, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })
@@ -1794,7 +1796,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     tools.add(activeGoogleTools);
   }
   const connectionSetup: ConnectionSetup = createConnectionSetup({
-    vault, connections: hostedConnections, baseUrl: () => localUrl, now, fetch: overrides.fetch, refreshTools: refreshGoogleTools,
+    vault, connections: hostedConnections, baseUrl: () => localUrl, now, fetch: overrides.fetch, refreshTools: () => { refreshGoogleTools(); if (connectionSetup.account()) goOn?.signedIn("google"); }, // a job that waited for Google goes on (part 3)
     openWebsite: (url) => browser.act({ do: "go", to: url }),
     onGoogleSignIn: (outcome) => (outcome.ok ? accounts?.worked("google") : accounts?.failed("google", outcome.error)),
     startGmailAccount: (label) => {
@@ -1844,6 +1846,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     extraMail: () => { const d = mailAccounts.defaultLabel(), google = connectionSetup.account() !== undefined; return mailAccounts.list().filter((a) => !a.primary || !google).map((a) => ({ label: a.label, ...(a.address ? { address: a.address } : {}), isDefault: a.label === d, ...(a.primary ? { env: true } : {}) })); },
     mainMailIsDefault: () => { const d = mailAccounts.defaultLabel(); return mailAccounts.list().some((a) => a.primary && a.label === d); },
     connections: () => hostedConnections.list(),
+    onBack: (id) => void goOn?.signedIn(id),
     warn: (detail) => logger.warn("accounts_health_file", { detail: logger.redact(detail).slice(0, 200) }),
   });
   tools.add([accounts.tool]);
@@ -2064,6 +2067,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       experience.add(r);
       try {
         for (const id of practice.taskEnded(r)) logger.info("knowledge_tried", { note: id, by: "record" });
+        // It stopped at a sign-in the service ended: kept, and carried on when he has signed in again (ADR-0514, part 3).
+        if (accounts && !r.unattended) { const w = goOn?.taskEnded(r, accounts.list().map((x) => x.id)); if (w) logger.info("task_waits_for_sign_in", { account: w.account, sessionId: w.sessionId }); }
       } catch { /* a note's standing never fails a task */ }
       const correction = corrected.get(r.sessionId);
       corrected.delete(r.sessionId);
@@ -2218,7 +2223,19 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     problem: () => !config.voice.calls ? "Live calls are switched off here (IMPEX_CALLS=off)."
       : !voice.canTranscribe() ? "I can't hear you on a call yet: speech-to-text isn't set up on this machine (a GROQ_API_KEY or a local Whisper server). Text works." : undefined,
   });
-  const closers: Array<() => void> = [() => talk.close(), () => dive.close(), () => clearInterval(wordWatch), () => pcNews?.stop(), () => guardrails.stop(), () => calls.close(), () => clearInterval(quietTimer), () => imessageLink.close(), () => courier.stop(), () => proactive.stop(), () => sessionLog?.stop(), () => connections.close(), () => account.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), ...siteClosers, () => maintenanceJob.stop(), () => { processes.stopAll(); releaseOwn(protect.dataDir!); forgetDoor(); }];
+  // A job that stopped at an ended sign-in goes on by itself once he has signed in again (ADR-0514, part 3).
+  const goOnStop = new AbortController();
+  goOn = createGoOn({
+    file: path.join(config.dataDir, "accounts-waiting.json"), now, signal: goOnStop.signal,
+    endedAt: (id) => accounts?.endedAt(id), title: (id) => accounts?.list().find((x) => x.id === id)?.service ?? "The account",
+    load: (id) => sessions.load(id),
+    carryOn: (session, o) => orchestrator.handle(session as Session, "continue", { signal: o.signal, approve: o.approve, resume: true, carriedOn: true }),
+    ask: askMichael, halted: () => halt.refusal("background"),
+    tell: (text, title, session) => notifier.notify(text, { title, kind: "message", session }),
+    runner: (id, work) => (app.sessionRunner ? app.sessionRunner(id, work) : work(goOnStop.signal)),
+    warn: (event, detail) => logger.warn(event, { detail: logger.redact(detail).slice(0, 200) }),
+  });
+  const closers: Array<() => void> = [() => goOnStop.abort(), () => talk.close(), () => dive.close(), () => clearInterval(wordWatch), () => pcNews?.stop(), () => guardrails.stop(), () => calls.close(), () => clearInterval(quietTimer), () => imessageLink.close(), () => courier.stop(), () => proactive.stop(), () => sessionLog?.stop(), () => connections.close(), () => account.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), ...siteClosers, () => maintenanceJob.stop(), () => { processes.stopAll(); releaseOwn(protect.dataDir!); forgetDoor(); }];
   let closed = false;
   // Documents (ADR-0073): Word and web pages by code; PDFs printed by IMPEX's own Chrome.
   tools.add(ownFileTools({ dataDir: config.dataDir, workspace: path.resolve("workspace"), host: hostOn, ask: (req) => router.complete(req), hear: () => voice.canTranscribe() ? (a, m, s) => voice.transcribe(a, m, s) : undefined, watched: videos.watched }));

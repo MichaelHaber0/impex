@@ -55,6 +55,8 @@ export interface AccountsDeps {
   mainMailIsDefault: () => boolean;
   connections: () => ConnectionView[];
   warn?: (detail: string) => void;
+  /** A sign-in the service had ended works again. */
+  onBack?: (id: string) => void;
 }
 
 interface Health { okAt?: string; refusedAt?: string; why?: string }
@@ -93,10 +95,11 @@ export function createAccounts(o: AccountsDeps) {
   /** A request with this account's sign-in worked. */
   function worked(id: string): void {
     const h = (health[id] ??= {});
-    const cleared = h.refusedAt !== undefined;
+    const cleared = h.refusedAt !== undefined, back = h.why === "sign_in_ended";
     h.okAt = new Date(o.now()).toISOString();
     delete h.refusedAt; delete h.why;
     save(cleared);
+    if (back) o.onBack?.(id); // a job that waited for this sign-in can go on (src/accounts/go-on.ts)
   }
   /** The service refused this account's sign-in or permission. Other failures (a timeout, a 500) say nothing about the account. */
   function failed(id: string, message: string): void {
@@ -198,7 +201,10 @@ export function createAccounts(o: AccountsDeps) {
     },
   };
 
-  return { list, learnIdentity, worked, failed, watch, tool, flush: () => save(true) };
+  /** When the service ended this account's sign-in, while that is still its state. */
+  const endedAt = (id: string): string | undefined => (health[id]?.why === "sign_in_ended" ? health[id]!.refusedAt : undefined);
+
+  return { list, learnIdentity, worked, failed, watch, tool, endedAt, flush: () => save(true) };
 }
 
 export type Accounts = ReturnType<typeof createAccounts>;
