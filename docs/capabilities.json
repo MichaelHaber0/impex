@@ -1844,7 +1844,7 @@
   {
    "id": "dive",
    "area": "channels",
-   "name": "IMPEX Dive: live voice and typed control of the Windows PC or Mac with drawings on the screen, like ChatGPT's Skydive (ADR-0393)",
+   "name": "IMPEX Dive: live voice and typed control of the Windows PC, Mac or Linux desktop (X11) with drawings on the screen, like ChatGPT's Skydive (ADR-0393)",
    "status": "partially-verified",
    "paths": [
     "src/dive/dive.ts",
@@ -1867,6 +1867,9 @@
     "src/dive/mac/apps.ts",
     "src/dive/mac/keys.ts",
     "scripts/dive-hands-check-mac.ts",
+    "src/dive/linux/hands.py",
+    "src/dive/linux/apps.ts",
+    "scripts/dive-hands-check-linux.ts",
     "src/desktop/electron/dive/dive.cjs",
     "scripts/dive-steps.ts",
     "scripts/dive-hands-check.ts",
@@ -1885,6 +1888,7 @@
      "test/unit/dive-private.test.ts",
      "test/unit/dive-hands.test.ts",
      "test/unit/dive-mac.test.ts",
+     "test/unit/linux-app.test.ts",
      "test/unit/dive-session.test.ts",
      "test/unit/dive-http.test.ts",
      "test/unit/dive-window.test.ts"
@@ -1895,9 +1899,10 @@
     "E-1801",
     "E-1810",
     "E-1811",
-    "E-2520"
+    "E-2520",
+    "E-2761"
    ],
-   "gaps": "On an iPhone (ADR-0457) never with a real phone or past Apple's waiting room. Seen with the real window, the real mouse and keyboard and a pretend Google Live API on GitHub's Windows and in a Linux container. Never with Google's real live model, a real microphone, several screens, other scaling than 100 %, or on the owner's PC. On a Mac (ADR-0463) only on GitHub's machines, never on a person's Mac. No hands on Linux; nothing on the texting lines."
+   "gaps": "On an iPhone (ADR-0457) never with a real phone or past Apple's waiting room. Seen with the real window, the real mouse and keyboard and a pretend Google Live API on GitHub's Windows and in a Linux container. Never with Google's real live model, a real microphone, several screens, other scaling than 100 %, or on the owner's PC. On a Mac (ADR-0463) only on GitHub's machines, never on a person's Mac. On Linux (ADR-0501) hands only where the desktop runs X11, none on Wayland; seen in a container and on GitHub's Ubuntu with GTK's controls and a page in Chrome, never on a person's desktop or with the real model. Nothing on the texting lines."
   },
   {
    "id": "windows-download",
@@ -1967,6 +1972,28 @@
     "E-2400"
    ],
    "gaps": "Seen on GitHub's Macs (scripts/check-mac-app.ts), not on a person's Mac. Not checked: a model's answer in an installed copy, notifications. Not signed by Apple, so macOS warns on the first start."
+  },
+  {
+   "id": "linux-download",
+   "area": "operations",
+   "name": "IMPEX for Linux is a download (a package for Debian, Ubuntu and Mint, an archive for the rest) that installs the newest approved release and updates itself at every start (ADR-0500)",
+   "status": "partially-verified",
+   "paths": [
+    "src/desktop/mac/main.cjs",
+    "src/desktop/mac/updates.cjs",
+    "scripts/build-linux-app.ts",
+    "scripts/check-linux-app.ts",
+    ".github/workflows/pc-app.yml"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/linux-app.test.ts"
+    ]
+   },
+   "issues": [
+    "E-2760"
+   ],
+   "gaps": "Seen in a Linux container and on GitHub's Ubuntu 24.04, x64 and Arm (scripts/check-linux-app.ts), not on a person's computer or a real desktop. Not checked: a model's answer in an installed copy, the login to an account, Fedora or Arch. On Ubuntu 24.04 and later only the package starts, not the archive."
   },
   {
    "id": "desktop-account",

@@ -412,7 +412,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   (router with private data, names of controls instead of pictures). Stop, Esc twice, or moving the mouse ends or pauses it; a send, a delete for
   good, an install, a program or a permission is shown first; without questions (ADR-0394, from the start at autonomy `full`) what was asked for is done at once
   and the rest after 5 s, and only a payment waits for a press, and it may use password managers and sign-in pages by the names of their buttons (ADR-0443); with questions these are refused in code
-  (`policy.ts`, asked about every click and key right before it goes down); no picture goes out while passwords can be seen. Hands on Windows (`Hands.cs`) and on a Mac (`src/dive/mac/Hands.swift`, ADR-0463; macOS wants Accessibility and Screen Recording switched on once, `scripts/dive-hands-check-mac.ts` on GitHub's Macs), with `IMPEX_PC_CONTROL=on`. Checked with a pretend Google (`npm run check:window -- --only=Dive:`) and, on
+  (`policy.ts`, asked about every click and key right before it goes down); no picture goes out while passwords can be seen. Hands on Linux where the desktop runs X11 (`src/dive/linux/hands.py`, ADR-0501, one Python file, `scripts/dive-hands-check-linux.ts`; none on Wayland), on Windows (`Hands.cs`) and on a Mac (`src/dive/mac/Hands.swift`, ADR-0463; macOS wants Accessibility and Screen Recording switched on once, `scripts/dive-hands-check-mac.ts` on GitHub's Macs), with `IMPEX_PC_CONTROL=on`. Checked with a pretend Google (`npm run check:window -- --only=Dive:`) and, on
   GitHub's Windows, with the real mouse and keyboard (`scripts/dive-hands-check.ts`; where clicks land: `scripts/dive-aim-check.ts`, ADR-0484). With Google's real model on the owner's PC (2026-12-30, `scripts/probe-dive-test.ts`, a hidden
   window whose hands are the page's own): a math test and a quiz laid out like a school's site 12 of 12 right, fast and careful, and an essay field with "Only humanized text". Never: a real school's site,
   the real mouse with the real model on such a page, a real microphone, two real monitors (E-1800). On the owner's iPhone (ADR-0457, `src/phone/`, `src/desktop/electron/dive/phone/`): "FaceTime me" on the public number,
@@ -722,6 +722,10 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - IMPEX for Mac (ADR-0445, `src/desktop/mac/`, `scripts/build-mac-app.ts`): the same as a disk image for Apple chips and one for Intel, from the same release,
   with the same proof, trial start and way back. IMPEX Dive works there too (ADR-0463). Not signed by Apple. Tested on GitHub's Macs
   (`scripts/check-mac-app.ts`), without a model.
+- IMPEX for Linux (ADR-0500, `scripts/build-linux-app.ts`; the Mac's starter and update code, `kind` "linux"): a package for Debian, Ubuntu and Mint and an
+  archive for every other Linux, x64 and Arm, from the same release with the same proof, trial start and way back; IMPEX lies in `~/.local/share/IMPEX`.
+  IMPEX Dive has its hands there on desktops that run X11 (ADR-0501), none on Wayland. Tested in a container and on GitHub's Ubuntu
+  (`scripts/check-linux-app.ts`, 16 steps), without a model; never on a person's computer.
 - An IMPEX account in the desktop app (ADR-0424, `src/account/`, `src/public/saved.ts`): log in with a name and password, and settings, notes, contacts, lists, model
   keys and the newest conversations are saved by themselves, encrypted with a key the service never gets, and come back after a reinstall or on another computer.
   A recovery code, shown once, replaces a forgotten password. Reminders, schedules, goals and device sign-ins stay on the computer. Tested with two
