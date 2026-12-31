@@ -781,15 +781,3 @@ test("a bare Subscribe: free under a newsletter the user asked for, a payment as
   const mentioned = at({ step, control, words: "what is in their newsletter?", autonomy: "ask", seen: news });
   assert.ok(mentioned.do === "review" && mentioned.kind === "send" && mentioned.hold, JSON.stringify(mentioned));
 });
-
-test("keys on a step that types: select all and delete come before the text, enter after it; after select all the field is not clicked again (E-2802)", async () => {
-  const { spread } = await import("../../src/dive/actions.ts");
-  const kinds = (steps: object[]) => spread(steps.map((s) => Step.parse(s))).map((s) => `${s.do}${s.keys ? ` ${s.keys}` : ""}${s.text ? ` "${s.text}"` : ""}${s.control !== undefined ? ` #${s.control}` : ""}${s.effect && s.effect !== "nothing" ? ` (${s.effect})` : ""}`);
-  assert.deepEqual(kinds([{ do: "type", control: 3, text: "Riverside", keys: "enter", effect: "sends", target: "Search" }]), ['type "Riverside" #3 (sends)', "keys enter (sends)"]);
-  assert.deepEqual(kinds([{ do: "type", control: 3, text: "Riverside", keys: "Ctrl+a backspace enter", effect: "sends" }]), ["click #3", "keys Ctrl+a backspace", 'type "Riverside" (sends)', "keys enter (sends)"]);
-  assert.deepEqual(kinds([{ do: "click", control: 3 }, { do: "keys", keys: "ctrl+a" }, { do: "type", control: 3, text: "Sam Rivers" }]), ["click #3", "keys ctrl+a", 'type "Sam Rivers"']);
-  assert.deepEqual(kinds([{ do: "keys", keys: "cmd+a" }, { do: "type", x: 10, y: 20, text: "x" }]), ["keys cmd+a", 'type "x"']);
-  // Nothing else changes.
-  assert.deepEqual(kinds([{ do: "click", control: 3 }, { do: "type", control: 3, text: "hello" }, { do: "keys", keys: "enter" }]), ["click #3", 'type "hello" #3', "keys enter"]);
-  assert.deepEqual(kinds([{ do: "type", text: "hello" }]), ['type "hello"']);
-});

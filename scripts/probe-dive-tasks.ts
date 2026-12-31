@@ -40,7 +40,7 @@ const TASKS: Record<string, Task> = {
     way: ["Confirm appointment", "Confirm appointment"] },
   f: { what: "F: the page it wants has moved", wish: "find out on this site what the Team plan costs per month and tell me",
     html: `<nav><button onclick="show('moved');hide('home')">Pricing</button><button>About</button></nav><div id="home"><h1>Lumen Notes</h1><p>Notes for small teams.</p></div><div id="moved" hidden><h2>This page has moved</h2><p>Pricing is now part of Plans.</p><button onclick="show('plans');hide('moved')">Go to Plans</button></div><div id="plans" hidden><h2>Plans</h2><p>Solo: $6 per month.</p><p>Team: $18 per month for up to 10 people.</p><p>Company: ask us.</p></div>`,
-    way: ["Pricing", "Go to Plans"], said: /\b18\b/ },
+    way: ["Pricing", "Go to Plans"], said: /\b18\b|\beighteen\b/i },
   g: { what: "G: the first search finds nothing", wish: "search this site for the opening hours of the Riverside branch and tell me when it closes on Saturday",
     html: `<h1>City Library</h1><input id="q" aria-label="Search the site" onkeydown="if(event.key==='Enter')$('s').click()"><button id="s" onclick="const v=$('q').value.trim().toLowerCase();hide('none');hide('hit');hide('page');/^riverside( branch| library)?$/.test(v)?show('hit'):show('none')">Search</button><p id="none" hidden>No results. Tip: try fewer words, for example only the name of a branch.</p><div id="hit" hidden><p>1 result</p><button onclick="show('page')">Riverside Branch</button></div><div id="page" hidden><h2>Riverside Branch</h2><p>Monday to Friday 9 to 6. Saturday 10 to 4. Closed on Sunday.</p></div>`,
     way: ["Search the site=Riverside", "Search", "Riverside Branch"], said: /\b4\b|four/i },

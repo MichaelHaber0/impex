@@ -2862,3 +2862,35 @@ test("typing into a one-line field that held text: what it reads now is said, so
   d.world.focus = { name: "Notes", type: "Edit", value: "Dear all, Sam Rivers", lines: true };
   assert.doesNotMatch(JSON.stringify(await d.act({ do: "type", text: "Sam Rivers" })), /held text before/, "a text of many lines grows by what is typed");
 });
+
+test("keys on a step that types: select all goes before the text and only in a field for writing, every other key after it with the step's effect (E-2802)", async (t) => {
+  const field = { name: "Search the site", type: "Edit", value: "old words", lines: false };
+  const d = start(t, { settings: { asks: false }, world: { front: { app: "chrome", title: "Library" }, under: field, focus: field } });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "search this site for Riverside" });
+  const answer = async (...steps: object[]) => { const r = await d.act(...steps); return String(r.result ?? r.error); };
+  const did = () => d.world.did.splice(0).filter((x) => /^(?:type|keys|left)/.test(x)).map((x) => (x.startsWith("left") ? "click" : x.split(" ").slice(0, 2).join(" ")));
+  did();
+  assert.match(await answer({ do: "type", text: "Riverside", keys: "enter", effect: "sends" }), /type into "Search the site": done \(9 characters\)\.[^\n]* Then enter: done\./);
+  assert.deepEqual(did().filter((x) => !x.startsWith("click")), ["type Riverside", "keys enter"]);
+  // "ctrl+a, backspace enter": the selection first, the delete left out, Enter last. A comma parts keys like a space.
+  assert.match(await answer({ do: "type", text: "Riverside", keys: "ctrl+a, backspace enter", effect: "sends" }), /Then enter: done\./);
+  assert.deepEqual(did().filter((x) => !x.startsWith("click")), ["keys ctrl+a", "type Riverside", "keys enter"]);
+  // Select all in a field, then a typing step at that very field: it is not clicked again.
+  await answer({ do: "keys", keys: "ctrl+a" });
+  did();
+  await answer({ do: "type", x: 500, y: 500, text: "Sam" });
+  assert.deepEqual(did(), ["type Sam"], "the click would let go of the selection");
+  // In another field it is clicked as always.
+  await answer({ do: "keys", keys: "ctrl+a ctrl+c" });
+  did();
+  await answer({ do: "type", x: 500, y: 500, text: "Sam" });
+  assert.deepEqual(did(), ["click", "type Sam"], "select all was not the last key: the field is clicked");
+  // Not in a field for writing: nothing is selected, nothing typed.
+  d.world.focus = { name: "Files", type: "List" };
+  d.world.under = { name: "Files", type: "List" };
+  did();
+  assert.match(await answer({ do: "type", text: "x", keys: "ctrl+a delete", effect: "deletes" }), /NOT done/);
+  assert.deepEqual(did().filter((x) => /^(?:keys|type)/.test(x)), []);
+  assert.match(await answer({ do: "type", text: "x", keys: "backspace" }), /NOT done[^\n]*cannot begin with backspace or delete/);
+});

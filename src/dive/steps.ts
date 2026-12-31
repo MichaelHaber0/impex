@@ -31,6 +31,8 @@ export interface Draft {
   secret?: { clip: number | undefined };
   /** That was so once in this talk: Windows can keep a list of what was copied. */
   secretBefore?: boolean;
+  /** The last step was keys that ended in "select all": what is typed next into that field goes into the selection. */
+  allSelected?: boolean;
   /** A drawing that is not finished, or was just now. */
   drawing?: { what: string; win: number | undefined; title: string; on: Rect; strokes: Stroke[]; done: number; at: number; before?: Grey };
 }
@@ -152,6 +154,11 @@ const keyed = (chords: readonly string[][]) => chords.map((c) => c.join("+")).jo
 export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Outcome> {
   const lines: string[] = [];
   const sleep = w.sleep ?? ((ms: number) => pause(ms));
+  const selectsAll = (c: readonly string[]) => c.length === 2 && /^(?:ctrl|cmd|control|command|meta)$/i.test(c[0]!) && c[1]!.toLowerCase() === "a";
+  const empties = (c: readonly string[]) => c.length === 1 && /^(?:backspace|delete|del)$/i.test(c[0]!);
+  const WRITING = /^(?:Edit|ComboBox|Document)$/;
+  const sameControl = (a?: { name: string; type: string }, b?: { name: string; type: string }) => Boolean(a && b && a.name === b.name && a.type === b.type);
+
   let front: Front | undefined;
   let done = 0;
   let aim_: Aim | undefined; // found for the step at hand
@@ -561,6 +568,8 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
   }
 
   async function one(step: Step): Promise<string | { why: string }> {
+    const selected = w.draft.allSelected === true;
+    w.draft.allSelected = false;
     switch (step.do) {
       case "wait": await sleep(Math.min(60, Math.max(0.1, Math.abs(step.amount ?? 1))) * 1000); return ": done.";
       case "open": {
@@ -607,16 +616,31 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
         const text = (step.text ?? "").replace(/\r\n?/g, "\n");
         if (!text) return { why: "Give the words in text." };
         const at = place(step); // "type this there": into the field, then
-        if (at) { const clicked = await press({ ...step, do: "click", effect: "nothing" }, at, true); if (typeof clicked !== "string") return clicked; }
+        // Keys on a step that types (real runs, 2026-12-31: with "enter" nothing was searched; "ctrl+a" before a typing step with a place was undone
+        // by the click on the field, and the new name stood behind the old one). "Select all" at the front goes before the text, and only in a
+        // field for writing; a backspace or delete right after it is left out, since the text takes the selection's place. Every other key comes
+        // after the text as a keys step with this step's own effect, judged like any keys step.
+        let chords: string[][] = [];
+        if (step.keys?.trim()) { try { chords = await asked({ ...step, do: "keys", text: undefined }); } catch (e) { return { why: e instanceof Error ? e.message : String(e) }; } }
+        const first = chords.length && selectsAll(chords[0]!), after = first ? chords.slice(1).filter((c, i, all) => !(empties(c) && all.slice(0, i).every(empties))) : chords;
+        if (!first && chords.some((c, i) => empties(c) && chords.slice(0, i).every(empties))) return { why: "A typing step cannot begin with backspace or delete. To replace what a field holds, give keys ctrl+a on the typing step; to delete something, use a keys step." };
+        // Right after "select all" in this very field the click is left out: it would let go of the selection. In any other field it is clicked.
+        const here = selected && at ? sameControl(await w.hands.at(at), (await focus()).control) : false;
+        if (at && !here) { const clicked = await press({ ...step, do: "click", keys: undefined, effect: "nothing" }, at, true); if (typeof clicked !== "string") return clicked; }
         // Only a short one in a field that surely has one line: a paragraph of an essay is written on.
         // A second answer takes the place of the first: "10" and then "6" stood there as "106" (Google's real model, 2026-12-30).
-        const there = at && w.answers?.() ? (await focus()).control : undefined;
-        if (there && /^(?:Edit|ComboBox)$/.test(there.type) && there.lines === false && !there.password && there.value?.trim() && there.value.length <= 60) { const why = await keys({ ...step, do: "keys" }, await asked({ ...step, do: "keys", keys: "ctrl+a" })); if (why) return { why }; }
-        return type({ ...step, x: undefined, y: undefined, control: undefined }, text);
+        const there = first || (at && w.answers?.()) ? (await focus()).control : undefined;
+        if (first && !(there && WRITING.test(there.type) && !there.password)) return { why: "Select all before the text works only in a field for writing, and the keyboard is not in one. Click the field first, or leave the keys out." };
+        if (there && (first || (/^(?:Edit|ComboBox)$/.test(there.type) && there.lines === false && !there.password && there.value?.trim() && there.value.length <= 60))) { const why = await keys({ ...step, do: "keys" }, await asked({ ...step, do: "keys", text: undefined, keys: "ctrl+a" })); if (why) return { why }; }
+        const wrote = await type({ ...step, x: undefined, y: undefined, control: undefined, keys: undefined }, text);
+        if (typeof wrote !== "string" || !after.length) return wrote;
+        const why = await keys({ ...step, do: "keys", x: undefined, y: undefined, control: undefined }, after);
+        return why ? { why: `The text was written. Then: ${why}` } : `${wrote} Then ${keyed(after)}: done.`;
       }
       case "keys": {
         const chords = await asked(step);
         const why = await keys(step, chords);
+        if (!why && chords.length && selectsAll(chords.at(-1)!)) w.draft.allSelected = true;
         return why ? { why } : ` ${keyed(chords)}: done.`;
       }
     }
