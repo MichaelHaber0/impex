@@ -237,3 +237,12 @@ Real free models (keyless endpoints), autonomy `auto`, computer control off, moc
 - note k_528dbca1: "htmx hx-swap attribute: values and modifiers" [htmx] verified 80/100, grounded 0.86, sources htmx.org (official), used 0
 - conversation 1: web_search knowledge_find fetch_url research_read research_claim research_claim! research_claim research_claim fetch_url research_claim! research_claim research_claim knowledge_keep! knowledge_keep
 
+## Runs 7 to 15 (2026-12-31, 08:00Z to 09:10Z, cloud container, autonomy auto, free keyless models)
+
+| Job (owner's test) | Runs | What happened |
+|-|-|-|
+| learns-from-a-lecture (2) | PASS | `learn_video` twice, `knowledge_keep`: the MIT OpenCourseWare lecture's 886 caption lines were read; the answer says "transcript-only ... no picture was seen"; note "What an algorithm is and what a computer does", not verified 36/100 (one source that is not the subject's own). 102 s, 13 model calls (7 refused). |
+| newer-version (6) | FAIL, FAIL, FAIL, PASS | 1: nothing kept in the first conversation (the model used `remember`), version written "v4 (4.3 docs)". 2: the version 3 note had its version only in the title; `knowledge_keep` refused five times before the research tools were loaded. 3: `remember` again. 4, after the repairs of E-2843: note for version 3 (verified 71), note for version 4 (verified 82), the old one points to the new one, the answer: "the v3 note still describes v3 correctly, but it does not apply to v4". 364 s, 55 model calls (13 refused). |
+| contradiction (7) | FAIL, FAIL, PASS | In all three runs the model did not keep the hearsay (port 5433): it read postgresql.org in the FIRST conversation and kept 5432 from the official page. Runs 1 and 2 failed on the check, which expected a doubt or a history entry and a second reading; the check now accepts both honest outcomes. The store's own path for a contradiction (a doubt, "disputed", history) was therefore never taken with a live model: it is proven by `knowledge.test.ts` only. |
+
+On the owner's PC (Windows, main db0db571, 07:20Z): 0 of 3, "All model providers failed", 29 to 38 of the calls in each job refused; the free models were used up at that hour. One real fault came out of it (E-2841).

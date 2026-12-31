@@ -202,3 +202,15 @@ export function createAccounts(o: AccountsDeps) {
 }
 
 export type Accounts = ReturnType<typeof createAccounts>;
+
+/**
+ * For Dive, which works his real screen (ADR-0514, E-2854): how it treats the accounts there, in the words of its own instructions ("the
+ * user"; "him" would be whoever he writes to). It names no account of his: `my_accounts` keeps that list from models that may learn from it,
+ * and Dive's live model is one (E-2868). Passwords and sign-in pages stay as ADR-0443 has them.
+ */
+const DIVE_ACCOUNTS = "Accounts, no job by itself: when the user names an account (my school account, my work mail), first of all see which one is signed in, on the page or in its account menu, "
+  + "and switch to theirs there before you do anything else. If you cannot switch, stop and say which account is signed in. When they name none, use the one that is signed in, and after you sent, "
+  + "bought or deleted something say with which account. A code sent to the user and a check that one is human are theirs to do: say so, wait, then go on.";
+/** His own rules first. Dive takes the first twelve entries: from twelve rules on the line stands under the twelfth, so that neither falls out. */
+export const forDive = (rules: readonly string[]): string[] =>
+  rules.length < 12 ? [...rules, DIVE_ACCOUNTS] : rules.map((r, i) => (i === 11 ? `${r}\n${DIVE_ACCOUNTS}` : r));
