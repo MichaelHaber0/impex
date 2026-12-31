@@ -1424,7 +1424,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   /** The window in front, as one string; empty when the hands do not say within a second. */
   async function frontNow(): Promise<string> {
     const f = hands && !handsGone ? await Promise.race([hands.front().catch(() => undefined), sleep(1000).then(() => undefined)]) : undefined;
-    return f ? `${f.app}\n${f.title}` : "";
+    return f ? `${f.app}\n${f.title.replace(/\d+/g, "")}` : ""; // a title with a running clock is the same window
   }
   async function readList(ms: number): Promise<{ front: Front; items: Listed[] } | undefined> {
     return hands && !handsGone ? await Promise.race([hands.controls(screen).catch(() => undefined), sleep(ms).then(() => undefined)]) : undefined;
