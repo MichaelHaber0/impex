@@ -40,6 +40,16 @@ a model writes a confident summary from a title.
   a video the owner has as a file (`watch_video` sees and hears it); Dive opening the video on the owner's screen and reading
   the transcript panel like a person (not built).
 
+## Video pages that publish their words (2026-12-31, E-2842)
+The owner's test asks that IMPEX learn from a real video. YouTube does not allow it, but the web's own standards do: a page may
+name its caption files beside the video (`<track kind="captions">`, WebVTT) or carry the transcript in its schema.org
+`VideoObject` data. `learn_video` reads exactly these, through the same guarded fetch as any page, from any site: nothing is
+downloaded but the page and the caption file it points to, no player is imitated, no key is used. Seen live from the cloud
+container: an MIT OpenCourseWare lecture (886 lines with times), a TED talk (transcript without times), a Wikimedia Commons film.
+An article without a video answers "No video was found"; a video page without published words is title only. The first line of
+the answer is still decided by code, and such a transcript is a source like a page of that publisher (MIT's lecture is not the
+"official" site of Python: the note it gives is "not verified" until a second source or a try).
+
 ## Not done
 - No frames of a YouTube video: that needs the video file, and downloading it breaks the site's terms. Diagrams and code shown only on
   screen are therefore not seen; the answer says so. A video the owner has as a file is seen and heard (`watch_video`).

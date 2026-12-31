@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { chapters, clock, objectAfter, parseCaptions, parseWatchPage, passages, videoLearning, youtubeId } from "../../src/knowledge/video.ts";
+import { chapters, clock, objectAfter, parseCaptions, parseWatchPage, parseOpenVideoPage, parseVtt, passages, videoLearning, youtubeId } from "../../src/knowledge/video.ts";
 import { VIDEO_WORDS, knowledgeTools } from "../../src/knowledge/tools.ts";
 import { createKnowledgeStore } from "../../src/knowledge/store.ts";
 import { Ledger } from "../../src/research/ledger.ts";
@@ -131,4 +131,43 @@ test("E-2830: a video whose words could not be read is metadata only, says it wa
   assert.equal(v.watched("s6", "lesson.mp4", "Seen at single moments: a terminal. Said in it: run git rebase -i HEAD~3 to edit the last three commits, fix the file then git add and git rebase --continue on a conflict, another branch."), "v1");
   await keep.run({ ...note, title: "Rebase conflicts", sources: ["v1"], explanation: "On a conflict during a rebase the file is fixed by hand, staged with git add, and the rebase goes on with the continue flag until every commit is replayed." }, ctx(good.fetch, "s6"));
   assert.match(store.show(store.find("rebase conflicts")), /video, watched in single moments and heard/);
+});
+
+test("E-2842: a lecture page that publishes its captions is read as a transcript with times; one that publishes its transcript, without; neither is 'watched'", async () => {
+  const VTT = "WEBVTT\n\n1\n00:00:01.000 --> 00:00:04.000\n<v Ana>A loop repeats a block of code &amp; stops when its test is false.\n\n2\n00:01:10.500 --> 00:01:14.000\nA loop repeats a block of code &amp; stops when its test is false.\n\n00:01:15,000 --> 00:01:20,000\nUse range(5) to count\nfrom zero to four.\n\nNOTE made by hand\n\n01:02:03.000 --> 01:02:06.000\nIndentation marks what belongs to the loop, so every line of the body is moved in by the same amount.\n";
+  const lines = parseVtt(VTT);
+  assert.deepEqual(lines.map((l) => l.at), [1, 75, 3723], "a repeated line is dropped, hours are read, a comma works as in SubRip");
+  assert.equal(lines[0]!.text, "A loop repeats a block of code & stops when its test is false.");
+  const LECTURE = `<html><head><title>Lecture 2: Loops | Open Course</title><meta property="og:description" content="Branching and iteration in Python."></head><body><video controls><source src="/v/l2.mp4"><track kind="chapters" src="/v/l2.chapters.vtt"><track kind="captions" src="/courses/py/l2_es.vtt" srclang="es"><track kind="captions" src="/courses/py/l2.vtt" srclang="en" label="English" default></video></body></html>`;
+  const p = parseOpenVideoPage(LECTURE);
+  assert.equal(p.title, "Lecture 2: Loops | Open Course");
+  assert.deepEqual(p.tracks, [{ src: "/courses/py/l2_es.vtt", language: "es" }, { src: "/courses/py/l2.vtt", language: "en" }], "a chapters track is not captions");
+  const v = videoLearning({ now: () => T0 });
+  const w = web((u) => u.hostname !== "course.example" ? undefined : u.pathname === "/lectures/2" ? { body: LECTURE } : u.pathname === "/courses/py/l2.vtt" ? { body: VTT } : undefined);
+  const out = text(await v.tool.run({ url: "https://course.example/lectures/2" }, ctx(w.fetch)));
+  assert.match(out, /^Video v1: "Lecture 2: Loops \| Open Course"\. https:\/\/course\.example\/lectures\/2/);
+  assert.match(out, /Taken in: TRANSCRIPT ONLY, the captions the page publishes \(en\)\. Nothing of the picture was seen/);
+  assert.match(out, /\[1:15\] Use range\(5\) to count from zero to four\./);
+  assert.equal(v.sourcesFor("s1").get("v1")!.how, "video-transcript");
+  assert.deepEqual(w.asked.map((x) => new URL(x).pathname), ["/lectures/2", "/courses/py/l2.vtt"], "the page and its English captions, nothing else");
+  // A talk whose publisher wrote the transcript into the page's data (schema.org VideoObject).
+  const said = "So in college I had to write a lot of papers. ".repeat(12);
+  const TALK = `<html><head><script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@graph": [{ "@type": "WebPage" }, { "@type": "VideoObject", name: "Inside the mind", description: "A talk about putting things off.", uploadDate: "2016-04-06T15:00:00Z", duration: "PT14M3S", author: [{ "@type": "Person", name: "Tim U." }], transcript: said }] })}</script></head><body></body></html>`;
+  const t = web((u) => u.pathname === "/talks/mind" ? { body: TALK } : undefined);
+  const talk = text(await v.tool.run({ url: "https://talks.example/talks/mind", find: "papers" }, ctx(t.fetch, "s2")));
+  assert.match(talk, /^Video v1: "Inside the mind" by Tim U\., published 2016-04-06, 14:03 long\./);
+  assert.match(talk, /TRANSCRIPT ONLY, the transcript its publisher wrote into the page \(no times\)/);
+  assert.match(talk, /write a lot of papers/);
+  // A video page that publishes no words: title only, said so, not a source of knowledge.
+  const bare = web((u) => u.pathname === "/clip" ? { body: `<html><head><title>Clip</title></head><body><video src="/c.mp4"></video></body></html>` } : u.pathname === "/post" ? { body: "<html><head><title>An article</title></head><body><p>words</p></body></html>" } : undefined);
+  const clip = text(await v.tool.run({ url: "https://site.example/clip" }, ctx(bare.fetch, "s3")));
+  assert.match(clip, /TITLE AND DESCRIPTION ONLY \(the page publishes no captions and no transcript\)\. It was NOT watched/);
+  assert.equal(v.sourcesFor("s3").get("v1")!.how, "video-metadata");
+  // An article is not a video; a page that does not come is unavailable.
+  const post = await v.tool.run({ url: "https://site.example/post" }, ctx(bare.fetch, "s4"));
+  assert.match(text(post), /No video was found/);
+  assert.match(text(await v.tool.run({ url: "https://site.example/gone" }, ctx(bare.fetch, "s5"))), /^Unavailable: .*Nothing was learned from it/);
+  assert.equal(v.sourcesFor("s4").size + v.sourcesFor("s5").size, 0);
+  assert.match("learn from this lecture https://ocw.mit.edu/courses/x/resources/lecture-1/", VIDEO_WORDS);
+  assert.match("what does https://www.ted.com/talks/some_talk say", VIDEO_WORDS);
 });

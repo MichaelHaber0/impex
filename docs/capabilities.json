@@ -2359,8 +2359,8 @@
   {
    "id": "knowledge-videos",
    "area": "memory",
-   "name": "IMPEX learns from a video's address (YouTube data, transcript with times) and says whether it read the transcript or only the title (ADR-0510)",
-   "status": "blocked",
+   "name": "IMPEX learns from a video page that publishes its captions or transcript (MIT OpenCourseWare, TED, Wikimedia Commons), reads a YouTube video's data, and says whether it read the transcript or only the title (ADR-0510)",
+   "status": "partially-verified",
    "paths": [
     "src/knowledge/video.ts",
     "src/tools/builtin/own-files.ts"
@@ -2374,9 +2374,10 @@
     "E-2829",
     "E-2830",
     "E-2831",
-    "E-2840"
+    "E-2840",
+    "E-2842"
    ],
-   "gaps": "Tried with the real site on the owner's PC on 2026-12-31: title, creator, date, length, description and sections are read; the TRANSCRIPT IS NOT (YouTube answers the caption address with an empty body and gives the text only to its own player). So for YouTube the tool ends at title and description only and says so. Reading a transcript is covered by mocked tests alone. No frames of a YouTube video; other video sites give metadata only. A video file is seen and heard by watch_video."
+   "gaps": "Live 2026-12-31: a real MIT OpenCourseWare lecture (886 caption lines), a TED talk (transcript in the page's data) and a Wikimedia Commons film were read by the tool, and a free model learned from the lecture and kept a note (`npm run eval:learning:live -- learns-from-a-lecture`, 1 run). YOUTUBE GIVES NO TRANSCRIPT (E-2840): title, creator, date, length, description and sections only, and the tool says so; reading YouTube captions is covered by mocked tests alone. No frames of a web video are seen: what is shown but not said is unknown. A page whose player loads its captions by script gives title only. A video file is seen and heard by watch_video."
   },
   {
    "id": "knowledge-practice",

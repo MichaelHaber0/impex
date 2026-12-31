@@ -44,9 +44,25 @@ export function copiedFrom(note: string, texts: readonly string[], run = 180): b
  * (a coding request otherwise drops the research words): in the live run of 2026-12-31 "learn from the documentation ... write
  * size.js" got neither, and what was learned went into a memory of the owner instead of a note (E-2839).
  */
-export const LEARN_WORDS = /\b(?:learn (?:how|about|to use|the basics|from|what|it\b)|teach yourself|study (?:the|how|up on)|read up on|(?:keep|remember|save|store) (?:it|this|that|what you (?:learn\w*|find|found|read))\b[^.]{0,40}\b(?:for (?:later|next time)|next time|so you know)|keep what you learn\w*)/i;
+export const LEARN_WORDS = /\b(?:learn (?:how|about|to use|the basics|from|what|it\b)|teach yourself|study (?:the|how|up on)|read up on|(?:keep|remember|save|store) (?:it|this|that|what you (?:learn\w*|find|found|read))\b[^.]{0,40}\b(?:for (?:later|next time)|next time|so you know)|keep what you learn\w*|(?:find out|check|look up|read)\b[^.]{0,60}\b(?:official )?(?:\w+ ){0,3}(?:documentation|docs)\b[^.]{0,120}\b(?:(?:keep|remember) (?:it|this|that|what)\b|bring what you know up to date|update what you know))/i;
 /** A request that is about learning from a video: the group with learn_video comes up. Not every message that names YouTube: his own channels and playlists have their own tools. */
-export const VIDEO_WORDS = /\b(?:youtu\.be\/|youtube\.com\/(?:watch|shorts|live|embed)|youtube (?:video|clip|link|tutorial|lesson|course|lecture|walkthrough)|video (?:tutorial|lesson|course|lecture|walkthrough)|(?:tutorial|lecture|walkthrough|how-?to) video|(?:watch|learn from|study) (?:a|an|the|this|that|some) (?:\w+ )?video)/i;
+/** Text that tells how a technology works or is set up: a command, a configuration file, a version, a port. */
+const HOW_TO = /\b(?:npm|npx|pip|apt|brew|git|docker|yarn|pnpm|winget|choco) [\w@-]|\bv(?:ersion)? ?\d|\s--\w|\b[\w-]+\.(?:json|js|ts|ya?ml|toml|conf|ini|css)\b|\bport \d{2,5}\b|\b(?:install(?:ed|ing|s)?|configur\w+|set up|listens on)\b/i;
+/**
+ * Free models file what the user tells them about a technology under personal memory (seen live, E-2843), where Dive and the
+ * knowledge search never find it. The memory is kept as asked; the answer adds one line, written here, that names the other place.
+ */
+export function pointsToKnowledge<I extends { text: string }>(remember: Tool<I>): Tool<I> {
+  if (remember.name !== "remember") return remember;
+  return { ...remember, async run(input, ctx) {
+    const out = await remember.run(input, ctx);
+    if (input.text.length < 80 || !HOW_TO.test(input.text)) return out;
+    const line = "This reads like how a technology or program works or is set up. Keep it with knowledge_keep as well (from: owner, with its version if it names one; load_tools knowledge if you lack it): that is where later tasks and Dive look.";
+    return typeof out === "string" ? `${out}\n${line}` : { ...out, text: `${out.text}\n${line}` };
+  } };
+}
+
+export const VIDEO_WORDS = /\b(?:youtu\.be\/|youtube\.com\/(?:watch|shorts|live|embed)|youtube (?:video|clip|link|tutorial|lesson|course|lecture|walkthrough)|video (?:tutorial|lesson|course|lecture|walkthrough)|(?:tutorial|lecture|walkthrough|how-?to) video|(?:watch|learn from|study) (?:a|an|the|this|that|some) (?:\w+ )?(?:video|lecture|talk)\b|ted\.com\/talks\/|ocw\.mit\.edu\/)/i;
 
 /** Do notes fit this request? */
 export const knowledgeFits = (store: KnowledgeStore, request: string, o: { includePrivate?: boolean } = {}): boolean => store.find(request, { limit: 1, ...o }).length > 0;
@@ -94,7 +110,7 @@ export function knowledgeTools(o: KnowledgeToolsOptions): Tool<any>[] { // eslin
     instructions: z.string().trim().max(3000).optional().describe("For something one does: prerequisites, numbered steps with exact commands or settings, common mistakes and their fix."),
     expect: z.string().trim().max(300).optional().describe("What one sees when it worked."),
     check: z.string().trim().max(300).optional().describe("How to check that it worked: the command, page or sign to look at."),
-    sources: z.array(z.union([z.number().int().min(1), z.string().regex(/^(?:v\d+|https?:\/\/\S+)$/)])).max(8).optional().describe("Where it is from: the addresses of the pages you read in this task, or research_read's source numbers, or a video's number like 'v1'. Only what was really read counts."),
+    sources: z.array(z.preprocess((v) => (typeof v === "string" && /^\d{1,3}$/.test(v.trim()) ? Number(v) : v), z.union([z.number().int().min(1), z.string().regex(/^(?:v\d+|https?:\/\/\S+)$/)]))).max(8).optional().describe("Where it is from: the addresses of the pages you read in this task, or research_read's source numbers, or a video's number like 'v1'. Only what was really read counts."),
     from: z.enum(["practice", "owner"]).optional().describe("Without a source: practice = you found it out by doing it in this task; owner = he said it in his message."),
     // Free models send "node, npm" where a list is asked for (seen live on the PC, E-2841): the same thing, so it is read as one.
     tools: z.preprocess((v) => (typeof v === "string" ? v.split(/[,;]|\band\b/).map((x) => x.trim()).filter(Boolean) : v), z.array(z.string().trim().min(1).max(40)).max(12)).optional().describe("Programs or commands on the computer that it needs (node, git, Excel), not your own tools."),
@@ -103,7 +119,7 @@ export function knowledgeTools(o: KnowledgeToolsOptions): Tool<any>[] { // eslin
   }).strict();
   const keep: Tool<z.infer<typeof keepInput>> = {
     name: "knowledge_keep", group: KNOWLEDGE_GROUP,
-    description: "Keep what you understood from studying something, so that later tasks and Dive start from it: a concept, a procedure, commands, a fix or a finding, in your own words, with the sources you read. Not for an address or a title alone. The answer says what the note has earned and whether it replaced, confirmed or disputed something known.",
+    description: "Keep what you understood from studying something, so that later tasks and Dive start from it: a concept, a procedure, commands, a fix or a finding, in your own words, with the sources you read. Not for an address or a title alone. How a technology, program or site works or is set up belongs here also when the user tells you it (from: owner), not in remember, which is for facts about the user. The answer says what the note has earned and whether it replaced, confirmed or disputed something known.",
     // The store is a closed room: a note is read again only through knowledge_find, which is untrusted like the page was. So keeping
     // one after outside text changes nothing that steers IMPEX by itself, and it is not a question at any autonomy level.
     risk: "reversible", contained: true, repeatSafe: true,

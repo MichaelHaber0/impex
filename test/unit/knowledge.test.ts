@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createKnowledgeStore, groundedIn, laterVersion, sourceRead, type KeepInput, type KnowledgeStore } from "../../src/knowledge/store.ts";
-import { LEARN_WORDS, copiedFrom, knowledgeHint, knowledgeTools } from "../../src/knowledge/tools.ts";
+import { LEARN_WORDS, copiedFrom, knowledgeHint, knowledgeTools, pointsToKnowledge } from "../../src/knowledge/tools.ts";
 import { sharedKnowledge, teacherWithMemory } from "../../src/knowledge/shared.ts";
 import { createTeacher } from "../../src/dive/learn.ts";
 import { Ledger } from "../../src/research/ledger.ts";
@@ -338,4 +338,41 @@ test("E-2841: the programs a note needs may come as one string, as free models s
   const keep = knowledgeTools({ store, ledgerFor: () => ledger, now: () => T0 }).find((x) => x.name === "knowledge_keep") as Tool<any>; // eslint-disable-line @typescript-eslint/no-explicit-any
   const input = keep.input.parse({ title: "Run a script with Node", subject: "Node.js", category: "technical", explanation: "Node runs a JavaScript file from the command line when the file path is given as its first argument, and prints what the script writes to the console.", from: "owner", tools: "node, npm and git" });
   assert.deepEqual(input.tools, ["node", "npm", "git"]);
+  // A source number sent as text ("1"), as seen live, is the number.
+  assert.deepEqual(keep.input.parse({ title: "Run a script with Node", subject: "Node.js", category: "technical", explanation: "Node runs a JavaScript file from the command line when the file path is given as its first argument, and prints what the script writes.", sources: ["1", "v1", 2] }).sources, [1, "v1", 2]);
+});
+
+test("E-2843: a version written loosely is kept as its number, and two versions of one thing are linked even when their notes are worded differently", () => {
+  const k = createKnowledgeStore(tmp(), () => T0);
+  const v3 = k.keep({ ...ASTRO, title: "Set up Tailwind CSS version 3", subject: "Tailwind CSS", version: "version 3", explanation: "Tailwind CSS version 3 is installed with npm and set up by a generated configuration file in which the paths of the template files are listed, so that only the classes in use are built.", instructions: "1. npm install -D tailwindcss. 2. npx tailwindcss init creates tailwind.config.js. 3. List the content paths there. 4. Put @tailwind base, @tailwind components and @tailwind utilities into the CSS file." });
+  const v4 = k.keep({ ...ASTRO, title: "Tailwind CSS v4 installation and setup (current, v4.3 docs)", subject: "Tailwind CSS", version: "v4 (4.3 docs)", explanation: "Tailwind CSS version 4 needs no configuration file: the framework is installed together with one integration package and switched on by a single import line in the CSS file, and it finds the template files by itself.", instructions: "1. npm install tailwindcss @tailwindcss/vite. 2. Add the plugin to vite.config.ts. 3. Write @import \"tailwindcss\"; into the CSS file." });
+  assert.ok(v3.did === "created" && v4.did === "new-version", v4.note);
+  assert.equal(k.get(v3.item.id)!.version, "3");
+  assert.equal(v4.item.version, "4");
+  assert.equal(k.get(v3.item.id)!.newer, v4.item.id);
+  assert.match(k.get(v3.item.id)!.instructions!, /tailwindcss init/, "the older note keeps its own steps");
+  // The version named only in the title and the subject, as a free model wrote it: read from there, and the subject is still one.
+  const k2 = createKnowledgeStore(tmp(), () => T0);
+  const { version: _none, ...NO_VERSION } = ASTRO;
+  const old = k2.keep({ ...NO_VERSION, title: "Tailwind CSS v3 setup: npm install tailwindcss, npx tailwindcss init, @tailwind directives in CSS", subject: "Tailwind CSS v3 setup", explanation: "Tailwind CSS version 3 is installed with npm and set up by a generated configuration file in which the paths of the template files are listed, so that only the classes in use are built.", instructions: "1. npm install -D tailwindcss. 2. npx tailwindcss init creates tailwind.config.js. 3. List the content paths there." });
+  const neu = k2.keep({ ...NO_VERSION, title: "Tailwind CSS v4: installation and setup (official docs)", subject: "Tailwind CSS v4 setup", explanation: "Tailwind CSS version 4 needs no configuration file: the framework is installed together with one integration package and switched on by a single import line in the CSS file, and it finds the template files by itself.", instructions: "1. npm install tailwindcss @tailwindcss/vite. 2. Add the plugin to vite.config.ts. 3. Write the import line into the CSS file." });
+  assert.ok(old.did === "created" && neu.did === "new-version", `${old.did} ${old.note} / ${neu.did} ${neu.note}`);
+  assert.equal(k2.get(old.item.id)!.version, "3");
+  assert.equal(k2.get(old.item.id)!.newer, neu.item.id);
+  assert.match("Find out from the official Tailwind CSS documentation how version 4 is installed and set up, and keep it.", LEARN_WORDS);
+  assert.match("Check in the official PostgreSQL documentation which port it listens on by default and bring what you know up to date.", LEARN_WORDS);
+  assert.doesNotMatch("check the docs folder and keep the build green", LEARN_WORDS);
+  // Another topic of the same technology, for another version, is not its older self.
+  const colors = k.keep({ ...ASTRO, title: "Dark mode colours with the dark variant", subject: "Tailwind CSS", version: "2", explanation: "The dark variant applies a utility only while the page is in dark mode, which is switched by the visitor's system preference or by a class on the root element, depending on one option.", instructions: "1. Prefix a utility with dark: as in dark:bg-black. 2. Choose media or class as the strategy." });
+  assert.equal(colors.did, "created", colors.note);
+});
+
+test("E-2843: remembering how a technology is set up answers with where such knowledge belongs; a fact about the user does not", async () => {
+  const remember = pointsToKnowledge({ name: "remember", description: "", risk: "reversible", input: undefined as never, run: async (i: { text: string }) => `Saved [m1]: ${i.text}` } as never) as Tool<any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+  const how = await remember.run({ text: "Tailwind CSS version 3 is set up by installing tailwindcss with npm and running npx tailwindcss init, which creates tailwind.config.js." }, {} as never);
+  assert.match(String(how), /^Saved \[m1\]/);
+  assert.match(String(how), /knowledge_keep as well \(from: owner/);
+  for (const text of ["My dentist is Dr. Okafor and I see her every six months, usually on a Tuesday morning before work.", "I prefer short answers"]) assert.doesNotMatch(String(await remember.run({ text }, {} as never)), /knowledge_keep/);
+  const other = { name: "forget", run: async () => "ok" } as never;
+  assert.equal(pointsToKnowledge(other), other);
 });

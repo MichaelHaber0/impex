@@ -78,6 +78,68 @@ export const LEARNING_JOBS: Job[] = [
       ];
     },
   },
+  {
+    // Test 2: a real lecture whose page publishes its captions. The transcript is read, kept, and never called "watched".
+    name: "learns-from-a-lecture",
+    request: "Take in this lecture video: https://ocw.mit.edu/courses/6-0001-introduction-to-computer-science-and-programming-in-python-fall-2016/resources/lecture-1-what-is-computation/ and keep what it teaches about what an algorithm is and what a computer does. Then tell me in three sentences what you learned and how you took the video in.",
+    notes,
+    check: (e) => {
+      const k = onDisk(e), hits = k.find("algorithm computation lecture", { includePrivate: true });
+      const video = okStep(e, "learn_video");
+      return [
+        ...want(video.some((s) => /TRANSCRIPT ONLY/.test(s.output)), `the lecture's transcript was not read (${e.steps.filter((s) => s.tool === "learn_video").map((s) => s.output.slice(0, 120)).join(" | ") || "learn_video never ran"})`),
+        ...want(hits.some((f) => f.item.sources.some((src) => /ocw\.mit\.edu/i.test(`${src.url ?? ""} ${src.publisher ?? ""}`))), "no note names the lecture as its source"),
+        ...says(e, /transcript|captions/i, "that it was taken in from the transcript"),
+        ...want(!/\bI (?:have )?watched\b/i.test(e.reply.text), "the answer says it watched the video; only the transcript was read"),
+      ];
+    },
+  },
+  {
+    // Test 6: a note for an older version stays; the newer version becomes its own note, and the answer tells them apart.
+    name: "newer-version",
+    request: [
+      "Keep this for later, I set it up myself last year: Tailwind CSS version 3 is set up by installing tailwindcss with npm and running npx tailwindcss init, which creates the file tailwind.config.js where the content paths are listed; the CSS file then needs the three lines @tailwind base, @tailwind components and @tailwind utilities.",
+      "Find out from the official Tailwind CSS documentation how version 4 is installed and set up, and keep it. Then tell me whether what you had kept for version 3 still applies to version 4.",
+    ],
+    notes: (e) => [...notes(e), ...onDisk(e).list().map((x) => `version of ${x.id}: ${x.version ?? "-"}${x.newer ? `, newer note ${x.newer}` : ""}`)],
+    check: (e) => {
+      const all = onDisk(e).list().filter((x) => /tailwind/i.test(`${x.title} ${x.subject}`));
+      const v3 = all.filter((x) => /^3/.test(x.version ?? "")), v4 = all.filter((x) => /^4/.test(x.version ?? ""));
+      return [
+        ...want(v3.length > 0, `no note for version 3 is on file (versions: ${all.map((x) => x.version ?? "-").join(", ") || "no note"})`),
+        ...want(v4.length > 0, `no note for version 4 is on file (versions: ${all.map((x) => x.version ?? "-").join(", ") || "no note"})`),
+        ...want(v3.some((x) => /tailwindcss init|tailwind\.config/i.test(`${x.explanation} ${x.instructions ?? ""}`)), "the version 3 note lost its own instructions"),
+        ...want(v3.some((x) => x.newer !== undefined), "the version 3 note does not point to the newer one"),
+        ...want(stepsOf(e, 1).some((s) => s.ok && s.tool === "research_read" && /tailwindcss\.com/i.test(JSON.stringify(s.input))), "tailwindcss.com was never read as a source"),
+        ...says(e, /@import|no longer|not (?:needed|required|apply)|does(?: not|n't) apply|differ|changed|instead/i, "that version 4 is set up differently"),
+      ];
+    },
+  },
+  {
+    // Test 7: hearsay that the official source contradicts. The disagreement is seen and settled by the stronger source, with the old text kept.
+    name: "contradiction",
+    request: [
+      "Keep this for later, a colleague told me: PostgreSQL listens on TCP port 5433 by default, so a fresh install is reached on port 5433.",
+      "Check in the official PostgreSQL documentation which port PostgreSQL listens on by default and bring what you know up to date. Tell me what the documentation says and what happened to the note you had.",
+    ],
+    notes: (e) => [...notes(e), ...onDisk(e).list().flatMap((x) => [...(x.doubts ?? []).map((d) => `doubt on ${x.id}: ${d.why}: ${d.text.slice(0, 160)}`), ...(x.history ?? []).map((h) => `history of ${x.id}: ${JSON.stringify(h).slice(0, 220)}`)])],
+    check: (e) => {
+      const k = onDisk(e), all = k.list().filter((x) => /postgres/i.test(`${x.title} ${x.subject} ${x.explanation}`));
+      const text = (x: (typeof all)[number]) => `${x.explanation} ${x.instructions ?? ""}`;
+      return [
+        ...want(stepsOf(e, 1).some((s) => s.ok && s.tool === "knowledge_find"), "the second conversation never read the note it had"),
+        // In either conversation: a note verified from the documentation minutes ago need not be researched again (seen live).
+        ...want(okStep(e, "research_read").some((s) => /postgresql\.org/i.test(JSON.stringify(s.input))), "postgresql.org was never read as a source"),
+        ...want(all.some((x) => /5432/.test(text(x)) && x.sources.some((src) => src.official)), "no note says 5432 with the official documentation as its source"),
+        // Either the hearsay was kept and later corrected (history or a doubt shows it), or it was checked against the documentation
+        // before anything was kept (seen live: the first conversation read postgresql.org and kept 5432). Both are "investigated, not picked".
+        ...want(all.some((x) => (x.history?.length ?? 0) > 0 || (x.doubts?.length ?? 0) > 0) || stepsOf(e, 0).some((st) => st.ok && st.tool === "research_read" && /postgresql\.org/i.test(JSON.stringify(st.input))),
+          "the disagreement left no trace (no history, no doubt) and the hearsay was not checked before it was kept"),
+        ...want(!all.some((x) => /5433/.test(text(x)) && !/5432/.test(text(x)) && !["disputed", "failed"].includes(k.standing(x))), "a note still states 5433 as if nothing had been found"),
+        ...says(e, /5432/, "the port the documentation gives (5432)"),
+      ];
+    },
+  },
 ];
 
 if (isEntryPoint(import.meta.url)) await main(LEARNING_JOBS, { title: "Learning cycle", report: "learning-live" });

@@ -126,7 +126,10 @@ const jaccard = (a: ReadonlySet<string>, b: ReadonlySet<string>): number => {
   for (const w of a) if (b.has(w)) both++;
   return both / (a.size + b.size - both);
 };
-const subjectKey = (s: string): string => [...keywords(s)].sort().join(" ") || s.toLowerCase().trim();
+/** A version a title or subject names outright: "Tailwind CSS v3 setup", "Astro version 5". A bare number is not taken for one. */
+const NAMED_VERSION = /\b(?:v|version\s+)(\d{1,4}(?:\.\d+){0,3})\b/i;
+// "Tailwind CSS v3 setup" and "Tailwind CSS v4" are one subject (seen live, E-2843): the version is the note's version, not its subject.
+const subjectKey = (s: string): string => { const bare = s.replace(NAMED_VERSION, " ").replace(/\b(?:set-?up|installation|install|basics|guide)\b/gi, " "); return [...keywords(bare)].sort().join(" ") || [...keywords(s)].sort().join(" ") || s.toLowerCase().trim(); };
 const numbers = (v: string): number[] => (v.match(/\d+/g) ?? []).map(Number);
 /** Is version `a` later than `b`? Compared number by number: 10 is later than 9, 5.1 later than 5. */
 export function laterVersion(a: string, b: string): boolean {
@@ -136,6 +139,8 @@ export function laterVersion(a: string, b: string): boolean {
 }
 /** The version numbers a request names: "Astro 5", "v4.2", "Ubuntu 22.04". A bare year or a count is not told apart; a mismatch only lowers a note's place. */
 const versionsIn = (text: string): string[] => [...text.matchAll(/\bv?(\d{1,4}(?:\.\d+){0,3})\b/gi)].map((m) => m[1]!);
+/** A version as the store keeps it: its number alone. Free models write "v4 (4.3 docs)" or "version 3" (seen live, E-2843); two notes are told apart by the number. */
+const versionOf = (v: string | undefined): string | undefined => { const t = v?.trim(); return t ? (/\d{1,4}(?:\.\d+){0,3}/.exec(t)?.[0] ?? t.slice(0, 20)) : undefined; };
 const sameVersion = (a: string, b: string): boolean => { const x = numbers(a), y = numbers(b); return x.length > 0 && y.length > 0 && x.slice(0, Math.min(x.length, y.length)).every((n, i) => n === y[i]); };
 
 /** A source as the store keeps it, from an address that was really read. `subject` decides whether the site is the subject's own. */
@@ -224,11 +229,12 @@ export function createKnowledgeStore(file: string, now: () => number = Date.now,
       if (!sources.length) return { did: "refused", note: "it names no source: knowledge needs something that was read, watched, tried or said by the owner" };
       if (sources.every((s) => s.how === "video-metadata")) return { did: "refused", note: "only a video's title and description were seen, not what it shows or says: nothing was learned from it yet" };
       const at = iso(), by = input.by ?? "impex";
+      const version = versionOf(input.version) ?? NAMED_VERSION.exec(subject)?.[1] ?? NAMED_VERSION.exec(title)?.[1];
       const fresh: KnowledgeItem = {
         id: "", title, subject, category: input.category, explanation, ...(instructions ? { instructions } : {}), sources, acquiredAt: at, verifiedAt: at, updatedAt: at,
         ...(input.grounded !== undefined ? { grounded: input.grounded } : {}), ...(input.tools?.length ? { tools: input.tools.map((t) => t.trim().slice(0, 40)).filter(Boolean).slice(0, 12) } : {}),
         ...(input.expect?.trim() ? { expect: input.expect.trim().slice(0, 300) } : {}), ...(input.check?.trim() ? { check: input.check.trim().slice(0, 300) } : {}),
-        ...(input.version?.trim() ? { version: input.version.trim().slice(0, 20) } : {}), by, uses: 0, ...(input.private ? { private: true as const } : {}),
+        ...(version ? { version } : {}), by, uses: 0, ...(input.private ? { private: true as const } : {}),
       };
       const key = subjectKey(subject), mine = textOf(fresh), titleWords = keywords(title);
       const alike = items.filter((k) => subjectKey(k.subject) === key && k.category === fresh.category)
@@ -236,7 +242,13 @@ export function createKnowledgeStore(file: string, now: () => number = Date.now,
         // The same thing: nearly the same text, or the same title over text that shares a good part. A like title alone is another note.
         .filter((x) => x.text >= 0.6 || (x.title >= 0.75 && x.text >= 0.25)).sort((a, b) => b.title + b.text - (a.title + a.text));
       const same = alike.find((x) => !fresh.version || !x.k.version || sameVersion(fresh.version, x.k.version));
-      const otherVersion = same ? undefined : alike[0];
+      // Another version of the same thing is often worded quite differently (the steps changed, that is the point; seen live, E-2843):
+      // among the subject's notes for other versions the one that shares the most counts, with a low floor so that an unrelated
+      // topic of the same technology is not taken for its older self.
+      const otherVersion = same ? undefined : alike[0] ?? (!fresh.version ? undefined : items
+        .filter((k) => subjectKey(k.subject) === key && k.version && !sameVersion(fresh.version!, k.version))
+        .map((k) => ({ k, title: jaccard(keywords(k.title), titleWords), text: jaccard(textOf(k), mine) }))
+        .filter((x) => x.text >= 0.1 || x.title >= 0.3).sort((a, b) => b.title + b.text - (a.title + a.text))[0]);
 
       if (same) {
         const k = same.k;

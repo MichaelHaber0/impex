@@ -341,11 +341,12 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   everything. Live on keyless free models 2026-12-31 (`npm run eval:learning:live`: the learn-then-apply job failed twice and passed
   on the third run, `docs/evals/learning-live-2026-12-31.md`); not on the PC or the server yet. No search by meaning and no try
   recorded from step records yet.
-- Learning from videos (ADR-0510, `src/knowledge/video.ts`): `learn_video` reads a YouTube video's own data and, when it has captions,
-  its transcript with times and its sections; the answer's first line says whether the transcript was read or only title and
-  description ("NOT watched"). A note can rest on a transcript ("v1") or on a file `watch_video` saw and heard, never on a title.
-  Tried with the real site on the owner's PC (2026-12-31): title, date, length and sections are read, the transcript is NOT (YouTube
-  gives caption text only to its own player), so a YouTube video ends as title and description only (E-2840). No frames either.
+- Learning from videos (ADR-0510, `src/knowledge/video.ts`): `learn_video` reads a video's page and says what it took in. A page
+  that publishes its captions (`<track>`: MIT OpenCourseWare, Wikimedia Commons) or its transcript (schema.org data: TED) is read
+  as TRANSCRIPT ONLY, with times where the captions have them; seen live 2026-12-31, and a free model learned from a real lecture.
+  YouTube gives title, creator, date, length, description and sections, never its caption text (E-2840): TITLE AND DESCRIPTION
+  ONLY, "NOT watched", and `knowledge_keep` refuses it as a source. Nothing is ever called watched; a video FILE is seen and
+  heard by `watch_video`. No frames of a web video are seen.
 - Learning by doing (ADR-0511, `src/knowledge/practice.ts`): `knowledge_tried` records how a note went only when the task's own calls
   show it was carried out; a task that read one note, ran something that passed and finished records the try by itself. On the second
   failure of the same command the failure text says to read the note that fits or to look the error up and keep the fix. A learned skill
