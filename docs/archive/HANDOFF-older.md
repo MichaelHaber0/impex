@@ -3,6 +3,15 @@
 Entries moved out of `docs/engineering/HANDOFF.md`, which keeps the newest 15. Newest first; history, not current state
 (some name files at the paths they had then).
 
+## 2026-12-30: Dive on a real test page, and the owner's list of faults (Claude Code, branch claude/project-thread-93wz15; E-2689..E-2691)
+- Owner, 22:14Z to 22:31Z: Dive thinks and does nothing, circles the wrong word, cannot do tests.com/practice/math-test, should type like a person, take its time, wait when a page makes it wait, reach the web, never ask.
+- Changed: `answers.ts`, `aim.ts` (`questionsOf`, `cutOff`, new `inLine`), `session.ts` (`afterStep` can say a step failed; `lookUp`; `wordsAt` for marks), `steps.ts` (`after` may return `{ failed }`),
+  `actions.ts` (tool `look_up`, `target` on a mark), `learn.ts` (`createFinder`), `prompt.ts`, `store.ts` + `bar.html` (setting `typing`, "Like a person" at first), `Hands.cs` and `Hands.swift` (a person's pace; Windows tells each read word's box).
+- New way to try a real page: `xvfb-run -a node scripts/probe-dive-test.ts --dry --url=https://...` (hidden Electron window, hands simulated from the page, a pretend model that takes the first choice). Electron's binary: `node node_modules/electron/install.js`.
+- Verified: Dive's unit tests (mocked), `tsc`, the real page and both made-up pages with the pretend model.
+- Not verified: Google's real model on that page, the real mouse there, the typing pace and the word boxes on a real Windows PC or Mac (the helpers compile only on GitHub), "thinks, does nothing, thinks again" (nothing in the code explains it yet; read `data/log.jsonl` on his PC for such a minute).
+- Never asks: that is the setting "Ask me before risky steps" (`asks` in `data/dive.json`); its default follows `IMPEX_AUTONOMY` and stays. The one press before a payment stays.
+
 ## 2026-12-30: Dive goes on working while it is hidden (Claude Code, branch claude/project-thread-93wz15; E-2688)
 - Changed: `src/dive/session.ts` (`review`: while the bar is hidden a question that goes by itself after its seconds still does; one that needs a press still waits without an end),
   ADR-0472 and `docs/dive.md` say the new rule.

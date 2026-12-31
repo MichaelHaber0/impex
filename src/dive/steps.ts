@@ -61,6 +61,8 @@ export interface StepWorld {
   draft: Draft;
   /** A standing rule of the user that forbids this, in words. */
   rule?: RuleOf;
+  /** The user named an account and nobody looked yet which one is signed in: why a step that sends, pays or deletes waits once. */
+  account?: () => string | undefined;
   review(r: Review): Promise<Answer>;
   /** The pointer goes there next (0..1000), for the overlay. */
   pointer(at: Point, step: Step): void;
@@ -281,6 +283,8 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
       const twice = first.do === "review" && w.again?.(first.kind, talks(seen.front)) === true;
       const d: Decision = first.do === "review" && twice ? { do: "review", kind: first.kind, what: first.what, hold: true } : first;
       if (d.do === "refuse") return d.why;
+      // The rules' own word for this press, whatever effect the model gave it ("Turn in" with effect "nothing").
+      if (d.do === "review" && (d.kind === "send" || d.kind === "pay" || d.kind === "delete")) { const look = w.account?.(); if (look) return look; }
       if (d.do === "allow" && mustSay(stepFor(seen), seen.front, seen.control)) return SAY;
       if (d.do === "review") {
         const rule = w.rule?.(d.kind, seen.front, d.kind === "run" ? line(seen.front) ?? d.what : d.what);
