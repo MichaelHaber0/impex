@@ -1,5 +1,6 @@
 // Does a message ask to know something, or does it order something (E-1917)? "Who sent the first email?" was answered with "That is not done: nothing was
 // sent", because "was sent" in an answer counted as a claim. Used on both lines. Pure code.
+import { ACTION_NOUN_NEXT, askedFor } from "../governor-asked.ts";
 
 /** What IMPEX can be told to do besides writing: "... and send it", "..., then delete the folder". */
 export const DOES = "send|e-?mail|mail|text|message|dm|forward|post|publish|share|tweet|save|store|schedule|remind|book|reserve|upload|download|submit|set|remember|order|pay|buy|call|print|deliver|delete|cancel|turn|move|rename|install|put|add";
@@ -16,6 +17,27 @@ export function asksToKnow(said: string): boolean {
   const text = ends(said);
   return (ASKS_TO_KNOW.test(text) || (HAPPENED.test(text) && (THEN_ASKS.test(text) || asksIfSo(text)))) && ordersNothing(text);
 }
+const IS_IT_SO = /(?:^|[.,;:!?\n]\s?|\b(?:and|but|or|so|then) )(?:(?:is|are|am|was|were|does|did|has|had)(?:n['’]?t)? (?!(?:you|u)\b)|(?:do|have|can|could|will|would|should)(?:n['’]?t)? (?!(?:you|u|not)\b)[^.!?\n]{0,200}\?)/i;
+const IF_SO = /\b(?:check|see|look|know|wonder|find out|figure out|verify|confirm|test|tell (?:me|us))(?: [\w'’-]+){0,2} (?:if|whether)\b/i;
+/** He asks whether something is so: "is ffmpeg installed", "do the tests pass?", "run them and tell me if they pass". A command that fails can be the answer to that (E-2743). */
+export const asksWhether = (said: string): boolean => { const text = theQuestion(said).replace(/\s+/g, " "); return IS_IT_SO.test(text) || IF_SO.test(ends(said).replace(/\s+/g, " ")); };
+/** What sets a "no" right. Not "stop it" or "delete it": where the check says that it is not there, there is nothing left to do. */
+const CURES: readonly string[] = "fix repair restart reinstall install correct resolve patch restore start enable replace renew update upgrade debug solve clean download rebuild relaunch reboot recreate reset reconnect activate configure adjust bring".split(" ");
+/** What he orders for the case of a "no" may be anything: "create it if it is not there", "if not, text Dana". Without such a condition "make a list of what is slow" is no cure. */
+const ON_A_NO = /\b(?:if (?:not|no|none)|otherwise|or else|until|(?:it|them|one|that|those|these) if|if (?:it|they|that|there|any|one|something)(?: \w+)?(?: (?:not|no|none|missing|broken|down|red|old|out)|n['’]t))\b/i;
+const THEN_DOES: readonly string[] = [...CURES, ...DOES.split("|"), ..."make create get change write run launch switch keep email".split(" ")];
+/** "... and spin it up", "and resync them": whatever he wants done with it, unless it only looks, takes away what is not there, or is no verb of an order ("or did it stop"). */
+const DOES_WITH_IT = new RegExp("\\b(?!(?:check|see|test|try|verify|confirm|ping|open|read|show|list|count|compare|look|tell|explain|describe|find|watch|measure|time|leave|let|give|send|print|stop|kill|delete|remove|close|end"
+  + "|did|does|has|had|have|was|were|are|can|could|will|would|should|may|might|must|with|for|from|about|after|before|behind|into|onto|over|under|like|than|that|this|what|when|where|while|since|because|once|and|but|not|only|just|all|any|both|each)\\b)([a-z]{3,}) (?:it|them|one|those)\\b", "gi");
+/**
+ * Beside the question he orders the cure: "check whether the tests pass and fix any that fail", "is ffmpeg there? If not, install it". Then a
+ * check that says no is not the end (E-2750). Read as a request, not as a word: "don't fix anything", "is it correct?", "so I can fix
+ * them" and "how do I install it?" order nothing, and what he orders for a yes ("if so, ...") is not owed on a no (E-2752).
+ */
+export const ordersTheCure = (said: string): boolean => {
+  const text = ends(said).replace(/\bif (?:so|yes)\b[^.!?\n]*/gi, "").replace(/\b(if (?:not|no|none)|otherwise|or else)\b,? /gi, "$1, ");
+  return askedFor(text, new Set([...(ON_A_NO.test(text) ? THEN_DOES : CURES), ...[...text.matchAll(DOES_WITH_IT)].map((m) => m[1]!.toLowerCase())]), ACTION_NOUN_NEXT);
+};
 /** He gives no order: what he says was done is his own news. */
 export const ordersNothing = (said: string): boolean => { const text = ends(said); return !ORDERS.test(text) && !HOW_TO_SAY.test(text); };
 /** Of a long pasted text only the beginning and the end: what he wants stands there ("... and email it to dana"). */

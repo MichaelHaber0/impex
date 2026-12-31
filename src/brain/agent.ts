@@ -30,11 +30,11 @@ import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, closeFromEvi
 import { decideCompletion, enoughPlaces, givenUp, type IncompleteReason } from "./completion.ts";
 import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus, handedOn, requestedDeliverables } from "./deliverables.ts";
 import { acknowledged, calendarSays, type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, dictatedActionDone, isAck, fetchedBefore, madeUpSources, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nothingGiven, notRemembered, REMEMBER_NUDGE, nudgeText, type Reads, unsupportedCitations, withoutAddresses, withoutUnopened, wrongWeekday } from "./verifier.ts";
-import { asksForWork, asksWhatHeMeant, GO_AHEAD_NUDGE, HESITATION_NUDGE, hesitates, MEANING_SENT_BACK, onlyTalks, POPUP_SENT_BACK, waitsForGoAhead } from "./hesitation.ts";
+import { asksForWork, asksWhatHeMeant, GO_AHEAD_NUDGE, HESITATION_NUDGE, hesitates, leftToHim, MEANING_SENT_BACK, onlyTalks, POPUP_SENT_BACK, waitsForGoAhead } from "./hesitation.ts";
 import { handsOverFile, needsFromHim } from "../shared/his-answer.ts";
 import type { Exchange } from "./kept-elsewhere.ts";
 import { besideTheText, forSomebody, messageAlone, onlySaysWritten, withoutAskedText, withoutWordClaims, wordsAlone, WROTE_VERBS } from "./own-words.ts";
-import { asksAboutTheWorld, asksInGeneral, asksToKnow, ordersNothing, withoutTheirNews } from "../shared/asks.ts";
+import { asksAboutTheWorld, asksInGeneral, asksToKnow, asksWhether, ordersNothing, ordersTheCure, withoutTheirNews } from "../shared/asks.ts";
 import { delivers, saysItWentOut } from "./went-out.ts";
 import { besideTheOrder, carriesOut, holdsFact, notDone, type Order, orderOf, promisesLater, readsAsDone, runsOn, saysForgotten, saysItWasDone, withoutPromises } from "./orders.ts";
 import { asksAboutPast, lookedUp, lookupShows, standsIn } from "./past-claims.ts";
@@ -45,7 +45,7 @@ import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFI
 import { createFailedChanges } from "./made-good.ts";
 import { CLEARED, lastTaskStart, recentFrom } from "./compact.ts";
 import { createFailureMemory, HARD_LIMIT, REPEAT_LIMIT } from "./failures.ts";
-import { codeGate as sourceCodeGate, deepGate, doneOtherwise, evidenceNote, failingTools, recordFirst, taskEvidence, recordAccount } from "./evidence.ts";
+import { codeGate as sourceCodeGate, deepGate, doneOtherwise, evidenceNote, failingTools, recordFirst, taskEvidence, recordAccount, type Unsettled } from "./evidence.ts";
 import { ProjectInUse } from "./project-in-use.ts";
 import { unreadQuotes } from "./quotes.ts";
 import { unlessStopped } from "../shared/sleep.ts";
@@ -649,14 +649,15 @@ const MAX_CHECKS = 3; // ignored checks before the task stops with a report
 // himself), but a model that wanders off gets no other hint: after this many tool steps without a plan update it is asked to take stock.
 const TAKE_STOCK_EVERY = 96;
 /** Tools that build: their first use in a task waits for a plan. */
-/** How a building job goes on past an obstacle (ADR-0454). `pause` waits for a free model; tests pass their own. */
-export interface Persist { pause: (ms: number, signal: AbortSignal) => Promise<void> }
-/** What makes or changes a thing he asked for: a job that did this is a building job. */
-const MAKES = /^(?:write_code|edit_code|write_file|write_document|create_\w+|make_\w+|site_(?:plan|build|image|package)|workspace_(?:write|edit|make|open|deliver))$/;
+/** How a job goes on past an obstacle (ADR-0454). `pause` waits for a free model; tests pass their own. `forMs`: after this long it is not sent back to work any more (E-2747). */
+export interface Persist { pause: (ms: number, signal: AbortSignal) => Promise<void>; forMs?: number }
+/** Steps that prepare work and are none of it. */
+const HOUSEKEEPING = new Set(["update_plan", "load_tools"]);
 const MAX_PUSHES = 2; // sent back to unfinished work this many times in a row without one new step (ADR-0454)
 const MAX_SAME_DEBT = 12; // ... and this many times while nothing of what is owed gets settled: new small things are no end (E-2463)
 const MAX_PUSHES_IN_ALL = 60; // ... and in one job, whatever moves
 const MAX_NEW_WAYS = 2; // times another way is asked for after steps were given up, or the job went in circles
+const MAX_NEW_WAYS_ALONE = 1; // ... in circles while nobody watches: a scheduled job that can never end took three times the calls (E-2746)
 const MAX_FAULTS = 4; // inner faults of IMPEX in a row without a new step whose answer the model got
 const MAX_FAULTS_IN_ALL = 40; // ... and in one job
 const OUTAGE_MS = 24 * 3_600_000; // no free model for this long ends the job (the same as for a goal, ADR-0182)
@@ -669,11 +670,20 @@ const FAULT_READ = "Its answer was lost to a fault of IMPEX's own, and it change
 const FAULT_AFTER = "This ran and succeeded, but its answer was lost to a fault inside IMPEX. Do not run it again; read the state it left when you need it.";
 const FAULT_FAILED = "This ran and failed; its message was lost to a fault inside IMPEX.";
 const FAULT_NOTE = "[IMPEX - automatic note, not a message from Michael] IMPEX had a fault of its own just now; nothing you did caused it. Everything above still counts. Go on with the work where it stands.";
-const pushText = (what: string, how: string) =>
-  `[IMPEX - automatic check, not a message from Michael] The job is not finished: ${what}. Do not stop, do not report yet and do not ask whether to go on. ${how} ` +
-  "What Michael wrote goes before this note: a part he left out or stopped stays out, and you say so. " +
-  "Only when something is truly impossible with every tool you have, say in one sentence what stands in the way and what you tried.";
-const ANOTHER_WAY = "What did not work gets another way now: other input, a simpler version, smaller pieces, another tool. Make the next tool call.";
+/**
+ * He gets the last answer only. Told to "say in one sentence what stands in the way", real models sent that sentence and the report that was ready was lost
+ * (E-2742, 12 of 29 tries), so the note says that he has not seen it. `above`: an answer stands before the note. `mayEnd`: there may be nothing left to try.
+ */
+const pushText = (what: string, how: string, { above = false, mayEnd = false } = {}) =>
+  `[IMPEX - automatic check, not a message from Michael] The job is not finished: ${what}. ${how} ` +
+  "What Michael wrote goes before this note: a part he left out or stopped stays out, and you say so; what he wants to be asked about or to choose himself, you ask him and do not do. " +
+  (above ? "He has not seen your answer above: it was not sent. " : "") +
+  `End with one complete answer that holds everything he asked for${above ? ", also what you had already" : ""}; for a part that is truly impossible with every tool you have, it says what stands in the way and what you tried.` +
+  (above && mayEnd ? " If your answer above says all that and nothing more can be tried, reply with just: OK" : "");
+const GO_ON = "Do not stop, do not report yet and do not ask whether to go on.";
+/** A filter's false alarm in the middle of a harmless job goes on; a real "no" is the model's to give and is not argued with (E-2745). */
+const AFTER_REFUSAL = "Your last reply was a refusal. If this is something you will not do, say so plainly, with what you did get done. If it was a false alarm, take the next open step now with a tool call, in other words.";
+const ANOTHER_WAY = "What did not work gets another way now: other input, a simpler version, smaller pieces, another tool. Make the next tool call. A look or a test that says no is an answer: change nothing to make it say yes, unless he asked for that.";
 const NEXT_PIECE = "Take the next open step now with a tool call; write long files in several smaller pieces.";
 const BUILD_TOOLS = new Set(["write_code", "edit_code", "write_file", "create_tool"]);
 const PLAN_BEFORE_BUILD =
@@ -1686,9 +1696,11 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   /** The call being handled: what a fault of IMPEX's own must be written against. `acted`: it was started and may have changed something. `marked`: what it read and wrote has its private marks. */
   let handling: { call: ToolCall; ran?: boolean; acted?: boolean; marked?: boolean; since: number; signature?: string; risk?: Risk; step?: StepRecord } | undefined;
   let lane = new Map<string, ReturnType<ToolRegistry["execute"]>>(); // the reads of this turn that were started side by side
-  const goesOn = opts.persist !== undefined && !opts.unattended && !opts.finding;
-  /** Something is made already, now or before a stop. A model that made nothing after being told twice is not asked a third time. */
-  const underWay = () => goesOn && !only && wholeRecord().some((s) => s.ok && MAKES.test(s.tool));
+  // E-2740: every job goes on, not only one that builds and not only while he watches. Who has rounds of its own (a goal) passes no `persist`.
+  const goesOn = opts.persist !== undefined && !opts.finding;
+  /** Work is done already, now or before a stop: a step that is more than the plan or a look at the tools. A model that did nothing after being told twice is not asked a third time. */
+  // A job that comes round again within the hour is not pushed: its next run is the other try (E-2155: one such job used up a day's free tokens).
+  const underWay = () => goesOn && !only && currentTaskOrigin()?.often !== "soon" && wholeRecord().some((s) => s.ok && !s.denied && !HOUSEKEEPING.has(s.tool));
   const mayExtend = () => autoContinues < Math.min(opts.limits.autoContinueMax ?? AUTO_CONTINUE_MAX, currentTaskOrigin()?.often === "soon" ? OFTEN_CONTINUE_MAX : Infinity);
   /** A limit that ends the job. The end of a round of steps is none while the loop gives it another one (E-2469). */
   const endsHere = () => { const hit = limitReached(); return hit?.startsWith("step limit") && mayExtend() ? undefined : hit; };
@@ -1697,9 +1709,13 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     const all = wholeRecord(), key = (s: StepRecord) => actionSignature(s.tool, s.input);
     return all.some((s, i) => s.unknown === true && outward(opts.tools.get(s.tool), s.tool, s.input) && !all.slice(i + 1).some((x) => x.ok && key(x) === key(s)));
   };
+  /** Who handed the job over stops waiting for it soon: what is done by now is worth more to him than an answer nobody reads (E-2747). */
+  const waitedFor = () => opts.persist?.forMs === undefined || now() - started < opts.persist.forMs;
   /** The next word is his, or a limit ends the job: nothing of IMPEX's sends the model on (E-2464). */
-  const hisTurn = () => declined.size > 0 || ruledOut || steeredAt === record.steps.length || record.steps.some((s) => s.unanswered) || maybeDone() || endsHere() !== undefined;
-  /** What a building job still owes, or undefined. `given`: the answer it would end with. */
+  const hisTurn = () => declined.size > 0 || ruledOut || steeredAt === record.steps.length || record.steps.some((s) => s.unanswered) || maybeDone() || !waitedFor() || endsHere() !== undefined;
+  /** He asked whether something is so: a look or a test that fails says no, and where he wants nothing else any command does ("is ffmpeg installed?", "is my site up?"; E-2743). */
+  const saysNo = (u: Unsettled) => u.command !== undefined && asked.some(asksWhether) && !asked.some(ordersTheCure) && (u.command === "looks" || (onlyAsks && !steered)); // not when he orders the cure too (E-2750)
+  /** What a job still owes, or undefined. `given`: the answer it would end with. */
   const owes = (given: string): { what: string; how: string; items: string[]; anew?: true } | undefined => {
     let left = openSteps();
     if (left.length && given && !evidenceProblem(given) && judged(given).ok) left = closeStepsFromRecord(left);
@@ -1707,14 +1723,15 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     const missing = deliverablesOf(given).filter((d) => d.problems.length).map((d) => d.deliverable.label);
     if (missing.length) return { what: `${missing.join(" and ")} is not made or not complete`, how: NEXT_PIECE, items: missing };
     const gaveUp = givenUp(plan, objective, dictatedActionDone(words, actionReceipts), enoughPlaces(words, record.steps, given)).filter((s) => !leftOut.has(s.title.toLowerCase())).length;
-    const evidence = judged(given), failed = [...new Set(evidence.unsettled.flatMap((u) => (u.state === "failed" ? [u.tool] : [])))];
+    const evidence = judged(given), failed = [...new Set(evidence.unsettled.flatMap((u) => (u.state === "failed" && !saysNo(u) ? [u.tool] : [])))];
     if (!gaveUp && failed.length) return { what: `${failed.join(", ")} failed and nothing has taken its place`, how: ANOTHER_WAY, items: [], anew: true };
     if (!gaveUp && evidence.unverifiedCode) return { what: "the code was changed and no check has passed since", how: ANOTHER_WAY, items: [], anew: true };
     return gaveUp ? { what: `${gaveUp === 1 ? "a step" : `${gaveUp} steps`} of the plan failed or was left out`, how: ANOTHER_WAY, items: [], anew: true } : undefined;
   };
-  /** The note that sends a building job back to work, or undefined when it may end: done, his turn, a limit, or nothing moved. */
-  const pushOn = (given: string): ChatMessage | undefined => {
-    if (lastWord || !underWay() || hisTurn() || (given && needsFromHim(given, changed))) return undefined;
+  let refusedAt = -1; // how many steps there were when a refusal was sent back
+  /** The note that sends a job back to work, or undefined when it may end: done, his turn, a limit, or nothing moved. `refused`: the model or its filter declined to answer. */
+  const pushOn = (given: string, refused = false): ChatMessage | undefined => {
+    if (lastWord || !underWay() || hisTurn() || refusedAt === record.steps.length || (given && leftToHim(given, userText, changed))) return undefined;
     const owed = owes(given);
     if (!owed) return undefined;
     if (freshSteps > freshAt.push) pushes = 0;
@@ -1725,7 +1742,9 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     pushes += 1; sameDebt += 1; pushesInAll += 1;
     if (owed.anew) newWays += 1;
     opts.logger.info("build_goes_on", { taskId: record.id, push: pushes, anew: owed.anew === true });
-    return { role: "user", text: pushText(owed.what, owed.how), internal: true };
+    if (refused) refusedAt = record.steps.length;
+    const held = given !== "" || draft !== undefined;
+    return { role: "user", text: pushText(owed.what, refused ? AFTER_REFUSAL : `${GO_ON} ${owed.how}`, { above: held || pieces.length > 0, mayEnd: held && owed.anew === true }), internal: true };
   };
   /**
    * Every free model is at its limit: the job waits, and goes on when one is back or he writes. False: it ends as it is, also
@@ -1963,6 +1982,9 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           if (await ownCall(quoted.look.name, quoted.look.input)) quoted = opts.checkAnswer?.(wrote);
         }
         const answer = quoted?.text ?? wrote;
+        /** What he would read: an "OK" to an earlier check stands for the answer it confirms, also when a further check follows (E-2742). */
+        const stands = draft !== undefined && isAck(r.text) ? acknowledged(draft, r.text) : answer;
+        const hold = () => { if (draft === undefined || !isAck(r.text)) draftBy = r; draft = stands; };
         const open = openSteps();
         const canNudge = keep && r.stopReason === "end" && nudges < MAX_NUDGES && !limitReached();
         const progress = `${freshSteps}/${plan?.steps.filter((s) => !OPEN_STATUSES.has(s.status)).length ?? 0}`;
@@ -2002,8 +2024,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const gate = !nudgeWith && opts.deep && keep && r.stopReason === "end" && deepNudges < DEEP_GATE_MAX && !limitReached() ? deepGate(record.steps) : undefined;
         if (gate && !gate.ok) {
           newMessages.push(assistant);
-          draft = answer;
-          draftBy = r;
+          hold();
           pieces.length = 0;
           deepNudges += 1;
           checking = "that the tests pass";
@@ -2018,8 +2039,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const codeGate = !nudgeWith && !gate && !opts.deep && keep && r.stopReason === "end" && codeNudges < CODE_GATE_MAX && !limitReached() ? sourceCodeGate(record.steps) : undefined;
         if (codeGate && !codeGate.ok) {
           newMessages.push(assistant);
-          draft = answer;
-          draftBy = r;
+          hold();
           pieces.length = 0;
           codeNudges += 1;
           checking = "that the tests pass";
@@ -2033,8 +2053,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const appGate = !nudgeWith && keep && r.stopReason === "end" && uiNudges < UI_GATE_MAX && !limitReached() ? uiGate(record.steps) : undefined;
         if (appGate && !appGate.ok) {
           newMessages.push(assistant);
-          draft = answer;
-          draftBy = r;
+          hold();
           pieces.length = 0;
           uiNudges += 1;
           checking = "that the app works";
@@ -2050,8 +2069,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const missingResult = !nudgeWith && !askingHim && !playbookNudged && keep && r.stopReason === "end" && !limitReached() && !interim(answer) ? playbookResultMissing(orderWords, stepsForPlaybook()) : undefined;
         if (missingResult) {
           newMessages.push(assistant);
-          draft = answer;
-          draftBy = r;
+          hold();
           pieces.length = 0;
           playbookNudged = true;
           checking = "the playbook's result";
@@ -2065,8 +2083,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const missingDeliverable = !nudgeWith && !askingHim && deliverableNudges < 2 && keep && r.stopReason === "end" && !limitReached() ? deliverableNudge(deliverablesOf(answer)) : undefined;
         if (missingDeliverable) {
           newMessages.push(assistant);
-          draft = answer;
-          draftBy = r;
+          hold();
           pieces.length = 0;
           deliverableNudges += 1;
           checking = "the file you asked for";
@@ -2078,8 +2095,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         }
         if (goAhead) {
           newMessages.push({ ...assistant, internal: true }); // the pause is not shown in his conversation
-          draft = answer;
-          draftBy = r;
+          hold();
           pieces.length = 0;
           goAheadNudges += 1;
           checking = "my answer";
@@ -2096,8 +2112,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           ? lookAgain({ answer, said: userText, steps: record.steps, tools: opts.tools, wanted: opts.groupsFor ?? (() => []) }) : undefined;
         if (look) {
           newMessages.push(hesitantAnswer = { ...assistant, internal: true });
-          draft = answer;
-          draftBy = r;
+          hold();
           pieces.length = 0;
           lookedAgain = true;
           checking = "for another way";
@@ -2112,8 +2127,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           // A rejected answer, or a question that never reached Michael (E-80), is not shown in his conversation.
           const held = nudgeWith === HESITATION_NUDGE ? (hesitantAnswer = { ...assistant, internal: true }) : undefined;
           newMessages.push(candidateProblem || nudgeWith === quoted?.nudge ? { ...assistant, internal: true } : held ?? assistant);
-          draft = answer;
-          draftBy = r;
+          hold();
           pieces.length = 0;
           if (planNudge) {
             planNudges += 1;
@@ -2125,11 +2139,11 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           newMessages.push(nudge);
           continue;
         }
-        // ADR-0454: a building job is not over while something is owed and something new still happens.
-        const back = nudgeWith || (opts.deep && gate) ? undefined : pushOn(keep ? answer : "");
+        // ADR-0454: a job is not over while something is owed and something new still happens.
+        const back = nudgeWith || (opts.deep && gate) ? undefined : pushOn(keep ? stands : "", r.stopReason === "refusal");
         if (back) {
           push(back, r);
-          if (keep) { newMessages.push({ ...assistant, internal: true }); draft = answer; draftBy = r; }
+          if (keep) { newMessages.push({ ...assistant, internal: true }); hold(); }
           pieces.length = 0;
           checking = "my plan";
           record.nudged = true;
@@ -2137,7 +2151,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           newMessages.push(back);
           continue;
         }
-        const written = draft === undefined ? answer : !keep ? draft : isAck(r.text) ? acknowledged(draft, r.text) : answer;
+        const written = !keep && draft !== undefined ? draft : stands;
         const unsung = opts.checkAnswer?.(written).note;
         if (unsung) notices.push(unsung);
         const proposed = unopenedOut(written);
@@ -2600,10 +2614,10 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       // circles. At least half the window bringing new information counts as progress (B-09).
       if (window >= CHECK_EVERY) {
         if (!windowChanged && windowFresh * 2 < window) {
-          if (checks >= MAX_CHECKS && newWays < MAX_NEW_WAYS && underWay() && !hisTurn() && owes("")) {
+          if (checks >= MAX_CHECKS && newWays < (opts.unattended ? MAX_NEW_WAYS_ALONE : MAX_NEW_WAYS) && underWay() && !hisTurn() && owes("")) {
             newWays += 1;
             checks = 0;
-            newMessages.push({ role: "user", text: pushText("the last steps went in circles", ANOTHER_WAY), internal: true });
+            newMessages.push({ role: "user", text: pushText("the last steps went in circles", `${GO_ON} ${ANOTHER_WAY}`), internal: true });
             opts.logger.info("build_goes_on", { taskId: record.id, circles: true });
           } else if (checks >= MAX_CHECKS) {
             stalled = `progress guard (${sincePlan} tool calls without a plan update)`;

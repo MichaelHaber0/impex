@@ -16,6 +16,8 @@ export interface Unsettled {
   /** replaced: it failed, and the plan was then changed to do that step another way (ADR-0125); said, not held against "done". */
   state: "failed" | "refused" | "declined" | "unanswered" | "unknown" | "replaced";
   detail: string;
+  /** It was a command: one that by its words only looks, checks or tests, or one that does something (E-2743). */
+  command?: "looks" | "acts";
 }
 
 /** He was asked and gave no yes or no: that is not his decision, so it is never told as one (E-1527). */
@@ -318,7 +320,7 @@ export function unsettledActions(steps: readonly StepRecord[], replanned: (index
     // Only a clear failure can be replanned around: never an unknown outcome (it may have happened) and never a refusal
     // or a decline (a replan must not route around a permission).
     const state: Unsettled["state"] = unknown ? "unknown" : s.unanswered ? "unanswered" : s.approved === false ? "declined" : s.denied ? "refused" : replanned(i) ? "replaced" : "failed";
-    out.set(sig, { tool: s.tool, state, detail: unknown && prior?.state === "unknown" ? prior.detail : s.unanswered ? notSaid(s) : reason(s) });
+    out.set(sig, { tool: s.tool, state, detail: unknown && prior?.state === "unknown" ? prior.detail : s.unanswered ? notSaid(s) : reason(s), ...(isCommand(s) ? { command: kindOfStep(s).kind === "act" ? "acts" as const : "looks" as const } : {}) });
   });
   return [...out.values()];
 }
