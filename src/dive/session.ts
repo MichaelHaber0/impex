@@ -178,6 +178,8 @@ const DEAD_OWED_MS = 10_000;
 /** The live model, told to go on and silent: how long until its talk is begun anew, the first time. On the owner's practice test (2026-12-30) it said nothing after
  *  an answer, was pushed after 20 s, renewed after 20 more, and then waited 60 s and 180 s for the next push: "thinks than does nothing than thinks again". */
 const DEAF_LIVE_MS = 12_000, DEAF_STEADY_MS = 60_000;
+/** So many new talks in a row without a sign from Google's live model: the other model goes on with the job (about 40 seconds of nothing). */
+const DEAF_HANDS_OVER = 2;
 /** Google's connection broke while nothing ran: the first try to have it back. */
 const BROKEN_MS = 10_000;
 /** Only a line that had worked for so long is asked for again that soon; one that drops at once is asked more and more slowly. */
@@ -1385,17 +1387,30 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   const firstDeaf = () => (brain?.kind === "live" ? DEAF_LIVE_MS : DEAF_MS);
   let deafFor = DEAF_MS; // longer each time, until it gives a sign again
   let nudgedAt = 0; // since when it was told to go on and gave none
+  let deafs = 0; // new talks in a row that brought no sign
+  let soft = false; // the other model was only tried: without it, Live is kept
+  let handedOver = false; // the other model works because Live gave no sign, not because Google refused
   let backMs = BACK_MS, back: NodeJS.Timeout | undefined;
+  /** Another model goes on with a job in the middle: it is told at once what the job is, not at the next push. */
+  function takeOver(): void {
+    thinking = false;
+    if (goal.on && !goal.byItself && brain) { cut = false; brain.tell(`(From IMPEX, not the user.) You take over a job in the middle. The user wants "${goal.words.slice(0, 300)}".${done()} Look at what is there now and go on at once with the next act, without a word, until all of it is done; then call goal with reached.`); }
+    else void sleep(0).then(pickUp);
+  }
   /** Google's allowance comes back each minute and each day: then the live model takes over again, between two steps. */
   function backSoon(): void {
     clearTimeout(back);
     back = setTimeout(() => {
       if (closed || settings.mode !== "live" || brain?.kind === "live") return;
-      if (stopped || acting || thinking || reviews.size) return backSoon();
+      // Handed over because Live gave no sign: the other model only reads controls, so Live takes the job back as soon as no step is running.
+      if (handedOver && !stopped && (acting || reviews.size)) { backMs = AGAIN_MS; return backSoon(); }
+      if (stopped || acting || reviews.size || (thinking && !handedOver)) return backSoon();
+      if (handedOver) { handedOver = false; cut ||= goal.on; backMs = BACK_MS; }
       backMs = Math.min(BACK_LONGEST_MS, backMs * 2);
       brain?.close();
       brain = undefined;
       think(undefined, undefined, true);
+      if (cut) takeOver();
     }, backMs);
     back.unref();
   }
@@ -1493,9 +1508,11 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     mine = make ? make(setup, toolsFor({ hands: withHands, pictures: mode === "live", screens: count(), thinks: mode === "live" && thinks(), finds: Boolean(parts.find) }), events) : "not available here";
     if (typeof mine === "string") {
       const reason = mine;
+      if (soft) { soft = handedOver = false; clearTimeout(back); return think(undefined, undefined, true); }
       if (mode === "live") return think("private", reason);
       return api.close(why ? `${why} ${reason}` : reason);
     }
+    soft = false;
     brain = mine;
     say({ t: "mode", mode });
     tellSees();
@@ -1528,7 +1545,13 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     // A job whose first step never came ("Let me handle this test for you", and nothing in five minutes: Google's real model, 2026-12-30). A question is no job.
     if (!(stopped || resting || acting || thinking || studying || reviews.size || forWish || !hands || handsGone) && now() - Math.max(lastWords, alive) >= DEAF_MS) begin(unbegun());
     // It hears nothing any more ("A system error occurred", then silence for minutes: Google's real model, 2026-12-30).
-    if (alive > nudgedAt) nudgedAt = 0; else if (nudgedAt && goal.on && !acting && !resting && now() - nudgedAt > deafFor) { nudgedAt = 0; alive = now(); deafFor = deafFor < DEAF_STEADY_MS ? Math.min(DEAF_STEADY_MS, Math.round(deafFor * 1.5)) : Math.min(DEAF_MOST_MS, deafFor * 3); parts.logger.warn("dive_deaf", {}); brain?.renew?.(); }
+    if (alive > nudgedAt) { nudgedAt = 0; if (thinking || acting) deafs = 0; } else if (nudgedAt && goal.on && !acting && !resting && now() - nudgedAt > deafFor) {
+      nudgedAt = 0; alive = now(); deafFor = deafFor < DEAF_STEADY_MS ? Math.min(DEAF_STEADY_MS, Math.round(deafFor * 1.5)) : Math.min(DEAF_MOST_MS, deafFor * 3); parts.logger.warn("dive_deaf", {});
+      // A new talk did not wake it either (the owner's practice test, 2026-12-31: two minutes of nothing through three new talks):
+      // the job goes on with the other model, and Live is asked again in a minute, between two steps.
+      if (brain?.kind === "live" && ++deafs >= DEAF_HANDS_OVER && parts.private) { deafs = 0; soft = handedOver = true; cut = true; backMs = BACK_MS; backSoon(); const was = brain; brain = undefined; was.close(); think("private", "Google's free live model gives no sign now. I go on without it for a minute: I read the window's controls instead of looking, so I'm slower."); takeOver(); }
+      else brain?.renew?.();
+    }
     goal.tick();
     tellJob();
   }, 1000);

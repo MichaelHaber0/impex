@@ -1057,7 +1057,7 @@ test("a goal ends honestly when nothing moves, and at once with Stop", async (t)
   let clock = 1_000_000;
   t.mock.timers.enable({ apis: ["setInterval"] });
   const on = async (ms: number) => { for (let i = 0; i < ms / 1000; i++) { clock += 1000; t.mock.timers.tick(1000); await sleep(2); } };
-  const d = start(t, { settings: { asks: false }, parts: { now: () => clock } });
+  const d = start(t, { settings: { asks: false }, parts: { now: () => clock, private: undefined /* no other model here: with one, it would take the job over after two fruitless new talks */ } });
   const told = () => d.brains[0]!.told.filter((x) => x.includes("From IMPEX")).length;
   d.brains[0]!.ev.ready();
   d.session.from({ t: "text", text: "fill in this long form for me" });
@@ -1233,7 +1233,7 @@ test("a small job that is done stays quiet: it is asked once, says no second tim
   let clock = 1_000_000;
   t.mock.timers.enable({ apis: ["setInterval"] });
   const on = async (ms: number) => { for (let i = 0; i < ms / 1000; i++) { clock += 1000; t.mock.timers.tick(1000); await sleep(2); } };
-  const d = start(t, { settings: { asks: false }, parts: { now: () => clock } }), ev = d.brains[0]!.ev;
+  const d = start(t, { settings: { asks: false }, parts: { now: () => clock, private: undefined /* no other model here */ } }), ev = d.brains[0]!.ev;
   const told = () => d.brains[0]!.told.filter((x) => x.includes("From IMPEX")).length;
   ev.ready();
   d.session.from({ t: "text", text: "put these three files in a folder" });
@@ -2293,19 +2293,35 @@ test("a live model that never takes the first step, or gives no sign after it wa
     await sleep(20);
     b.ev.said("Let me handle this for you.", true);
     b.ev.thinking(false);
-    return { b, renewed: () => renewed, pause: () => d.session.from({ t: "pause", on: true }) };
+    return { b, d, renewed: () => renewed, pause: () => d.session.from({ t: "pause", on: true }) };
   };
-  const { b, renewed } = await begin_("take this math test");
+  const real = globalThis.setTimeout, minute: Array<() => void> = [];
+  globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => (ms === 60_000 ? (minute.push(fn), real(() => {}, 0)) : (real as (...a: unknown[]) => NodeJS.Timeout)(fn, ms, ...rest))) as typeof setTimeout;
+  t.after(() => { globalThis.setTimeout = real; });
+  const { b, d, renewed } = await begin_("take this math test");
   await pass(30);
   assert.ok(b.told.some((x) => /Not finished yet/.test(x)));
   assert.equal(renewed(), 0);
   await pass(25);
   assert.equal(renewed(), 1);
   await pass(300);
-  // Close together at first (12, 18, 27, 40, 60 s), then far apart: a model that is silent for good is not asked for ever.
-  assert.ok(renewed() >= 4 && renewed() <= 7, `${renewed()} new talks in five minutes`);
-  await pass(600);
-  assert.ok(renewed() <= 10, `${renewed()} new talks in fifteen minutes`);
+  // A new talk that brings no sign either: the other model goes on with the job, and Live is asked again a minute later
+  // (the owner's practice test, 2026-12-31: Google gave no sign for two minutes, through three new talks).
+  assert.equal(renewed(), 1, "not a third talk with a model that gives no sign");
+  assert.equal(d.brains.length, 2);
+  assert.equal(minute.length, 1, "Live is asked again in a minute");
+  assert.equal(d.brains[1]!.kind, "private");
+  assert.ok(d.of("note").some((n) => /gives no sign now/.test(n.text)), "and it says so");
+  d.brains[1]!.ev.ready();
+  await sleep(20);
+  assert.ok(d.brains[1]!.told.some((x) => /You take over a job in the middle.*take this math test/.test(x)), "the job goes on there");
+  // The other model reads only controls: Live takes the job back also while that one thinks.
+  d.brains[1]!.ev.thinking(true);
+  minute.pop()!();
+  assert.deepEqual(d.brains.map((x) => x.kind), ["live", "private", "live"]);
+  d.brains[2]!.ev.ready();
+  await sleep(20);
+  assert.ok(d.brains[2]!.told.some((x) => /You take over a job in the middle.*take this math test/.test(x)), "and it is told what the job is");
   const paused = await begin_("take this math test");
   await pass(30);
   paused.pause();
