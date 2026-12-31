@@ -1,6 +1,7 @@
 // One time IMPEX Dive is open (ADR-0393): between the desktop window (microphone, pictures of the screen, the bar and the drawings over
 // everything), the brain (live or private) and the hands. What the user does always wins: Stop, Esc twice, their own mouse, new words.
 // Nothing that is seen, heard or said is written to the disk or a log; the log gets how long it was and how many steps it took.
+import { doubtsOf, sayDoubts, toAsk, type Answered, type Doubt } from "./second.ts";
 import { z } from "zod";
 import type { Autonomy } from "../governor.ts";
 import type { ToolSpec } from "../models/types.ts";
@@ -166,6 +167,8 @@ const QUIET_FREE_MS = 60 * 60_000;
 const BACK_MS = 60_000, BACK_LONGEST_MS = 15 * 60_000;
 /** How soon Live is tried when it was asked for by hand in the middle of a step. */
 const AGAIN_MS = 2_000;
+/** How long a step that leaves what is in view waits for the second look at the answers (E-2804): a scroll, a page further on, and the end of a test. */
+const CHECK_WAIT_SCROLL = 8_000, CHECK_WAIT_NEXT = 25_000, CHECK_WAIT_END = 100_000;
 const LISTED = 90;
 /** A picture is a moment older than the time it came onto the film. */
 const FILM_MS = 1000;
@@ -300,7 +303,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   let told = "", was_ = false;
   /** The window hears what the long job is, when that changes: at once, because IMPEX can end at any moment. */
   function tellJob(): void {
-    if (goal.on !== was_) { was_ = goal.on; answered = held = skipped = sentBack = handed = 0; if (goal.on) { sheet.start(); answersSo.clear(); soOf.clear(); lookedOver = false; checks.forget(); waived.clear(); } if (goal.on) parts.logger.info("dive_goal", { how: goal.byItself ? "own" : "asked", kind: endOf(goal.words).kind }); }
+    if (goal.on !== was_) { was_ = goal.on; answered = held = skipped = sentBack = handed = 0; if (goal.on) { sheet.start(); answersSo.clear(); soOf.clear(); forgetChecks(); lookedOver = false; checks.forget(); waived.clear(); } if (goal.on) parts.logger.info("dive_goal", { how: goal.byItself ? "own" : "asked", kind: endOf(goal.words).kind }); }
     const at = said.findIndex(isGoals);
     const job: ToWindow = !goal.on ? { t: "job" } : {
       t: "job", words: goal.words, own: goal.byItself, did: deeds.list.filter((k) => k in DONE).slice(-2000), so: goal.so, refused: [...refused].slice(-100), ...(sheet.found ? { asked: [...sheet.list] } : {}), ...(resting ? { rests: true as const } : {}),
@@ -493,7 +496,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     nudgedAt = 0;
     if (on) {
       if (acting) { hands?.stop(); acting.abort(); }
-      studying?.abort();
+      studying?.abort(); checkStop?.abort();
       answerAll("none");
       say({ t: "hush" });
       show("paused");
@@ -519,7 +522,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     quiet.drop();
     hands?.stop();
     acting?.abort();
-    studying?.abort();
+    studying?.abort(); checkStop?.abort();
     answerAll("no");
     letGo(false);
     for (const go of writers.splice(0)) go();
@@ -1066,6 +1069,9 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         lines.push(view.open.length ? [openNow(view.open), ...view.cut.map((c) => c.text)].join("\n") : view.cut.length ? view.cut.map((c) => c.text).join("\n") : view.maybe.length ? maybeNow(view.maybe) : `Every field in view ${view.unsure ? "seems to have" : "has"} an answer. ${atEnd ? "The page goes no further here: if nothing below is still loading, press its button (Next, Submit), or call goal with reached when all is done." : "Check them in the picture, then scroll on (amount 4)."}`);
         if (sheet.found) lines.push(`Questions so far: ${sheet.found} found, ${sheet.answered} answered.${sheet.open().length ? ` Without an answer when last seen: ${numbers(sheet.open())}, counted from the top.` : ""}`);
         tellJob();
+        const doubted = doubtsNow();
+        if (doubted) lines.push(doubted);
+        checkSoon(!view.open.length && !view.cut.length && !sheet.open().length);
       }
       if (aboutDue) { const notes = known(aboutDue); aboutDue = ""; if (notes) lines.push(`${ABOUT}\n${notes}`); } // fetched only here: for the model that gets this answer, with the setting as it is now
       // The live model's memory is short: without this it forgets in the middle what it is at, and stops.
@@ -1098,20 +1104,59 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   const waived = new Set<string>();
   const asksForAnswers = () => goal.on && [goal.words, ...goal.later].some(hasQuestions);
   /** Each question with its words and the answer it has, for one look over all of them before it is handed in. Stays in this session. */
-  interface So_ { asked: string; choices: Map<string, string>; chosen: string | undefined; /** Its fields have names of their own. */ ids: boolean }
+  interface So_ { asked: string; choices: Map<string, string>; chosen: string | undefined; /** Its fields have names of their own. */ ids: boolean; /** One answer out of several (radio buttons). */ one: boolean }
   /** What a question is known by from one look to the next: its fields' own names, or its words without numbers (a clock above it counts down) and its choices. */
   const keyOf = (q: So_): string => (q.ids ? `id ${[...q.choices.keys()].sort().join("\n")}` : `${q.asked.replace(/\d+/g, "")}\n${[...q.choices.values()].sort().join("\n")}`);
   const answersSo = new Set<So_>(), soOf = new Map<string, So_>();
   function remember(g: readonly Listed[], asked: string): So_ {
     const key = (c: Listed) => c.id ?? `${asked}|${c.name}`;
     let one = g.map((c) => soOf.get(key(c))).find((x) => x && g.every((c) => (x.choices.get(key(c)) ?? c.name) === c.name));
-    if (!one) answersSo.add(one = { asked, choices: new Map(), chosen: undefined, ids: g.every((c) => c.id !== undefined) }); // also when a page uses its fields again for another question
+    if (!one) answersSo.add(one = { asked, choices: new Map(), chosen: undefined, ids: g.every((c) => c.id !== undefined), one: g.every((c) => c.type === "RadioButton") }); // also when a page uses its fields again for another question
     if (asked.length > one.asked.length) one.asked = asked;
     for (const c of g) { one.choices.set(key(c), c.name); soOf.set(key(c), one); }
     const set = g.find((c) => c.set);
     if (set) one.chosen = set.type === "RadioButton" || set.type === "CheckBox" ? set.name : "(written)"; else if (g[0]!.type === "RadioButton" && one.choices.size === g.length) one.chosen = undefined;
     return one;
   }
+  // A second look at the answers that are chosen (E-2804): a slower model works the same questions out as text, without knowing what was
+  // chosen. Where it comes to another answer the live model is told once and decides; nothing is clicked from here.
+  const checkedAs = new Map<So_, Set<string>>(); // the answers of a question that went to the check
+  let doubts: Doubt[] = [], checking: Promise<void> | undefined, checkStop: AbortController | undefined;
+  const CHECK_AT_ONCE = 16, CHECK_FROM = 4, CHECKS_EACH = 2, CHECK_REST_MS = 15_000;
+  let checkRests = 0; // a check failed (no model, a limit): not asked again before this
+  // Not beside careful thinking: there the same slow model gave the answer before it was clicked.
+  const seconds_ = () => brain?.kind === "live" && Boolean(parts.think) && !thinks() && asksForAnswers() && !passwords;
+  function unchecked(): So_[] {
+    return [...answersSo].filter((q) => q.one && q.asked && q.chosen !== undefined && q.choices.size > 1 && !checkedAs.get(q)?.has(q.chosen) && (checkedAs.get(q)?.size ?? 0) < CHECKS_EACH);
+  }
+  /**
+   * Starts a check of what is answered and not checked yet; one runs at a time, the next takes what came since. A few answers wait for
+   * more (one request for several questions), unless `all`: the page is about to be left, or everything found has its answer.
+   */
+  function checkSoon(all = false): void {
+    if (checking || !seconds_() || stopped || closed || resting || now() < checkRests) return;
+    const due = unchecked().slice(0, CHECK_AT_ONCE);
+    if (!due.length || (!all && due.length < CHECK_FROM)) return;
+    const sent = due.map((q): Answered => ({ asked: q.asked, choices: [...q.choices.values()], chosen: q.chosen! }));
+    for (const [n, q] of due.entries()) checkedAs.set(q, (checkedAs.get(q) ?? new Set()).add(sent[n]!.chosen));
+    const mine = (checkStop = new AbortController()), from_ = now(), job = goal.words;
+    checking = (async () => {
+      let found: Doubt[] = [], ok = false;
+      try { const text = await parts.think!(sent.map(toAsk), mine.signal); ok = true; found = doubtsOf(sent, text); }
+      catch (e) { if (!mine.signal.aborted) parts.logger.warn("dive_check_failed", { detail: parts.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) }); }
+      // Not checked after all: these answers are asked about again, after a rest.
+      if (!ok) { checkRests = now() + CHECK_REST_MS; for (const [n, q] of due.entries()) checkedAs.get(q)?.delete(sent[n]!.chosen); }
+      // What changed meanwhile is not doubted: another job, or an answer that is no longer the one that was checked.
+      if (!mine.signal.aborted && goal.on && goal.words === job) {
+        const still = found.filter((d) => due[d.n]?.chosen === d.chosen);
+        doubts.push(...still);
+        parts.logger.info("dive_check", { questions: sent.length, differs: still.length, seconds: Math.round((now() - from_) / 1000), ok });
+      }
+    })().finally(() => { if (checkStop === mine) { checkStop = undefined; checking = undefined; } });
+  }
+  /** The doubts nobody was told yet, once. */
+  function doubtsNow(): string { if (!doubts.length) return ""; const say = sayDoubts(doubts.splice(0)); return say; }
+  function forgetChecks(): void { checkStop?.abort(); checkStop = undefined; checking = undefined; doubts = []; checkedAs.clear(); checkRests = 0; }
   /** The questions in view at the last look at the fields. */
   let inViewNow: So_[] = [];
   let lookedOver = false;
@@ -1376,6 +1421,11 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       ...(went.length ? [`Gone: ${went.slice(0, 8).map((k) => `"${k.replace(/^\S+ /, "").slice(0, 60)}"`).join(", ")}${went.length > 8 ? ` and ${went.length - 8} more` : ""}.`] : []),
       ...(came.length ? ["If something of this stands in the way of what the user wants (a banner, a question, a notice, a sign-in, an error), deal with it in the way that serves their wish and go on; it is no reason to stop."] : [])].join("\n");
   }
+  /** The window in front, as one string; empty when the hands do not say within a second. */
+  async function frontNow(): Promise<string> {
+    const f = hands && !handsGone ? await Promise.race([hands.front().catch(() => undefined), sleep(1000).then(() => undefined)]) : undefined;
+    return f ? `${f.app}\n${f.title.replace(/\d+/g, "")}` : ""; // a title with a running clock is the same window
+  }
   async function readList(ms: number): Promise<{ front: Front; items: Listed[] } | undefined> {
     return hands && !handsGone ? await Promise.race([hands.controls(screen).catch(() => undefined), sleep(ms).then(() => undefined)]) : undefined;
   }
@@ -1449,6 +1499,28 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     // Handing in is the last moment: what is further up counts too.
     const left = step.do === "click" && !/\bnext\b/i.test(step.target ?? "") ? sheet.open() : [];
     if (left.length && handed++ < (sheet.written ? (held ? 0 : 1) : 2)) return { why: `Before this: of ${sheet.found} questions found, ${left.length} had no answer when they were last seen: ${numbers(left)}, counted from the top. Go back up in small steps and answer them first. If one cannot be answered, say so and do this step again.` };
+    // Before the page is left for good the second look has its say: a "Next" cannot be taken back, and a test that is handed in is over.
+    // A scroll waits a moment as well: while the questions are still in view, a wrong answer is one click away.
+    if (seconds_()) {
+      const until = now() + (step.do === "scroll" ? CHECK_WAIT_SCROLL : /\b(?:next|continue|proceed)\b/i.test(step.target ?? "") ? CHECK_WAIT_NEXT : CHECK_WAIT_END);
+      // New words, Pause and Stop end the wait at once, whether or not the check obeys its signal.
+      const mine = acting?.signal, off = () => stopped || closed || resting || !mine || mine.aborted;
+      const ended = new Promise<void>((done) => { if (!mine || mine.aborted) done(); else mine.addEventListener("abort", () => done(), { once: true }); });
+      let frontWas: string | undefined; // read only when there is something to wait for
+      for (;;) {
+        checkSoon(true);
+        if (!checking || now() >= until || off()) break;
+        if (frontWas === undefined) frontWas = await frontNow();
+        doing("Checking the answers");
+        await Promise.race([checking, ended, sleep(Math.min(400, Math.max(0, until - now())))]);
+        if (frontWas) { const is = await frontNow(); if (is && is !== frontWas) break; }
+      }
+      if (off()) return { why: "Not done: the user spoke or stopped while the answers were checked." };
+      // Another window may have come to the front during the wait (a password manager, a dialog): the step was meant for the old one.
+      if (frontWas) { const is = await frontNow(); if (is && is !== frontWas) return { why: "Not done: another window came to the front while the answers were checked. Look at the new picture first." }; }
+      const doubted = doubtsNow();
+      if (doubted) return { why: `Not ${step.do === "scroll" ? "scrolled" : "pressed"} yet. ${doubted} When that is done, do this step again.` };
+    }
     // One look over all answers with their questions, in words.
     if (step.do === "click" && !/\b(?:next|continue|proceed)\b/i.test(step.target ?? "") && !lookedOver && brain?.kind === "live" && [...answersSo].filter((q) => q.asked).length > 1) {
       lookedOver = true;
@@ -1561,7 +1633,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const setup: BrainSetup = {
       hands: withHands, speed: settings.modelSpeed,
       instructions: divePrompt({
-        hands: withHands, ...(hands?.mac ? { mac: true } : {}), ...(hands?.linux ? { linux: true } : {}), asks: settings.asks !== false, pictures: mode === "live", ...(mode === "live" && thinks() ? { thinks: true } : {}), ...(parts.find ? { finds: true } : {}), ...(parts.about && settings.memory !== false ? { knows: true } : {}), screens: count(), now: new Date(now()), notes: settings.memory ? parts.store.notes() : [],
+        hands: withHands, ...(hands?.mac ? { mac: true } : {}), ...(hands?.linux ? { linux: true } : {}), asks: settings.asks !== false, pictures: mode === "live", ...(mode === "live" && thinks() ? { thinks: true } : {}), ...(mode === "live" && !thinks() && parts.think ? { works: true } : {}), ...(parts.find ? { finds: true } : {}), ...(parts.about && settings.memory !== false ? { knows: true } : {}), screens: count(), now: new Date(now()), notes: settings.memory ? parts.store.notes() : [],
         instructions: [settings.instructions, ...(parts.rules?.() ?? []).slice(0, 12)].filter(Boolean).join("\n"),
         ...(typeof handsOrWhy === "string" ? { noHands: handsOrWhy } : {}),
       }),
@@ -1617,7 +1689,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       },
     };
     const make = mode === "live" ? parts.live : parts.private;
-    mine = make ? make(setup, toolsFor({ hands: withHands, pictures: mode === "live", screens: count(), thinks: mode === "live" && thinks(), finds: Boolean(parts.find), knows: Boolean(parts.about) && settings.memory !== false }), events) : "not available here";
+    mine = make ? make(setup, toolsFor({ hands: withHands, pictures: mode === "live", screens: count(), thinks: mode === "live" && thinks(), works: mode === "live" && !thinks() && Boolean(parts.think), finds: Boolean(parts.find), knows: Boolean(parts.about) && settings.memory !== false }), events) : "not available here";
     if (typeof mine === "string") {
       const reason = mine;
       if (soft) { soft = handedOver = false; clearTimeout(back); return think(undefined, undefined, true); }
@@ -1711,7 +1783,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       for (const go of [...waitingForIt.splice(0), ...waitingToSee.splice(0)]) go();
       hands?.stop();
       acting?.abort();
-      studying?.abort();
+      studying?.abort(); checkStop?.abort();
       answerAll("none");
       letGo(false);
       for (const go of writers.splice(0)) go();
