@@ -2447,16 +2447,19 @@
    "status": "partially-verified",
    "paths": [
     "src/shell/for-powershell.ts",
+    "src/shell/time-limit.ts",
     "src/tools/builtin/pc.ts",
     "src/tools/builtin/code.ts"
    ],
    "checks": {
     "units": [
-     "test/unit/for-powershell.test.ts"
+     "test/unit/for-powershell.test.ts",
+     "test/unit/time-limit-e2927.test.ts"
     ]
    },
    "issues": [
-    "E-2920"
+    "E-2920",
+    "E-2927"
    ],
    "gaps": "Run in the real Windows PowerShell 5.1 on GitHub's Windows machine only; the share of failed commands on the owner's PC has not been counted since. Not rewritten: heredocs, VAR=x command, a chain over two lines, rm -rf, sed, awk, xargs."
   }
