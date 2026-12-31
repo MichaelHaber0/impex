@@ -174,7 +174,10 @@ const DEAD_MS = 5 * 60_000;
 /** The live model answers within seconds. Once it said nothing for 70 s in the middle of a job (his PC, 2026-12-30), and nobody asked it to go on. */
 const DEAD_LIVE_MS = 60_000;
 /** After an answer to one of its calls the next step is due: its real model said nothing at all for a minute, twice in a test of two (2026-12-30, E-2687). */
-const DEAD_OWED_MS = 20_000;
+const DEAD_OWED_MS = 10_000;
+/** The live model, told to go on and silent: how long until its talk is begun anew, the first time. On the owner's practice test (2026-12-30) it said nothing after
+ *  an answer, was pushed after 20 s, renewed after 20 more, and then waited 60 s and 180 s for the next push: "thinks than does nothing than thinks again". */
+const DEAF_LIVE_MS = 12_000, DEAF_STEADY_MS = 60_000;
 /** Google's connection broke while nothing ran: the first try to have it back. */
 const BROKEN_MS = 10_000;
 /** Only a line that had worked for so long is asked for again that soon; one that drops at once is asked more and more slowly. */
@@ -1379,6 +1382,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   // ---------- the brain ----------
   let alive = now(); // when a model last gave a sign of life
   let owedSince = 0; // when a call of its was answered last: equal to alive while nothing came since
+  const firstDeaf = () => (brain?.kind === "live" ? DEAF_LIVE_MS : DEAF_MS);
   let deafFor = DEAF_MS; // longer each time, until it gives a sign again
   let nudgedAt = 0; // since when it was told to go on and gave none
   let backMs = BACK_MS, back: NodeJS.Timeout | undefined;
@@ -1469,7 +1473,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         quiet.drop();
         say({ t: "hush" });
       },
-      thinking(on) { alive = now(); if (!current()) return; deafFor = DEAF_MS; thinking = on; goal.busy(); if (!on && !acting && refuses) { pushOn(); return rest(); } if (!on && !acting) quiet.rests(goal.on && !goal.byItself); rest(); },
+      thinking(on) { alive = now(); if (!current()) return; deafFor = firstDeaf(); thinking = on; goal.busy(); if (!on && !acting && refuses) { pushOn(); return rest(); } if (!on && !acting) quiet.rests(goal.on && !goal.byItself); rest(); },
       used(tokens) { spent.push({ at: now(), tokens }); },
       ended(reason, gone) {
         if (!current()) return;
@@ -1524,7 +1528,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     // A job whose first step never came ("Let me handle this test for you", and nothing in five minutes: Google's real model, 2026-12-30). A question is no job.
     if (!(stopped || resting || acting || thinking || studying || reviews.size || forWish || !hands || handsGone) && now() - Math.max(lastWords, alive) >= DEAF_MS) begin(unbegun());
     // It hears nothing any more ("A system error occurred", then silence for minutes: Google's real model, 2026-12-30).
-    if (alive > nudgedAt) nudgedAt = 0; else if (nudgedAt && goal.on && !acting && !resting && now() - nudgedAt > deafFor) { nudgedAt = 0; alive = now(); deafFor = Math.min(DEAF_MOST_MS, deafFor * 3); parts.logger.warn("dive_deaf", {}); brain?.renew?.(); }
+    if (alive > nudgedAt) nudgedAt = 0; else if (nudgedAt && goal.on && !acting && !resting && now() - nudgedAt > deafFor) { nudgedAt = 0; alive = now(); deafFor = deafFor < DEAF_STEADY_MS ? Math.min(DEAF_STEADY_MS, Math.round(deafFor * 1.5)) : Math.min(DEAF_MOST_MS, deafFor * 3); parts.logger.warn("dive_deaf", {}); brain?.renew?.(); }
     goal.tick();
     tellJob();
   }, 1000);

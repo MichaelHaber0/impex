@@ -2302,7 +2302,10 @@ test("a live model that never takes the first step, or gives no sign after it wa
   await pass(25);
   assert.equal(renewed(), 1);
   await pass(300);
-  assert.ok(renewed() <= 4, `${renewed()} new talks in five minutes`);
+  // Close together at first (12, 18, 27, 40, 60 s), then far apart: a model that is silent for good is not asked for ever.
+  assert.ok(renewed() >= 4 && renewed() <= 7, `${renewed()} new talks in five minutes`);
+  await pass(600);
+  assert.ok(renewed() <= 10, `${renewed()} new talks in fifteen minutes`);
   const paused = await begin_("take this math test");
   await pass(30);
   paused.pause();
@@ -2563,7 +2566,7 @@ test("a box that asks before it hands in: its buttons are named after the press 
   assert.match(r, /New on the screen since the press: Button \\"Cancel\\", Button \\"Submit\\"/, r.slice(0, 600));
 });
 
-test("silent after an answer to its own call: it is asked to go on after 20 seconds, not after a minute (E-2687)", async (t) => {
+test("silent after an answer to its own call: it is asked to go on after 10 seconds, not after a minute (E-2687)", async (t) => {
   let clock = 1_000_000;
   t.mock.timers.enable({ apis: ["setInterval"] });
   const on = async (ms: number) => { for (let i = 0; i < ms / 1000; i++) { clock += 1000; t.mock.timers.tick(1000); await sleep(1); } };
@@ -2574,9 +2577,10 @@ test("silent after an answer to its own call: it is asked to go on after 20 seco
   d.brains[0]!.ev.thinking(true);
   await d.brains[0]!.ev.call({ id: "g", name: "goal", args: { state: "reached", why: "done" } });
   const before = d.brains[0]!.told.length;
-  await on(15_000);
+  await on(7_000);
   assert.equal(d.brains[0]!.told.length, before, "a moment is its own");
-  await on(15_000);
+  await on(8_000); // 10 seconds since 2026-12-31: on the owner's practice test each such silence cost 20 s, and the pushes after it 60 s and 180 s
+
   assert.ok(d.brains[0]!.told.length > before, "the next step was due");
 });
 
