@@ -1,7 +1,8 @@
 // Review of E-2740 (PR 440, 2026-12-30): every job is sent back to unfinished work now, so what the note says and when it comes counts for
 // questions, reports and errands too, not only for building jobs. He keeps the choice he asked for (E-2741) and the answer that was ready (E-2742);
 // a check that says no is an answer (E-2743); a job the server hands to this PC is not held where nobody hears of it (E-2744); a refusal is not
-// argued with (E-2745); a scheduled job that goes in circles is told so once (E-2746); a job the server hands over ends while the server still waits (E-2747).
+// argued with (E-2745); a scheduled job that goes in circles is told so once (E-2746); a job the server hands over ends while the server still waits (E-2747);
+// "send it without my ok" is no wish to be asked (E-2749).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -241,4 +242,38 @@ test("E-2747: a job the server handed over is not sent back to work when the ser
     assert.match(r.text, /^The first part is done/);
     assert.equal(r.status, "incomplete");
   }
+});
+
+// ---- E-2749: "ask me first" and its opposite in the same words ----
+
+test("E-2749: \"send it without my ok\" and \"don't stop until I say so\" are no wish to be asked", () => {
+  for (const said of [
+    "put them live without my yes", "Don't stop until it's done, do everything without asking me", "dont stop and do everything without asking me", "don't wait for my ok, just send it", "you don't need my permission", "you do not need my approval for anything",
+    "you have my permission to send it", "no need to get my ok", "don't ask me, don't wait for my ok, just do it", "Don't stop until I say so", "keep going until I tell you to stop", "run it every hour until I say stop", "don't have me approve every step", "never wait for my answer",
+    "you never have to ask me", "clients ask me for invoices, make a template", "tell Sam to wait for my ok", "When I say tomorrow I mean Friday", "remind me when I pick up the kids", "show me the first 10 emails and send them to Ana", "I need to confirm my appointment with the dentist, call them",
+    "I'm not around, finish it without asking me", "stop asking me and do everything without my ok", "don't come back to me until it is done", "don't stop before everything is done", "book me a table first, then email Bob",
+    // Somebody else's "me": a mail he pasted, a message he dictates.
+    "Reply to this email and send it:\n\nHi Mike,\ncan you get back to me with some options before booking the hall?\nThanks, Ana", "Reply to Ana: \"Hi, can you send me the quote before you leave?\"", "Text Ana: check with me before you buy the tickets", "write to the landlord that he has to ask me before he comes in",
+  ]) assert.equal(hesitation.wantsASay?.(said), false, said);
+  for (const said of [
+    "nothing goes out without my ok", "never delete a file without checking with me first", "don't buy anything, big or small, without asking me", "don't book and pay without asking me", "no emails without my ok", "stop and ask me before you pay", "don't forget to ask me before you send it",
+    "don't book it ask me first", "Don't ask me anything until you have the list, then ask me which one", "don't ask me now and wait for my ok before sending", "send it when you have my ok", "you have my ok for the first part, but ask me before the second", "let me see them first, then book",
+    "I want to read it before you send it", "show it to me before you send it", "show me the list first, then delete them", "look it up and tell me before you buy", "give me a few ideas and wait for my pick",
+    "never do the final step without asking me", "never delete, move or rename a file without asking me", "you cant send it without my ok", "stop sending emails without my ok", "plan a trip but come back to me with the dates before booking", "dont finalize this unless i explicitly approve",
+    "if i dont say yes then dont finish", "run the last bit past me before you commit", "dont go ahead unless i give the go ahead", "I'll do the last step myself",
+    "Reply to this email, but show me the reply before you send it: \"Hi, can you send me the quote?\"", "Hi impex,\nplease book the hotel but ask me before you pay.\nThanks, Mike", "Text Sam: we close at 5. But show it to me first",
+  ]) assert.equal(hesitation.wantsASay?.(said), true, said);
+  // The older check of a needless question goes on sending it back, as before.
+  const free = { said: "Write an email to bob@shop.test about the delay and send it without my ok", pending: true, canAct: true };
+  assert.equal(hesitation.hesitates("Should I send it?", free), true);
+  // Odd long texts cost no time.
+  const from = performance.now();
+  for (const w of ["not a ", "do not have to ", "without ", "never stop ", "keep going ", "i want to ", "show it to me ", "when i say ", "you have ", "ask me "]) hesitation.wantsASay(w.repeat(100_000 / w.length));
+  assert.ok(performance.now() - from < 3_000);
+});
+
+test("E-2749: \"the first one or the second?\" and \"when does your trip start?\" are his to answer, \"what should I do first?\" is not", () => {
+  const long = `${LIST}\n\n`;
+  for (const end of ["Should I book the first one or the second one?", "Which of the next three trains should I book for you?", "When does your trip start? I need that to book the room.", "The first is the quietest, the second the closest: which one should I book?"]) assert.equal(hisAnswer.endsAskingHim?.(long + end), true, end);
+  for (const end of ["What should I do next?", "Should I do the menu or the levels first?", "Which part should I do first?", "Shall I go on?", "Should I start with the booking?", "Would you like me to go on with the rest?"]) assert.equal(hisAnswer.endsAskingHim?.(long + end), false, end);
 });

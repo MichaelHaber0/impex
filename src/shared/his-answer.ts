@@ -65,15 +65,17 @@ export function needsFromHim(answer: string, done = false): boolean {
 const LAST_WORDS = 400;
 /** Where a question to him stands in an answer of any length: in its last sentences. The first piece of a cut may have lost its beginning. */
 export const lastSentences = (answer: string): string[] => { const t = answer.trim(); if (t.length <= LAST_WORDS) return sentences(t); const tail = sentences(t.slice(-LAST_WORDS)); return tail.length > 1 ? tail.slice(1) : tail; }; // one long sentence is all there is (E-2748)
-/** "What should I do next?", "the menu or the levels first?": the order of the work is IMPEX's own. "If you share your budget, I can ..." is an offer. */
-const ITS_OWN_ORDER = /\b(?:next|first|(?:start|begin|continue|proceed|go on|carry on)(?:ing)?|move on)\b|^\W*if you\b/i;
+/** "Shall I go on?", "What should I do next?", "the menu or the levels first?": the order of the work is IMPEX's own. "If you share your budget, I can ..." is an offer. */
+const GO_ON = /\b(?:I|me|we|us) (?:\w+ ){0,3}?(?:start|begin|continue|proceed|go (?:on|ahead)|carry on|move on|keep going)\b|(?<!\bthe )\b(?:next|first)\W*$|^\W*if you\b/i;
+/** Not "the first one or the second?", "when does your trip start?", "when should I begin?" (E-2749). */
+const ownOrder = (s: string): boolean => GO_ON.test(s) && !/\b(?:when|what (?:time|day|date))\b/i.test(s);
 /**
  * The answer ends with a question that is his (E-2741). A long one has given him something, a list to choose from, so its last words count, not its
  * length: "... Which one should I book?" The question speaks of him or of IMPEX; the last one of a quiz it wrote does not.
  */
 export function endsAskingHim(answer: string, done = false): boolean {
   if (answer.trim().length < ASK_LENGTH) return needsFromHim(answer, done);
-  return lastSentences(answer).some((s) => (/\?\W*$/.test(s) || ASKS_ANYWAY.test(s) || HAND_OVER.test(s.replace(HIS_TO_DO, " "))) && /\b(?:I|me|we|us|you|your)\b/i.test(s) && !ITS_OWN_ORDER.test(s) && needsFromHim(s, done));
+  return lastSentences(answer).some((s) => (/\?\W*$/.test(s) || ASKS_ANYWAY.test(s) || HAND_OVER.test(s.replace(HIS_TO_DO, " "))) && /\b(?:I|me|we|us|you|your)\b/i.test(s) && !ownOrder(s) && needsFromHim(s, done));
 }
 
 /** A question about how a file is to look and about nothing else: IMPEX decides that itself when it has what goes in. */

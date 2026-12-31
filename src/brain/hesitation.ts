@@ -99,20 +99,45 @@ export function namesOutside(question: string, said: string): boolean {
   return [...found].some((m) => !his.includes(m[0].toLowerCase().replace(/[.,;:!?]+$/, "")));
 }
 
-const SAY = "(?:pick|choose|decide|select|approve|confirm|sign off)", OK = "(?:ok(?:ay)?|yes|go(?:[- ]ahead)?|approval|permission|say[- ]so|answer|decision)";
-/** He wants a say before something happens: "ask me which one to book", "check with me before you move them", "let me pick one", "not without my ok", "once I say yes". */
+// ---- "Ask me before you book it": he wants a say (E-2741). The same words serve for the opposite (E-2749): "send it without my ok", "don't stop until I say so". ----
+const OK = "(?:ok(?:ay)?|yes|go(?:[- ]ahead)?|approval|permission|say[- ]so|sign[- ]?off|green light|thumbs[- ]?up|confirmation(?! (?:number|code|e-?mail|letter|page)))\\b", ANSWER = `(?:${OK}|(?:answer|reply|decision|choice|pick(?! up))\\b)`;
+const CHOOSE = "(?:pick(?:ed)?(?! up)|cho(?:ose|se|sen)|decided?|select(?:ed)?|approved?|confirm(?:ed)?(?! my)|sign(?:ed)? off)\\b", IT = "(?:it|this|that|them|these|those)";
+const ASK = `(?:ask|consult|(?:check|confirm|clear) (?:${IT} |back |in )?with|wait for|run (?:\\w+ ){1,5}?(?:by|past))`, REACH = `(?:${ASK}|show|tell|text|message|ping|bug|bother|(?:come|get|circle|report|go) back (?:to|with))`, UNTIL = "(?:until|till|unless|before)", ONCE = "(?:once|when|after|as soon as|if)", I_HAVE = "i(?:['’]ve| have)? (?:(?:\\w+ly|also|first) )?";
+const NOT = String.raw`(?:\b(?:(?<!\bif )not|never|cannot|(?:do|ca|wo|does|should|must|need)nt)|n['’]t)`, I_WANT = String.raw`(?:\blet me|\bi(?:['’]ll| will|['’]d like to| want to| wanna| would like to| need to| have to))`;
+const UNASKED = `without (?:(?:asking|telling|consulting|checking with|showing|running (?:\\w+ ){1,4}?(?:by|past)) me\\b|my ${ANSWER}|me (?:say|know|see|approv|check|read|look|confirm)\\w*|me(?=\\s*(?:$|[.,;!?])))`;
+/** "Nothing goes out without my ok", "never delete or move a file without asking me". Not "don't stop, do it all without asking me": there the "without" belongs to an order. */
+const NOT_UNASKED = new RegExp(String.raw`(?:${NOT}(?! (?:\w+ )?(?:stop|wait|hesitate|pause|worry|ask|quit|bother|rest|need|mind)\b)(?: \w+(?:, \w+){0,4},? (?:or|and) \w+| \w+)?|\bstop (?!(?:ask|wait|check|bugg|bother|text|messag|paus|stopp)ing)(?=\w+ing\b)|\bhold off|\b(?:nothing|nobody|no one|no (?!need|matter|problem|worries|questions|just|it|you|i)(?!${"(?:do|go|make|keep|" + [...WORK].join("|") + ")"}\b)\w+))\b`
+  + String.raw`(?:(?!,? (?:but|just|so|then|do (?:everything|all|${IT})|go ahead)\b|(?:,|,? and) (?:you )?(?:do|go|make|keep|${[...WORK].join("|")})\b)[^.!?;]){0,80}? ${UNASKED}|\b${UNASKED},? (?:you (?:stop|wait)|nothing)\b`, "i");
+/** The opposite, each within its clause: "don't ask me again", "send it without my ok", "you don't need my permission", "you have my approval", "keep going until I tell you to stop". */
+const NO_SAY = new RegExp([
+  String.raw`(?:${NOT}|\bno (?:need to|longer)) (?:(?:ever|even|always|really|just|keep|you|bother to|have to|need to|want you to) ){0,2}?${REACH} me\b(?:(?!\b(?:but|except|unless|only|and|then|until|till)\b)[^.!?,;]){0,40}`,
+  String.raw`\b${UNASKED}`, String.raw`(?:${NOT}|\bno need) (?:(?:to|have|even|really) ){0,3}(?:(?:wait|need|ask|require|get|want) )?(?:for )?my ${ANSWER}`, String.raw`(?<!\b(?:${UNTIL}|${ONCE}) )\byou(?:['’]ve(?: got)?| (?:already |now |always )?(?:have|got|have got)) my ${OK}`,
+  String.raw`(?:${NOT} (?:ever )?(?:stop|pause|quit|rest|give up)|\bkeep (?:\w+ing|on|at it|it up)|\b(?:go|carry) on|\bcontinue)\b[^.!?;]{0,80}?\b${UNTIL} i \w+`, String.raw`${NOT} (?:ever )?(?:stop|pause|quit)\b(?:(?!\b(?:but|except|unless|only|and|then)\b)[^.!?,;]){0,60}`,
+  String.raw`\b${UNTIL} i (?:say|said|tell you|told you)(?: to)? (?:stop|enough|quit|otherwise|cancel)\b`, String.raw`${NOT} (?:\w+ )?(?:have|let|make) me (?:\w+ )?${CHOOSE}`,
+].join("|"), "gi");
+/** "Tell Sam to ask me about it", "clients ask me for it": that is theirs to do. */
+const TOLD = new RegExp(String.raw`\b(?:tell|ask|text|message|e-?mail|remind|get|have|want|need) (?!(?:me|you|it|this|that|to|and|but)\b)[^\s.,;!?]{1,40}(?: [^\s.,;!?]{1,40})? (?:to|if|whether) (?:\w+ ){0,2}?(?:${ASK}|show) (?:me\b|my ${ANSWER})`
+  + String.raw`|\b(?:they|people|he|she|we|who|every(?:one|body)|clients|customers|guests|kids|others|friends) (?:(?:always|often|still|all|will|might|may|just|must|should|(?:has|have|needs?) to) )?${ASK} me\b`, "gi");
+/** Somebody else's "me": a quoted text, the lines of a quoted mail, a letter he pasted, a message he dictates ("Text Ana: check with me before you buy"). */
+const NOT_HIS: ReadonlyArray<[RegExp, string]> = [
+  [/["“][^"“”]{8,2000}["”]/g, ";"], [/^[ \t]*>[^\n]*$/gm, ";"],
+  [/(\b(?:this|these|following|below)\b[^\n]{0,120}\n\s{0,20})(?:hi|hello|hey|dear|good \w+)\b[\s\S]{0,3000}?(?:\n[ \t]*(?:thanks|thank you|best|(?:kind |warm )?regards|cheers|sincerely|yours|love)\b[^\n]{0,60}(?:\n[^\n]{1,40}(?=\n|$))?|$)/gi, "$1;"],
+  [/(\b(?:(?:text|tell|message|e-?mail|(?:write|reply|send)(?: this)? to|post this (?:on|in))(?: [^\s:]{1,60}){1,2}(?: this)?:|(?:message|text|note|e-?mail|reply|letter|sms) (?:to [^\s:]{1,60} )?(?:saying|that says)\b))\s+(?!(?:but|and|then|first)\b)(?:(?!\bbut\b)[^.!?\n]){1,500}/gi, "$1;"],
+];
+const FIRST = String.raw`first(?=\s*(?:$|[.,;:!?]|(?:and|then|before|so|what|how)\b))`, LAST_STEP = String.raw`(?:last|final) (?:step|part|bit|click|move|touch(?:es)?|check|round)`;
+/** Asked, shown or told first; his word awaited; the choice, a look or the last step kept for himself. */
 const HIS_SAY = new RegExp([
-  String.raw`\b(?:ask|consult|check with|confirm with|clear (?:it|this|that|them) with|wait for|run (?:it|this|that|them) (?:by|past)) me\b`,
-  String.raw`\b(?:for|with|without|get|got|have|need|until|till|after|on|before) my ${OK}\b|(?:\b(?:not|never|nothing|dont)|n['’]t)\b[^.!?\n]{0,80} without (?:asking|telling|consulting|checking with) me\b`,
-  String.raw`\b(?:until|till|unless|once|when|after|as soon as|before|if) i(?:['’]ve| have)? (?:say|said|tell|told|ok(?:ay)?|agreed?|pick(?:ed)?|choose|chose|chosen|decided?|approved?|confirm(?:ed)?|answer(?:ed)?|reply|replied)\b`,
-  String.raw`\b(?:let|have) me (?:\w+ )?${SAY}\b|\bi(?:['’]ll| will|['’]d like to| want to| wanna| would like to| need to| have to) (?:\w+ )?${SAY}\b|\b(?:up|leave (?:\w+ ){1,3}) ?to me\b`,
-  String.raw`\bshow (?:(?:it|this|that|them|these|those) )?(?:to )?me\b[^.!?\n]{0,60} (?:first|before)\b`,
+  String.raw`\b${ASK} me\b`, String.raw`\b(?:for|with|get|got|have|needs?|requires?|ask|on) my ${OK}`, String.raw`\b(?:wait for|after|until|till|before) my ${ANSWER}`, String.raw`\bmy ${OK} is (?:needed|required|necessary)\b`,
+  String.raw`\b${UNTIL} ${I_HAVE}(?:(?:say|said|tell|told|ok(?:ay)?|agreed?|answer(?:ed)?|repl(?:y|ied))\b|${CHOOSE})`, String.raw`\b(?:(?:until|till|unless) ${I_HAVE}(?:see|read|review(?:ed)?|check(?:ed)?) (?:${IT}|the|your)|${UNTIL} i(?:['’]ve| have) (?:\w+ly )?(?:seen|read|reviewed|checked))\b`,
+  String.raw`\b${ONCE} ${I_HAVE}(?:(?:say|said)(?= (?:yes|ok|okay|go|so|it|that|which|what|do)\b|\W*$|[.,;!?])|tell you\b|ok(?:ay)?\b|agreed?\b|${CHOOSE})`, String.raw`\b(?:once|after|as soon as) ${I_HAVE}(?:told you|answer(?:ed)?|repl(?:y|ied))\b`,
+  String.raw`(?:\b(?:${UNTIL}|${ONCE}) ${I_HAVE}|${I_WANT} (?:\w+ )?)(?:give|gave|given) (?:you )?(?:the|my|a) ${OK}`, String.raw`\bif i (?:do ?n['’]?t|do not|have ?n['’]?t|have not) (?:say|said|approved?|confirm(?:ed)?|ok(?:ay)?|agreed?)\b`,
+  String.raw`(?:${I_WANT}|\bhave me) (?:\w+ )?${CHOOSE}`, String.raw`${I_WANT} (?:\w+ )?(?:look|check|see|read|review)\b[^.!?;]{0,40}\b(?:first|before)\b`, String.raw`${I_WANT} (?:\w+ )?(?:do|handle|finish|send|post|submit|take)\b[^.!?;]{0,40}\b(?:myself|${LAST_STEP})\b`,
+  String.raw`\b(?:up|leave (?:\w+ ){1,3}) ?to me\b`, String.raw`\bfinal say\b`, String.raw`\b(?:stop|pause|wait|hold off) (?:right |just )?(?:before (?:you|the|that|any|\w+ing)\b|at (?:the )?(?:checkout|payment)\b)`,
+  // "Show me the list first", "come back to me with the dates before booking"; not "book me a table first".
+  String.raw`(?<!\b(?:book|make|order|find|get|play|set|buy|build|write|draft|create|remind|wake|pay|help) )\bme\b[^.!?;]{0,60}\b(?:(?<!\bto (?!me\b)\w{1,12} )${FIRST}|before (?:you|anything|(?:it|they) (?:goe?s?|gets?|is|are)|(?!morning|evening|spring)\w+ing|i (?:post|send|publish|submit|share|sign|print|buy|pay|book|order))\b)`,
+  String.raw`\b(?:give|send|bring|show|offer|text|back (?:to|with)) me\b[^.!?;]{0,25}\b(?:options|choices)\b`, String.raw`\bso (?:that )?i can (?:\w+ )?(?:(?:say|check|review|ok(?:ay)?)\b|${CHOOSE})`,
 ].join("|"), "i");
-/** "Don't ask me again", "no need to check with me": the opposite. */
-const NO_SAY = /\b(?:do\s?n['’]?t|do not|no need to|never|not|need\s?n['’]?t|stop) (?:\w+ ){0,2}?(?:ask|wait for|check with|confirm with|consult|show) me\b(?:(?!\b(?:but|except|unless|only)\b)[^.!?,;\n]){0,40}/gi; // within its clause: "don't ask me for every file; ask me before you delete" keeps his say (E-2748)
-/** "Tell Sam to ask me about it": that is Sam's to do. */
-const TOLD = /\b(?:tell|ask|text|message|e-?mail|remind|get|have|want|need) (?!(?:me|you|it|this|that|to|and|but)\b)[^\s.,;!?]{1,40}(?: [^\s.,;!?]{1,40})? (?:to|if|whether) (?:\w+ ){0,2}?(?:ask|check with|wait for|consult|show) me\b/gi;
-export const wantsASay = (said: string): boolean => HIS_SAY.test(said.replace(/\s+/g, " ").replace(NO_SAY, " ").replace(TOLD, " "));
+export const wantsASay = (said: string): boolean => { const t = NOT_HIS.reduce((left, [what, by]) => left.replace(what, by), said).replace(/\s+/g, " "); return NOT_UNASKED.test(t) || HIS_SAY.test(t.replace(NO_SAY, ";").replace(TOLD, ";")); };
 
 /** "Just say yes", "reply with 1, 2 or 3": his word is asked for without a question mark. */
 const GIVE_THE_WORD = /\b(?:say|reply|answer|text|type|write)\b[^.!?\n]{0,20}\b(?:yes|ok(?:ay)?|go|with|the (?:number|name))\b/i;
