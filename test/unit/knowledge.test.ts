@@ -331,3 +331,11 @@ test("E-2839: a request to learn something is seen as one, also when it names a 
   for (const yes of ["Learn from the official Node.js documentation how fs.statSync gives a file's size, and keep it. Then write size.js and run it.", "learn how to use Pico CSS", "Teach yourself Blender's basics", "read up on htmx and keep what you learn", "Find out how cron works and remember it for next time"]) assert.ok(LEARN_WORDS.test(yes), yes);
   for (const no of ["Fix the failing test in size.js", "remember that my dentist is on Tuesday", "keep it short", "What did you learn yesterday?", "email Dana the invoice"]) assert.ok(!LEARN_WORDS.test(no), no);
 });
+
+test("E-2841: the programs a note needs may come as one string, as free models send them", async () => {
+  const store = createKnowledgeStore(tmp(), () => T0);
+  const ledger = new Ledger();
+  const keep = knowledgeTools({ store, ledgerFor: () => ledger, now: () => T0 }).find((x) => x.name === "knowledge_keep") as Tool<any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+  const input = keep.input.parse({ title: "Run a script with Node", subject: "Node.js", category: "technical", explanation: "Node runs a JavaScript file from the command line when the file path is given as its first argument, and prints what the script writes to the console.", from: "owner", tools: "node, npm and git" });
+  assert.deepEqual(input.tools, ["node", "npm", "git"]);
+});

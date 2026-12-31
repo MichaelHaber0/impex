@@ -96,7 +96,8 @@ export function knowledgeTools(o: KnowledgeToolsOptions): Tool<any>[] { // eslin
     check: z.string().trim().max(300).optional().describe("How to check that it worked: the command, page or sign to look at."),
     sources: z.array(z.union([z.number().int().min(1), z.string().regex(/^(?:v\d+|https?:\/\/\S+)$/)])).max(8).optional().describe("Where it is from: the addresses of the pages you read in this task, or research_read's source numbers, or a video's number like 'v1'. Only what was really read counts."),
     from: z.enum(["practice", "owner"]).optional().describe("Without a source: practice = you found it out by doing it in this task; owner = he said it in his message."),
-    tools: z.array(z.string().trim().min(1).max(40)).max(12).optional().describe("Programs or commands on the computer that it needs (node, git, Excel), not your own tools."),
+    // Free models send "node, npm" where a list is asked for (seen live on the PC, E-2841): the same thing, so it is read as one.
+    tools: z.preprocess((v) => (typeof v === "string" ? v.split(/[,;]|\band\b/).map((x) => x.trim()).filter(Boolean) : v), z.array(z.string().trim().min(1).max(40)).max(12)).optional().describe("Programs or commands on the computer that it needs (node, git, Excel), not your own tools."),
     version: z.string().trim().max(20).optional().describe("The version of the subject it holds for, when instructions differ between versions."),
     why: z.string().trim().max(200).optional().describe("When it corrects something already known: why the old note was wrong or old."),
   }).strict();
