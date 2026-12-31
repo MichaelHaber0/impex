@@ -13,7 +13,7 @@ import { createLog } from "./noticed.ts";
 import { isPasswordWindow, mayBeNamed, talks, type Front, type Kind, type RuleOf } from "./policy.ts";
 import { divePrompt } from "./prompt.ts";
 import { type Aim, answerAt, byAnswers, cutOff, far, found, inLine, inWindow, inWords, overThere, questionsOf, sameName, sameOfMany, shortFor, whereNow } from "./aim.ts";
-import { type Asked, answers, byKeys, createSheet, inView, leaves, MOST_NOTCHES } from "./answers.ts";
+import { type Asked, answers, boxesIn, byKeys, createSheet, inView, leaves, MOST_NOTCHES } from "./answers.ts";
 import { createChecks } from "./checks.ts";
 import { createGoal, endOf, hasQuestions, manyAnswers, pursues, type So } from "./goal.ts";
 import { createQuiet, givesUp } from "./quiet.ts";
@@ -1104,16 +1104,18 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   const waived = new Set<string>();
   const asksForAnswers = () => goal.on && [goal.words, ...goal.later].some(hasQuestions);
   /** Each question with its words and the answer it has, for one look over all of them before it is handed in. Stays in this session. */
-  interface So_ { asked: string; choices: Map<string, string>; chosen: string | undefined; /** Its fields have names of their own. */ ids: boolean; /** One answer out of several (radio buttons). */ one: boolean }
+  interface So_ { asked: string; choices: Map<string, string>; chosen: string | undefined; /** Its fields have names of their own. */ ids: boolean; /** One answer out of several (radio buttons). */ one: boolean;
+    /** Boxes to tick, several can be right: the ones that are ticked, as last seen whole. */ many: boolean; ticked?: string[]; /** What Dive wrote into its field. */ typed?: string }
   /** What a question is known by from one look to the next: its fields' own names, or its words without numbers (a clock above it counts down) and its choices. */
   const keyOf = (q: So_): string => (q.ids ? `id ${[...q.choices.keys()].sort().join("\n")}` : `${q.asked.replace(/\d+/g, "")}\n${[...q.choices.values()].sort().join("\n")}`);
   const answersSo = new Set<So_>(), soOf = new Map<string, So_>();
   function remember(g: readonly Listed[], asked: string): So_ {
     const key = (c: Listed) => c.id ?? `${asked}|${c.name}`;
     let one = g.map((c) => soOf.get(key(c))).find((x) => x && g.every((c) => (x.choices.get(key(c)) ?? c.name) === c.name));
-    if (!one) answersSo.add(one = { asked, choices: new Map(), chosen: undefined, ids: g.every((c) => c.id !== undefined), one: g.every((c) => c.type === "RadioButton") }); // also when a page uses its fields again for another question
+    if (!one) answersSo.add(one = { asked, choices: new Map(), chosen: undefined, ids: g.every((c) => c.id !== undefined), one: g.every((c) => c.type === "RadioButton"), many: g.length > 1 && g.every((c) => c.type === "CheckBox") }); // also when a page uses its fields again for another question
     if (asked.length > one.asked.length) one.asked = asked;
     for (const c of g) { one.choices.set(key(c), c.name); soOf.set(key(c), one); }
+    if (one.many && one.choices.size === g.length) one.ticked = g.filter((c) => c.set).map((c) => c.name);
     const set = g.find((c) => c.set);
     if (set) one.chosen = set.type === "RadioButton" || set.type === "CheckBox" ? set.name : "(written)"; else if (g[0]!.type === "RadioButton" && one.choices.size === g.length) one.chosen = undefined;
     return one;
@@ -1126,18 +1128,22 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   let checkRests = 0; // a check failed (no model, a limit): not asked again before this
   // Not beside careful thinking: there the same slow model gave the answer before it was clicked.
   const seconds_ = () => brain?.kind === "live" && Boolean(parts.think) && !thinks() && asksForAnswers() && !passwords;
-  function unchecked(): So_[] {
-    return [...answersSo].filter((q) => q.one && q.asked && q.chosen !== undefined && q.choices.size > 1 && !checkedAs.get(q)?.has(q.chosen) && (checkedAs.get(q)?.size ?? 0) < CHECKS_EACH);
+  /** The answer a question has, as the check compares it: the chosen one; the ticked boxes, a line each; a short written answer (E-3001). */
+  const WRITTEN_MOST = 60;
+  const answerOf = (q: So_): string | undefined => (q.one ? q.chosen : q.many ? (q.ticked?.length ? q.ticked.join("\n") : undefined) : q.typed && q.typed.length <= WRITTEN_MOST ? q.typed : undefined);
+  /** `leaving`: the page is about to be left. Boxes are asked about only then: until then more of them may get their tick. */
+  function unchecked(leaving = false): So_[] {
+    return [...answersSo].filter((q) => { const a = answerOf(q); return /\p{L}|\d/u.test(q.asked) && a !== undefined && (q.one ? q.choices.size > 1 : q.many ? leaving && q.choices.size <= 8 : true) && !checkedAs.get(q)?.has(a) && (checkedAs.get(q)?.size ?? 0) < CHECKS_EACH; });
   }
   /**
    * Starts a check of what is answered and not checked yet; one runs at a time, the next takes what came since. A few answers wait for
    * more (one request for several questions), unless `all`: the page is about to be left, or everything found has its answer.
    */
-  function checkSoon(all = false): void {
+  function checkSoon(all = false, leaving = false): void {
     if (checking || !seconds_() || stopped || closed || resting || now() < checkRests) return;
-    const due = unchecked().slice(0, CHECK_AT_ONCE);
+    const due = unchecked(leaving).slice(0, CHECK_AT_ONCE);
     if (!due.length || (!all && due.length < CHECK_FROM)) return;
-    const sent = due.map((q): Answered => ({ asked: q.asked, choices: [...q.choices.values()], chosen: q.chosen! }));
+    const sent = due.map((q): Answered => ({ asked: q.asked, choices: q.one || q.many ? [...q.choices.values()] : [], chosen: answerOf(q)!, ...(q.many ? { many: true } : q.one ? {} : { written: true }) }));
     for (const [n, q] of due.entries()) checkedAs.set(q, (checkedAs.get(q) ?? new Set()).add(sent[n]!.chosen));
     const mine = (checkStop = new AbortController()), from_ = now(), job = goal.words;
     checking = (async () => {
@@ -1148,7 +1154,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       if (!ok) { checkRests = now() + CHECK_REST_MS; for (const [n, q] of due.entries()) checkedAs.get(q)?.delete(sent[n]!.chosen); }
       // What changed meanwhile is not doubted: another job, or an answer that is no longer the one that was checked.
       if (!mine.signal.aborted && goal.on && goal.words === job) {
-        const still = found.filter((d) => due[d.n]?.chosen === d.chosen);
+        const still = found.filter((d) => due[d.n] && answerOf(due[d.n]!) === d.chosen);
         doubts.push(...still);
         parts.logger.info("dive_check", { questions: sent.length, differs: still.length, seconds: Math.round((now() - from_) / 1000), ok });
       }
@@ -1176,6 +1182,9 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     // What is asked stands before the first answer of each question, so that no answer is given to the question beside it.
     const asks = questionsOf(items, view.questions, words_), some = asks.some(Boolean), kept = view.questions.map((g, n) => remember(g.map((i) => items[i]!), asks[n]!));
     inViewNow = kept;
+    if (justTyped) { const its = kept.filter((q) => !q.one && !q.many && q.chosen !== undefined && [...q.choices.values()].includes(justTyped!.field)); if (its.length === 1) its[0]!.typed = justTyped.text; justTyped = undefined; }
+    // Boxes to tick are only guessed to belong together; with the words before them they can be worked out a second time all the same.
+    if (seconds_()) { const boxes = boxesIn(items).filter((g) => g.length <= 8 && !view.questions.some((q) => q.some((i) => g.includes(i)))), theirs = questionsOf(items, boxes, words_); for (const [n, g] of boxes.entries()) if (theirs[n]) remember(g.map((i) => items[i]!), theirs[n]!); }
     const over = new Map(view.questions.map((g, n) => { const q = kept[n]!, out = q.asked ? [...q.choices.values()].filter((c) => !g.some((i) => items[i]!.name === c)) : []; return [Math.min(...g), `${q.asked}${out.length ? ` (also seen, out of view now: ${out.map((c) => `"${c.slice(0, 80)}"`).join(", ")})` : ""}`]; }));
     const line = (i: number) => { const c = items[i]!, p = toShare(c, screen); return `${over.get(i) ? `Asked: ${over.get(i)}\n` : ""}${i + 1}. ${c.type}${c.name ? ` "${c.name}"` : ""} (${p.x}, ${p.y})`; };
     const cut: Array<{ text: string; amount: number }> = [], half = new Set<number>();
@@ -1240,6 +1249,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   let pressed: Listed | undefined;
   /** The last step was a click on an answer, and the window shows it as chosen. */
   let tookAnswer = false;
+  /** What was just written into a field whose question had not been looked at yet. */
+  let justTyped: { field: string; text: string } | undefined;
   let aimed: Aim | undefined;
   /** The window's list just before the last press. */
   let before_: readonly Listed[] = [];
@@ -1469,6 +1480,14 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (!checked()) return undefined;
     doing(step.do === "scroll" ? "Looking at the next part" : "Checking what it did");
     const handsIn = step.do === "click" && leaves(step) && asksForAnswers();
+    if (step.do === "type" && seconds_() && hands && !handsGone) {
+      // What stands in the field now belongs to its question: the second look works that one out too (E-3001).
+      const f = (await Promise.race([hands.focus().catch(() => undefined), sleep(1000).then(() => undefined)]))?.control;
+      const its = f?.type === "Edit" && f.name ? inViewNow.filter((q) => !q.one && !q.many && [...q.choices.values()].includes(f.name)) : [];
+      const text = (f?.value ?? step.text ?? "").trim();
+      // Its question may not have been looked at yet (the first act on a page): then the next look at the fields finds it.
+      if (its.length === 1) its[0]!.typed = text; else if (f?.type === "Edit" && f.name && !its.length) justTyped = { field: f.name, text };
+    }
     const chosen = await chosenNow(step);
     tookAnswer = chosen === true;
     if (chosen !== true) afterList = undefined; // the page may still be changing: the next step reads it anew
@@ -1530,7 +1549,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       const ended = new Promise<void>((done) => { if (!mine || mine.aborted) done(); else mine.addEventListener("abort", () => done(), { once: true }); });
       let frontWas: string | undefined; // read only when there is something to wait for
       for (;;) {
-        checkSoon(true);
+        checkSoon(true, true);
         if (!checking || now() >= until || off()) break;
         if (frontWas === undefined) frontWas = await frontNow();
         doing("Checking the answers");
@@ -1546,7 +1565,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     // One look over all answers with their questions, in words.
     if (step.do === "click" && !/\b(?:next|continue|proceed)\b/i.test(step.target ?? "") && !lookedOver && brain?.kind === "live" && [...answersSo].filter((q) => q.asked).length > 1) {
       lookedOver = true;
-      const all = [...answersSo].filter((q) => q.asked).slice(-80).map((q, n) => `${n + 1}. ${q.asked.slice(-160)} -> ${q.chosen === undefined ? "NO ANSWER SEEN" : `"${q.chosen}"`} of ${[...q.choices.values()].map((c) => `"${c.slice(0, 60)}"`).join(", ")}`);
+      const all = [...answersSo].filter((q) => q.asked).slice(-80).map((q, n) => `${n + 1}. ${q.asked.slice(-160)} -> ${q.chosen === undefined ? "NO ANSWER SEEN" : (answerOf(q) ?? q.chosen).split("\n").map((c) => `"${c}"`).join(", ")} of ${[...q.choices.values()].map((c) => `"${c.slice(0, 60)}"`).join(", ")}`);
       return { why: `Before it is handed in, once: work out each question anew and compare it with the answer it has.\n${all.join("\n").slice(0, 12_000)}\nIf one is wrong, go back to it and click the right one. If all are right, do this step again.` };
     }
     if (step.do !== "scroll") return undefined;

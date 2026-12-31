@@ -3168,3 +3168,38 @@ test("answers of one screen cost fewer readings of the window, and the second lo
   assert.equal(asked.length, 1);
   assert.equal(asked[0]!.length, 2);
 });
+
+test("the second look also works out written answers and boxes to tick (E-3001)", async (t) => {
+  // A field to write in and four boxes, as the window lists them; the words before them are the questions.
+  const page = { typed: "", ticks: new Set<number>() }, names = ["91", "97", "51", "89"], world: Partial<World> = { front: { app: "chrome", title: "Mixed test" } };
+  const items = () => [{ name: "Answer 1", type: "Edit", x: 100, y: 60, on: true, set: page.typed !== "", id: "e1" }, ...names.map((n, i) => ({ name: n, type: "CheckBox", x: 100, y: 200 + i * 30, on: true, set: page.ticks.has(i), id: `c${i}` })), { name: "Submit", type: "Button", x: 700, y: 400, on: true }];
+  const texts = [{ name: "Question 1. Type the answer: 859 × 24", type: "Text", x: 300, y: 30, on: true }, { name: "Question 2. Which of these numbers are prime? Select all that apply.", type: "Text", x: 300, y: 170, on: true }];
+  const near = (p: { x: number; y: number }) => items().findIndex((f) => Math.abs(f.y - p.y) < 14 && Math.abs(f.x - p.x) < 60);
+  const asked: string[][] = [];
+  let focus: { name: string; type: string; value: string } | undefined;
+  const d = start(t, { settings: { asks: false }, world, parts: { think: async (q: readonly string[]) => { asked.push([...q]); return q.map((x, i) => `${i + 1}. ${/859/.test(x) ? "[20616] 859 × 24 = 20,616" : "[2] [4] 97 and 89; 91 = 7 × 13, 51 = 3 × 17"}`).join("\n"); } },
+    page: ({ hands: h }) => {
+      h.controls = async (_r, _f, words) => ({ front: world.front!, items: [...items(), ...(words ? texts : [])] });
+      h.at = async (p) => { const f = items()[near(p)]; return { name: f?.name ?? "", type: f?.type ?? "Document", ...p, front: world.front! }; };
+      h.click = async (p) => { const i = near(p), f = items()[i]; if (f?.type === "CheckBox") { if (page.ticks.has(i - 1)) page.ticks.delete(i - 1); else page.ticks.add(i - 1); } if (f?.type === "Edit") focus = { name: f.name, type: "Edit", value: page.typed }; };
+      h.focus = async () => ({ ...(focus ? { control: focus } : {}), front: world.front! });
+      h.type = async (text) => { page.typed = text; focus = { name: "Answer 1", type: "Edit", value: text }; return text.length; };
+      h.grey = async (_p, w, hh) => { const g = new Uint8Array(w * hh).fill(240); for (const i of page.ticks) g[i] = 10; for (let i = 0; i < page.typed.length; i++) g[w + i] = page.typed.charCodeAt(i); return { w, h: hh, d: g }; };
+    } });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "take this math test" });
+  await d.act({ do: "click", x: 100, y: 120, target: "Answer 1" }, { do: "type", text: "20016" });
+  // What is written is checked at once; the boxes wait until the page is left, since more of them may get a tick.
+  const ticked = JSON.stringify(await d.act({ do: "click", x: 100, y: 400, target: "91" }, { do: "click", x: 100, y: 460, target: "97" }));
+  assert.equal(page.typed, "20016");
+  assert.deepEqual([...page.ticks], [0, 1]);
+  assert.equal(asked.length, 1);
+  assert.match(asked[0]!.join("\n"), /^Question 1\. Type the answer: 859 × 24\nThere are no choices\. Give the answer alone in square brackets[^\n]*$/);
+  assert.match(ticked, /A second, slower check[\s\S]*Type the answer: 859 × 24\\": written \\"20016\\", the check says \\"20616\\"/);
+  assert.match(ticked, /write a written answer anew/);
+  const held = JSON.stringify(await d.act({ do: "click", x: 700, y: 800, target: "Submit" }));
+  assert.match(held, /NOT done\. Not pressed yet\. A second, slower check[\s\S]*Select all that apply\.\\": ticked \\"91\\", \\"97\\", the check says \\"97\\", \\"89\\"/);
+  assert.equal(asked.length, 2);
+  assert.match(asked[1]!.join("\n"), /prime\? Select all that apply\.\nChoices:\n\[1\] 91\n\[2\] 97\n\[3\] 51\n\[4\] 89\nSeveral can be right/);
+  assert.doesNotMatch(asked.flat().join("\n"), /20016|ticked/, "the check is not told what was answered");
+});

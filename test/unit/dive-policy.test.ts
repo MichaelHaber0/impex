@@ -22,6 +22,16 @@ test("ordinary buttons, links and typing go through without a question", () => {
   assert.equal(at({ step: { do: "open", text: "Notepad" } }).do, "allow");
 });
 
+test("the button that ends a test hands it in, whatever the model calls the step (E-3002)", () => {
+  const quiz = { app: "chrome", title: "Free Math Practice Test - Google Chrome" };
+  // As the real page names it (tests.com): nothing in "Score My Practice Test" says submit.
+  for (const name of ["Score My Practice Test", "Grade my quiz", "Finish attempt", "Finish the exam", "Mark my answers"]) {
+    assert.deepEqual(click(name, { front: quiz, autonomy: "ask" }), { do: "review", kind: "send", what: `Press “${name}” in ${quiz.title}`, hold: true }, `${name}: shown first when nobody asked`);
+    assert.deepEqual(click(name, { front: quiz, words: "do this test and hand it in" }), { do: "review", kind: "send", what: `Press “${name}” in ${quiz.title}`, hold: false }, `${name}: the user asked for it, as with "Submit"`);
+  }
+  for (const name of ["Score", "High scores", "Finish", "End", "Mark as read", "Grade 5 tests", "Test my speed", "Complete profile"]) assert.equal(click(name, { front: quiz, autonomy: "ask" }).do, "allow", name);
+});
+
 test("sending is shown first; it goes on by itself only when the user's own words asked and IMPEX may act on its own", () => {
   assert.deepEqual(click("Send", { front: chrome, words: "send Sam an email that I'm late" }), { do: "review", kind: "send", what: "Press “Send” in Inbox - Gmail - Google Chrome", hold: false });
   assert.equal((click("Send", { words: "send Sam an email that I'm late", autonomy: "ask" }) as { hold: boolean }).hold, true);
