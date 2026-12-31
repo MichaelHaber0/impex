@@ -363,7 +363,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     handsGone = why;
     parts.logger.warn("dive_hands_failed", { detail: why.slice(0, 300) });
     acting?.abort();
-    say({ t: "note", text: `The ${hands?.mac ? "Mac" : "Windows"} helper ${when}. Without it I ${hands ? "can't use the mouse and keyboard, and I " : ""}don't look at the screen, because I couldn't tell whether your passwords are on it. Close and open me to try again.` });
+    say({ t: "note", text: `The ${hands?.mac ? "Mac" : hands?.linux ? "Linux" : "Windows"} helper ${when}. Without it I ${hands ? "can't use the mouse and keyboard, and I " : ""}don't look at the screen, because I couldn't tell whether your passwords are on it. Close and open me to try again.` });
     isUp();
   }
   const revived: number[] = [];
