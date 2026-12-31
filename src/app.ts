@@ -210,7 +210,7 @@ import { BUSINESS_GROUP, businessTools } from "./business-os/tools.ts";
 import { RESEARCH_GROUP, researchTools } from "./research/tools.ts";
 import { createResearchCache } from "./research/cache.ts";
 import { createKnowledgeStore, type KnowledgeStore } from "./knowledge/store.ts";
-import { KNOWLEDGE_DESCRIPTION, KNOWLEDGE_GROUP, VIDEO_WORDS, knowledgeFits, knowledgeHint, knowledgeTools } from "./knowledge/tools.ts";
+import { KNOWLEDGE_DESCRIPTION, KNOWLEDGE_GROUP, LEARN_WORDS, VIDEO_WORDS, knowledgeFits, knowledgeHint, knowledgeTools } from "./knowledge/tools.ts";
 import { videoLearning } from "./knowledge/video.ts";
 import { createPractice } from "./knowledge/practice.ts";
 import { teacherWithMemory, sharedKnowledge, type SharedKnowledge } from "./knowledge/shared.ts";
@@ -2049,7 +2049,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       // "dog" is an answer while a quiz waits for one (ADR-0437).
       const wanted = [...new Set([...groupsFor(objective, tools.groups()), ...(cards.asking(now()) ? [STUDY_GROUP] : [])])];
       // What was studied before is at hand when notes fit the request, and when it is research (what is learned gets kept): ADR-0509.
-      if (wanted.includes(RESEARCH_GROUP) || VIDEO_WORDS.test(objective) || knowledgeFits(knowledge, objective, { includePrivate: true })) wanted.push(KNOWLEDGE_GROUP);
+      const learning = LEARN_WORDS.test(objective);
+      if (learning && !wanted.includes(RESEARCH_GROUP) && tools.groups().some((g) => g.name === RESEARCH_GROUP)) wanted.push(RESEARCH_GROUP);
+      if (learning || wanted.includes(RESEARCH_GROUP) || VIDEO_WORDS.test(objective) || knowledgeFits(knowledge, objective, { includePrivate: true })) wanted.push(KNOWLEDGE_GROUP);
       return [...wanted, ...makerGroups(objective, wanted, tools.groups())];
     },
     command: async (text, { freeOnly, sessionId }) => slashGoal(goals, text, { now, freeOnly, sessionId, maxRounds: config.goals.maxRounds, halted: () => Boolean(halt.refusal("background")), elsewhere: () => Boolean(cloudRunner) && executionMode() === "cloud" })

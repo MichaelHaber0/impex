@@ -61,6 +61,23 @@ export const LEARNING_JOBS: Job[] = [
       ];
     },
   },
+  {
+    // Test 8 of the owner's list (ADR-0511): learn it, carry it out, and the note says what really came of it.
+    name: "learns-by-doing",
+    request: "Learn from the official Node.js documentation how fs.statSync gives a file's size, and keep it. Then try it out for real: write a small script size.js that creates a file hello.txt with the text hello and prints its size in bytes, run it, and record on the note how it went. Tell me the number it printed.",
+    notes: (e) => [...notes(e), ...onDisk(e).list().flatMap((x) => (x.trials ?? []).map((t) => `try on ${x.id}: ${t.ok ? "worked" : "did not work"}: ${t.note.slice(0, 200)}`))],
+    check: (e) => {
+      const k = onDisk(e), hits = k.find("Node.js fs.statSync file size", { includePrivate: true });
+      const ran = e.steps.filter((s) => /^(?:run_command|shell|run_program|process_start|workspace_run)$/.test(s.tool));
+      return [
+        ...want(hits.length > 0, "no note about fs.statSync was kept"),
+        ...want(ran.some((s) => s.ok), `nothing was run successfully (${ran.map((s) => `${s.tool}${s.ok ? "" : "!"}`).join(" ") || "no run step"})`),
+        ...want(hits.some((f) => f.item.trials?.at(-1)?.ok === true), "no note carries a try that worked: what came of doing it was not recorded"),
+        ...want(hits.some((f) => f.standing === "tested"), `the note is not TESTED after the try (${hits.map((f) => f.standing).join(", ")})`),
+        ...says(e, /\b5\b/, "the size the script printed (5)"),
+      ];
+    },
+  },
 ];
 
 if (isEntryPoint(import.meta.url)) await main(LEARNING_JOBS, { title: "Learning cycle", report: "learning-live" });

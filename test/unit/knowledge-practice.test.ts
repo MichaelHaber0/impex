@@ -81,6 +81,10 @@ test("E-2833: a task that read one note, ran something that passed and finished 
   assert.deepEqual(a.practice.taskEnded({ sessionId: "s1", status: "done" }), []);
   assert.equal(a.store.get(a.id)!.trials!.length, 1);
 
+  // E-2838: the workspace's own runner counts as running (the first live run was refused eleven times because it did not).
+  const w = setup();
+  w.practice.shown("s1", [w.id]); w.call("workspace_write", true); w.call("workspace_run", true);
+  assert.deepEqual(w.practice.taskEnded({ sessionId: "s1", status: "done" }), [w.id]);
   const b = setup(); // only a file was written: nothing was seen to work
   b.practice.shown("s1", [b.id]); b.call("write_file", true);
   assert.deepEqual(b.practice.taskEnded({ sessionId: "s1", status: "done" }), []);

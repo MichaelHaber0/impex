@@ -14,7 +14,7 @@ import type { KnowledgeStore } from "./store.ts";
 import { KNOWLEDGE_GROUP } from "./tools.ts";
 
 /** Calls whose outcome says whether something works: a command, a program, a check, a click on the real screen. */
-const RUNS = new Set(["run_command", "shell", "run_program", "run_checks", "self_check", "site_check", "run_tool", "process_start", "git", "install_repo", "screen_act", "web_act", "keyboard", "mouse", "open_app"]);
+const RUNS = new Set(["run_command", "shell", "server_shell", "computer_run", "run_program", "workspace_run", "run_checks", "self_check", "site_check", "ui_check", "site_build", "run_tool", "adapter_run", "process_start", "git", "install_repo", "screen_act", "web_act", "act", "keyboard", "mouse", "open_app"]);
 /** IMPEX's own book-keeping: doing these tries nothing out. */
 const BOOKKEEPING = /^(?:knowledge_|memory_|load_tools$|use_skill$|read_skill$|search_skills$|remember|recall|research_|proposal|settings_)/;
 

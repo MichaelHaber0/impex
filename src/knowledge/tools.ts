@@ -40,6 +40,12 @@ export function copiedFrom(note: string, texts: readonly string[], run = 180): b
 }
 
 /** A request that is about learning from a video: the group with learn_video comes up. */
+/**
+ * A request to learn something and keep it. It loads the research and knowledge tools even when the request also names a script
+ * (a coding request otherwise drops the research words): in the live run of 2026-12-31 "learn from the documentation ... write
+ * size.js" got neither, and what was learned went into a memory of the owner instead of a note (E-2839).
+ */
+export const LEARN_WORDS = /\b(?:learn (?:how|about|to use|the basics|from|what|it\b)|teach yourself|study (?:the|how|up on)|read up on|(?:keep|remember|save|store) (?:it|this|that|what you (?:learn\w*|find|found|read))\b[^.]{0,40}\b(?:for (?:later|next time)|next time|so you know)|keep what you learn\w*)/i;
 export const VIDEO_WORDS = /\b(?:youtube|youtu\.be|video (?:tutorial|lesson|course|lecture|walkthrough)|(?:tutorial|lecture|walkthrough|how-?to) video|(?:watch|learn from|study) (?:a|an|the|this|that|some) (?:\w+ )?video)/i;
 
 /** Do notes fit this request? */

@@ -2340,7 +2340,7 @@
    "id": "knowledge-practice",
    "area": "memory",
    "name": "A note's tries are recorded from what a task really did, a second failure points to the notes and the web, and the app shows what was learned (ADR-0511..0513)",
-   "status": "experimental",
+   "status": "partially-verified",
    "paths": [
     "src/knowledge/practice.ts",
     "src/tools/registry.ts",
@@ -2357,9 +2357,11 @@
     "E-2834",
     "E-2835",
     "E-2836",
-    "E-2837"
+    "E-2837",
+    "E-2838",
+    "E-2839"
    ],
-   "gaps": "Mocked tests only: no live model has called knowledge_tried or followed the line on a second failure. The Learned tab was checked by hand in headless Chromium on practice data, not in the installed window. Dive's session is not watched."
+   "gaps": "Live on keyless free models in a container on 2026-12-31: the learns-by-doing job failed twice (two faults of IMPEX, repaired) and passed on the third run (docs/evals/learning-live-2026-12-31.md). No live model followed the line on a second failure. The Learned tab was checked by hand in headless Chromium on practice data, not in the installed window. Dive's session is not watched."
   }
  ]
 }

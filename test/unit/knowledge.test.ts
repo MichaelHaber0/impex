@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createKnowledgeStore, groundedIn, laterVersion, sourceRead, type KeepInput, type KnowledgeStore } from "../../src/knowledge/store.ts";
-import { copiedFrom, knowledgeHint, knowledgeTools } from "../../src/knowledge/tools.ts";
+import { LEARN_WORDS, copiedFrom, knowledgeHint, knowledgeTools } from "../../src/knowledge/tools.ts";
 import { sharedKnowledge, teacherWithMemory } from "../../src/knowledge/shared.ts";
 import { createTeacher } from "../../src/dive/learn.ts";
 import { Ledger } from "../../src/research/ledger.ts";
@@ -325,4 +325,9 @@ test("E-2826: what IMPEX kept, Dive finds; what Dive found out, IMPEX finds; Div
   // A private job's how-to stays private.
   await teach("merge letters in Word from a list", signal, true);
   assert.equal(s.store.list().at(-1)!.private, true);
+});
+
+test("E-2839: a request to learn something is seen as one, also when it names a script; ordinary requests are not", () => {
+  for (const yes of ["Learn from the official Node.js documentation how fs.statSync gives a file's size, and keep it. Then write size.js and run it.", "learn how to use Pico CSS", "Teach yourself Blender's basics", "read up on htmx and keep what you learn", "Find out how cron works and remember it for next time"]) assert.ok(LEARN_WORDS.test(yes), yes);
+  for (const no of ["Fix the failing test in size.js", "remember that my dentist is on Tuesday", "keep it short", "What did you learn yesterday?", "email Dana the invoice"]) assert.ok(!LEARN_WORDS.test(no), no);
 });
