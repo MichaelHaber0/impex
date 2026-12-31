@@ -2933,6 +2933,61 @@ test("keys on a step that types: select all goes before the text and only in a f
   assert.match(await answer({ do: "type", text: "x", keys: "backspace" }), /NOT done[^\n]*cannot begin with backspace or delete/);
 });
 
+test("what Dive keeps for itself after doing something is offered to the knowledge it shares with IMPEX; a refused lesson, memory off or a password in view offer nothing (ADR-0509)", async (t) => {
+  const offered: Array<{ task: string; how: string; shown: boolean; secret: boolean }> = [];
+  const d = start(t, { settings: { asks: false }, parts: { found: (task, how, o) => { offered.push({ task, how, ...o }); } } });
+  const ev = d.brains[0]!.ev, learn = (args: object) => ev.call({ id: "l", name: "learn", args });
+  ev.ready();
+  d.session.from({ t: "text", text: "crop a picture in Paint" });
+  assert.match(String((await learn({ task: "crop a picture in Paint", worked: "Select tool, drag a rectangle over the part to keep, then Crop in the Image group." })).result), /Kept/);
+  assert.equal(offered.length, 1);
+  assert.equal(offered[0]!.task, "crop a picture in Paint");
+  assert.match(offered[0]!.how, /Select tool/);
+  assert.equal(offered[0]!.shown, false, "nothing was clicked in this job: it is what Dive says, not what the window showed");
+  // What Dive's own store refuses never reaches the shared one.
+  assert.ok((await learn({ task: "win a game of chess", worked: "log in with the key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789" })).error);
+  d.store.change({ memory: false });
+  assert.ok((await learn({ task: "sort photos by date", worked: "Click the column with the date twice." })).error);
+  assert.equal(offered.length, 1);
+  // A failing shared store never costs Dive its own note.
+  const e = start(t, { settings: { asks: false }, parts: { found: () => { throw new Error("disk full"); } } });
+  e.brains[0]!.ev.ready();
+  assert.match(String((await e.brains[0]!.ev.call({ id: "l", name: "learn", args: { task: "sort photos by date", worked: "Click the column with the date twice." } })).result), /Kept/);
+  // With a password manager in front nothing is offered.
+  const p = start(t, { settings: { asks: false }, world: { front: { app: "bitwarden", title: "Bitwarden" } }, parts: { found: (task, how, o) => { offered.push({ task, how, ...o }); } } });
+  await sleep(5);
+  p.session.from({ t: "frame", d: "AAAA", at: Date.now() });
+  await sleep(5);
+  p.brains[0]!.ev.ready();
+  await p.brains[0]!.ev.call({ id: "l", name: "learn", args: { task: "sort photos by date", worked: "Click the column with the date twice." } });
+  assert.equal(offered.length, 1, "nothing while passwords are in view");
+});
+
+test("a lesson counts as seen on the screen only within the wish whose step changed the window: a click in one job says nothing for the next (review of PR 481)", async (t) => {
+  const offered: Array<{ task: string; shown: boolean }> = [];
+  const items: Array<Record<string, unknown>> = [{ name: "My orders", type: "Button", x: 100, y: 60, on: true }];
+  const world = { front: { app: "chrome", title: "Shop" }, under: { name: "My orders", type: "Button" }, items };
+  const d = start(t, { settings: { asks: false }, world: world as never, parts: { found: (task, _how, o) => { offered.push({ task, shown: o.shown }); } } });
+  const ev = d.brains[0]!.ev, learn = (args: object) => ev.call({ id: "l", name: "learn", args });
+  ev.ready();
+  d.session.from({ t: "text", text: "open my order history on this site" });
+  await d.act({ do: "move", x: 5, y: 5 });
+  items.push({ name: "Order history", type: "Text", x: 300, y: 200, on: true });
+  assert.match(String((await d.act({ do: "click", x: 52, y: 120, target: "My orders" })).result), /New on the screen after this/);
+  assert.match(String((await learn({ task: "open the order history of a shop", worked: "The button for the orders is in the top bar; the history opens below it." })).result), /Kept/);
+  assert.deepEqual(offered, [{ task: "open the order history of a shop", shown: true }]);
+  // The mark is used up by the lesson it belonged to.
+  await learn({ task: "sort a list of orders by date", worked: "Click the column with the date twice." });
+  assert.equal(offered[1]!.shown, false);
+  // A click that changed the window, then another wish: the earlier click says nothing for it.
+  items.push({ name: "Details", type: "Text", x: 300, y: 260, on: true });
+  await d.act({ do: "click", x: 52, y: 120, target: "My orders" });
+  d.session.from({ t: "text", text: "draw a tree in Paint" });
+  await sleep(5);
+  await learn({ task: "draw a tree in a painting program", worked: "Brush for the trunk, then the spray can for the leaves." });
+  assert.deepEqual(offered[2], { task: "draw a tree in a painting program", shown: false });
+});
+
 test("the user named an account: before the first press that acts for good Dive is asked once to look which account is signed in (E-2803)", async (t) => {
   const page = () => btns([{ name: "Google Account: Mike H (mike@example.com)", x: 900, y: 40, id: "acc" }, { name: "Turn in", x: 500, y: 600, id: "t" }]);
   const s = page(), d = go5(t, s, "Hand in my essay in Classroom with my school account");
@@ -2970,4 +3025,18 @@ test("the user named an account: before the first press that acts for good Dive 
   const s3 = page(), d3 = go5(t, s3, "post this as shop@example.com");
   await d3.brains[0]!.ev.call({ id: "c", name: "controls", args: {} });
   assert.match(JSON.stringify(await d3.act({ do: "click", control: 2, effect: "sends" })), /which account is signed in/);
+});
+
+test("a click after which the window reads the same is not \"seen on the screen\": no change, no mark (review of the join of PR 481)", async (t) => {
+  const offered: Array<{ task: string; shown: boolean }> = [];
+  const items: Array<Record<string, unknown>> = [{ name: "My orders", type: "Button", x: 100, y: 60, on: true }];
+  const world = { front: { app: "chrome", title: "Shop" }, under: { name: "My orders", type: "Button" }, items };
+  const d = start(t, { settings: { asks: false }, world: world as never, parts: { found: (task, _how, o) => { offered.push({ task, shown: o.shown }); } } });
+  const ev = d.brains[0]!.ev;
+  ev.ready();
+  d.session.from({ t: "text", text: "open my order history on this site" });
+  await d.act({ do: "move", x: 5, y: 5 });
+  assert.match(String((await d.act({ do: "click", x: 52, y: 120, target: "My orders" })).result), /reads the same as before/);
+  await ev.call({ id: "l", name: "learn", args: { task: "open the order history of a shop", worked: "The button for the orders is in the top bar." } });
+  assert.deepEqual(offered, [{ task: "open the order history of a shop", shown: false }]);
 });

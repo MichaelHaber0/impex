@@ -133,6 +133,12 @@ export interface DiveParts {
   /** Writes a text again so that it sounds human (ADR-0487). */
   humanize?: Humanizer;
   teach?: Teacher;
+  /**
+   * A way of working that Dive just kept for itself (it passed the store's own refusals), offered to the knowledge IMPEX shares with
+   * Dive (ADR-0509). `shown`: the window showed something new after a click or keys of THIS wish (it starts over with each new
+   * one), so something was done, not only said. It is no proof that the lesson is right.
+   */
+  found?(task: string, how: string, o: { shown: boolean; secret: boolean }): void;
   /** A fact from the web, for the model that sees the screen. */
   find?: Finder;
   /** The notes of IMPEX's long-term memory that match a question (src/memory/), each as its bare text. `secret`: the user chose Private, so notes marked private may come along. */
@@ -304,7 +310,9 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (text !== told) { told = text; say(job); }
   }
   const twice = (kind: Kind, talks = false) => ownTry && (goal.byItself || pickedUp) && deeds.list.includes(kind) && !meansMany(goal.words || wish()) && !(kind === "send" && !talks && goal.on && manyAnswers(goal.words));
-  function pursue(text: string, byItself = false): void { const mine = wished(); if (deeds.for !== mine) deeds = { for: mine, list: [] }; goal.set(text, byItself); tellJob(); if (!aboutFor.has(text)) { aboutFor.add(text); aboutDue = text; } }
+  let effectAt = 0; // when the window last showed something new after a step of Dive's own
+  let effectFor: Said | undefined; // and for which wish: a click in one job says nothing for a lesson of the next
+  function pursue(text: string, byItself = false): void { effectAt = 0; const mine = wished(); if (deeds.for !== mine) deeds = { for: mine, list: [] }; goal.set(text, byItself); tellJob(); if (!aboutFor.has(text)) { aboutFor.add(text); aboutDue = text; } }
   const aboutFor = new Set<string>(); // jobs for which the notes of IMPEX's memory were given already
   /** The job they asked for that is no goal yet, because no step was done for it. */
   const unbegun = (): string => { const w = goal.on ? "" : wish(); return w && !forWish && isJob(w) && pursues(w) && !takesBack(w) && !from.has(w) ? w : ""; };
@@ -878,6 +886,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const l = Learn.parse(args);
     if (l.worked) {
       const why = parts.store.learned(l.task, l.worked);
+      // The same lesson for IMPEX (one shared store): never with a password in view, and marked as done only when the window showed it.
+      if (!why && !passwords) { try { parts.found?.(l.task, l.worked, { shown: effectAt > 0 && effectFor !== undefined && effectFor === wished() && now() - effectAt < 15 * 60_000, secret: settings.mode !== "live" }); } catch { /* Dive's own note is kept; the shared one is extra */ } effectAt = 0; }
       return why ? { error: why } : { result: "Kept for the next time." };
     }
     const known = settings.memory ? parts.store.knows(l.task) : undefined;
@@ -1050,7 +1060,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       }
       // What is there now that was not there before the step (owner, 2026-12-31: something nobody mentioned, a banner, a sign-in form, "No results",
       // must be seen and understood, not run into). For a test the open questions below say it already.
-      if (brain?.kind === "live" && !asksForAnswers() && !passwords && !none) { const news = await whatChanged(wanted.some((x) => x.do === "click" || x.do === "type" || x.do === "keys")); if (news) lines.push(news); }
+      if (brain?.kind === "live" && !asksForAnswers() && !passwords && !none) { const acted = wanted.some((x) => x.do === "click" || x.do === "type" || x.do === "keys"); const news = await whatChanged(acted); if (news) lines.push(news); if (acted && out.done > 0 && moved) { effectAt = now(); effectFor = wished(); } }
       const view = asksForAnswers() && brain?.kind !== "private" ? await answerFields(true) : undefined;
       if (view) {
         lines.push(view.open.length ? [openNow(view.open), ...view.cut.map((c) => c.text)].join("\n") : view.cut.length ? view.cut.map((c) => c.text).join("\n") : view.maybe.length ? maybeNow(view.maybe) : `Every field in view ${view.unsure ? "seems to have" : "has"} an answer. ${atEnd ? "The page goes no further here: if nothing below is still loading, press its button (Next, Submit), or call goal with reached when all is done." : "Check them in the picture, then scroll on (amount 4)."}`);
@@ -1326,7 +1336,9 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
    * The controls and words that came or went since the last step, numbered like the list of \`controls\` so that the next act can use them at
    * once. Names on a screen are somebody else's text: said so. \`acted\`: a click or keys were among the steps, so "nothing changed" is worth a word.
    */
+  let moved = false; // whatChanged's last look found something new or gone: "reads the same" and a first look are no change
   async function whatChanged(acted: boolean): Promise<string> {
+    moved = false;
     if (!hands || handsGone) return "";
     const got = await Promise.race([hands.controls(screen, undefined, true).catch(() => undefined), sleep(2400).then(() => undefined)]) ?? await readList(1500);
     if (!got || isPasswordWindow(got.front)) { sight = undefined; return ""; }
@@ -1358,7 +1370,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const some = (all: typeof items) => `${all.slice(0, NEW_MOST).map(line).join("\n")}${all.length > NEW_MOST ? `\nand ${all.length - NEW_MOST} more: call controls` : ""}`;
     if (!before) return items.length ? `On the screen now ${head}:\n${some(items)}` : "";
     const came = items.filter((x) => x.fresh), went = [...before].filter((k) => !sight!.has(k));
-    if (!came.length && !went.length) return acted && whole ? "The window reads the same as before this. Look at the picture: if it shows that the step worked, go on. If it did not work, do not repeat it the same way and do not try other buttons at random: take the control's number, keys, or wait for the page." : "";
+    moved = came.length > 0 || went.length > 0;
+    if (!moved) return acted && whole ? "The window reads the same as before this. Look at the picture: if it shows that the step worked, go on. If it did not work, do not repeat it the same way and do not try other buttons at random: take the control's number, keys, or wait for the page." : "";
     return [...(came.length ? [`New on the screen after this ${head}:\n${some(came)}`] : []),
       ...(went.length ? [`Gone: ${went.slice(0, 8).map((k) => `"${k.replace(/^\S+ /, "").slice(0, 60)}"`).join(", ")}${went.length > 8 ? ` and ${went.length - 8} more` : ""}.`] : []),
       ...(came.length ? ["If something of this stands in the way of what the user wants (a banner, a question, a notice, a sign-in, an error), deal with it in the way that serves their wish and go on; it is no reason to stop."] : [])].join("\n");

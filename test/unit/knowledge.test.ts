@@ -303,6 +303,19 @@ test("E-2826: what IMPEX kept, Dive finds; what Dive found out, IMPEX finds; Div
   assert.match(forImpex, /Crop a picture in Paint — Windows Paint; skill; TESTED, confidence 95\/100; learned 2026-12-31 by Dive/);
   assert.match(forImpex, /Sources: — \(seen on the screen while doing it, 2026-12-31\)/);
   assert.equal(dive.found({ title: "x", subject: "y", what: "password hunter2", worked: true }).id, undefined);
+  // What Dive only says, with nothing seen on the screen, is kept without a try: it has earned nothing yet.
+  const said = dive.found({ title: "How to sort photos by date", subject: "sort photos by date", what: "How Dive did this with mouse and keyboard on the screen, noted in its own words without a result seen on the screen.", how: "Click the column with the date twice." });
+  assert.ok(said.id);
+  assert.equal(s.store.get(said.id!)!.trials, undefined);
+  assert.notEqual(s.store.standing(s.store.get(said.id!)!), "tested");
+  const shown = dive.found({ title: "How to rotate a picture in Paint", subject: "rotate a picture in Paint", what: "How Dive did this with mouse and keyboard on the screen, noted in its own words after the window showed the result.", how: "Image group, Rotate, Rotate right 90.", worked: "seen" });
+  // The window changed after Dive's steps: recorded, but a page Dive only clicked on cannot plant a "tested" note.
+  const seen = s.store.get(shown.id!)!;
+  assert.equal(seen.trials!.at(-1)!.seen, true);
+  assert.match(seen.trials!.at(-1)!.note, /window changed after Dive's steps; the result was not checked/);
+  assert.notEqual(s.store.standing(seen), "tested");
+  assert.ok(s.store.confidence(seen) < 80, String(s.store.confidence(seen)));
+  assert.equal(seen.by, "dive");
 
   // The teacher: the first job searches, reads and asks a model; the same job again costs nothing.
   const calls = { search: 0, read: 0, complete: 0 };
@@ -375,4 +388,26 @@ test("E-2843: remembering how a technology is set up answers with where such kno
   for (const text of ["My dentist is Dr. Okafor and I see her every six months, usually on a Tuesday morning before work.", "I prefer short answers"]) assert.doesNotMatch(String(await remember.run({ text }, {} as never)), /knowledge_keep/);
   const other = { name: "forget", run: async () => "ok" } as never;
   assert.equal(pointsToKnowledge(other), other);
+});
+
+test("review of PR 481: what Dive only saw on a screen neither disputes a stronger note nor counts as a fresh check of it", () => {
+  let t = T0;
+  const k = createKnowledgeStore(tmp(), () => t);
+  const official = k.keep(ASTRO);
+  assert.ok(official.did === "created");
+  assert.equal(k.standing(official.item), "verified");
+  const dive = sharedKnowledge(k, () => t);
+  t = T0 + 5 * 86_400_000;
+  // Nearly the same steps with one thing said differently: before, this became a doubt and the official note went "disputed".
+  const other = dive.found({ title: ASTRO.title, subject: ASTRO.subject, what: ASTRO.explanation, how: ASTRO.instructions!.replace("localhost:4321", "localhost:3000"), worked: "seen" });
+  assert.ok(other.id && other.id !== official.item.id, other.note);
+  const still = k.get(official.item.id)!;
+  assert.equal(still.doubts, undefined);
+  assert.equal(k.standing(still), "verified");
+  assert.match(still.instructions!, /4321/);
+  assert.notEqual(k.standing(k.get(other.id!)!), "tested");
+  // Word for word the same: one more source on the note, but its verified date does not move.
+  const again = dive.found({ title: ASTRO.title, subject: ASTRO.subject, what: ASTRO.explanation, how: ASTRO.instructions! });
+  assert.equal(again.id, official.item.id);
+  assert.equal(k.get(official.item.id)!.verifiedAt, official.item.acquiredAt);
 });

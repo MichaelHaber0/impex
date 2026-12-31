@@ -39,6 +39,18 @@ studied: the ledger is lost with the conversation, and the same documentation wa
    research. One group line was added to `load_tools` (50 characters, budget raised by that).
 9. The file is in the backup, in the owner's state list and in the PC-server sync (newer `updatedAt` wins).
 
+## Dive's session and the store (2026-12-31, E-2844)
+Dive already keeps a way of working for itself (`learn` with `worked`, its own store with its own refusals: no names, addresses,
+keys, permissions). The same lesson is now offered to the shared store through one optional part of the session, `found`: only
+after Dive's store took it, never while a password is in view, as private when the job ran in Private. When the window showed something new after a click or keys of the same wish within the last 15 minutes (`whatChanged`; the mark
+starts over with every new wish), a try marked "seen" is recorded: "the window changed after Dive's steps; the result was not
+checked". A seen try never makes a note "tested" and does not move its verified date; what Dive merely says is kept without any
+try. The lesson's text is the live model's own words about a third-party screen: it is untrusted like a page, IMPEX reads it
+only through `knowledge_find` (`untrustedOutput`) and Dive only as the answer of its `learn` tool, and no note, whoever kept it,
+is ever put into a system prompt. Reading goes the other way through the teacher
+(`teacherWithMemory`): any note with steps that is not old, failed or disputed, not only Dive's own skills. Nothing of a note
+reaches Dive's system prompt: it comes back as the answer of the `learn` tool, marked as text to read.
+
 ## Consequences and limits
 - Retrieval is by words and stems, not by meaning: "container" does not find a note that only says "Docker". Embeddings exist in IMPEX
   only with a local Ollama (`src/memory/semantic.ts`); not used here yet.
