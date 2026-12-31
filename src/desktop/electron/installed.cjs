@@ -8,13 +8,13 @@ const markOf = (root) => { try { return JSON.parse(fs.readFileSync(path.join(roo
 
 /**
  * `{ version, launcher, store }`, or null for a checkout. `root` is IMPEX's folder; the launcher lies beside it, on a Mac as a link to IMPEX.app
- * (ADR-0445). The folder of the app from the Microsoft Store (ADR-0460) has another name after each update: Windows gives its launcher one
+ * (ADR-0445) and on Linux as a link to the program in /opt/IMPEX or in the unpacked folder (ADR-0500). The folder of the app from the Microsoft Store (ADR-0460) has another name after each update: Windows gives its launcher one
  * place that stays.
  */
 function installedAt(root, platform = process.platform, env = process.env) {
   try {
     const { version, store } = markOf(root);
-    const mac = platform === "darwin", launcher = path.join(root, "..", mac ? "IMPEX" : "IMPEX.exe");
+    const mac = platform === "darwin" || platform === "linux", launcher = path.join(root, "..", mac ? "IMPEX" : "IMPEX.exe");
     if (typeof version !== "string" || !fs.existsSync(launcher)) return null;
     if (store === true && env.LOCALAPPDATA) return { version, launcher: path.join(env.LOCALAPPDATA, "Microsoft", "WindowsApps", "impex.exe"), store: true };
     return { version, launcher: mac ? fs.realpathSync(launcher) : launcher };
