@@ -69,11 +69,25 @@ export const holdsBrought = (text: string): boolean => /memory for impex/i.test(
 
 // A list without the first line (E-2780), which only the Memory page reads: what ChatGPT shows under "Saved memories", what Claude calls its
 // memory summary, or an export somebody made for another assistant. There a line is a sentence about them, and talk to them is left out.
-const TALK = /^(?:i|i['’](?:m|ve|ll|d)|let me|if you|here(?:['’]s| is| are)?|sure|certainly|of course|absolutely|okay|ok|that(?:['’]s| is)|this is|these are|is there|would you|do you|feel free|note|below|above|hope|happy to|got it|done)\b/i;
+const TALK = /^(?:i (?:(?:do ?n['’]?t|do not|can(?:['’]?t|not)|couldn['’]t) (?:have|see|access|find|recall|remember|know|share|provide|list|store|keep|retain)|will|would|hope|only|also|left|included|listed|omitted|have (?:no|not|only|listed|included|left|omitted)|am (?:not|unable|happy|glad|sorry))|i['’](?:m (?:not|unable|happy|glad|sorry)|ve (?:only |also )?(?:included|listed|left|omitted|not)|ll|d)|let me|if you|here(?:['’]s| is| are)?|sure|certainly|of course|absolutely|okay|ok|that(?:['’]s| is)|this is|these are|is there|would you|do you|feel free|note that|below|above|hope|happy to|got it|done)\b/i;
 const NO_SUBJECT = /^(?:is|has|lives?|works?|prefers?|wants?|likes?|loves?|uses?|runs?|owns?|plays?|studies|speaks?|enjoys?|dislikes?|hates?|needs?|plans?|was|goes|does|did|always|never|usually|often|sometimes|currently|recently)\b/i;
 const HOW_TO_ANSWER = /\b(?:prefers?|likes?|wants?|dislikes?|hates?|(?:does not|doesn['’]t) (?:like|want))\b[^.]*\b(?:answers?|responses?|replies|reply|explanations?|tone|format\w*|bullet\w*|emojis?|spelling|units|summar\w+|concise|brief|detailed|preamble|code examples?)\b/i;
+const UNCHANGED = /^(?:can|could|will|would|should|must|might|may|had|did|was|used)$/i, ADVERB = /^(?:always|never|usually|often|sometimes|also|really|currently|still|mostly|generally|typically|rarely|just|only)$/i;
+/** "I prefer short answers" as it is said of somebody: what they wrote about themselves (ChatGPT's "about you" box) is in their own voice. */
+function ofThem(rest: string): string {
+  const words = rest.split(" "), at = words.findIndex((w) => !ADVERB.test(w)), w = words[at] ?? "";
+  const said = /^am$/i.test(w) ? "is" : /^have$/i.test(w) ? "has" : /^do$/i.test(w) ? "does" : /^do ?n['’]t$/i.test(w) ? "does not" : UNCHANGED.test(w) || !/^[a-z]+$/.test(w) ? w
+    : /[^aeiou]y$/.test(w) ? `${w.slice(0, -1)}ies` : /(?:s|sh|ch|x|z|o)$/.test(w) ? `${w}es` : `${w}s`;
+  if (at >= 0) words[at] = said;
+  return `The user ${words.join(" ")}`;
+}
 /** A line of such a list as a sentence about "the user", which is how the others are written. */
 function aboutThem(line: string): string {
+  line = line.replace(/^note:\s*/i, "");
+  if (/^i['’]m /i.test(line)) return `The user is ${line.slice(4)}`;
+  if (/^i['’]ve /i.test(line)) return `The user has ${line.slice(5)}`;
+  if (/^i /i.test(line)) return ofThem(line.slice(2));
+  if (/^my /i.test(line)) return `The user's ${line.slice(3)}`;
   if (/^user(?=['’]s\b|\b)/i.test(line)) return `The ${line[0]!.toLowerCase()}${line.slice(1)}`;
   if (/^(?:she|he)\b/i.test(line)) return line.replace(/^\S+/, "The user");
   return NO_SUBJECT.test(line) ? `The user ${line[0]!.toLowerCase()}${line.slice(1)}` : line;
@@ -92,7 +106,7 @@ export function readBrought(text: string, o: ReadsBrought = {}): Brought | undef
     if (bare.toUpperCase().startsWith(START)) { on = true; continue; }
     if (bare.toUpperCase().startsWith(END)) break;
     if (!on || !bare) continue;
-    if (!marked && (/^\s*(?:#{1,6}\s|\*\*[^*]+\*\*:?\s*$)/.test(raw) || (bare.split(/\s+/).length <= 3 && !/[.!?]$/.test(bare) && !/^\s*(?:[-•–*]|\d{1,3}[.)])\s/.test(raw) && !/\s(?:to|since|in|at|from)\s/.test(bare)))) continue; // a heading
+    if (!marked && (/^\s*(?:#{1,6}\s|\*\*[^*]*[^*.!?]\*\*:?\s*$)/.test(raw) || (bare.split(/\s+/).length <= 3 && !/[.!?]$/.test(bare) && !/^\s*(?:[-•–*]|\d{1,3}[.)])\s/.test(raw) && !/\s(?:to|since|in|at|from)\s/.test(bare)))) continue; // a heading
     const m = /^(?:[-•–]\s*|\d{1,3}[.)]\s+)?(?:\[[^\]]{0,30}\]\s*(?:[-–:]\s*)?)?(?:(fact|preference)s?\s*(?::|\s[-–—](?=\s))\s*)?(.+)$/i.exec(bare);
     const whole = m?.[2]?.replace(/\p{C}/gu, " ").replace(/\s+/g, " ").trim() ?? "";
     // Without the first line it may be running text: one sentence is one note there.

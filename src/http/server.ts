@@ -101,7 +101,7 @@ export interface HttpServer {
 const MAX_BODY = 64 * 1024;
 /** A pasted list of the most notes there may be, as JSON; more of it is not read anyway. */
 const MAX_IMPORT_BODY = 4 * MOST_TEXT;
-const memoryImport = z.union([z.object({ text: z.string().trim().min(1, "Paste the other assistant's answer first.").max(2 * MOST_TEXT) }).strict(), z.object({ undo: z.literal(true) }).strict()]);
+const memoryImport = z.union([z.object({ text: z.string().trim().min(1, "Paste the other assistant's answer first.").max(MOST_TEXT, "That is more than IMPEX reads at once. Paste it in two parts, one after the other.") }).strict(), z.object({ undo: z.literal(true) }).strict()]);
 const MAX_IMAGE_BODY = 12 * 1024 * 1024;
 const MAX_AUDIO_BODY = 24 * 1024 * 1024;
 const HIS_YES = "Your yes to this counts only from IMPEX's own window or your phone. Open IMPEX from its desktop icon, or answer on your phone.";
