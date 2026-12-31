@@ -205,10 +205,11 @@ export function slips(text: string, o: { random?: () => number; every?: number; 
   for (const k of o.keep ?? []) { const i = text.indexOf(k); if (i >= 0 && k) shut.push([i, i + k.length]); }
   const words = [...text.matchAll(/[\p{L}\p{N}'’-]+/gu)];
   if (words.length < 60) return text;
-  const able = words.filter((m) => SLIPS[m[0]]).length || 1;
+  const slip = (w: string): string | undefined => (Object.hasOwn(SLIPS, w) ? SLIPS[w] : undefined); // "constructor" is no word of the list
+  const able = words.filter((m) => slip(m[0])).length || 1;
   let out = "", from = 0, last = -60;
   for (let n = 0; n < words.length; n++) {
-    const m = words[n]!, to = SLIPS[m[0]];
+    const m = words[n]!, to = slip(m[0]);
     if (!to || n - last < 60 || /\d/.test(`${words[n - 1]?.[0] ?? ""}${words[n + 1]?.[0] ?? ""}`) || shut.some(([a, b]) => m.index >= a && m.index < b) || random() >= Math.min(0.5, words.length / every / able)) continue;
     out += text.slice(from, m.index) + to; from = m.index + m[0].length; last = n;
   }

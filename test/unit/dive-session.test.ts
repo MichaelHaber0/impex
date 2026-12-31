@@ -2758,6 +2758,10 @@ test("IMPEX's memory about the user: asked with a tool, given at the start of a 
   await w.brains[0]!.ev.call({ id: "a", name: "about_user", args: { question: "school" } });
   assert.match(String((await w.brains[0]!.ev.call({ id: "l", name: "look_up", args: { question: "address of Travis High school" } })).error), /out of IMPEX's memory/);
   assert.deepEqual(web, []);
+  // Ordinary words of a note block nothing (reviewer, 2026-12-31: "The", "High", a small number).
+  w.session.from({ t: "text", text: "and how high is Mount Everest" });
+  assert.equal((await w.brains[0]!.ev.call({ id: "l2", name: "look_up", args: { question: "how high is Mount Everest" } })).error, undefined);
+  assert.equal(web.length, 1);
   // The private model stays on this computer: notes marked private come along, secrets never.
   const p = start(t, { settings: { asks: false, mode: "private" }, parts: { about } }), pb = p.brains[0]!;
   pb.ev.ready();

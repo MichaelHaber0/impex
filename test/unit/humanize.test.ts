@@ -157,6 +157,8 @@ test("slips of the hand: rare, in plain words only, never in a name, a number, a
   for (const [was, now] of Object.entries(SLIPS)) { assert.ok(!real.has(now) && now !== was && !SLIPS[now], `${was} -> ${now}`); assert.match(was, /^[a-z]{5,}$/); }
   const tricky = `${"people ".repeat(70)}see /home/people/because.txt and \`which people\` and @people_first and school.example/about and three united public shift`;
   for (let seed = 1; seed <= 50; seed++) { const out = slips(tricky, { random: dice(seed) }); for (const kept of ["/home/people/because.txt", "\`which people\`", "@people_first", "school.example/about", "three united public shift"]) assert.ok(out.includes(kept), kept); }
+  const js = `${"the constructor and the prototype of it are valueOf and toString here ".repeat(8)}`;
+  for (let seed = 1; seed <= 20; seed++) assert.equal(slips(js, { random: () => 0 }), js, "a word that only JavaScript knows is no word of the list");
   assert.equal(slips("A short note that has far too few words for a slip to look like chance and not like a fault.", { random: () => 0 }), "A short note that has far too few words for a slip to look like chance and not like a fault.");
 });
 
