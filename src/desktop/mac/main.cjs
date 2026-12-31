@@ -1,6 +1,7 @@
-// IMPEX for Mac (ADR-0445): what is inside IMPEX.app. It fetches the newest IMPEX into ~/Library/IMPEX, looks for a newer one at every start,
+// IMPEX for Mac (ADR-0445) and for Linux (ADR-0500): what is inside IMPEX.app, and on Linux inside /opt/IMPEX or the unpacked folder. It fetches the newest IMPEX into ~/Library/IMPEX, looks for a newer one at every start,
 // sees that it runs, else goes back, and then becomes IMPEX's window (src/desktop/electron/main.cjs of the version that is installed).
-// The app itself never changes on a Mac: macOS would ask for a permission, so everything that is renewed lies outside it.
+// The app itself never changes: macOS would ask for a permission, and on Linux it belongs to the system, so everything that is renewed lies
+// outside it (on Linux in ~/.local/share/IMPEX).
 //   --hidden             opens without its window
 //   --check              ends with 10 when there is a newer release, 0 when not
 //   --end                ends IMPEX and its window
@@ -17,7 +18,8 @@ const { createUpdates, newer, Stopped, TooOld } = require("./updates.cjs");
 const { NotFromImpex } = require("./attestation.cjs");
 const { createSettings } = require("./address.cjs");
 
-const HOME = path.join(os.homedir(), "Library", "IMPEX"); // no space in it: commands IMPEX writes name its folders
+const LINUX = process.platform === "linux";
+const HOME = LINUX ? path.join(os.homedir(), ".local", "share", "IMPEX") : path.join(os.homedir(), "Library", "IMPEX"); // no space in it: commands IMPEX writes name its folders
 const NEWER = 10;
 /** What IMPEX ends with when the reason lies outside its code (src/shared/stopping.ts): older code would not help. */
 const TURNED_AWAY = 69;
@@ -27,7 +29,7 @@ const after = (name) => { const i = process.argv.indexOf(name); return i >= 0 ? 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const quiet = has("--quiet");
 
-const files = createUpdates({ home: HOME, trust: require("./trust.json"), fetch: (url, o) => net.fetch(url, o) }); // Chromium's network: it knows this Mac's proxy
+const files = createUpdates({ home: HOME, kind: LINUX ? "linux" : "mac", trust: require("./trust.json"), fetch: (url, o) => net.fetch(url, o) }); // Chromium's network: it knows this computer's proxy
 const NODE = path.join(files.app, "runtime", "bin", "node");
 const PLACES = `${path.dirname(NODE)}:${process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin"}:/opt/homebrew/bin:/usr/local/bin`; // an app started by its icon knows only the system's own
 
@@ -47,9 +49,22 @@ function log(line) {
 function ours() {
   const nodes = [NODE, path.join(HOME, "old", "runtime", "bin", "node")].filter((f) => fs.existsSync(f));
   if (!nodes.length) return [];
+  if (LINUX) return oursByProc(nodes);
   let said = "";
   try { said = execFileSync("/usr/sbin/lsof", ["-t", "-w", "--", ...nodes], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 20_000 }); } catch (e) { said = String(e.stdout ?? ""); } // it ends with 1 when it found none
   return said.split(/\s+/).map(Number).filter((n) => n > 1 && n !== process.pid);
+}
+/** On Linux the system itself says which program each process runs; one whose file an update has moved away says so with " (deleted)". */
+function oursByProc(nodes) {
+  // The system names the file itself; a home folder reached through a link (Fedora Silverblue: /home is /var/home) would never be the same words.
+  nodes = [...new Set(nodes.flatMap((n) => { try { return [n, fs.realpathSync(n)]; } catch { return [n]; } }))];
+  const out = [];
+  for (const name of fs.readdirSync("/proc")) {
+    const pid = Number(name);
+    if (!(pid > 1) || pid === process.pid) continue;
+    try { if (nodes.includes(fs.readlinkSync(`/proc/${pid}/exe`).replace(/ \(deleted\)$/, ""))) out.push(pid); } catch { /* another person's, or gone */ }
+  }
+  return out;
 }
 /** Until none is left: IMPEX starts helpers. First asked, then ended. */
 function endImpex() {
@@ -104,7 +119,7 @@ function stage(title, wayOut) {
 /** Who will use it: their name, or undefined when they went away. */
 function welcome() {
   let known = "";
-  try { known = execFileSync("/usr/bin/id", ["-F"], { encoding: "utf8" }).trim(); } catch { /* they type it */ }
+  try { known = LINUX ? (os.userInfo().username && fs.readFileSync("/etc/passwd", "utf8").split("\n").find((l) => l.startsWith(`${os.userInfo().username}:`))?.split(":")[4]?.split(",")[0] || "") : execFileSync("/usr/bin/id", ["-F"], { encoding: "utf8" }).trim(); } catch { /* they type it */ }
   return new Promise((done) => {
     const w = smallWindow(`<b>Welcome to IMPEX</b><p>It is free, and it keeps itself up to date.<br>Getting it takes a few minutes the first time.</p>
 <form action="impex:install"><label>What should IMPEX call you?<input name="name" maxlength="60" value="${plain(known)}" autofocus></label>
@@ -122,6 +137,7 @@ async function firstSettings(name) {
   if (fs.existsSync(env)) return;
   const clean = name.replace(/[^\p{L}\p{M} '-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 40).trim();
   const lines = ["# Made when IMPEX was installed. Keys do not go here: add them in IMPEX, under Models.", `IMPEX_OWNER_NAME="${/\p{L}/u.test(clean) ? clean : "friend"}"`];
+  if (LINUX) lines.push("IMPEX_PC_CONTROL=on"); // a person's own computer, as IMPEX's first start says by itself on Windows and on a Mac (src/setup/first-run.ts)
   for (const port of [7700, ...Array.from({ length: 40 }, (_, i) => 7720 + i)]) if (await free(port)) { if (port !== 7700) lines.push(`IMPEX_API_PORT=${port}`); break; }
   fs.writeFileSync(env, `${lines.join("\n")}\n`, { mode: 0o600 });
 }
@@ -201,7 +217,7 @@ async function look() {
 // ---------- start ----------
 /** Run from the disk image or the Downloads folder, macOS shows the app from a place that changes: it goes to Applications first. True: it starts again from there. */
 function toApplications() {
-  if (quiet || !app.isPackaged || app.isInApplicationsFolder()) return false;
+  if (LINUX || quiet || !app.isPackaged || app.isInApplicationsFolder()) return false;
   const yes = dialog.showMessageBoxSync({ type: "question", message: "Put IMPEX into your Applications folder?", detail: "It opens from there from now on.", buttons: ["Put it there", "Not now"], defaultId: 0, cancelId: 1 }) === 0;
   try { return yes && app.moveToApplicationsFolder({ conflictHandler: () => true }); } catch (e) { log(`not moved: ${e.message}`); return false; }
 }
@@ -210,6 +226,21 @@ function toApplications() {
 function noteApp() {
   const link = path.join(HOME, "IMPEX");
   try { fs.rmSync(link, { force: true }); fs.symlinkSync(process.execPath, link); } catch (e) { log(`no link to the app: ${e.message}`); }
+  if (LINUX) noteMenu();
+}
+
+/** Unpacked from the archive, nothing has told the desktop about IMPEX: its entry in the menu of programs, for this person. The package for
+ *  Debian and Ubuntu brings one for everybody, and then this one is not needed. */
+function noteMenu() {
+  try {
+    const entry = path.join(os.homedir(), ".local", "share", "applications", "impex.desktop");
+    if (fs.existsSync("/usr/share/applications/impex.desktop")) return void fs.rmSync(entry, { force: true });
+    if (/[\n"\\`$]/.test(process.execPath)) return; // a folder name such a file cannot hold
+    const text = `[Desktop Entry]\nType=Application\nName=IMPEX\nComment=Your free AI assistant\nExec="${process.execPath}"\nIcon=${path.join(__dirname, "icon.png")}\nTerminal=false\nCategories=Utility;Office;\n`;
+    if (fs.existsSync(entry) && fs.readFileSync(entry, "utf8") === text) return;
+    fs.mkdirSync(path.dirname(entry), { recursive: true });
+    fs.writeFileSync(entry, text, { mode: 0o644 });
+  } catch (e) { log(`no entry in the menu: ${e.message}`); }
 }
 
 async function open() {
@@ -220,7 +251,7 @@ async function open() {
   noteApp();
   process.env.PATH = PLACES;
   process.env.IMPEX_WINDOW_KEY = key;
-  globalThis.impexMac = { node: NODE, look };
+  globalThis[LINUX ? "impexLinux" : "impexMac"] = { node: NODE, look };
   app.on("will-quit", () => { try { endImpex(); } catch (e) { log(e.message); } }); // on a Mac "Quit" means all of it
   app.off("window-all-closed", stay);
   app.off("second-instance", again);
