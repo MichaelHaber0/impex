@@ -2863,6 +2863,15 @@ test("typing into a one-line field that held text: what it reads now is said, so
   assert.match(JSON.stringify(await d.act({ do: "type", text: "Sam Rivers" })), /held text before and now reads “saSam Riversm_r”/);
   d.world.before = undefined;
   d.world.focus = { name: "Name shown to others", type: "Edit", value: "sam_rSam Rivers", lines: false };
+  // Select all on the very step: nothing old can be left, whatever the field makes of the new text ("5.00" replaced by "15" reads "15.00"),
+  // so nothing is said and Enter is pressed (review: the retry it asked for gave the same answer for ever).
+  d.world.focus = { name: "Amount", type: "Edit", value: "5.00", lines: false };
+  d.world.before = (what) => { if (what === "type") d.world.focus = { name: "Amount", type: "Edit", value: "15.00", lines: false }; };
+  d.world.did.length = 0;
+  assert.doesNotMatch(JSON.stringify(await d.act({ do: "type", text: "15", keys: "ctrl+a enter" })), /held text before|NOT pressed/);
+  assert.equal(d.world.did.some((x) => /^keys enter/.test(x)), true, "Enter is pressed");
+  d.world.before = undefined;
+  d.world.focus = { name: "Name shown to others", type: "Edit", value: "sam_rSam Rivers", lines: false };
   // Nor is Enter on the typing step itself pressed: it would save the wrong name just the same (review).
   d.world.did.length = 0;
   assert.match(JSON.stringify(await d.act({ do: "type", text: "Sam Rivers", keys: "enter" })), /held text before.*enter was NOT pressed/);
@@ -2900,6 +2909,11 @@ test("keys on a step that types: select all goes before the text and only in a f
   did();
   await answer({ do: "type", x: 500, y: 600, text: "Sam" });
   assert.deepEqual(did(), ["click", "type Sam"], "another field of the same name");
+  // A scroll in between: another row may lie at that point now, so it is clicked (review).
+  await answer({ do: "click", x: 500, y: 500 }, { do: "scroll", x: 500, y: 500, amount: 3 }, { do: "keys", keys: "ctrl+a" });
+  did();
+  await answer({ do: "type", x: 500, y: 500, text: "Sam" });
+  assert.deepEqual(did(), ["click", "type Sam"], "after a scroll the point may hold another field");
   // A key that may move the keyboard between the click and the selection: clicked as well.
   await answer({ do: "click", x: 500, y: 500 }, { do: "keys", keys: "tab" }, { do: "keys", keys: "ctrl+a" });
   did();

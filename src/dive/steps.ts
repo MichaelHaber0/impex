@@ -391,7 +391,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
   }
 
   /** Text, in as many pieces as there are keys in it that could press or send something: a tab, and a line break where enter does more than begin a new line. */
-  async function type(step: Step, text: string): Promise<string | { why: string }> {
+  async function type(step: Step, text: string, intoSelection = false): Promise<string | { why: string }> {
     let typed = 0, into = "", held: string | undefined;
     const some = (why: string) => ({ why: typed ? `The first ${typed} characters were written. Then: ${why}` : why });
     // A click on "Reply" opens the field a moment later: until then the button has the keyboard.
@@ -433,7 +433,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
           if (lined(seen) && before !== undefined) w.draft.line = { in: mine, text: (before + piece).slice(-2000) };
         });
         if (typeof ok === "string") return some(ok);
-        if (!into) held = ok.seen.control?.value; // what the field held before the first letter; undefined: nobody knows
+        if (!into && !intoSelection) held = ok.seen.control?.value; // what the field held before the first letter; undefined: nobody knows, or all of it was selected
         into ||= ok.seen.control?.name ?? "";
       } catch (e) {
         if (e instanceof HandsError && e.code === "moved") return some(e.message);
@@ -588,6 +588,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
   async function one(step: Step): Promise<string | { why: string }> {
     const selected = w.draft.allSelected || undefined;
     w.draft.allSelected = false;
+    if (!/^(?:click|type|keys)$/.test(step.do)) w.draft.lastAt = undefined; // a scroll or a drag: another row may lie at that point now
     switch (step.do) {
       case "wait": await sleep(Math.min(60, Math.max(0.1, Math.abs(step.amount ?? 1))) * 1000); return ": done.";
       case "open": {
@@ -652,8 +653,9 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
         // A second answer takes the place of the first: "10" and then "6" stood there as "106" (Google's real model, 2026-12-30).
         const there = first || (at && w.answers?.()) ? (await focus()).control : undefined;
         if (first && !(there && WRITING.test(there.type) && !there.password)) return { why: "Select all before the text works only in a field for writing, and the keyboard is not in one. Click the field first, or leave the keys out." };
-        if (there && (first || (/^(?:Edit|ComboBox)$/.test(there.type) && there.lines === false && !there.password && there.value?.trim() && there.value.length <= 60))) { const why = await keys({ ...step, do: "keys" }, await asked({ ...step, do: "keys", text: undefined, keys: "ctrl+a" })); if (why) return { why }; }
-        const wrote = await type({ ...step, x: undefined, y: undefined, control: undefined, keys: undefined }, text);
+        let all = here; // the text goes into a selection: nothing old can be left, whatever the field makes of the new text ("15" reads "15.00")
+        if (there && (first || (/^(?:Edit|ComboBox)$/.test(there.type) && there.lines === false && !there.password && there.value?.trim() && there.value.length <= 60))) { const why = await keys({ ...step, do: "keys" }, await asked({ ...step, do: "keys", text: undefined, keys: "ctrl+a" })); if (why) return { why }; all = true; }
+        const wrote = await type({ ...step, x: undefined, y: undefined, control: undefined, keys: undefined }, text, all);
         if (typeof wrote !== "string" || !after.length) return wrote;
         // The field does not read as meant: Enter now would save or send it so (review, 2026-12-31).
         if (wrote.includes(HELD_BEFORE)) return `${wrote} So ${keyed(after)} was NOT pressed: put the field right first.`;
