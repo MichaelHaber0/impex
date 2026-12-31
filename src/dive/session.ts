@@ -1015,7 +1015,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       };
       await untilIdle(); // they are using the mouse this moment: after them
       const out = await runSteps(wanted, {
-        hands, before: beforeStep, after: afterStep, screen: () => screen, listed, words, used, untilWritten, autonomy: parts.autonomy, unasked, draft, review, again: twice, answers: () => goal.on && manyAnswers(goal.words), halted: parts.halted, signal: mine.signal, sleep,
+        hands, before: beforeStep, after: afterStep, account: accountHold, screen: () => screen, listed, words, used, untilWritten, autonomy: parts.autonomy, unasked, draft, review, again: twice, answers: () => goal.on && manyAnswers(goal.words), halted: parts.halted, signal: mine.signal, sleep,
         newWords: () => fresh,
         pointer: (at, step) => say({ t: "pointer", ...at, do: step.do }),
         makeWay: async (at) => { say({ t: "way", ...at }); await sleep(300); },
@@ -1153,11 +1153,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     // The user named an account ("with my school account", an address): a browser on the screen has its own sign-ins, and a line in the
     // instructions alone did not make free models look (review of PR 465: 3 of 9 without, 8 of 12 with a line, 12 of 12 with one hold).
     // Once for a wish, before the first step that acts for good; nothing is pressed.
-    const named = step.effect && /^(?:sends|pays|deletes)$/.test(step.effect) ? namedAccount(wish()) : undefined;
-    if (named && accountAsked !== wish()) {
-      accountAsked = wish();
-      return { why: `The user named an account (“${named.slice(0, 80)}”). Nothing was pressed. First read on the screen which account is signed in here (the account button or its menu). If it is the one they named, do this step again. If it is another, switch to the named one first; if you cannot, tell the user which account you see and do not go on with the other.` };
-    }
+    if (step.effect && /^(?:sends|pays|deletes)$/.test(step.effect)) { const why = accountHold(); if (why) return { why }; }
     doing(DOING[step.do] ?? "");
     pressed = undefined;
     aimed = undefined;
@@ -1196,8 +1192,15 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   let slowIn = "";
   /** Answers that were pointed at under another name, and it was said once. */
   const pointedOut = new Set<string>();
-  /** The wish for which Dive was asked once to look which account is signed in. */
-  let accountAsked: string | undefined;
+  /** The accounts for which Dive was asked once to look which one is signed in. */
+  const accountsAsked = new Set<string>();
+  /** Once for each account the user's words name, in all the words that still count: a later "make it quick" does not take it back. */
+  function accountHold(): string | undefined {
+    const named = namedAccount(`${goal.words}.\n${words()}`), key = named?.toLowerCase();
+    if (!named || !key || accountsAsked.has(key)) return undefined;
+    accountsAsked.add(key);
+    return `The user named an account (“${named.slice(0, 80)}”). Nothing was pressed. First read on the screen which account is signed in here (the account button or its menu). If it is the one they named, do this step again. If it is another, switch to the named one first; if you cannot, tell the user which account you see and do not go on with the other.`;
+  }
   const ofGame = () => goal.on && endOf(goal.words).kind === "game";
   /** An answer of a question that is not whole in view is held back once. */
   function pressed_(items: readonly Listed[], it: Listed): { why: string } | undefined {
@@ -1713,12 +1716,17 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   return api;
 }
 
-/** The account the user's words name, if any: "with my school account", "the shop account", an address. "my account" alone names none. */
-export function namedAccount(words: string): string | undefined {
-  // An address only where the words make it the account to act with: "as a@b.c", "using a@b.c", "the a@b.c account". "Mail it to a@b.c" names a reader.
-  const A = String.raw`[\w.+-]+@[\w-]+(?:\.[\w-]+)+`;
-  const address = new RegExp(String.raw`\b(?:as|using|account(?:\s+of|\s+for)?)\s+(${A})|\b(${A})\s+account\b`, "i").exec(words);
+/** The account the user's words name, if any: "with my school account", "from my work Gmail", an address to act with. "my account" alone names none. */
+export function namedAccount(said: string): string | undefined {
+  const words = said.slice(-2000);
+  // An address only where the words make it the account to act with: "as a@b.c", "sign in with a@b.c", "send it from a@b.c", "use a@b.c",
+  // "the a@b.c account". "Mail it to a@b.c", "share it with a@b.c" and "the mail from a@b.c" name a reader or a writer.
+  const A = String.raw`[\w.+-]{1,64}@[\w-]{1,64}(?:\.[\w-]{1,64}){1,4}`;
+  const address = new RegExp(String.raw`\b(?:as|using|use|account(?:\s+of|\s+for)?|(?:sign(?:ed)?|log(?:ged)?)\s?in\s+(?:with|as|to)|(?:send|post|reply|answer|hand|turn|submit|upload|publish|buy|order|pay)\b[^.!?\n@]{0,40}?\bfrom)\s+(${A})|\b(${A})\s+account\b`, "i").exec(words);
   if (address) return address[1] ?? address[2];
-  const kind = /\b(?:my|our|the|his|her|their)\s+((?!own\b|new\b|old\b|same\b|current\b|user\b)[\w.'-]+(?:\s+[\w.'-]+)?)\s+account\b/i.exec(words);
-  return kind ? `${kind[1]} account` : undefined;
+  const W = String.raw`[\w.'-]{1,40}`;
+  const kind = new RegExp(String.raw`\b(?:my|our|the|his|her|their|with|from|using|in)\s+((?!own\b|new\b|old\b|same\b|current\b|user\b|my\b|our\b|the\b|an?\b)${W}(?:\s+${W}){0,2})\s+account\b`, "i").exec(words);
+  if (kind) return `${kind[1]} account`;
+  const service = /\b(?:with|from|using|in|on)\s+(?:my|our)\s+((?:work|school|personal|private|business|company|shop|second|other|uni(?:versity)?|college|office)\s+(?:gmail|google|outlook|microsoft|apple|icloud|mail|email|drive|youtube|github|slack|teams|x|twitter|instagram|facebook|linkedin|discord|whatsapp)\b)/i.exec(words);
+  return service ? service[1] : undefined;
 }

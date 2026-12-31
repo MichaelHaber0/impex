@@ -2952,6 +2952,16 @@ test("the user named an account: before the first press that acts for good Dive 
     await d2.brains[0]!.ev.call({ id: "c", name: "controls", args: {} });
     assert.doesNotMatch(JSON.stringify(await d2.act({ do: "click", control: 2, effect: "sends" })), /which account/, say);
   }
+  // Words said after the wish do not take it back, and the rules' own word for the press counts when the model gives no effect (review).
+  const s4 = page(), d4 = go5(t, s4, "Hand in my essay in Classroom with my school account");
+  await d4.brains[0]!.ev.call({ id: "c", name: "controls", args: {} });
+  d4.session.from({ t: "text", text: "please make it quick this time" });
+  await new Promise((r) => setTimeout(r, 20));
+  const r4 = JSON.stringify(await d4.act({ do: "click", control: 2 })) + JSON.stringify(await d4.act({ do: "click", control: 2, effect: "nothing" }));
+  assert.ok(!s4.log.includes("t") || /which account is signed in/.test(r4), r4.slice(0, 400));
+  const { namedAccount } = await import("../../src/dive/session.ts");
+  for (const yes of ["sign in with sam@school.edu", "send it from sam@school.edu", "use sam@school.edu to hand it in", "from my work Gmail", "post it with school account", "with my personal Google Workspace account"]) assert.ok(namedAccount(yes), yes);
+  for (const no of ["forward the mail from anna@example.com", "share it with tom@example.com", "open my account", "create a new account"]) assert.equal(namedAccount(no), undefined, no);
   // An address names one too.
   const s3 = page(), d3 = go5(t, s3, "post this as shop@example.com");
   await d3.brains[0]!.ev.call({ id: "c", name: "controls", args: {} });
