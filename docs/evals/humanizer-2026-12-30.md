@@ -40,3 +40,23 @@ Same eight texts, Solar, desklib called AI: a plain "rewrite this" prompt 8 of 8
 the notes 7 of 8 (lowest 6%), notes with samples of a person's writing 7 of 8 (lowest 13%). The ways by notes need two calls and can drop facts, so the chosen one is a single call
 that keeps the text's facts. What others found: rewrites that got past GPTZero and Pangram kept about a third of the facts, and tuning to one's own detector did not carry over to theirs
 (detectiondrama.com, "Do AI humanizer skills beat AI detectors"); prompts alone fail against trained detectors (arXiv 2605.19516).
+
+## A tenth grader's grammar and rare typos, 2026-12-31
+The owner asked that Dive's "Only humanized text" write under 10% AI, with rare typos and 10th grade grammar. **It does not get there either.**
+Six made-up school texts written by an AI (essay, book report, history, science, opinion, e-mail to a teacher; about 150 words each), rewritten by the finished code with two real free
+models without a key, once in the plain style and once in the new one (`student`: the instructions ask for a tenth grader's grammar, and code adds about one slip of the hand in 110 words).
+Same two detectors, on this machine. Before the rewriting all six showed 100% on both.
+
+| Text | desklib: Solar plain | Solar 10th grade | Particle plain | Particle 10th grade | fakespot: Solar plain | Solar 10th grade | Particle plain | Particle 10th grade |
+|-|-|-|-|-|-|-|-|-|
+| Essay | 100% | 100% | 100% | 100% | 100% | 96% | 100% | 100% |
+| Book report | 100% | 100% | 100% | 100% | 100% | 100% | 100% | 100% |
+| History | 100% | 86% | 35% | 92% | 100% | 100% | 96% | 100% |
+| Science | 99% | 99% | 97% | 67% | 100% | 100% | 100% | 99% |
+| Opinion | 99% | 52% | 99% | - | 70% | 5% | 100% | - |
+| E-mail | 98% | 96% | - | - | 97% | 97% | - | - |
+
+- New style, 10 rewrites measured: called AI (50% or more) by desklib 10 of 10, by fakespot 9 of 10. Under 10% on both at once: 0 of 10. Plain style, 11 rewrites: 10 and 11 of 11.
+- "-": Particle was still writing when the detectors ran. Facts lost or made up by the code's own check: 0 in 23 rewrites.
+- One run each, short texts, two detectors. Nothing here says what GPTZero, Turnitin or another one would show.
+- What the new style does do: the text reads like a student's (short common words, a run-on now and then, "a lot", one or two typos such as "strts", "fisrt").

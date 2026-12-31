@@ -747,3 +747,9 @@ test("what a click copies, and which names out of a password manager go to a mod
   for (const n of ["GitHub", "Copy password", "sam@example.com", "accounts.example.com", "Auto-Type", "Unlock with Windows Hello", "New entry", "Search vault…", "Add item (Ctrl+N)", "1Password", "Windows 11", "Login (12)", "Copy one-time password", "john1984@example.com", "Auto-fill", "Last modified 12/24/2026"]) assert.equal(mayBeNamed(n), true, n);
   for (const n of ["Tr0ub4dor&3", "xK9$mQ2vLp", "horse-staple-battery-lamp", "123 456", "Code 987654", "password: hunter2secret", "GitHub, sam, aB3dE6gH9", "P@ssw0rd123", "hunter@2024", "my.Pass1234", "12345678", "1234 5678", "PIN 4821", "CVV 123", "4111 1111 1111 1111", "https://x:Secret99@site.com", "Passwort: Sommerwind", "abcde-fghij", "ctrl+Hunter22x", "MyDogRex", "letmein!", "482 • 913", "482•913", "482 · 913", "Password is Bluebird", "Seed: apple river stone", "p@ss"]) assert.equal(mayBeNamed(n), false, n);
 });
+
+test("the tool that asks IMPEX's memory is there only when memory can be asked", () => {
+  const names = (o: Parameters<typeof toolsFor>[0]) => toolsFor(o).map((x) => x.name);
+  assert.ok(names({ hands: true, pictures: true, knows: true }).includes("about_user"));
+  assert.ok(!names({ hands: true, pictures: true }).includes("about_user"));
+});

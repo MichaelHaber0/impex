@@ -34,9 +34,15 @@ interrupt it; it goes on where it stopped. Black pencil only for now, and no rea
 ## It looks things up
 When Dive is not sure of a fact it asks the web and gets a short answer back (`look_up`). In Live the question goes out as Dive wrote it; in Private only general words do, without names or numbers from your screen. Nothing is looked up while a password can be seen.
 
+## It knows what IMPEX knows about you
+When a job starts, Dive gets the notes of IMPEX's long-term memory that fit it, and it can ask the memory for more (tool `about_user`) instead of guessing or asking you again. Nothing that looks like a password or a key is passed on. With Google's live model only notes that are not marked private go along; the private model on your computer gets those too. Settings, "Remember what I ask you to", switches all of it off.
+
+## Humanized text like a 10th grader
+Settings, "Humanized text sounds like": "A 10th grader, with rare typos" makes "Only humanized text" write in short common words with plain grammar, and adds about one typo in 110 words. A typo never lands in a name, a number or the word beside it, a link, a quote, or words you dictated. It is not a way past AI detectors: measured on two of them, the texts still showed as AI (docs/evals/humanizer-2026-12-30.md).
+
 ## It takes its time
 Nobody counts the time. Dive reads the screen and the list of what is on it before each step, waits when a page makes it wait (a countdown, answers that open after two seconds), and after each click on an answer it asks the window whether that answer is really chosen. A click that chose nothing counts as not done.
-It types like a person, about five letters a second. Settings, "Typing": "As fast as it goes" switches that off.
+It types like a person, about five letters a second. Settings, "Typing": "Slowly, like a person who stops to think" is about two letters a second with pauses between words; "As fast as it goes" switches the pace off.
 A circle or box around a word is put where that word is read on the screen.
 When Google's live model gives no sign in the middle of a job, Dive pushes it after 10 seconds and begins a new talk after 12 more. If that brings no sign either (about 40 seconds in all), the other model goes on with the job from the window's list of controls, and Google's takes it back a minute later. On a real practice test Google was silent for one to two minutes at a time; why is not known.
 

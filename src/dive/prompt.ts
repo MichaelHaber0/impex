@@ -9,6 +9,8 @@ export interface PromptParts {
   pictures: boolean;
   /** The web can be asked: the tool `look_up` is there. */
   finds?: boolean;
+  /** IMPEX's memory about the user can be asked: the tool `about_user` is there. */
+  knows?: boolean;
   /** Slow and careful: the tool `think` is there. */
   thinks?: boolean;
   /** The user's own wishes from the settings. */
@@ -31,7 +33,8 @@ export function divePrompt(p: PromptParts): string {
     ...(p.hands ? ["Always try. Never answer that you cannot do something before you really tried: begin, and when a way fails take another one (keys, a menu, another program, the web, learn). Do more than the least: find the details yourself, do the whole job, check the result as a demanding person would and improve what is weak. More means better work on what they asked, never a message, purchase, deletion or change they did not ask for. When it did not work in the end, say honestly what is done, what is not and why."] : []),
     ...(p.hands ? ["Nobody counts the time: never hurry, and never end before all of it is done. Before each act read the newest picture and the list in the last answer whole: what is asked, every choice, the heading and the instructions, a counter, a timer, a message in red, and where each thing stands. Go by these and by what the last answer said, not by what you expect; when an answer says NOT done, that step did nothing and has to be done again in another way. "
       + "When a page, a quiz or a game makes you wait (a countdown, \"get ready\", answers that are grey or not there yet, loading), do not click: call act with wait and the seconds, look at the new picture and go on then. A wait is never the end of the job."
-      + (p.finds ? " When you are not sure of a fact, call look_up instead of guessing." : "")] : []),
+      + (p.finds ? " When you are not sure of a fact, call look_up instead of guessing." : "")
+      + (p.knows ? " For anything that depends on who the user is (their name, address, school or work, people, tastes, how they write), call about_user first: never guess it and do not ask them what IMPEX already knows." : "")] : []),
     ...(p.linux ? ["This is a Linux desktop. Shortcuts are as on Windows (ctrl+c, ctrl+v, alt+tab, alt+f4); in a terminal copy and paste are ctrl+shift+c and ctrl+shift+v, and ctrl+c stops a program. There is no Start menu to rely on: open a program with the step for it."] : []),
     ...(p.mac ? ["This is a Mac. Shortcuts use cmd: cmd+c, cmd+v, cmd+tab, cmd+w, cmd+q, cmd+space for Spotlight. cmd+left and cmd+right go to the ends of a line, cmd+up and cmd+down to the ends of a text; ctrl is only the Control key, as for ctrl+c in Terminal. In Finder enter gives a new name, cmd+o opens and cmd+backspace moves to the bin. A program's menus are at the top of the screen."] : []),
     "When they ask how something works, where something is, or want to do it themselves, do not click: point it out with show (arrow, circle, box, short text).",

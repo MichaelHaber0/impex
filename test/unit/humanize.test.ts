@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { groupsFor } from "../../src/brain/intent.ts";
-import { check, humanize, MOST_CHARS, tidy, type Ask } from "../../src/humanize/humanize.ts";
+import { check, humanize, MOST_CHARS, slips, tidy, type Ask } from "../../src/humanize/humanize.ts";
 import { broughtText, humanizeTool } from "../../src/humanize/tool.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import { offerTools } from "../../src/public/tool-offer.ts";
@@ -132,4 +132,39 @@ test("long odd texts are read in no time: no pattern goes back over them (E-2660
   const began = performance.now();
   for (const s of ["\n".repeat(MOST_CHARS), "a.".repeat(MOST_CHARS / 2), "; ".repeat(MOST_CHARS / 2), `${" ".repeat(MOST_CHARS)}x`]) { check(s, `${s}x`); tidy(s, "x"); HUMANIZE_WORDS.test(s); broughtText(`humanize this: ${s}`); }
   assert.ok(performance.now() - began < 1_000, "line breaks alone took 0.9 s, dots 2.7 s");
+});
+
+// Owner, 2026-12-31: "makes rare typos and whatever and uses 10th grade grammar".
+const ESSAY = `The river behind our school floods every spring because the banks were never raised. Last year the water reached the gym and the repairs cost 48,000 dollars, which the district did not have. Our teacher Maria Okafor said "we will not wait for another flood" and started a petition. I think she is right because nobody listened before. Students collected signatures during lunch and also after school for three weeks. The council meets on March 14 and will decide if the money comes from the road budget. Some parents worry that the roads are already terrible and getting worse. Others say that a school is more important than a smooth street. My brother thinks the whole thing will be forgotten by summer, but I do not believe that. People really care this time, and the petition already has 612 names on it. More details are at https://river.example/petition for anyone who wants them.`;
+const dice = (seed: number) => () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
+
+test("slips of the hand: rare, in plain words only, never in a name, a number, a link, a quote, a kept passage or a denial", () => {
+  const words = (t: string) => t.split(/\s+/);
+  let changed = 0, runs = 0;
+  for (let seed = 1; seed <= 200; seed++) {
+    const out = slips(ESSAY, { random: dice(seed), keep: ["collected signatures during lunch"] }), a = words(ESSAY), b = words(out);
+    assert.equal(a.length, b.length);
+    const diff = a.flatMap((w, i) => (w === b[i] ? [] : [[w, b[i]!]]));
+    assert.ok(diff.length <= 3, `${diff.length} slips in ${a.length} words`);
+    for (const [was, now] of diff) { assert.match(was!, /^[a-z]{5,12}[.,]?$/, `${was} -> ${now}`); assert.notEqual(was, "never"); assert.ok(Math.abs(was!.length - now!.length) <= 1); }
+    for (const kept of ["48,000", "Maria Okafor", "\"we will not wait for another flood\"", "March 14", "612", "https://river.example/petition", "collected signatures during lunch", " not ", "nobody"]) assert.ok(out.includes(kept), kept);
+    assert.deepEqual(check(ESSAY, out, []), { lost: [], added: [] }, "the facts are as they were");
+    changed += diff.length; runs += diff.length ? 1 : 0;
+  }
+  assert.ok(runs >= 60 && changed <= 400, `${runs} of 200 texts with a slip, ${changed} slips`);
+  assert.equal(slips("A short note that has far too few words for a slip to look like chance and not like a fault.", { random: () => 0 }), "A short note that has far too few words for a slip to look like chance and not like a fault.");
+});
+
+test("a tenth grader's text: asked for only with the setting, the facts are checked before the slips come, and a faulty rewriting gets none", async () => {
+  const plainly = script(ESSAY);
+  await humanize(plainly.ask, ESSAY, { signal });
+  assert.doesNotMatch(plainly.asked[0]!.system, /tenth grader/);
+  const s = script(ESSAY), r = await humanize(s.ask, ESSAY, { signal, student: true, random: dice(7) });
+  assert.match(s.asked[0]!.system, /tenth grader/);
+  assert.match(s.asked[0]!.system, /Make no spelling mistakes yourself/);
+  assert.deepEqual([r.lost, r.added], [[], []]);
+  assert.notEqual(r.text, ESSAY, "a slip was made");
+  const bad = ESSAY.replace("48,000", "84,000"), f = script(bad, bad), x = await humanize(f.ask, ESSAY, { signal, student: true, random: () => 0 });
+  assert.ok(x.lost.length > 0);
+  assert.equal(x.text, bad, "not typed anyway, so nothing is added to it");
 });

@@ -173,16 +173,55 @@ async function one(ask: Ask, text: string, wish: string, signal: AbortSignal, ke
   return best;
 }
 
+/** The owner, 2026-12-31: "makes rare typos ... and uses 10th grade grammar". Asked for by a setting, never by itself. */
+const STUDENT = `
+Write it the way a tenth grader writes for school: someone of fifteen who knows the subject but is no writer.
+- Short, common words. A word a fifteen-year-old would not say gets a simpler one.
+- Simple sentences, most with one idea. Now and then one runs on with "and" or "because", or two are joined by a comma. Some start with Also, So or But.
+- Grammar that is right most of the time but plain: no semicolons, no colons, hardly a dash, few commas. Say things straight, repeat a word rather than look for another one.
+- A little loose here and there: "a lot", "kind of", "really", "I think", where the text gives an opinion.
+- Make no spelling mistakes yourself: that is done afterwards.`;
+
+/** Words that may get a slip: plain, lower case, long enough that the word stays readable. Never a name, a number or the word beside one (its unit), a "not" or anything kept word for word. */
+const SLIPPABLE = /^[a-z]{5,12}$/;
+/**
+ * Rare slips of the hand, as in something typed and not read again: two letters swapped, one of a double letter missing, a letter left out.
+ * About one in \`every\` words, at least 60 words apart, none in a text under 60 words. Code does it, not the model: so the facts, which were
+ * checked before, cannot change (numbers, names, links, quoted and kept passages and denials are never touched).
+ */
+export function slips(text: string, o: { random?: () => number; every?: number; keep?: readonly string[] } = {}): string {
+  const random = o.random ?? Math.random, every = o.every ?? 110;
+  const shut: Array<[number, number]> = [];
+  for (const m of text.matchAll(/["“„«][^"“”„«»\n]{1,600}["”“»]|\`\`\`[\s\S]*?\`\`\`|\bhttps?:\/\/\S+|\S+@\S+/g)) shut.push([m.index, m.index + m[0].length]);
+  for (const k of o.keep ?? []) { const i = text.indexOf(k); if (i >= 0 && k) shut.push([i, i + k.length]); }
+  const words = [...text.matchAll(/[\p{L}\p{N}'’-]+/gu)];
+  if (words.length < 60) return text;
+  let out = "", from = 0, last = -60;
+  for (let n = 0; n < words.length; n++) {
+    const m = words[n]!, w = m[0];
+    if (n - last < 60 || !SLIPPABLE.test(w) || NO.test(w) || /\d/.test(`${words[n - 1]?.[0] ?? ""}${words[n + 1]?.[0] ?? ""}`) || shut.some(([a, b]) => m.index >= a && m.index < b) || random() >= 1 / every * 4) continue; // about one word in four can take one
+    const kind = random(), double = /([a-z])\1/.exec(w);
+    let to = w;
+    if (double && kind < 0.35) to = w.slice(0, double.index) + w.slice(double.index + 1);
+    else if (kind < 0.75) { const i = 1 + Math.floor(random() * (w.length - 3)); if (w[i] !== w[i + 1]) to = w.slice(0, i) + w[i + 1] + w[i] + w.slice(i + 2); }
+    else { const i = 2 + Math.floor(random() * (w.length - 3)); to = w.slice(0, i) + w.slice(i + 1); }
+    if (to === w) continue;
+    out += text.slice(from, m.index) + to; from = m.index + w.length; last = n;
+  }
+  return out + text.slice(from);
+}
+
 /** `sample`: something the person wrote themselves, to sound like. `tone`: how they want it, in their words. `keep`: passages that stay word for word. */
-export async function humanize(ask: Ask, text: string, o: { signal: AbortSignal; tone?: string; sample?: string; keep?: readonly string[] }): Promise<Humanized> {
+export async function humanize(ask: Ask, text: string, o: { signal: AbortSignal; tone?: string; sample?: string; keep?: readonly string[]; /** A tenth grader's grammar and rare slips of the hand. */ student?: boolean; random?: () => number }): Promise<Humanized> {
   const keep = o.keep ?? [];
-  const wish = `${keep.length ? `\nThese passages stay word for word:\n${keep.map((k) => `- ${k}`).join("\n").slice(0, 2_000)}` : ""}${o.tone ? `\nHow the user wants it: ${o.tone.slice(0, 300)}` : ""}${o.sample ? `\nWrite the way this person writes (their habits, not their facts):\n<sample>\n${o.sample.slice(0, 2_000)}\n</sample>` : ""}`;
+  const wish = `${o.student ? STUDENT : ""}${keep.length ? `\nThese passages stay word for word:\n${keep.map((k) => `- ${k}`).join("\n").slice(0, 2_000)}` : ""}${o.tone ? `\nHow the user wants it: ${o.tone.slice(0, 300)}` : ""}${o.sample ? `\nWrite the way this person writes (their habits, not their facts):\n<sample>\n${o.sample.slice(0, 2_000)}\n</sample>` : ""}`;
   const done: Humanized[] = [];
   // Code and tables in fences stay as they are.
   for (const part of text.replace(FRAME, "").trim().split(/(```[\s\S]*?```)/)) {
     if (!part.trim()) continue;
     if (part.startsWith("```")) { done.push({ text: part, lost: [], added: [] }); continue; }
-    for (const p of pieces(part.trim())) done.push(await one(ask, p, wish, o.signal, keep));
+    for (const p of pieces(part.trim())) { const r = await one(ask, p, wish, o.signal, keep); if (o.student && !r.lost.length && !r.added.length) { const slipped = slips(r.text, { keep, ...(o.random ? { random: o.random } : {}) }), still = check(p, slipped, keep.filter((k) => plain(p).includes(plain(k)))); if (!still.lost.length && !still.added.length) r.text = slipped; } // a slip in "dollars" would take the unit from its number
+      done.push(r); }
   }
   return { text: unbroken(text, done.map((d) => d.text).join("\n\n")), lost: [...new Set(done.flatMap((d) => d.lost))], added: [...new Set(done.flatMap((d) => d.added))] };
 }

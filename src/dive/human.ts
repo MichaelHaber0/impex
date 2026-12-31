@@ -8,7 +8,7 @@ import { containsCredential } from "../shared/logger.ts";
 import { isLauncher, isPasswordWindow, isTerminal, LOOKUP_FIELD, type Control, type Front } from "./policy.ts";
 
 /** `secret`: the user chose Private, so the model must be one that does not train on what it gets. `keep`: the user's own words in it. */
-export type Humanizer = (text: string, signal: AbortSignal, secret: boolean, keep: readonly string[]) => Promise<Humanized>;
+export type Humanizer = (text: string, signal: AbortSignal, secret: boolean, keep: readonly string[], /** A tenth grader's grammar and rare typos (the setting "humanStyle"). */ student?: boolean) => Promise<Humanized>;
 const FEWEST_WORDS = 12;
 export const HUMAN_MS = 40_000;
 
@@ -88,10 +88,10 @@ export function mayRewrite(text: string, into: Where, o: { words: string; answer
 }
 
 /** The new text, or undefined when it did not work: then the first one is typed. */
-export async function rewrite(text: string, o: { keep: readonly string[]; secret: boolean; signal: AbortSignal; humanize: Humanizer }): Promise<string | undefined> {
+export async function rewrite(text: string, o: { keep: readonly string[]; secret: boolean; signal: AbortSignal; humanize: Humanizer; student?: boolean }): Promise<string | undefined> {
   try {
     const signal = AbortSignal.any([o.signal, AbortSignal.timeout(HUMAN_MS)]);
-    const r = await Promise.race([o.humanize(text.trim(), signal, o.secret, o.keep), new Promise<never>((_, no) => signal.addEventListener("abort", () => no(new Error("Too slow.")), { once: true }))]);
+    const r = await Promise.race([o.humanize(text.trim(), signal, o.secret, o.keep, o.student), new Promise<never>((_, no) => signal.addEventListener("abort", () => no(new Error("Too slow.")), { once: true }))]);
     if (r.lost.length || r.added.length || !r.text.trim()) return undefined;
     return `${/^\s*/.exec(text)![0]}${unbroken(text, r.text.trim())}${/\s*$/.exec(text)![0]}`;
   } catch { return undefined; }

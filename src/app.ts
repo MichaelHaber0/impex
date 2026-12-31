@@ -2276,9 +2276,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       async read(url, signal) { const page = await fetchUrl.run({ url, maxChars: 5000 }, { signal, fetch: overrides.fetch ?? fetch, now }); return typeof page === "string" ? page : page.failed ? "" : page.text; },
       complete: (req) => router.complete(req),
     }),
+    // What long-term memory holds about the user (ADR-0135), for Dive's steps: to Google's model only what is not marked private.
+    about: (question, secret) => memory.relevantBlock(question, 12, 1500, { includePrivate: secret }),
     think: createThinker((req) => router.complete(req)),
     picture: createPictureMaker({ fetch: overrides.fetch ?? fetch }),
-    humanize: (text, signal, secret, keep) => humanize(humanAsk("dive", secret), text, { signal, keep }),
+    humanize: (text, signal, secret, keep, student) => humanize(humanAsk("dive", secret), text, { signal, keep, ...(student ? { student } : {}) }),
     hands: (onEvent) => noHands ?? startHands({ onEvent }),
     // Computer control off is about the mouse and keyboard; whether passwords are on the screen has to be known all the same.
     ...(diveHere ? { eyes: (onEvent: (e: HandsEvent) => void) => startHands({ onEvent, eyesOnly: true }) } : {}),

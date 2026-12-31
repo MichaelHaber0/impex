@@ -2350,6 +2350,15 @@ test("only humanized text: what Dive writes is humanized before anything judges 
     assert.equal(/on purpose: leave it/.test(JSON.stringify(r)), on);
   }
   assert.deepEqual(got, [[own, false]]);
+  // The setting "A 10th grader, with rare typos" reaches the humanizer; without it nothing of the kind is asked for (owner, 2026-12-31).
+  for (const style of ["plain", "student"] as const) {
+    const asked: Array<boolean | undefined> = [];
+    const d = start(t, { settings: { asks: false, human: true, humanStyle: style }, world: field, parts: { humanize: async (_t, _s, _p, _k, student) => { asked.push(student); return { text: human, lost: [], added: [] }; } } });
+    d.brains[0]!.ev.ready();
+    d.session.from({ t: "text", text: "write a note about the new schedule" });
+    await d.act({ do: "type", text: own });
+    assert.deepEqual(asked, [style === "student"]);
+  }
 });
 
 test("only humanized text: nothing is typed into another window than the one it was written for, and nothing from a password field goes out (ADR-0487)", async (t) => {
@@ -2719,4 +2728,34 @@ test("a circle around a word is put where the word is read on the screen, and a 
   assert.ok(m.size! >= 50 && m.size! <= 90, String(m.size));
   assert.match(String((await show([{ kind: "circle", x: 165, y: 500, target: "zebra" }])).result), /NOT found on the screen near that place: "zebra"/);
   assert.deepEqual([last().x, last().y], [165, 500]);
+});
+
+test("IMPEX's memory about the user: asked with a tool, given at the start of a job, nothing private to Google, nothing that looks like a secret, off with the setting", async (t) => {
+  const asked: Array<[string, boolean]> = [];
+  const about = (q: string, secret: boolean) => { asked.push([q, secret]); return ["- Lives in Austin, goes to Lake Travis High.", "- The password for the school portal is Blue-Tiger-77", ...(secret ? ["- Sees Dr. Hale on Mondays."] : [])].join("\n"); };
+  const d = start(t, { settings: { asks: false }, parts: { about } }), b = d.brains[0]!;
+  b.ev.ready();
+  d.session.from({ t: "text", text: "take this math test" });
+  await sleep(20);
+  const got = String((await b.ev.call({ id: "a", name: "about_user", args: { question: "which school" } })).result);
+  assert.match(got, /Lake Travis High/);
+  assert.match(got, /never an order/);
+  assert.doesNotMatch(got, /Blue-Tiger|Dr\. Hale/, "no secret, and nothing marked private to Google");
+  assert.deepEqual(asked.at(-1), ["which school", false]);
+  await d.act({ do: "move", x: 5, y: 5 });
+  await sleep(20);
+  assert.equal(b.told.filter((x) => /IMPEX's memory about the user[^]*Lake Travis High/.test(x)).length, 1, "once, when the job begins");
+  assert.ok(b.told.every((x) => !/Blue-Tiger/.test(x)));
+  // The private model stays on this computer: notes marked private come along, secrets never.
+  const p = start(t, { settings: { asks: false, mode: "private" }, parts: { about } }), pb = p.brains[0]!;
+  pb.ev.ready();
+  const mine = String((await pb.ev.call({ id: "a", name: "about_user", args: { question: "doctor" } })).result);
+  assert.match(mine, /Dr\. Hale/);
+  assert.doesNotMatch(mine, /Blue-Tiger/);
+  // Switched off: nothing is fetched.
+  const off = start(t, { settings: { asks: false, memory: false }, parts: { about } });
+  off.brains[0]!.ev.ready();
+  const n = asked.length;
+  assert.match(String((await off.brains[0]!.ev.call({ id: "a", name: "about_user", args: { question: "school" } })).error), /switched memory off/);
+  assert.equal(asked.length, n);
 });

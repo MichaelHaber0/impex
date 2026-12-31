@@ -41,6 +41,13 @@ Format:
 - Built: `dive/key.cjs` + the bar: "Open Google's key page", paste, "Use it"; IMPEX tries and stores the key over `/v1/models/key`; the settings point there when Live has no key.
 - Checked: `dive-window.test.ts` (new test), `dive-http.test.ts`, typecheck; the bar's page in Chromium with a pretend window (picture in the PR).
 - Not checked: the real Electron window with a real new key. Open: the owner's choice (card in the thread): a paid key for everybody, or stay with this.
+## 2026-12-31: Dive: IMPEX's memory about the user, slow typing, a student's humanized text (Claude Code; E-2694, E-2695)
+- `about_user` + notes at the start of a job: `parts.about` in `session.ts`, wired in `app.ts` to `memory.relevantBlock(question, 12, 1500, { includePrivate: secret })`. Lines that `holdsSecret` are dropped. Never in the system prompt: as a tool answer and one message.
+- Typing pace `slow` (store, bar.html, Hands.cs, Hands.swift: 260 to 600 ms a letter, a longer stop after one word in six); the type timeout is now 1.3 s a letter.
+- `humanize(..., { student })`: STUDENT instructions, then `slips()` by code, then the facts check once more (a slip in "dollars" took the unit from "48,000": found by the test, now words beside a number are left alone). Dive's setting `humanStyle`, default "plain".
+- Measured with real free models (Solar Mini, Particle via Kilo, no key) and desklib + fakespot here: not under 10%, see `docs/evals/humanizer-2026-12-30.md`. Do not promise it.
+- Not tried: any of it with Google's live model, the slow pace on real Windows or a Mac (only compiled on GitHub).
+
 ## 2026-12-31: Dive stands still when Google's live model goes silent (Claude Code, same branch, PR 439; E-2692)
 - Real runs on the owner's PC, Google's live model on the Free project, hidden window, simulated hands, https://www.tests.com/practice/math-test (80 questions): commit a3e7eb95 run A 2 answered in 5.5 min (silent 100 s after the second answer), run B 58 answered in 6 min (silent from 180 s on); commit 42b05d6 (push after 10 s, new talks after 12, 18, 27 s) 51 answered, 47 right, in 6 min, silent 120 s through three new talks. So faster pushes alone do not cure it.
 - Change: `DEAD_OWED_MS` 10 s, `DEAF_LIVE_MS` 12 s, growth by 1.5 up to `DEAF_STEADY_MS`; after `DEAF_HANDS_OVER` (2) fruitless new talks `think("private")` with `handedOver`, `takeOver()` tells the new model the job, `backSoon` brings Live back after a minute (not while a step runs; while the other model only thinks it does). Without a private model Live is kept and renewed as before.
