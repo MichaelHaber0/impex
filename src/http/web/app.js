@@ -2091,9 +2091,9 @@ async function renderView(view) {
   }
 
   if (view === "knowledge") {
-    const page = pageHead(root, "Memory & skills", "What IMPEX knows about you, the procedures it follows, and the lessons it took from its mistakes.");
+    const page = pageHead(root, "Memory & skills", "What IMPEX knows about you, the procedures it follows, what it studied and kept, and the lessons it took from its mistakes.");
     const tabs = el("div", "tabs");
-    for (const [id, label] of [["memory", "Memory (" + o.memory.length + ")"], ["skills", "Skills (" + o.skills.length + ")"], ["lessons", "Lessons (" + o.lessons.length + ")"], ["did", "What it did"], ["tasks", "History"]]) {
+    for (const [id, label] of [["memory", "Memory (" + o.memory.length + ")"], ["skills", "Skills (" + o.skills.length + ")"], ["learned", "Learned"], ["lessons", "Lessons (" + o.lessons.length + ")"], ["did", "What it did"], ["tasks", "History"]]) {
       const t = el("button", "tab" + (S.tab === id ? " is-on" : ""), label);
       t.type = "button";
       t.onclick = () => { S.tab = id; renderView("knowledge"); };
@@ -2123,6 +2123,49 @@ async function renderView(view) {
         list.appendChild(it);
       }
     }
+    // ADR-0513: what IMPEX and Dive studied and kept. Each note shows what it has earned, where it came from and how it went when tried.
+    if (S.tab === "learned") {
+      let k;
+      try { k = await api("/v1/knowledge" + (S.learnedQuery ? "?q=" + encodeURIComponent(S.learnedQuery) : "")); } catch (e) { k = { count: 0, notes: [], failed: e.message }; }
+      if (S.view !== view || S.tab !== "learned") return;
+      const box = el("div", "field");
+      const find = el("input");
+      find.type = "search";
+      find.placeholder = "Search what was learned (" + k.count + " notes)";
+      find.value = S.learnedQuery || "";
+      find.setAttribute("aria-label", "Search what was learned");
+      find.onkeydown = (e) => { if (e.key === "Enter") { S.learnedQuery = find.value.trim(); renderView("knowledge"); } };
+      box.appendChild(find);
+      page.appendChild(box);
+      const day = (t) => String(t || "").slice(0, 10);
+      const tone = { tested: "ok", verified: "ok", supported: "acc", unverified: "warn", disputed: "warn", failed: "bad" };
+      const says = { tested: "tried, it worked", verified: "verified", supported: "supported", unverified: "not verified", disputed: "sources disagree", failed: "tried, did not work" };
+      const how = { read: "page read", "video-watched": "video, watched and heard", "video-transcript": "video, transcript only", "video-metadata": "video, title only (not watched)", practice: "found out by doing", screen: "seen on the screen", owner: "you said it" };
+      for (const n of k.notes) {
+        const from = n.sources.map((x) => x.publisher || how[x.how] || x.how).filter((x, i, all) => all.indexOf(x) === i).join(", ");
+        const small = [n.subject + (n.version ? " " + n.version : ""), n.category, "confidence " + n.confidence + " of 100", "learned " + day(n.acquiredAt) + " by " + (n.by === "dive" ? "Dive" : "IMPEX"), "last checked " + day(n.verifiedAt) + (n.stale ? " (needs a fresh check)" : ""), "from " + from, n.uses ? "used " + n.uses + " times" : ""].filter(Boolean).join(" · ");
+        const it = item(n.title, n.explanation, small, [says[n.standing] || n.standing, tone[n.standing] || ""], [["Delete", "no", (node) => leave(node, async () => { try { await api("/v1/knowledge/" + encodeURIComponent(n.id), undefined, { method: "DELETE" }); toast("Removed."); } catch (e) { toast(e.message); } renderView("knowledge"); })]]);
+        const d = el("details", "trace");
+        d.appendChild(el("summary", "", n.instructions ? "Steps, sources and tries" : "Sources and tries"));
+        const line = (label, text) => { if (text) d.appendChild(el("div", "desc", label + ": " + text)); };
+        line("How", n.instructions);
+        line("Needs", (n.tools || []).join(", "));
+        line("Expected result", n.expect);
+        line("How to check", n.check);
+        for (const x of n.sources) {
+          const row = el("div", "desc", "Source: " + (how[x.how] || x.how) + (x.official ? ", official" : "") + ", " + day(x.readAt) + (x.published ? ", published " + day(x.published) : "") + " ");
+          if (x.url && /^https:\/\//.test(x.url)) { const a = el("a", "", x.url); a.href = x.url; a.target = "_blank"; a.rel = "noopener noreferrer"; row.appendChild(a); }
+          d.appendChild(row);
+        }
+        for (const t of n.trials || []) line((t.ok ? "Worked" : "Did not work") + " " + day(t.at) + " (" + (t.by === "dive" ? "Dive" : "IMPEX") + ")", t.note);
+        for (const x of n.doubts || []) line("Doubt " + day(x.at), x.why + ": " + x.text);
+        for (const h of n.history || []) line("Before " + day(h.at), (h.why || "replaced") + (h.explanation ? ": " + h.explanation : ""));
+        if (n.newer) line("Newer version on file", n.newer);
+        it.querySelector(".grow").appendChild(d);
+        list.appendChild(it);
+      }
+      if (k.failed) list.appendChild(el("div", "empty", k.failed));
+    }
     if (S.tab === "lessons") {
       for (const l of o.lessons) list.appendChild(item("When " + l.when, l.advice, { michael: "from your correction", self: "from its own mistake", research: "from research", seed: "built in" }[l.source] || l.source, null, del("lesson", l.id)));
       for (const f of o.failures) list.appendChild(item(f, "", "repeated tool failure (clears itself when it works again)"));
@@ -2144,7 +2187,7 @@ async function renderView(view) {
           t.session.startsWith("sub-") ? [] : [["Open", "", () => openChat(t.session, t.objective)]]));
       }
     }
-    page.appendChild(list.childElementCount ? list : el("div", "empty", { memory: "Nothing remembered yet. Tell IMPEX “remember that…”, or import what ChatGPT or Claude knows about you above.", skills: "No skills yet.", lessons: "No lessons yet.", did: "Nothing sent, saved or changed this week.", tasks: "No tasks yet." }[S.tab]));
+    page.appendChild(list.childElementCount ? list : el("div", "empty", { memory: "Nothing remembered yet. Tell IMPEX “remember that…”, or import what ChatGPT or Claude knows about you above.", skills: "No skills yet.", learned: S.learnedQuery ? "Nothing learned fits that search." : "Nothing studied yet. Ask IMPEX to learn something, for example “learn how to use Pico CSS”.", lessons: "No lessons yet.", did: "Nothing sent, saved or changed this week.", tasks: "No tasks yet." }[S.tab]));
   }
 
   if (view === "models") {

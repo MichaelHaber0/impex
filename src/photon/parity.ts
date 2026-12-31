@@ -43,6 +43,8 @@ export const WINDOW_PARITY: Record<string, Way> = {
   "/v1/proposals": tools("proposals_show", "proposal_decide"),
   "/v1/memory/export": tools("memory_export"),
   "/v1/memory/import": tools("memory_request", "bring_memory"),
+  "/v1/knowledge": tools("knowledge_find"),
+  "/v1/knowledge/": tools("knowledge_forget"),
   "/v1/backups": tools("data_backup"),
   "/v1/backups/": tools("data_backup"),
   "/v1/costs": tools("cost_report"),
