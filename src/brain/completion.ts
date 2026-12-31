@@ -45,6 +45,20 @@ export interface CompletionFacts {
 /** Planned for a case that may not come up: "Fix the remaining errors, if any", "Update the README (optional)". */
 const ONLY_IF = /\b(?:if|where|when) (?:needed|necessary|required|any|applicable)\b|\bas (?:needed|necessary)\b|\(optional\)|^\W*(?:\d+[.)]\s*)?optional(?:ly)?\b|\boptional(?:ly)?\W*$/i;
 /**
+ * A step that only checks IMPEX's own work (E-2923): "Verify the schedule runs at 7am", "Test and verify the first run". Models
+ * plan one by habit and then skip it; where his request asked for no check, nothing he asked for is missing, and whether the
+ * work is proven stays the evidence's question (a changed program without a passed check is unfinished whatever the plan
+ * says). Not a look-up ("Check the weather"), a word to somebody ("Verify the address with the supplier") or a step that
+ * also does something ("Verify the page and publish it").
+ */
+const CHECK = "verify|validate|test|double[- ]check|re-?check|check (?:that|whether|if)|make sure|ensure";
+const BEGINS_WITH_CHECK = new RegExp(`^\\W*(?:\\d+[.)]\\s*)?(?:${CHECK})\\b`, "i");
+const DOES_MORE = new RegExp(`\\bwith\\b|(?:\\s(?:and|then|plus)\\s|[,;&+]\\s*)(?!(?:and\\s+)?(?:${CHECK}|that|whether|if)\\b)`, "i");
+/** His request speaks of a check in any way: then a skipped one is his request left undone. Read widely on purpose. */
+const SPEAKS_OF_CHECK = /\b(?:tests?|tested|testing|verif\w*|check\w*|confirm\w*|validat\w*|make sure|ensur\w*|prov(?:e|es|en|ing)|proof|review\w*|inspect\w*|try (?:it|them|this|that)|works?|working)\b/i;
+/** The step's own title names the case it was planned for: "Verify and restart (if code changed)". */
+const IN_A_CASE = /\((?:[^()]*\s)?(?:if|unless|only when)\s[^()]*\)/i;
+/**
  * Keeping the work in version control, which coding models plan by habit: every part of the title is about that and about nothing
  * else (E-1774). "Push the changes live", "Create a PR list of local journalists" and "Open a branch account" are work.
  */
@@ -97,7 +111,8 @@ export function enoughPlaces(objective: string, steps: ReadonlyArray<{ tool: str
 
 /**
  * The plan steps given up with work left undone. Not among them (E-1590): a step the model skipped because the case it was
- * planned for did not come up, and a commit or push in a request that names no version control; and a look-up, skipped or
+ * planned for did not come up, a commit or push in a request that names no version control, and a skipped check of its own
+ * work that he did not ask for (E-2923); and a look-up, skipped or
  * failed, before a message or reminder he dictated and a tool then did (E-1607). A requirement of the request and any other
  * step that was tried and failed always count. Nor a shop or site only the model had picked, once others gave the number he asked for (E-2024).
  */
@@ -109,7 +124,8 @@ export function givenUp(plan: Plan | undefined, objective: string | undefined, d
   };
   const notNeeded = (s: PlanStep) => !s.req?.length && looksUp(s.title) && (dictatedDone || (placesDone && ownPick(s.title)));
   const unasked = (title: string) => objective !== undefined && !NAMES_GIT.test(objective) && keepsInGit(title) && !(/\b(?:push|pull request|pr)\b/i.test(title) && ONLINE.test(objective));
-  const nothingLost = (s: PlanStep) => !s.req?.length && (ONLY_IF.test(s.title) || unasked(s.title));
+  const ownCheck = (title: string) => BEGINS_WITH_CHECK.test(title) && (IN_A_CASE.test(title) || (objective !== undefined && !SPEAKS_OF_CHECK.test(objective) && !DOES_MORE.test(title)));
+  const nothingLost = (s: PlanStep) => !s.req?.length && (ONLY_IF.test(s.title) || unasked(s.title) || ownCheck(s.title));
   return (plan?.steps ?? []).filter((s) => (s.status === "failed" || (s.status === "skipped" && !nothingLost(s))) && !notNeeded(s));
 }
 

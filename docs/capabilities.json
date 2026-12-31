@@ -2439,6 +2439,26 @@
     ]
    },
    "gaps": "Proven against a stub of Photon only: no real phone has texted a link code or received a reminder (E-2881). The sender is the IMPEX number, not the person's own Apple account (E-2882)."
+  },
+  {
+   "id": "linux-commands-on-windows",
+   "area": "tools",
+   "name": "A Linux-style command line is run as the PowerShell it means on Windows (ADR-0525)",
+   "status": "partially-verified",
+   "paths": [
+    "src/shell/for-powershell.ts",
+    "src/tools/builtin/pc.ts",
+    "src/tools/builtin/code.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/for-powershell.test.ts"
+    ]
+   },
+   "issues": [
+    "E-2920"
+   ],
+   "gaps": "Run in the real Windows PowerShell 5.1 on GitHub's Windows machine only; the share of failed commands on the owner's PC has not been counted since. Not rewritten: heredocs, VAR=x command, a chain over two lines, rm -rf, sed, awk, xargs."
   }
  ]
 }

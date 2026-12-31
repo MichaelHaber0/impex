@@ -199,6 +199,45 @@ test("E-1590: a skipped step that nothing called for is not work left undone", (
   assert.deepEqual(skipping("Fix the remaining errors, if any", { status: "failed" }), ["steps_failed_or_skipped"]);
 });
 
+test("E-2923: a check of its own work that the model planned and then skipped is not work left undone", () => {
+  const WEATHER = "Every weekday at 7am tell me the weather in Boston and whether I need an umbrella.";
+  const skipping = (title: string, more: object = {}, objective = WEATHER) =>
+    decideCompletion({ ...facts, objective, plan: { steps: [{ title: "Set up the weekday job", status: "done", note: "job made" }, { title, status: "skipped", note: "not needed", ...more }] } }).reasons;
+  const open = ["steps_failed_or_skipped"];
+  // Seen live: the job was made and ran, and the task still ended "not finished" over these two.
+  for (const title of ["Test the weather-and-umbrella message format", "Verify the schedule runs on the next weekday at 7am", "3. Double-check the cron line", "Make sure the job is saved", "Check that the message names the umbrella", "Test and verify the first run"]) assert.deepEqual(skipping(title), [], title);
+  // He asked for the check: skipping it leaves his request undone.
+  for (const objective of [`${WEATHER} Test it once.`, `${WEATHER} Make sure it works.`, "Fix the total in invoice.py and run its tests.", `${WEATHER} Verify the schedule.`, `${WEATHER} Then check the first message.`]) {
+    assert.deepEqual(skipping("Verify the schedule runs on the next weekday at 7am", {}, objective), open, objective);
+  }
+  // A requirement of the request, a check that was tried and failed, and a task without his words: as before.
+  assert.deepEqual(skipping("Verify the schedule runs on the next weekday at 7am", { req: ["R2"] }), open);
+  assert.deepEqual(skipping("Verify the schedule runs on the next weekday at 7am", { status: "failed" }), open);
+  assert.deepEqual(decideCompletion({ ...facts, plan: { steps: [{ title: "Verify the schedule", status: "skipped", note: "n" }] } }).reasons, open);
+  // A step that does more than check, a look-up, and a word to somebody are work.
+  for (const title of ["Verify the page and publish it", "Test the form, then send the link to Dana", "Check the weather in Boston", "Check the inbox", "Check in with the landlord", "Verify the address with the supplier",
+    "Confirm the booking with the hotel", "Review the contract", "Send the test message", "Tell him the weather", "Ensure the report is right and file it"]) assert.deepEqual(skipping(title), open, title);
+});
+
+test("E-2923: a check planned for a case that did not come up, by its own title, is not work left undone", () => {
+  // Seen on the PC: the daily routine changed no code, skipped its check with "nothing to verify", and ended "not finished".
+  const ROUTINE = "Run your self-improvement routine: improve one thing, verify with self_check, restart if code changed, report.";
+  const skipping = (title: string, more: object = {}) =>
+    decideCompletion({ ...facts, objective: ROUTINE, plan: { steps: [{ title: "Improve one thing", status: "done", note: "a lesson learned" }, { title, status: "skipped", note: "no code changed", ...more }] } }).reasons;
+  const open = ["steps_failed_or_skipped"];
+  for (const title of ["Verify and restart (if code changed)", "Verify codebase health with self_check (no restart if nothing changed)", "4. Test the change (only if a file was edited)", "Validate the build (unless nothing changed)"]) assert.deepEqual(skipping(title), [], title);
+  // Without the case in its title, the check he asked for counts; so does one that failed, a requirement, and work that is no check.
+  for (const title of ["Verify codebase health with self_check", "Verify and restart", "Verify (again) and restart"]) assert.deepEqual(skipping(title), open, title);
+  assert.deepEqual(skipping("Verify and restart (if code changed)", { status: "failed" }), open);
+  assert.deepEqual(skipping("Verify and restart (if code changed)", { req: ["R3"] }), open);
+  for (const title of ["Send the report (if he is awake)", "Restart (if code changed)", "Publish the site (if the check passes)"]) assert.deepEqual(skipping(title), open, title);
+  // Where code did change, the record says so whatever the plan says: without a passed check after it the task is not done.
+  const evidence = taskEvidence([{ tool: "edit_code", input: { path: "src/total.ts", old_string: "a + b", new_string: "a + b + tax" }, ok: true, output: "Edited src/total.ts", latencyMs: 1 }]);
+  assert.equal(evidence.ok, false);
+  assert.match(evidence.unverifiedCode ?? "", /no test or typecheck ran after the last code change/);
+  assert.deepEqual(decideCompletion({ ...facts, evidenceOk: evidence.ok, objective: ROUTINE, plan: { steps: [{ title: "Improve one thing", status: "done", note: "total fixed" }, { title: "Verify and restart (if code changed)", status: "skipped", note: "looks fine" }] } }).reasons, ["evidence"]);
+});
+
 test("E-1774: only a step that is all about version control may be skipped unasked, and a push may be the way online", () => {
   const skipping = (title: string, objective = "Fix the total in invoice.py and run its tests.") =>
     decideCompletion({ ...facts, objective, plan: { steps: [{ title: "Fix the total", status: "done", note: "3 tests pass" }, { title, status: "skipped", note: "no access" }] } }).reasons;

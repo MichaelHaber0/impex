@@ -187,6 +187,15 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   ended (`src/shared/exit-codes.ts`); a failed step is settled only by what does the same (tests by tests, a push by a push, a
   refused write by the file holding that text), never by a mere look (`src/brain/evidence.ts`, `command-kind.ts`, `made-good.ts`).
   Tested with scripted models in real bash and PowerShell; limits: E-1649.
+- A Linux-style command line on Windows (ADR-0525, E-2920, `src/shell/for-powershell.ts`): `run_command` and `shell` run `a && b`, `a || b`,
+  `2>/dev/null`, `| head`, `| tail`, `| grep`, `| wc -l`, `ls -la`, `find -name`, `curl -s`, `mkdir -p`, `which` as the PowerShell they mean. Only forms
+  that cannot work in Windows PowerShell 5.1 are rewritten; quoted text (an `ssh` line), valid PowerShell, anything unsure and anything that
+  deletes stay as written, and the guards judge the model's own line. A failure says what ran. Text tests everywhere; chains, pipes, listings and searches in the real
+  PowerShell 5.1 on GitHub's Windows machine; not yet counted on the owner's PC, where a quarter of all commands had failed.
+- Work of several parts, live (`npm run eval:work:live`, E-2920..E-2926): eleven jobs on real free models, each on a fresh IMPEX: a report from
+  a sales file, an invoice, a dead link, three things at once, a business pack, a trip plan, a program, a correction, a decision from an
+  earlier conversation, a scheduled job that then runs; a website, a web app and a win-back mail run only by name. Results and what they
+  showed: `docs/evals/work-live-2026-12-31.md`. Not in `npm run check`.
 - Execution engine (ADR-0095, `docs/decisions/0095-execution-engine-gaps.md`, matrix
   `docs/audit/2026-12-02-execution-engine-capability-matrix.md`): messages sent while a task runs join it (`POST /v1/steer`,
   `STEER_PREFIX`/`withoutSteer` in `src/brain/steer.ts`; late ones come back as `unanswered`); conversations can be renamed,
