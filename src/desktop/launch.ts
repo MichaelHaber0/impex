@@ -14,8 +14,9 @@ export const DESKTOP_APP_DIR = path.resolve(import.meta.dirname, "electron");
 /** How to start the desktop app: the program and its arguments, or undefined without Electron. */
 export function desktopCommand(o: { electron?: string | undefined; node?: string; wake?: boolean; hidden?: boolean; root?: string; platform?: NodeJS.Platform } = {}): { file: string; args: string[] } | undefined {
   const flags = [...(o.wake ? ["--wake"] : []), ...(o.hidden ? ["--hidden"] : [])];
-  if ((o.platform ?? process.platform) === "darwin") { // the downloaded Mac app is its own Electron (ADR-0445)
-    const mac = installedAt(o.root ?? path.resolve(import.meta.dirname, "../.."), "darwin");
+  const platform = o.platform ?? process.platform;
+  if (platform === "darwin" || platform === "linux") { // the downloaded Mac app (ADR-0445) or Linux app (ADR-0500) is its own Electron
+    const mac = installedAt(o.root ?? path.resolve(import.meta.dirname, "../.."), platform);
     if (mac) return { file: mac.launcher, args: flags };
   }
   const exe = "electron" in o ? o.electron : electronExecutable();

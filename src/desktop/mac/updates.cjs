@@ -1,4 +1,4 @@
-// The files of an IMPEX installed on a Mac and how they change (ADR-0445): what src/desktop/app/Updates.cs does on Windows (ADR-0412), with
+// The files of an IMPEX installed on a Mac (ADR-0445) or on Linux (ADR-0500) and how they change: what src/desktop/app/Updates.cs does on Windows (ADR-0412), with
 // the same journal, so an update that is cut off ends in the old or the new version. No Electron in here: the tests run it on any system.
 // The person's own files (.env, data, workspace) lie beside the program's in `app` and are never in a package.
 "use strict";
@@ -27,8 +27,10 @@ function newer(a, b) {
 const exists = (p) => { try { fs.lstatSync(p); return true; } catch { return false; } };
 const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return undefined; } }; // damaged: everything is fetched again
 
-/** `home`: the folder it is installed in. `step` runs before every change of a file (the test cuts the power there). */
-function createUpdates({ home, trust, arch = process.arch, fetch = globalThis.fetch, step = () => {} }) {
+/** `home`: the folder it is installed in. `kind`: "mac" or "linux", each with a manifest of its own in the same release. `step` runs before
+ *  every change of a file (the test cuts the power there). */
+function createUpdates({ home, trust, kind = "mac", arch = process.arch, fetch = globalThis.fetch, step = () => {} }) {
+  if (kind !== "mac" && kind !== "linux") throw new Error(`no such kind of app: ${kind}`);
   const at = (...p) => path.join(home, ...p);
   const [app, next, old, saved] = ["app", "next", "old", "saved"].map((n) => at(n));
   const stateFile = at("state.json"), changeFile = at("change.json");
@@ -55,13 +57,13 @@ function createUpdates({ home, trust, arch = process.arch, fetch = globalThis.fe
   /** The newest release, proven to be IMPEX's: `{ version, parts }` for this Mac. */
   async function newest(ms) {
     for (let again = 1; ; again--) {
-      const manifest = await get(`${trust.feed}/manifest-mac.json`, ms);
-      const proof = (await get(`${trust.feed}/manifest-mac.sigstore.json`, ms)).toString("utf8");
+      const manifest = await get(`${trust.feed}/manifest-${kind}.json`, ms);
+      const proof = (await get(`${trust.feed}/manifest-${kind}.sigstore.json`, ms)).toString("utf8");
       try { check(manifest, proof, trust); } catch (e) { if (again > 0) continue; throw e; } // a release that came out between the two downloads
       const r = JSON.parse(manifest.toString("utf8"));
-      if (r.product !== "impex-mac" || !/^\d+\.\d+\.\d+$/.test(r.version)) throw new NotFromImpex("it is another product");
+      if (r.product !== `impex-${kind}` || !/^\d+\.\d+\.\d+$/.test(r.version)) throw new NotFromImpex("it is another product");
       const parts = r.parts[arch];
-      if (!parts) throw new Error(`There is no IMPEX for this Mac's chip (${arch}).`);
+      if (!parts) throw new Error(`There is no IMPEX for this computer's chip (${arch}).`);
       for (const p of parts) {
         if (!/^[a-z]+$/.test(p.name)) throw new NotFromImpex(`a package is called ${p.name}`);
         for (const e of p.entries) if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(e) || THEIRS.includes(e.toLowerCase())) throw new NotFromImpex(`it would change ${e}`);

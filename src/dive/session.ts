@@ -363,7 +363,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     handsGone = why;
     parts.logger.warn("dive_hands_failed", { detail: why.slice(0, 300) });
     acting?.abort();
-    say({ t: "note", text: `The ${hands?.mac ? "Mac" : "Windows"} helper ${when}. Without it I ${hands ? "can't use the mouse and keyboard, and I " : ""}don't look at the screen, because I couldn't tell whether your passwords are on it. Close and open me to try again.` });
+    say({ t: "note", text: `The ${hands?.mac ? "Mac" : hands?.linux ? "Linux" : "Windows"} helper ${when}. Without it I ${hands ? "can't use the mouse and keyboard, and I " : ""}don't look at the screen, because I couldn't tell whether your passwords are on it. Close and open me to try again.` });
     isUp();
   }
   const revived: number[] = [];
@@ -1366,7 +1366,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const setup: BrainSetup = {
       hands: withHands, speed: settings.modelSpeed,
       instructions: divePrompt({
-        hands: withHands, ...(hands?.mac ? { mac: true } : {}), asks: settings.asks !== false, pictures: mode === "live", ...(mode === "live" && thinks() ? { thinks: true } : {}), screens: count(), now: new Date(now()), notes: settings.memory ? parts.store.notes() : [],
+        hands: withHands, ...(hands?.mac ? { mac: true } : {}), ...(hands?.linux ? { linux: true } : {}), asks: settings.asks !== false, pictures: mode === "live", ...(mode === "live" && thinks() ? { thinks: true } : {}), screens: count(), now: new Date(now()), notes: settings.memory ? parts.store.notes() : [],
         instructions: [settings.instructions, ...(parts.rules?.() ?? []).slice(0, 12)].filter(Boolean).join("\n"),
         ...(typeof handsOrWhy === "string" ? { noHands: handsOrWhy } : {}),
       }),
