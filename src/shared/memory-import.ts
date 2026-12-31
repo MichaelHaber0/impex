@@ -92,7 +92,9 @@ function aboutThem(line: string): string {
   if (/^i(?=[ ,'’])/i.test(line)) return ofThem(line);
   if (/^my /i.test(line)) return /\b(?:i|me|my|mine|we|us|our)\b/i.test(line.slice(3)) ? `The user wrote: “${line}”` : `The user's ${line.slice(3)}`;
   if (/^user(?=['’]s\b|\b)/i.test(line)) return `The ${line[0]!.toLowerCase()}${line.slice(1)}`;
-  if (/^(?:she|he)\b/i.test(line)) return line.replace(/^\S+/, "The user");
+  const short = /^(?:she|he)['’](s|ll|d) (.+)$/i.exec(line); // "She's a teacher": the verb is in the first word
+  if (short) return `The user ${short[1]!.toLowerCase() === "ll" ? "will" : short[1]!.toLowerCase() === "d" ? "would" : /^(?:got|been)\b/i.test(short[2]!) ? "has" : "is"} ${short[2]}`;
+  if (/^(?:she|he) /i.test(line)) return line.replace(/^\S+/, "The user");
   return NO_SUBJECT.test(line) ? `The user ${line[0]!.toLowerCase()}${line.slice(1)}` : line;
 }
 export interface ReadsBrought { /** They pasted it where only such a list goes (the Memory page): it is one, with or without its first line. */ loose?: boolean }

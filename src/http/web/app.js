@@ -1636,10 +1636,18 @@ async function memoryImportCard(page, view) {
   const said = el("p", "why said", S.brought || "Passwords, card, account and ID numbers are left out, and so is anything that would tell IMPEX what it may do without asking.");
   said.id = "memory-import-said";
   said.setAttribute("role", "status");
+  // One request at a time. What was refused stays in the box: "paste it in two parts" needs the text to be there still.
   const send = async (body, busy) => {
-    go.disabled = true;
+    const buttons = [...row.querySelectorAll("button")];
+    if (buttons.some((b) => b.disabled)) return;
+    for (const b of buttons) b.disabled = true;
     go.textContent = busy;
-    try { S.brought = (await api("/v1/memory/import", body)).said; } catch (e) { S.brought = e.message; }
+    try { S.brought = (await api("/v1/memory/import", body)).said; } catch (e) {
+      said.textContent = e.message;
+      go.textContent = "Import";
+      for (const b of buttons) b.disabled = false;
+      return;
+    }
     await renderView(view);
     refreshState();
   };
