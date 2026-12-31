@@ -59,7 +59,10 @@ export function inView(items: readonly Listed[]): View {
   // Answers without a group around them can be told as one set over the whole page: so many, or the same one twice, are no single question.
   for (const g of counted(radios.filter(({ f }) => told(f)))) {
     const names = g.map((i) => items[i]!.name.trim()).filter(Boolean);
-    (items[g[0]!]!.size! > 5 || new Set(names).size < names.length ? loose : sure).push(...g.map((i) => ({ i, f: items[i]! })));
+    // A real page can hold each choice twice, once out of sight ("1 of 8" for four in view, tests.com, E-2689): what counts is how many stand there.
+    // One alone of so many is the rest of a question at the edge of the screen: it says nothing yet, and it must not hold a scroll back.
+    if (g.length < 2 && items[g[0]!]!.size! > 5) continue;
+    (g.length > 5 || new Set(names).size < names.length ? loose : sure).push(...g.map((i) => ({ i, f: items[i]! })));
   }
   // A field nobody names can be the search box of the page.
   const written = known.filter(({ f }) => f.type === "Edit" || f.type === "ComboBox"), named = written.filter(({ f }) => f.name.trim());

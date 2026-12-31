@@ -81,3 +81,11 @@ test("the list of questions outlives scrolling: seen twice counts once, and an a
   const nameless = createSheet();
   assert.deepEqual([nameless.see([radio(50, 100), radio(50, 130)].map((r, i) => ({ ...r, pos: i + 1, size: 2 }))).open, nameless.found], [[0, 1], 0], "without names for the fields only what is in view is known");
 });
+
+test("each choice twice on the page, one copy out of sight: four in view of eight are one question (E-2689)", () => {
+  const page = [0, 1, 2].flatMap((q) => [0, 1, 2, 3].map((a) => ({ ...radio(82, 500 + q * 210 + a * 25, false, `${"abcd"[a]}. ${q * 4 + a}`), pos: a + 1, size: 8, id: `q${q}${a}` })));
+  const v = inView(page);
+  assert.deepEqual([v.questions.length, v.open.length, v.maybe, v.unsure], [3, 12, [], false]);
+  const edge = inView([{ ...radio(82, 13, false, "d. 205"), pos: 4, size: 8, id: "p3" }, ...page, { ...radio(82, 991, false, "a. 17"), pos: 1, size: 8, id: "n0" }]);
+  assert.deepEqual([edge.questions.length, edge.maybe, edge.unsure], [3, [], false], "one left over at each edge says nothing and holds no scroll back");
+});

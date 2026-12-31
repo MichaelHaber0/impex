@@ -190,7 +190,7 @@ import { noLinuxHands } from "./dive/linux/apps.ts";
 import { createLiveBrain } from "./dive/live.ts";
 import { standingRule } from "./dive/policy.ts";
 import { createPrivateBrain } from "./dive/private.ts";
-import { createTeacher } from "./dive/learn.ts";
+import { createFinder, createTeacher } from "./dive/learn.ts";
 import { createThinker } from "./dive/think.ts";
 import { createPictureMaker } from "./dive/picture.ts";
 import { createDiveStore } from "./dive/store.ts";
@@ -2301,6 +2301,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       async read(url, signal) { const page = await fetchUrl.run({ url, maxChars: 5000 }, { signal, fetch: overrides.fetch ?? fetch, now }); return typeof page === "string" ? page : page.failed ? "" : page.text; },
       complete: (req) => router.complete(req),
     }, knowledge, now),
+    find: createFinder({
+      search: (query, signal) => searchUrls(webSearch, query, 5, { signal, fetch: overrides.fetch ?? fetch, now }),
+      async read(url, signal) { const page = await fetchUrl.run({ url, maxChars: 5000 }, { signal, fetch: overrides.fetch ?? fetch, now }); return typeof page === "string" ? page : page.failed ? "" : page.text; },
+      complete: (req) => router.complete(req),
+    }),
     think: createThinker((req) => router.complete(req)),
     picture: createPictureMaker({ fetch: overrides.fetch ?? fetch }),
     humanize: (text, signal, secret, keep) => humanize(humanAsk("dive", secret), text, { signal, keep }),

@@ -106,6 +106,8 @@ public static class ImpexHands
     // ---------- state ----------
     static volatile bool armed, stopped, taken, watching = true;
     static int speed = 1; // 0 deliberate, 1 balanced, 2 fast
+    static bool person = false; // letters come as from somebody's fingers
+    static readonly Random finger = new Random();
     static HashSet<uint> own = new HashSet<uint>();
     static IntPtr lastOutside = IntPtr.Zero; // the last window in front that is not IMPEX's
     static long lastUser; // when the user last moved or typed (Stopwatch ticks)
@@ -1274,13 +1276,15 @@ public static class ImpexHands
             foreach (object l in (IEnumerable)result.GetProperty("Lines").GetValue(read, null))
             {
                 double left = double.MaxValue, top = double.MaxValue, right = 0, bottom = 0;
+                var each = new List<Dictionary<string, object>>(); // every word with its own place: a circle goes around one word, not its neighbour
                 foreach (object word in (IEnumerable)aLine.GetProperty("Words").GetValue(l, null))
                 {
                     object r = aWord.GetProperty("BoundingRect").GetValue(word, null);
                     Func<string, double> of = delegate(string n) { return Convert.ToDouble(r.GetType().GetProperty(n).GetValue(r, null)); };
                     left = Math.Min(left, of("X")); top = Math.Min(top, of("Y")); right = Math.Max(right, of("X") + of("Width")); bottom = Math.Max(bottom, of("Y") + of("Height"));
+                    if (each.Count < 60) each.Add(Map("text", Cut(Clean((string)aWord.GetProperty("Text").GetValue(word, null)), 60), "x", x + (int)(of("X") / k), "y", y + (int)(of("Y") / k), "w", (int)(of("Width") / k), "h", (int)(of("Height") / k)));
                 }
-                if (right > left) list.Add(Map("text", Cut(Clean((string)aLine.GetProperty("Text").GetValue(l, null)), 300), "x", x + (int)(left / k), "y", y + (int)(top / k), "w", (int)((right - left) / k), "h", (int)((bottom - top) / k)));
+                if (right > left) list.Add(Map("words", each, "text", Cut(Clean((string)aLine.GetProperty("Text").GetValue(l, null)), 300), "x", x + (int)(left / k), "y", y + (int)(top / k), "w", (int)((right - left) / k), "h", (int)((bottom - top) / k)));
             }
             return list;
         }
@@ -1533,6 +1537,7 @@ public static class ImpexHands
             case "arm":
                 own = Pids(m);
                 speed = Str(m, "speed") == "deliberate" ? 0 : Str(m, "speed") == "fast" ? 2 : 1;
+                person = Str(m, "typing") == "person";
                 taken = false; stopped = false; armed = true;
                 if (apps == null) WarmUp();
                 if (apps == null) { apps = new List<KeyValuePair<string, string>>(); ThreadPool.QueueUserWorkItem(delegate(object o) { apps = InStartMenu(); }); }
@@ -1642,7 +1647,9 @@ public static class ImpexHands
                     else Send(Letter(c, 0), Letter(c, KEY_UP));
                     done++;
                     // Some programs lose letters that come faster than they draw.
-                    if (speed == 0) Thread.Sleep(30); else if (speed == 1 && text.Length < 400) Thread.Sleep(8); else if (done % 12 == 0) Thread.Sleep(10);
+                    // About five letters a second, never two alike, a breath after a sentence (owner, 2026-12-30: "like a normal human (normal speed)").
+                    if (person && !code) Pause(110 + finger.Next(130) + (c == '\n' || ((c == '.' || c == '?' || c == '!' || c == ',') && done < text.Length) ? 180 + finger.Next(220) : 0));
+                    else if (speed == 0) Thread.Sleep(30); else if (speed == 1 && text.Length < 400) Thread.Sleep(8); else if (done % 12 == 0) Thread.Sleep(10);
                 }
                 return Map("typed", done);
             }

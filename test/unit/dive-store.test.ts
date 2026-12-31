@@ -36,3 +36,11 @@ test("notes: kept once, never a password, none while memory is off, all gone on 
   assert.equal(store.forgetAll(), 1);
   assert.deepEqual(store.notes(), []);
 });
+
+test("it types like a person unless the user wants it quick, and both helpers know the setting", () => {
+  const dir = folder(), store = createDiveStore(dir);
+  assert.equal(store.settings().typing, "person");
+  store.change({ typing: "quick" });
+  assert.equal(createDiveStore(dir).settings().typing, "quick");
+  for (const f of ["src/dive/windows/Hands.cs", "src/dive/mac/Hands.swift"]) assert.match(fs.readFileSync(f, "utf8"), /"typing"\) == "person"/, f);
+});
