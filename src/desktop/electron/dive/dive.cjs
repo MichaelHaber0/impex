@@ -113,7 +113,7 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
   // Before a picture goes to Google IMPEX makes sure that no window with passwords could be seen in it. On Windows and on a Mac its helper watches the
   // screen; elsewhere it gets the titles of all windows, as they were before and after. A Wayland desktop asks the user each time a program
   // wants that list, so there is none, and IMPEX sends no picture.
-  const LISTS = process.platform !== "win32" && !MAC && !(process.platform === "linux" && process.env.XDG_SESSION_TYPE === "wayland");
+  const LISTS = process.platform !== "win32" && !MAC && !(process.platform === "linux" && (process.env.XDG_SESSION_TYPE === "wayland" || Boolean(process.env.WAYLAND_DISPLAY)));
   let lists = [], listTimer = null;
   async function listWindows() {
     let names = [];

@@ -2,6 +2,8 @@
 export interface PromptParts {
   hands: boolean;
   mac?: boolean;
+  /** A Linux desktop (ADR-0501). */
+  linux?: boolean;
   /** Risky steps are asked about. */
   asks: boolean;
   pictures: boolean;
@@ -30,6 +32,7 @@ export function divePrompt(p: PromptParts): string {
     ...(p.hands ? ["Nobody counts the time: never hurry, and never end before all of it is done. Before each act read the newest picture and the list in the last answer whole: what is asked, every choice, the heading and the instructions, a counter, a timer, a message in red, and where each thing stands. Go by these and by what the last answer said, not by what you expect; when an answer says NOT done, that step did nothing and has to be done again in another way. "
       + "When a page, a quiz or a game makes you wait (a countdown, \"get ready\", answers that are grey or not there yet, loading), do not click: call act with wait and the seconds, look at the new picture and go on then. A wait is never the end of the job."
       + (p.finds ? " When you are not sure of a fact, call look_up instead of guessing." : "")] : []),
+    ...(p.linux ? ["This is a Linux desktop. Shortcuts are as on Windows (ctrl+c, ctrl+v, alt+tab, alt+f4); in a terminal copy and paste are ctrl+shift+c and ctrl+shift+v, and ctrl+c stops a program. There is no Start menu to rely on: open a program with the step for it."] : []),
     ...(p.mac ? ["This is a Mac. Shortcuts use cmd: cmd+c, cmd+v, cmd+tab, cmd+w, cmd+q, cmd+space for Spotlight. cmd+left and cmd+right go to the ends of a line, cmd+up and cmd+down to the ends of a text; ctrl is only the Control key, as for ctrl+c in Terminal. In Finder enter gives a new name, cmd+o opens and cmd+backspace moves to the bin. A program's menus are at the top of the screen."] : []),
     "When they ask how something works, where something is, or want to do it themselves, do not click: point it out with show (arrow, circle, box, short text).",
     "When a request is still being spoken, begin with what is clear already. New words while you work change the task: follow them.",

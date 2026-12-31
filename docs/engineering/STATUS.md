@@ -25,7 +25,7 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
   The real window, IMPEX Dive with real hands, and the browser on a real Windows (jobs `window`, `dive`, `browser`): green. The last release has the same checks on its own commit (PR 400).
 - Skipped on Linux: what needs a real Windows (`.cmd` shim, account sealer, PowerShell). Skipped on Windows: mostly tests that need symbolic links (E-11, E-403, E-432, E-437, E-441) or Linux's `/proc`.
 - CI: `check.yml` (Linux) on every pull request and push to `main`; `windows.yml` on pushes to `main` and on pull requests that touch
-  Windows-sensitive code; `pc-app.yml` builds and tries the downloads for Windows and Mac; `store-app.yml` the package for the Microsoft Store; `opencode-review.yml` comments and never blocks.
+  Windows-sensitive code; `pc-app.yml` builds and tries the downloads for Windows, Mac and Linux; `linux.yml` tries Dive's hands on a Linux screen; `store-app.yml` the package for the Microsoft Store; `opencode-review.yml` comments and never blocks.
 
 ## Benchmark baseline (2026-12-13, main a1ed6ad + benchmark; details `docs/benchmark/RESULTS.md`, gates `docs/benchmark/GATES.md`)
 - `npm run benchmark`: 368 cases, weighted 90.8 with the live record (92.5 over measured cases; mocked only 85.3 / 95.5). Target 95, each category 90: not met.
@@ -41,7 +41,7 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
 ## What runs where (2026-12-29 06:31 UTC, from the deploy reports)
 | Where | Runs | Since (UTC) | Way back |
 |-|-|-|-|
-| Owner's PC (folder `impex-core` on the Desktop; Node 24.24) | main with e0fb791c (PRs 430, 431, 432, 435, 436, 437, 438, 439) once its checkout is moved after this merge; 035867d4 (PR 438) until then | 2026-12-31 | quit the window, `git reset --hard 035867d4` in that folder, start again. Copies of `.env` and `data/`: the `pc-predeploy-…` folders in the PC's backups folder |
+| Owner's PC (folder `impex-core` on the Desktop; Node 24.24) | main with 778963cf (PRs 430, 431, 432, 435, 436, 437, 438) once its checkout is moved after this merge; 1bfd82e7 (PR 435) until then | 2026-12-30 | quit the window, `git reset --hard 7579f769` in that folder, start again. Copies of `.env` and `data/`: the `pc-predeploy-…` folders in the PC's backups folder |
 | Server, owner's agent (`impex.service`) | 8e93032e | 2026-12-29 06:27 | the updater: name 554c9b5e again |
 | Server, public iMessage line and its broker | 16ded802 | 2026-12-28 02:27 | `"line"` on 3ffa90ee in `deploy/live.json`, by the updater |
 | Server, public website (`impex-public.service`) | 3ffa90ee | 2026-12-28 00:32 | the updater, back to 100f8bcd |

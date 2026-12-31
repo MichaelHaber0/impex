@@ -186,6 +186,7 @@ import { createDive, type Dive } from "./dive/dive.ts";
 import { humanize, type Ask } from "./humanize/humanize.ts";
 import { humanizeTool, WRITING_DESCRIPTION, WRITING_GROUP } from "./humanize/tool.ts";
 import { startHands, type HandsEvent } from "./dive/hands.ts";
+import { noLinuxHands } from "./dive/linux/apps.ts";
 import { createLiveBrain } from "./dive/live.ts";
 import { standingRule } from "./dive/policy.ts";
 import { createPrivateBrain } from "./dive/private.ts";
@@ -2244,8 +2245,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
 
   // IMPEX Dive (ADR-0393). Its live model is no chat completion, so it is asked directly; every other model goes through the router.
   const liveKey = () => (registry.has("gemini") ? freeOn.find((p) => p.id === "gemini" && p.apiKey) : undefined);
-  const diveHere = platform === "win32" || platform === "darwin";
-  const noHands = pcOn || macOn ? undefined : diveHere ? "computer control is off: IMPEX_PC_CONTROL=on in .env" : "the mouse and keyboard work only on Windows and on a Mac";
+  // On Linux (ADR-0501) its mouse, keyboard and reader need an X11 desktop; a server has none, and Wayland lets no program do that.
+  const linuxDesk = platform === "linux" && !onServerHere, noLinux = linuxDesk ? noLinuxHands() : "a server has no desktop";
+  const diveHere = platform === "win32" || platform === "darwin" || (linuxDesk && !noLinux);
+  const linuxDive = linuxDesk && !noLinux && config.pcControl;
+  const noHands = pcOn || macOn || linuxDive ? undefined : diveHere ? "computer control is off: IMPEX_PC_CONTROL=on in .env" : platform === "linux" ? noLinux : "the mouse and keyboard work only on Windows, on a Mac and on Linux";
   const dive = createDive({
     store: diveWithoutQuestions(createDiveStore(config.dataDir, { now, asksByDefault: () => autonomy() !== "full", warn: (detail) => logger.warn("dive_file", { detail }) }), guardrails.off),
     logger, now, autonomy, halted: () => halt.refusal("tool"), unsaid: (text) => safeword.clean(text),
@@ -2425,7 +2429,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     has: {
       gmail: Boolean(app.gmail), telegram: Boolean(config.secrets.telegramToken), sms: Boolean(config.secrets.twilio),
       groq: Boolean(config.secrets.groqApiKey), openai: Boolean(config.secrets.openaiApiKey), elevenlabs: Boolean(config.secrets.elevenLabsApiKey),
-      calendarFeed: Boolean(config.calendarIcs), pcControl: pcOn || macOn, dive: pcOn || macOn, browser: true, selfEdit: selfOn,
+      calendarFeed: Boolean(config.calendarIcs), pcControl: pcOn || macOn, dive: pcOn || macOn || linuxDive, browser: true, selfEdit: selfOn,
       publicServer: Boolean(process.env.IMPEX_PUBLIC_URL?.trim()), publishing: Boolean(app.tools.get("site_publish")),
       whatsapp: false,
     },
