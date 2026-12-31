@@ -64,7 +64,7 @@ export function needsFromHim(answer: string, done = false): boolean {
 
 const LAST_WORDS = 400;
 /** Where a question to him stands in an answer of any length: in its last sentences. The first piece of a cut may have lost its beginning. */
-export const lastSentences = (answer: string): string[] => { const t = answer.trim(); return t.length <= LAST_WORDS ? sentences(t) : sentences(t.slice(-LAST_WORDS)).slice(1); };
+export const lastSentences = (answer: string): string[] => { const t = answer.trim(); if (t.length <= LAST_WORDS) return sentences(t); const tail = sentences(t.slice(-LAST_WORDS)); return tail.length > 1 ? tail.slice(1) : tail; }; // one long sentence is all there is (E-2748)
 /** "What should I do next?", "the menu or the levels first?": the order of the work is IMPEX's own. "If you share your budget, I can ..." is an offer. */
 const ITS_OWN_ORDER = /\b(?:next|first|(?:start|begin|continue|proceed|go on|carry on)(?:ing)?|move on)\b|^\W*if you\b/i;
 /**

@@ -109,7 +109,7 @@ const HIS_SAY = new RegExp([
   String.raw`\bshow (?:(?:it|this|that|them|these|those) )?(?:to )?me\b[^.!?\n]{0,60} (?:first|before)\b`,
 ].join("|"), "i");
 /** "Don't ask me again", "no need to check with me": the opposite. */
-const NO_SAY = /\b(?:do\s?n['’]?t|do not|no need to|never|not|need\s?n['’]?t|stop) (?:\w+ ){0,2}?(?:ask|wait for|check with|confirm with|consult|show) me\b[^.!?\n]{0,40}/gi;
+const NO_SAY = /\b(?:do\s?n['’]?t|do not|no need to|never|not|need\s?n['’]?t|stop) (?:\w+ ){0,2}?(?:ask|wait for|check with|confirm with|consult|show) me\b(?:(?!\b(?:but|except|unless|only)\b)[^.!?,;\n]){0,40}/gi; // within its clause: "don't ask me for every file; ask me before you delete" keeps his say (E-2748)
 /** "Tell Sam to ask me about it": that is Sam's to do. */
 const TOLD = /\b(?:tell|ask|text|message|e-?mail|remind|get|have|want|need) (?!(?:me|you|it|this|that|to|and|but)\b)[^\s.,;!?]{1,40}(?: [^\s.,;!?]{1,40})? (?:to|if|whether) (?:\w+ ){0,2}?(?:ask|check with|wait for|consult|show) me\b/gi;
 export const wantsASay = (said: string): boolean => HIS_SAY.test(said.replace(/\s+/g, " ").replace(NO_SAY, " ").replace(TOLD, " "));

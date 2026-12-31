@@ -104,3 +104,21 @@ test("E-2740: a job that comes round again within the hour is not pushed: its ne
   assert.equal(r.status, "incomplete");
   assert.equal(t.pushes(), 0);
 });
+
+// E-2748 (the automatic review of PR 440): two ways a question that is his was still pushed past.
+test("E-2748: \"don't ask me for every file; ask me before you delete\" keeps his say on the delete", async () => {
+  const { wantsASay } = await import("../../src/brain/hesitation.ts");
+  for (const said of ["Don't ask me for every file; ask me before you delete the folder", "Don't ask me for every file, but ask me before you delete the folder", "dont ask me again but ask me before you delete anything"]) assert.equal(wantsASay(said), true, said);
+  for (const said of ["Don't ask me again, just delete the folder", "No need to check with me about the names"]) assert.equal(wantsASay(said), false, said);
+});
+
+test("E-2748: a long answer whose last 400 characters are one single question still ends asking him", async () => {
+  const { endsAskingHim, lastSentences } = await import("../../src/shared/his-answer.ts");
+  const long = "Here are the flights I found for you: " + Array.from({ length: 40 }, (_, i) => `flight ${i} at ${i}:00 for ${100 + i} dollars`).join(", ") + ", so which one of these should I book for you?";
+  assert.equal(lastSentences(long).length, 1);
+  assert.equal(endsAskingHim(long), true);
+  const t0 = process.hrtime.bigint();
+  for (const said of ["don't ask me " + "word ".repeat(20_000), "never show me " + ", ".repeat(20_000)]) wantsASay(said);
+  assert.ok(Number(process.hrtime.bigint() - t0) / 1e6 < 2_000, "hostile length costs no time");
+  async function wantsASay(said: string) { return (await import("../../src/brain/hesitation.ts")).wantsASay(said); }
+});
