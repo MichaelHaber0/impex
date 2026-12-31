@@ -31,6 +31,15 @@ Only general words of the job go to the web search. The settings show what it le
 **Drawing.** For a realistic drawing it has the free picture service make a picture from a few words, then draws it with the mouse, stroke by stroke, one to three minutes. Leave a large empty canvas free. Move the mouse to
 interrupt it; it goes on where it stopped. Black pencil only for now, and no real people by name: the picture service forbids that.
 
+## It looks things up
+When Dive is not sure of a fact it asks the web and gets a short answer back (`look_up`). In Live the question goes out as Dive wrote it; in Private only general words do, without names or numbers from your screen. Nothing is looked up while a password can be seen.
+
+## It takes its time
+Nobody counts the time. Dive reads the screen and the list of what is on it before each step, waits when a page makes it wait (a countdown, answers that open after two seconds), and after each click on an answer it asks the window whether that answer is really chosen. A click that chose nothing counts as not done.
+It types like a person, about five letters a second. Settings, "Typing": "As fast as it goes" switches that off.
+A circle or box around a word is put where that word is read on the screen.
+When Google's live model gives no sign in the middle of a job, Dive pushes it after 10 seconds and begins a new talk after 12 more. If that brings no sign either (about 40 seconds in all), the other model goes on with the job from the window's list of controls, and Google's takes it back a minute later. On a real practice test Google was silent for one to two minutes at a time; why is not known.
+
 ## It always tries
 Dive does not answer "I can't" before it really tried: IMPEX sends it back to work twice, with other ways. It does the whole job, checks it and improves what is weak, but sends, buys and deletes nothing you did not ask for. If something did not work in
 the end, it says so and why.
