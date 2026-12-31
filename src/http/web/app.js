@@ -1953,6 +1953,29 @@ async function renderView(view) {
 
   if (view === "connections") {
     const page = pageHead(root, "Connectors", "Connect a Google account, a hosted MCP connector, or an HTTPS API. You can also ask IMPEX to connect from chat.");
+    // His accounts in one place (ADR-0514, E-2855): who is signed in, how, what he allowed, when it last worked. The buttons below change them.
+    if (o.accounts?.length) {
+      page.appendChild(el("h3", "", "Your accounts"));
+      const acc = el("div", "list");
+      const HOW = { oauth: "signed in at the service", api_key: "with your key", connector: "connector", browser_session: "in IMPEX's browser" };
+      const MAY = { api_key: "what your key allows", connector: "what you allowed on its page, if it asked", browser_session: "what you can do there yourself" };
+      const TONE = { connected: ["working", "ok"], unverified: ["not proven yet", "warn"], needs_sign_in: ["sign in needed", "warn"], locked: ["vault locked", "warn"], error: ["not working", "bad"] };
+      // `health` and `permissions` are mostly written for the model (they name its tools): here the state is said to him (E-2869). Only a
+      // connection that waits for his sign-in already says it in words for him (`needs` in the connection manager).
+      const now = (a) => a.status === "needs_sign_in" ? (a.id === "google" ? "Google no longer accepts the sign-in" : a.id.startsWith("gmail:") ? "Google no longer accepts the sign-in: ask IMPEX in the chat to add this Gmail account again" : a.health)
+        : a.status === "locked" ? "unlock the vault to use it" : a.status === "error" ? "its row below says why"
+        : a.lastRefusedAt ? "a permission was missing for the last request" : a.status === "unverified" ? "no request has worked yet since it was set up" : "";
+      for (const a of o.accounts) {
+        const acts = [];
+        // "setup" would answer that Google is connected: the sign-in is kept until the new one is there. "reconnect" asks for the same permissions again (E-2867).
+        if (a.id === "google" && a.status === "needs_sign_in") acts.push(["Sign in again", "go", () => beginSetup({ action: "reconnect", id: "google" })]);
+        if (a.id === "google" && (a.status === "connected" || a.status === "unverified") && !a.capabilities.some((c) => /youtube/i.test(c))) acts.push(["Add YouTube", "", () => beginSetup({ name: "youtube" })]);
+        const may = MAY[a.method] || a.permissions.join("; ");
+        const facts = [HOW[a.method] || a.method, may ? "allowed: " + may : "", a.lastOkAt ? "last worked " + new Date(a.lastOkAt).toLocaleString() : "", now(a)].filter(Boolean).join(" · ");
+        acc.appendChild(item(a.service + (a.isDefault ? " (default)" : ""), a.identity ? "Signed in as " + a.identity : "Who is signed in: not known", facts, TONE[a.status] || [a.status, "warn"], acts));
+      }
+      page.appendChild(acc);
+    }
     // His phone by iMessage (ADR-0519): link the number with a code texted from the phone, test, disconnect. The sender is the IMPEX number.
     const im = el("details", "tile");
     im.appendChild(el("summary", "", "iMessage reminders"));
