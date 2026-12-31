@@ -303,6 +303,14 @@ test("E-2826: what IMPEX kept, Dive finds; what Dive found out, IMPEX finds; Div
   assert.match(forImpex, /Crop a picture in Paint — Windows Paint; skill; TESTED, confidence 95\/100; learned 2026-12-31 by Dive/);
   assert.match(forImpex, /Sources: — \(seen on the screen while doing it, 2026-12-31\)/);
   assert.equal(dive.found({ title: "x", subject: "y", what: "password hunter2", worked: true }).id, undefined);
+  // What Dive only says, with nothing seen on the screen, is kept without a try: it has earned nothing yet.
+  const said = dive.found({ title: "How to sort photos by date", subject: "sort photos by date", what: "How Dive did this with mouse and keyboard on the screen, noted in its own words without a result seen on the screen.", how: "Click the column with the date twice." });
+  assert.ok(said.id);
+  assert.equal(s.store.get(said.id!)!.trials, undefined);
+  assert.notEqual(s.store.standing(s.store.get(said.id!)!), "tested");
+  const shown = dive.found({ title: "How to rotate a picture in Paint", subject: "rotate a picture in Paint", what: "How Dive did this with mouse and keyboard on the screen, noted in its own words after the window showed the result.", how: "Image group, Rotate, Rotate right 90.", worked: true });
+  assert.equal(s.store.standing(s.store.get(shown.id!)!), "tested");
+  assert.equal(s.store.get(shown.id!)!.by, "dive");
 
   // The teacher: the first job searches, reads and asks a model; the same job again costs nothing.
   const calls = { search: 0, read: 0, complete: 0 };

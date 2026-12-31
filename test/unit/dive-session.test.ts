@@ -2932,3 +2932,33 @@ test("keys on a step that types: select all goes before the text and only in a f
   assert.deepEqual(did().filter((x) => /^(?:keys|type)/.test(x)), []);
   assert.match(await answer({ do: "type", text: "x", keys: "backspace" }), /NOT done[^\n]*cannot begin with backspace or delete/);
 });
+
+test("what Dive keeps for itself after doing something is offered to the knowledge it shares with IMPEX; a refused lesson, memory off or a password in view offer nothing (ADR-0509)", async (t) => {
+  const offered: Array<{ task: string; how: string; shown: boolean; secret: boolean }> = [];
+  const d = start(t, { settings: { asks: false }, parts: { found: (task, how, o) => { offered.push({ task, how, ...o }); } } });
+  const ev = d.brains[0]!.ev, learn = (args: object) => ev.call({ id: "l", name: "learn", args });
+  ev.ready();
+  d.session.from({ t: "text", text: "crop a picture in Paint" });
+  assert.match(String((await learn({ task: "crop a picture in Paint", worked: "Select tool, drag a rectangle over the part to keep, then Crop in the Image group." })).result), /Kept/);
+  assert.equal(offered.length, 1);
+  assert.equal(offered[0]!.task, "crop a picture in Paint");
+  assert.match(offered[0]!.how, /Select tool/);
+  assert.equal(offered[0]!.shown, false, "nothing was clicked in this job: it is what Dive says, not what the window showed");
+  // What Dive's own store refuses never reaches the shared one.
+  assert.ok((await learn({ task: "win a game of chess", worked: "log in with the key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789" })).error);
+  d.store.change({ memory: false });
+  assert.ok((await learn({ task: "sort photos by date", worked: "Click the column with the date twice." })).error);
+  assert.equal(offered.length, 1);
+  // A failing shared store never costs Dive its own note.
+  const e = start(t, { settings: { asks: false }, parts: { found: () => { throw new Error("disk full"); } } });
+  e.brains[0]!.ev.ready();
+  assert.match(String((await e.brains[0]!.ev.call({ id: "l", name: "learn", args: { task: "sort photos by date", worked: "Click the column with the date twice." } })).result), /Kept/);
+  // With a password manager in front nothing is offered.
+  const p = start(t, { settings: { asks: false }, world: { front: { app: "bitwarden", title: "Bitwarden" } }, parts: { found: (task, how, o) => { offered.push({ task, how, ...o }); } } });
+  await sleep(5);
+  p.session.from({ t: "frame", d: "AAAA", at: Date.now() });
+  await sleep(5);
+  p.brains[0]!.ev.ready();
+  await p.brains[0]!.ev.call({ id: "l", name: "learn", args: { task: "sort photos by date", worked: "Click the column with the date twice." } });
+  assert.equal(offered.length, 1, "nothing while passwords are in view");
+});

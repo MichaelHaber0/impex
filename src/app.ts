@@ -1071,6 +1071,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const knowledge = reloading(path.join(config.dataDir, "knowledge.json"), () => createKnowledgeStore(path.join(config.dataDir, "knowledge.json"), now, (detail) => logger.warn("knowledge_file", { detail })));
   const videos = videoLearning({ now });
   // What a note is worth after it was used is read from what the task did (ADR-0511).
+  const shared = sharedKnowledge(knowledge, now);
   const practice = createPractice({ store: knowledge, canResearch: () => tools.get("web_search") !== undefined, log: (event, data) => logger.info(event, data) });
   const proposals = createProposalStore(path.join(config.dataDir, "skill-proposals.json"), now);
   // The starter lessons and the built-in skills come with self-improvement (ADR-0021, ADR-0025).
@@ -2352,6 +2353,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       async read(url, signal) { const page = await fetchUrl.run({ url, maxChars: 5000 }, { signal, fetch: overrides.fetch ?? fetch, now }); return typeof page === "string" ? page : page.failed ? "" : page.text; },
       complete: (req) => router.complete(req),
     }, knowledge, now),
+    // What Dive notes for itself after doing something is IMPEX's knowledge too (owner, 2026-12-31: "when Skydive learns something, IMPEX should benefit").
+    found(task, how, o) {
+      shared.found({ title: `How to ${task}`.slice(0, 120), subject: task.slice(0, 60), what: `How Dive did this with mouse and keyboard on the screen, noted in its own words ${o.shown ? "after the window showed the result" : "without a result seen on the screen"}.`, how, ...(o.shown ? { worked: true } : {}), ...(o.secret ? { private: true } : {}) });
+    },
     find: createFinder({
       search: (query, signal) => searchUrls(webSearch, query, 5, { signal, fetch: overrides.fetch ?? fetch, now }),
       async read(url, signal) { const page = await fetchUrl.run({ url, maxChars: 5000 }, { signal, fetch: overrides.fetch ?? fetch, now }); return typeof page === "string" ? page : page.failed ? "" : page.text; },
@@ -2368,7 +2373,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   });
 
   const app: App = {
-    dive, config, folderPlaces, machines, orchestrator, usage, router, logger, memory, bring, skills, knowledge, sharedKnowledge: sharedKnowledge(knowledge, now), proposals, sessions, experience, insights, schedule, schedules, goals, workspaces: workspaceStore.forTenant("owner"), workspaceOutputs, halt, workflows, vault, tools, modelPlan, grants,
+    dive, config, folderPlaces, machines, orchestrator, usage, router, logger, memory, bring, skills, knowledge, sharedKnowledge: shared, proposals, sessions, experience, insights, schedule, schedules, goals, workspaces: workspaceStore.forTenant("owner"), workspaceOutputs, halt, workflows, vault, tools, modelPlan, grants,
     get providers() { return registry.ids(); }, inbox, notifier, quiet, byEmail, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, people, changes, sendLater, followUps, lookFor, bills, records, meetings: meetingStore, dueTodos: () => { for (const s of [lists, people]) sayDueTodos(s, schedule, now()); sayHabitNudges(records, schedule, now()); }, webPush, imessageLink, approvals, askMichael, settings, autonomy, voice, calls, browser, connections, connectionSetup, accounts, observer,
     mailAccounts, processes, hands, contactNamed: (name) => contacts.resolve(name), contactPhoneConfirmed: (id, number) => contacts.confirmPhone(id, number),
     ...(pcControl ? { pcControl } : {}),
