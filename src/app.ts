@@ -253,7 +253,9 @@ import { createVoice, isPhantom, type Voice } from "./voice/voice.ts";
 import { type CallDesk, createCallDesk } from "./call/desk.ts";
 import { createConnections, type Connections } from "./connections/manager.ts";
 import { createInitiativeLedger, restrained, type InitiativeKind, type InitiativeMode } from "./brain/initiative.ts";
-import { createConnectionSetup, isGoogle, type ConnectionSetup } from "./connections/setup.ts";
+import { createConnectionSetup, extrasFor, isGoogle, type ConnectionSetup } from "./connections/setup.ts";
+import { createAccounts, type Accounts } from "./accounts/registry.ts";
+import { YOUTUBE_GROUP, youtubeTools } from "./tools/builtin/youtube.ts";
 import { createObserver, type Observer } from "./observer/observer.ts";
 import { OBSERVE_DESCRIPTION, OBSERVE_GRANTED, OBSERVE_GROUP, observerTools } from "./observer/tools.ts";
 import { CONNECTIONS_DESCRIPTION, CONNECTIONS_GRANTED, CONNECTIONS_GROUP, connectionTools } from "./connections/tools.ts";
@@ -432,6 +434,8 @@ export interface App {
   /** The IMPEX account he can log in to from the window (ADR-0424). */
   account: Account;
   connectionSetup: ConnectionSetup;
+  /** Every account of his IMPEX can act with, in one list (ADR-0514). */
+  accounts: Accounts;
   /** Watch-only connections (ADR-0186): API tokens, feeds, a mailbox, a webhook; they can read, never change. */
   observer: Observer;
   /** The local web server's address once it is listening (sign-ins come back to it), or undefined. */
@@ -1380,7 +1384,12 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const placesStore = createPlaces(path.join(config.dataDir, "places.json"), (detail) => logger.warn("places_damaged", { detail })); // when he has to leave (ADR-0441)
   const mapDesk = new MapDesk({ fetch: (...a) => fetch(...a) }); // one for every tool, so that all questions to the free map wait in one line
   const styleFor = (request: string, sessionId?: string) => orNothing(() => (tools.get("email_draft") ? writingStyle.note(request, { private: sessionHoldsPrivate(sessionId) }) : ""));
-  function googleTools(client: GmailClient, access = { gmail: true, driveRead: true, driveFile: true, calendar: true }) {
+  // Set once the account list exists (below): until then a Google call is not recorded.
+  let accounts: Accounts | undefined;
+  function googleTools(client: GmailClient, access: { gmail: boolean; driveRead: boolean; driveFile: boolean; calendar: boolean; youtube?: boolean; youtubeManage?: boolean } = { gmail: true, driveRead: true, driveFile: true, calendar: true }) {
+    // His YouTube account, only with the permission he gave for it (ADR-0514). What its calls say about the sign-in is kept for the account list.
+    const youtube = access.youtube ? youtubeTools({ token: (signal) => client.token(signal), manage: access.youtubeManage === true, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })
+      .map((t) => ({ ...t, run: async (i: unknown, ctx: Parameters<typeof t.run>[1]) => { try { return await t.run(i, ctx); } catch (e) { accounts?.failed("google", e instanceof Error ? e.message : String(e)); throw e; } } })) : [];
     // Everyone IMPEX emails becomes a contact, with the last contact recorded (ADR-0077).
     // Sent emails are remembered (hashes only) so no later task, retry or restart sends the same one again (audit P8).
     const mail = access.gmail ? emailTools(mailAccounts, { ledger: sentLedger, later: laterSends, scans, style: writingStyle, saveIn: path.resolve("workspace", "downloads"), own: config.email.owner,
@@ -1395,7 +1404,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     }) : [];
     const drive = driveTools((signal) => client.token(signal), { backupFile: path.join(config.dataDir, "vault.json"), ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })
       .filter((t) => t.name === "drive_vault_backup" ? access.driveFile : access.driveRead);
-    return [...mail, ...(access.gmail ? [writingStyle.tool] : []), ...(access.gmail ? [...followUpTools(followUps, followUpOptions), ...billTools(bills, billOptions, billJobs)].map(restrain) : []), ...drive, ...(access.calendar ? googleCalendarTools((signal) => client.token(signal), overrides.fetch).map((t) => withLeaveNote(t, schedules)) : [])];
+    return [...mail, ...(access.gmail ? [writingStyle.tool] : []), ...(access.gmail ? [...followUpTools(followUps, followUpOptions), ...billTools(bills, billOptions, billJobs)].map(restrain) : []), ...drive, ...(access.calendar ? googleCalendarTools((signal) => client.token(signal), overrides.fetch).map((t) => withLeaveNote(t, schedules)) : []), ...youtube];
   }
   // Work IMPEX would give itself (ADR-0086): a reminder, task, goal or list item Michael did not ask for needs his yes
   // at every autonomy level, a run nobody watches cannot create one, and each of IMPEX's own ideas is counted and told.
@@ -1742,6 +1751,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const connectionSetup: ConnectionSetup = createConnectionSetup({
     vault, connections: hostedConnections, baseUrl: () => localUrl, now, fetch: overrides.fetch, refreshTools: refreshGoogleTools,
     openWebsite: (url) => browser.act({ do: "go", to: url }),
+    onGoogleSignIn: (outcome) => (outcome.ok ? accounts?.worked("google") : accounts?.failed("google", outcome.error)),
     startGmailAccount: (label) => {
       if (!connectionSetupGmail) throw new Error("No Gmail sign-in app is set up (GMAIL_CLIENT_ID and GMAIL_CLIENT_SECRET in .env).");
       return connectionSetupGmail(label);
@@ -1763,16 +1773,30 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     async add(spec) {
       if (isGoogle(spec.name) && !spec.url) {
         const google = connectionSetup.googleView();
-        return google?.status === "connected" ? google : connectionSetup.request(spec);
+        // Connected, and every permission this request names is held: nothing to ask. A permission he has not given yet gets its own question on Google's page.
+        const ended = accounts?.list().find((a) => a.id === "google")?.status === "needs_sign_in"; // Google refused the sign-in: the same account signs in again
+        return google?.status === "connected" && !ended && !connectionSetup.lacking(extrasFor(spec)).length ? google : connectionSetup.request({ ...spec, ...(ended ? { renew: true } : {}) });
       }
       return hostedConnections.add(spec);
     },
     async reconnect(name) {
-      if (name === "google" && !hostedConnections.get(name)) return connectionSetup.request({ name });
+      if (name === "google" && !hostedConnections.get(name)) return connectionSetup.request({ name, renew: true });
       return hostedConnections.reconnect(name);
     },
     remove(name) { return (name === "google" && connectionSetup.removeGoogle()) || hostedConnections.remove(name); },
   };
+  // One list of his accounts for the model, the window and Dive (ADR-0514). It keeps no sign-in, only when each last worked.
+  accounts = createAccounts({
+    file: path.join(config.dataDir, "accounts-health.json"), now, vaultState: () => vault.state(),
+    google: () => connectionSetup.account(),
+    googleIdentity: (signal) => connectionSetup.identity(signal),
+    extraMail: () => { const d = mailAccounts.defaultLabel(); return mailAccounts.list().filter((a) => !a.primary).map((a) => ({ label: a.label, ...(a.address ? { address: a.address } : {}), isDefault: a.label === d })); },
+    mainMailIsDefault: () => { const d = mailAccounts.defaultLabel(); return mailAccounts.list().some((a) => a.primary && a.label === d); },
+    connections: () => hostedConnections.list(),
+    warn: (detail) => logger.warn("accounts_health_file", { detail: logger.redact(detail).slice(0, 200) }),
+  });
+  tools.add([accounts.tool]);
+  tools.describeGroup(YOUTUBE_GROUP, "His YouTube account and YouTube search");
   const account = createAccount({
     dataDir: config.dataDir, settings, env: process.env, now, sealer: overrides.vaultSeal ?? windowsSealer(),
     service: config.accountUrl ? accountService(config.accountUrl, overrides.fetch) : undefined,
@@ -2277,7 +2301,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
 
   const app: App = {
     dive, config, folderPlaces, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workspaces: workspaceStore.forTenant("owner"), workspaceOutputs, halt, workflows, vault, tools, modelPlan, grants,
-    get providers() { return registry.ids(); }, inbox, notifier, quiet, byEmail, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, people, changes, sendLater, followUps, lookFor, bills, records, meetings: meetingStore, dueTodos: () => { for (const s of [lists, people]) sayDueTodos(s, schedule, now()); sayHabitNudges(records, schedule, now()); }, webPush, approvals, askMichael, settings, autonomy, voice, calls, browser, connections, connectionSetup, observer,
+    get providers() { return registry.ids(); }, inbox, notifier, quiet, byEmail, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, people, changes, sendLater, followUps, lookFor, bills, records, meetings: meetingStore, dueTodos: () => { for (const s of [lists, people]) sayDueTodos(s, schedule, now()); sayHabitNudges(records, schedule, now()); }, webPush, approvals, askMichael, settings, autonomy, voice, calls, browser, connections, connectionSetup, accounts, observer,
     mailAccounts, processes, hands, contactNamed: (name) => contacts.resolve(name), contactPhoneConfirmed: (id, number) => contacts.confirmPhone(id, number),
     ...(pcControl ? { pcControl } : {}),
     pcScopes: { set: (sessionId, scopes) => void (scopes ? sessionScopes.set(sessionId, scopes) : sessionScopes.delete(sessionId)) },

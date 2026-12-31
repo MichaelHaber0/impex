@@ -229,6 +229,8 @@ export interface GmailOptions {
   now?: () => number;
   checkAccess?: () => void;
   reauthorizeHint?: string;
+  /** Told each time Google answers a request for a new access token: accepted, or refused with Google's own error word (never a token). */
+  onSignIn?: (outcome: { ok: true } | { ok: false; error: string }) => void;
 }
 
 export function createGmailClient(creds: GmailCredentials, opts: GmailOptions = {}): GmailClient {
@@ -258,10 +260,12 @@ export function createGmailClient(creds: GmailCredentials, opts: GmailOptions = 
     const data = (await res.json().catch(() => ({}))) as { access_token?: string; expires_in?: number; error?: string; error_description?: string };
     opts.checkAccess?.();
     if (!res.ok || !data.access_token) {
+      if (res.status >= 400 && res.status < 500) opts.onSignIn?.({ ok: false, error: String(data.error ?? `HTTP ${res.status}`).replace(/[^\w .-]/g, "").slice(0, 40) });
       const detail = `${data.error ?? `HTTP ${res.status}`}${data.error_description ? ` (${data.error_description})` : ""}`;
       throw new Error(scrub(`Gmail sign-in failed: ${detail}. ${opts.reauthorizeHint ?? "Run npm run gmail:auth again and update GMAIL_REFRESH_TOKEN in .env."}`));
     }
     cached = { token: data.access_token, expiresAt: now() + (data.expires_in ?? 3600) * 1000 - 60_000 };
+    opts.onSignIn?.({ ok: true });
     return cached.token;
   }
 

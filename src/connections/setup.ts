@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
+import { GOOGLE_EXTRA, GOOGLE_EXTRA_ABOUT, IDENTITY_SCOPE, USERINFO_URL, type GoogleExtra } from "./google-services.ts";
 import { createGmailClient, GMAIL_SCOPE, type GmailClient, type GmailCredentials } from "../email/gmail.ts";
 import { buildAuthUrl, exchangeGrant, pkce } from "../email/oauth.ts";
 import type { SecretVault } from "../secrets/vault.ts";
@@ -9,8 +10,8 @@ import { findApi, type ApiEntry } from "./apis.ts";
 import { publicConnectorUrl, type ConnectorChoice } from "./discover.ts";
 import { slug, type ConnectionSpec, type ConnectionView, type Connections } from "./manager.ts";
 
-export const GOOGLE_CONNECTOR = { id: "google", title: "Google Account", about: "Connect Gmail, Google Drive and Google Calendar through Google sign-in." };
-export const isGoogle = (name: string): boolean => /^(?:google(?: account| workspace| drive| calendar)?|gmail)$/i.test(name.trim().replace(/[-_]/g, " "));
+export const GOOGLE_CONNECTOR = { id: "google", title: "Google Account", about: "Connect Gmail, Google Drive, Google Calendar and YouTube through Google sign-in." };
+export const isGoogle = (name: string): boolean => /^(?:google(?: account| workspace| drive| calendar)?|gmail|youtube)$/i.test(name.trim().replace(/[-_]/g, " "));
 export const GOOGLE_CALLBACK = "/oauth/google/callback";
 const GOOGLE_SECRET = "account.google";
 const TTL = 15 * 60_000;
@@ -18,7 +19,13 @@ const MAX_PENDING = 64;
 const [gmailScope, driveReadScope, driveFileScope, calendarScope] = GMAIL_SCOPE.split(" ") as [string, string, string, string];
 /** The official API a setup draft is for (ADR-0092): only when connect_service chose the API route. */
 const apiOf = (spec: ConnectionSpec): ApiEntry | undefined => (spec.api ? findApi(spec.url ?? spec.name) ?? findApi(spec.name) : undefined);
-const grantSchema = z.object({ clientId: z.string(), clientSecret: z.string(), refreshToken: z.string(), scope: z.string() });
+/** Everything a Google sign-in of IMPEX may hold. A grant with none of them is refused. */
+const SUPPORTED = new Set([...GMAIL_SCOPE.split(" "), ...Object.values(GOOGLE_EXTRA).flat()]);
+/** What a request by this name asks for beyond the first sign-in: "youtube" means reading his YouTube account. */
+export const extrasFor = (spec: Pick<SetupSpec, "name" | "permissions">): GoogleExtra[] =>
+  [...new Set<GoogleExtra>([...(/^youtube$/i.test(spec.name.trim()) ? ["youtube" as const] : []), ...(spec.permissions ?? [])])];
+/** `address`: who signed in, from Google, kept so that a later sign-in can be held to the same person (ADR-0514). */
+const grantSchema = z.object({ clientId: z.string(), clientSecret: z.string(), refreshToken: z.string(), scope: z.string(), address: z.string().optional() });
 
 export const setupInput = z.object({
   id: z.string().regex(/^[A-Za-z0-9_-]{32}$/),
@@ -40,10 +47,16 @@ export interface SetupSpec extends ConnectionSpec {
   websiteUrl?: string;
   preferApi?: boolean;
   suggestedEndpoint?: string;
+  /** For Google: permissions asked for one by one, on top of the first sign-in (ADR-0514). */
+  permissions?: GoogleExtra[];
+  /** For Google: the sign-in ended or was taken back; sign the same account in again. */
+  renew?: boolean;
 }
-interface Draft { spec: SetupSpec; base: string; google: boolean; at: number; busy?: boolean; gmailAccount?: string; }
+interface Draft { spec: SetupSpec; base: string; google: boolean; at: number; busy?: boolean; gmailAccount?: string; extras?: GoogleExtra[]; renew?: boolean; }
 type GoogleClientConfig = Omit<GmailCredentials, "refreshToken">;
-interface GoogleAttempt { client: GoogleClientConfig; verifier: string; redirectUri: string; state: string; at: number; busy?: boolean; gmailAccount?: string; }
+interface GoogleAttempt { client: GoogleClientConfig; verifier: string; redirectUri: string; state: string; at: number; busy?: boolean; gmailAccount?: string;
+  /** More permissions for the account already connected: who that is, so another account chosen on Google's page is refused. */
+  addTo?: { value: string; who?: string }; }
 const GMAIL_ONLY = "https://www.googleapis.com/auth/gmail.modify";
 
 export function createConnectionSetup(o: {
@@ -59,13 +72,28 @@ export function createConnectionSetup(o: {
   addGmailAccount?: (label: string, grant: GoogleClientConfig & { refreshToken: string; scope: string }, address: string) => void | Promise<void>;
   /** How an extra account's sign-in ended (it finishes on Google's redirect, after the tool returned). */
   onGmailAccount?: (label: string, outcome: { address: string } | { error: string }) => void;
+  /** What Google said to the main account's sign-in when a new access token was asked for. */
+  onGoogleSignIn?: (outcome: { ok: true } | { ok: false; error: string }) => void;
   fetch?: typeof globalThis.fetch;
   now: () => number;
 }) {
   const drafts = new Map<string, Draft>();
   let googlePending: GoogleAttempt | undefined;
   let googleLink: { id: string; view: ConnectionView } | undefined;
-  let cached: { value: string; client: GmailClient; gmail: boolean; driveRead: boolean; driveFile: boolean; calendar: boolean; } | undefined;
+  let cached: { value: string; address?: string; client: GmailClient; gmail: boolean; driveRead: boolean; driveFile: boolean; calendar: boolean; youtube: boolean; youtubeManage: boolean; identity: boolean; scopes: string[] } | undefined;
+  const has = (scopes: Set<string>, extra: GoogleExtra) => GOOGLE_EXTRA[extra].some((s) => scopes.has(s));
+  /** Which of the asked permissions the connected account does not hold yet. */
+  const lacking = (extras: GoogleExtra[]): GoogleExtra[] => { const a = account(); return a ? extras.filter((e) => !has(new Set(a.scopes), e)) : extras; };
+  /** Whose Google account a sign-in is: its address, from Google itself. Undefined when the sign-in may not say. */
+  async function whoIs(client: GmailClient, scopes: Set<string>, signal?: AbortSignal): Promise<string | undefined> {
+    if (scopes.has(IDENTITY_SCOPE)) {
+      const res = await (o.fetch ?? globalThis.fetch)(USERINFO_URL, { headers: { authorization: `Bearer ${await client.token(signal)}` }, signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(15_000)]) });
+      const data = (await res.json().catch(() => ({}))) as { email?: unknown };
+      if (res.ok && typeof data.email === "string" && data.email.includes("@")) return data.email.toLowerCase();
+    }
+    if (scopes.has(gmailScope)) return (await client.profile(signal)).emailAddress.toLowerCase();
+    return undefined;
+  }
 
   function account() {
     const value = o.vault.state() === "unlocked" ? o.vault.get(GOOGLE_SECRET) : undefined;
@@ -78,12 +106,14 @@ export function createConnectionSetup(o: {
     const scopes = new Set(grant.data.scope.split(/\s+/));
     const client = createGmailClient(grant.data, {
       fetch: o.fetch, now: o.now,
-      reauthorizeHint: "Remove and reconnect Google Account under Settings → Connectors.",
+      reauthorizeHint: "Google Account must be signed in again: connect_service {\"name\":\"google\"} gives him the link (or Settings, Connectors).",
+      ...(o.onGoogleSignIn ? { onSignIn: o.onGoogleSignIn } : {}),
       checkAccess: () => {
         if (o.vault.state() !== "unlocked" || o.vault.get(GOOGLE_SECRET) !== value) throw new Error("Open Google Account setup and unlock the vault to use this connection.");
       },
     });
-    return (cached = { value, client, gmail: scopes.has(gmailScope), driveRead: scopes.has(driveReadScope), driveFile: scopes.has(driveFileScope), calendar: scopes.has(calendarScope) });
+    return (cached = { value, ...(grant.data.address ? { address: grant.data.address } : {}), client, gmail: scopes.has(gmailScope), driveRead: scopes.has(driveReadScope), driveFile: scopes.has(driveFileScope), calendar: scopes.has(calendarScope),
+      youtube: has(scopes, "youtube") || has(scopes, "youtube_manage"), youtubeManage: has(scopes, "youtube_manage"), identity: scopes.has(IDENTITY_SCOPE), scopes: [...scopes].filter(Boolean) });
   }
 
   /** The Google OAuth client IMPEX signs in with now: IMPEX_GOOGLE_CLIENT_* or the one saved with the Google connection. */
@@ -128,12 +158,15 @@ export function createConnectionSetup(o: {
 
   return {
     account,
+    lacking,
+    /** The connected Google account's address, asked of Google now. */
+    async identity(signal?: AbortSignal): Promise<string | undefined> { const a = account(); return a ? a.address ?? whoIs(a.client, new Set(a.scopes), signal) : undefined; },
     clientConfig,
     beginGmailAccount,
     googleView(): ConnectionView | undefined {
       const a = account();
       if (a) return { name: "google", title: GOOGLE_CONNECTOR.title, url: "https://accounts.google.com", about: GOOGLE_CONNECTOR.about,
-        status: "connected", tools: (a.gmail ? 4 : 0) + (a.driveRead ? 2 : 0) + (a.driveFile ? 1 : 0) + (a.calendar ? 3 : 0), hidden: 0, addedAt: "" };
+        status: "connected", tools: (a.gmail ? 4 : 0) + (a.driveRead ? 2 : 0) + (a.driveFile ? 1 : 0) + (a.calendar ? 3 : 0) + (a.youtube ? 2 : 0) + (a.youtubeManage ? 2 : 0), hidden: 0, addedAt: "" };
       if (googleLink && draftFor(googleLink.id)) return googleLink.view;
       return undefined;
     },
@@ -175,7 +208,7 @@ export function createConnectionSetup(o: {
       const id = randomBytes(24).toString("base64url");
       for (const k of drafts.keys()) draftFor(k);
       if (drafts.size >= MAX_PENDING) throw new Error("Too many setup links are open. Wait for a link to expire and try again.");
-      drafts.set(id, { spec, base: origin.origin, google, at: o.now() });
+      drafts.set(id, { spec, base: origin.origin, google, at: o.now(), ...(google ? { extras: extrasFor(spec) } : {}), ...(google && spec.renew ? { renew: true } : {}) });
       const c: ConnectionView = { name: google ? "google" : api?.id ?? known?.id ?? slug(spec.name),
         title: google ? GOOGLE_CONNECTOR.title : api?.title ?? known?.title ?? spec.name, url: spec.url ?? known?.url ?? "",
         about: google ? GOOGLE_CONNECTOR.about : spec.about ?? known?.about ?? "Hosted MCP connector",
@@ -196,7 +229,8 @@ export function createConnectionSetup(o: {
       return { google: d.google, title: d.google ? GOOGLE_CONNECTOR.title : api?.title ?? k?.title ?? d.spec.name, endpoint: d.spec.url ?? k?.url ?? "",
         apiMethod: d.spec.apiMethod, suggestedEndpoint: d.spec.suggestedEndpoint, choices: d.spec.choices ?? [], docs: d.spec.docs ?? [], websiteUrl: d.spec.websiteUrl,
         preferApi: d.spec.preferApi, browserAvailable: Boolean(o.openWebsite),
-        keySetup, reuseKey, vault: o.vault.state(), callback: `${d.base}${GOOGLE_CALLBACK}`, configured: Boolean(o.googleConfig) };
+        keySetup, reuseKey, vault: o.vault.state(), callback: `${d.base}${GOOGLE_CALLBACK}`, configured: Boolean(o.googleConfig ?? clientConfig()),
+        ...(d.google && d.extras?.length ? { asks: d.extras.map((e) => GOOGLE_EXTRA_ABOUT[e]) } : {}) };
     },
     async submit(input: z.infer<typeof setupInput>): Promise<{ message?: string; url?: string }> {
       const d = draftFor(input.id);
@@ -213,19 +247,25 @@ export function createConnectionSetup(o: {
         }
         if (d.google) {
           unlock(input.passphrase);
-          if (account()) {
+          const have = account();
+          const more = lacking(d.extras ?? []);
+          if (have && !more.length && !d.renew) {
             drafts.delete(input.id);
             return { message: "Google Account is connected. You can return to IMPEX." };
           }
-          const client = o.googleConfig ?? { clientId: input.clientId ?? "", clientSecret: input.clientSecret ?? "" };
+          const client = o.googleConfig ?? clientConfig() ?? { clientId: input.clientId ?? "", clientSecret: input.clientSecret ?? "" };
           if (!client.clientId.endsWith(".apps.googleusercontent.com") || !client.clientSecret) throw new Error("Enter the client ID and secret for your Google Cloud Web application.");
           const { verifier, challenge } = pkce();
           const state = randomBytes(24).toString("base64url");
           const redirectUri = `${d.base}${GOOGLE_CALLBACK}`;
-          googlePending = { client, verifier, state, redirectUri, at: o.now() };
+          // More permissions for the connected account: who it is now, so that the same person comes back (never a silent switch).
+          let who: string | undefined;
+          if (have) { try { who = have.address ?? await whoIs(have.client, new Set(have.scopes)); } catch { /* a sign-in that ended cannot say; Google's answer is then refused unless the address was kept */ } }
+          const scope = [...new Set([...(have ? have.scopes : GMAIL_SCOPE.split(" ")), IDENTITY_SCOPE, ...more.flatMap((e) => GOOGLE_EXTRA[e])])].join(" ");
+          googlePending = { client, verifier, state, redirectUri, at: o.now(), ...(have ? { addTo: { value: have.value, ...(who ? { who } : {}) } } : {}) };
           drafts.delete(input.id);
           googleLink = undefined;
-          return { url: buildAuthUrl({ clientId: client.clientId, redirectUri, state, codeChallenge: challenge }) };
+          return { url: buildAuthUrl({ clientId: client.clientId, redirectUri, state, codeChallenge: challenge, scope, ...(have ? { includeGranted: true } : {}), ...(who ? { loginHint: who } : {}) }) };
         }
 
         if (input.browserUrl) {
@@ -338,10 +378,21 @@ export function createConnectionSetup(o: {
         const grant = await exchangeGrant({ ...p.client, code, verifier: p.verifier, redirectUri: p.redirectUri, fetch: o.fetch });
         if (googlePending !== p) return { ok: false, message: "This Google sign-in was replaced. Use the latest setup link." };
         const scope = grant.scope ?? GMAIL_SCOPE;
-        if (!scope.split(/\s+/).some((s) => GMAIL_SCOPE.split(" ").includes(s))) return { ok: false, message: "No supported Google permissions were granted." };
-        o.vault.put(GOOGLE_SECRET, JSON.stringify({ ...p.client, refreshToken: grant.refreshToken, scope }));
+        if (!scope.split(/\s+/).some((s) => SUPPORTED.has(s))) return { ok: false, message: "No supported Google permissions were granted." };
+        if (p.addTo) {
+          // The account must be the one that was connected: a second account chosen on Google's page would replace his mail, files and calendar unseen.
+          if (o.vault.get(GOOGLE_SECRET) !== p.addTo.value) return { ok: false, message: "The Google connection changed while you were signing in. Nothing was changed; ask IMPEX for a new link." };
+          const granted = new Set(scope.split(/\s+/));
+          const now = await whoIs(createGmailClient({ ...p.client, refreshToken: grant.refreshToken }, o.fetch ? { fetch: o.fetch } : {}), granted).catch(() => undefined);
+          if (!p.addTo.who || !now || now !== p.addTo.who) return { ok: false, message: p.addTo.who && now
+            ? `You signed in as ${now}, but IMPEX is connected to ${p.addTo.who}. Nothing was changed. Use the link again and choose ${p.addTo.who}, or disconnect Google Account first to switch accounts.`
+            : "IMPEX could not confirm that this is the Google account already connected, so nothing was changed. Disconnect Google Account and connect it again with the permissions you want." };
+        }
+        const address = p.addTo?.who ?? await whoIs(createGmailClient({ ...p.client, refreshToken: grant.refreshToken }, o.fetch ? { fetch: o.fetch } : {}), new Set(scope.split(/\s+/))).catch(() => undefined);
+        o.vault.put(GOOGLE_SECRET, JSON.stringify({ ...p.client, refreshToken: grant.refreshToken, scope, ...(address ? { address } : {}) }));
+        o.onGoogleSignIn?.({ ok: true });
         o.refreshTools();
-        return { ok: true, message: "Google Account is connected. IMPEX can use the services you approved." };
+        return { ok: true, message: `Google Account${address ? ` (${address})` : ""} is connected. IMPEX can use the services you approved.` };
       } catch {
         return { ok: false, message: "Google sign-in could not be saved. Unlock the IMPEX vault and check the OAuth client configuration, then try again." };
       } finally {

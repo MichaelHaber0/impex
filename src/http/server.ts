@@ -443,6 +443,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       lessons: app.insights.list().slice(0, 150),
       failures: app.experience.lessons(20),
       connections: app.connections.list(),
+      accounts: app.accounts.list(),
       catalog: [{ ...GOOGLE_CONNECTOR, open: false }, ...CATALOG.map((c) => ({ id: c.id, title: c.title, about: c.about, open: Boolean(c.open), keySetup: Boolean(c.keySetup), url: c.url }))],
       tools: app.customTools?.list() ?? [],
       groups: app.tools.groups().map((g) => ({ name: g.name, description: g.description, tools: g.tools.length })),
