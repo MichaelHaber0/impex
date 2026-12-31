@@ -1480,7 +1480,7 @@ def worker(queue_):
 
 def main():
     import queue
-    if os.environ.get("XDG_SESSION_TYPE") == "wayland" and not os.environ.get("IMPEX_HANDS_ANYWAY") or not os.environ.get("DISPLAY"):
+    if os.environ.get("XDG_SESSION_TYPE") == "wayland" or not os.environ.get("DISPLAY"):
         say({"ev": "gone", "why": "wayland"}); sys.exit(4)
     try: connect()
     except Problem: say({"ev": "gone", "why": "no screen"}); sys.exit(3)

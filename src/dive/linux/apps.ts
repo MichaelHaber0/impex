@@ -17,6 +17,7 @@ const SAME: Array<[RegExp, string]> = [
 ];
 /** `app`: the file name of the program in small letters; `window`: the class its windows have, for a program that is run by another (a script, a Flatpak). */
 export function linuxApp(app: string, window = ""): string {
+  app = app.toLowerCase(); window = window.toLowerCase();
   for (const name of [app, window]) { const hit = name && SAME.find(([like]) => like.test(name)); if (hit) return hit[1]; }
   return (app || window).replace(/[^\p{L}\p{N} ._+-]/gu, "").trim();
 }

@@ -45,8 +45,8 @@ if (proof) {
   process.exit(0);
 }
 
-if (process.platform !== "linux" || !(process.env.CI || process.env.IMPEX_APP_CHECK)) {
-  console.error("This installs, breaks and removes IMPEX for real: it runs on Linux in CI, or with IMPEX_APP_CHECK=1 on a computer that is thrown away.");
+if (process.platform !== "linux" || !(process.env.CI || process.argv.includes("--here"))) {
+  console.error("This installs, breaks and removes IMPEX for real: it runs on Linux in CI, or with --here on a computer that is thrown away.");
   process.exit(2);
 }
 if (!process.env.DISPLAY) { console.error("It needs a screen: run it under xvfb-run."); process.exit(2); }

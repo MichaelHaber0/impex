@@ -1366,7 +1366,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const setup: BrainSetup = {
       hands: withHands, speed: settings.modelSpeed,
       instructions: divePrompt({
-        hands: withHands, ...(hands?.mac ? { mac: true } : {}), asks: settings.asks !== false, pictures: mode === "live", ...(mode === "live" && thinks() ? { thinks: true } : {}), screens: count(), now: new Date(now()), notes: settings.memory ? parts.store.notes() : [],
+        hands: withHands, ...(hands?.mac ? { mac: true } : {}), ...(hands?.linux ? { linux: true } : {}), asks: settings.asks !== false, pictures: mode === "live", ...(mode === "live" && thinks() ? { thinks: true } : {}), screens: count(), now: new Date(now()), notes: settings.memory ? parts.store.notes() : [],
         instructions: [settings.instructions, ...(parts.rules?.() ?? []).slice(0, 12)].filter(Boolean).join("\n"),
         ...(typeof handsOrWhy === "string" ? { noHands: handsOrWhy } : {}),
       }),

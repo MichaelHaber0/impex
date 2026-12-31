@@ -3,7 +3,7 @@
 //
 //   xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- node scripts/dive-hands-check-linux.ts [--only=<words of a step>]
 //
-// It needs openbox, xdotool, at-spi2-core, imagemagick and python3-gi with GTK 3. It moves the mouse: on a person's desktop only with IMPEX_HANDS_CHECK=1.
+// It needs openbox, xdotool, at-spi2-core, imagemagick and python3-gi with GTK 3. It moves the mouse: on a person's desktop only with --here.
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -13,8 +13,8 @@ import { parseKeys } from "../src/dive/actions.ts";
 import { isPasswordWindow, isTerminal } from "../src/dive/policy.ts";
 import { linuxApp, noLinuxHands } from "../src/dive/linux/apps.ts";
 
-if (process.platform !== "linux" || !(process.env.CI || process.env.XAUTHORITY?.includes("xvfb") || process.env.IMPEX_HANDS_CHECK)) {
-  console.error("This moves the real mouse and keyboard of a Linux desktop: it runs in CI, under xvfb-run, or with IMPEX_HANDS_CHECK=1.");
+if (process.platform !== "linux" || !(process.env.CI || process.env.XAUTHORITY?.includes("xvfb") || process.argv.includes("--here"))) {
+  console.error("This moves the real mouse and keyboard of a Linux desktop: it runs in CI, under xvfb-run, or with --here.");
   process.exit(2);
 }
 if (noLinuxHands()) { console.error(noLinuxHands()); process.exit(2); }
@@ -274,7 +274,7 @@ const steps: Array<[string, () => Promise<string | void>]> = [
     expect(await code(hands.keys([["nosuchkey"]])) === "failed", "it pressed a key that is not there");
   }],
   ["a real page in a Chromium browser, started as a person starts it: its fields by name, an answer chosen, written and sent", async () => {
-    const browser = [process.env.IMPEX_CHECK_BROWSER, "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser", ...(fs.existsSync("/opt/pw-browsers") ? fs.readdirSync("/opt/pw-browsers").filter((n) => /^chromium-\d+$/.test(n)).flatMap((n) => ["chrome-linux64", "chrome-linux"].map((f) => `/opt/pw-browsers/${n}/${f}/chrome`)) : [])].find((b) => b && fs.existsSync(b));
+    const browser = [process.argv.find((a) => a.startsWith("--browser="))?.slice(10), "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser", ...(fs.existsSync("/opt/pw-browsers") ? fs.readdirSync("/opt/pw-browsers").filter((n) => /^chromium-\d+$/.test(n)).flatMap((n) => ["chrome-linux64", "chrome-linux"].map((f) => `/opt/pw-browsers/${n}/${f}/chrome`)) : [])].find((b) => b && fs.existsSync(b));
     if (!browser) { if (process.env.CI) throw new Error("no Chromium browser on this machine"); return "SKIPPED: no Chromium browser here"; }
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), "impex-page-")), page = path.join(folder, "page.html");
     fs.writeFileSync(page, `<!doctype html><title>Quiz page</title><body style="font:16px sans-serif"><h1>Question 1</h1><p>What is 2 + 2?</p>

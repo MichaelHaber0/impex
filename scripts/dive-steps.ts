@@ -108,7 +108,7 @@ export function diveSteps(h: Harness): Step[] {
       if (h.shots) fs.writeFileSync(path.join(h.shots, "2-what-it-sees.jpg"), jpeg);
       await shot("2-listening");
       const hands = JSON.stringify(talk().got[0]).includes('"name":"act"');
-      h.expect(hands === (WINDOWS || MAC), `hands: ${hands}`);
+      h.expect(hands === (WINDOWS || MAC || (process.platform === "linux" && Boolean(process.env.DISPLAY) && process.env.XDG_SESSION_TYPE !== "wayland")), `hands: ${hands}`); // on Linux where the desktop runs X11 (ADR-0501)
       return `listening after ${s} s, sound after ${heard} s, after ${seen} s a picture of ${Math.round(jpeg.length / 1024)} KB (${eyes.join(", ")})`;
     }],
     ["the microphone is on once, and off when it is switched off", async () => {
