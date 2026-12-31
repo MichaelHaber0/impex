@@ -167,6 +167,7 @@ async function windowIsKnown(after: string): Promise<void> {
 const LAST_WEEK = new Date(Math.floor(Date.now() / 1000) * 1000 - 7 * 86_400_000);
 const READ = ["src/desktop/electron/icon.ico", "src/http/web/app.css"].map((f) => path.join(copy, f)); // of the window's folder and of its page's
 
+let size: { width: number; height: number } | undefined; // what the window was resized to, for the step that opens it again
 const steps: Array<[string, () => Promise<string>]> = [
   ["its old process number belongs to another program now", async () => {
     for (const f of READ) fs.utimesSync(f, LAST_WEEK, LAST_WEEK);
@@ -341,6 +342,22 @@ const steps: Array<[string, () => Promise<string>]> = [
     await windowIsKnown("the window restarted");
     return `nothing happened; after the update it restarted within ${s} s, IMPEX ran on`;
   }],
+  ["text size by its keys and from the page, and the window's place is written down (ADR-0528)", async () => {
+    const main = `electron.BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().startsWith(${JSON.stringify(base())}))`;
+    const level = async () => Number(await ask(`return ${main}.webContents.getZoomLevel();`));
+    expect(await level() === 0, `the text size is ${await level()} before anything was pressed`);
+    await ask(`${main}.webContents.sendInputEvent({ type: "keyDown", keyCode: "=", modifiers: [${JSON.stringify(MAC ? "meta" : "control")}] });`);
+    await until("the text is larger after Ctrl and plus", 10, async () => (await level()) === 0.5);
+    await ask(`return ${main}.webContents.executeJavaScript('void window.open("impex://zoom/reset")', true);`);
+    await until("the page's own button put the usual size back", 10, async () => (await level()) === 0);
+    // Its place: moved and resized, it is written down within a second or two.
+    await ask(`const w = ${main}; const b = w.getBounds(); w.setBounds({ x: b.x + 24, y: b.y + 24, width: 900, height: 640 });`);
+    const now = (await ask(`return ${main}.getBounds();`)) as { width: number; height: number };
+    const kept = async () => { try { return JSON.parse(String(await ask(`return require("node:fs").readFileSync(require("node:path").join(electron.app.getPath("userData"), "window-place.json"), "utf8");`))) as { width: number; height: number }; } catch { return undefined; } };
+    await until("the window's place is on disk", 15, async () => { const k = await kept(); return k?.width === now.width && k.height === now.height; });
+    size = now;
+    return `larger, back, and ${now.width} x ${now.height} written down`;
+  }],
   ["quit in the tray and opened again with the icon, while IMPEX runs on", async () => {
     const quit = 'setTimeout(() => menus.flatMap((m) => m.items).find((i) => i.label.startsWith("Quit the app")).click(), 500);';
     await ask(quit);
@@ -354,7 +371,12 @@ const steps: Array<[string, () => Promise<string>]> = [
     const s = await until("the new window is known to IMPEX", 30, async () => (await fromThePage()) === 200);
     expect(impex() === pid && count("window_introduced") === before + 1, `the key was handed over ${count("window_introduced") - before} times`);
     await windowIsKnown("after that");
-    return `known ${s} s after its page was open, a program is still refused`;
+    // It opens as large as it was closed (ADR-0528), when the step that resized it ran.
+    if (size) {
+      const b = (await ask(`return electron.BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().startsWith(${JSON.stringify(base())})).getBounds();`)) as { width: number; height: number };
+      expect(b.width === size.width && b.height === size.height, `the window was ${size.width} x ${size.height} when it was quit and opened ${b.width} x ${b.height}`);
+    }
+    return `known ${s} s after its page was open, a program is still refused${size ? ", and it is as large as it was" : ""}`;
   }],
   ["\"Quit the app\" in the tray", async () => {
     await ask(`setTimeout(() => menus.flatMap((m) => m.items).find((i) => i.label.startsWith("Quit the app")).click(), 500);`);
