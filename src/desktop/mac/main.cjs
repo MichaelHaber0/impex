@@ -56,6 +56,8 @@ function ours() {
 }
 /** On Linux the system itself says which program each process runs; one whose file an update has moved away says so with " (deleted)". */
 function oursByProc(nodes) {
+  // The system names the file itself; a home folder reached through a link (Fedora Silverblue: /home is /var/home) would never be the same words.
+  nodes = [...new Set(nodes.flatMap((n) => { try { return [n, fs.realpathSync(n)]; } catch { return [n]; } }))];
   const out = [];
   for (const name of fs.readdirSync("/proc")) {
     const pid = Number(name);

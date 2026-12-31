@@ -174,7 +174,15 @@ function createWindow(wake) {
       relaunchDisplayName: "IMPEX",
     });
   }
-  if (process.platform !== "darwin") win.removeMenu(); // a Mac has one menu for the app, with copy and paste in it
+  // A Linux desktop may show no tray icons (GNOME without an extension): what only the tray could do is in the window's menu there too.
+  if (LINUX && INSTALLED) win.setMenu(Menu.buildFromTemplate([{ label: "IMPEX", submenu: [
+    { label: "Open Dive", click: () => dive.open() },
+    { label: "Check for updates", click: () => checkForUpdates(true) },
+    { label: "Open when I sign in", type: "checkbox", checked: fs.existsSync(AUTOSTART), click: (i) => { try { signIn(i.checked); } catch (error) { notify("IMPEX", `That could not be set: ${error.message}`); } } },
+    { type: "separator" },
+    { label: "Quit IMPEX", accelerator: "Ctrl+Q", click: () => handOver("--end") },
+  ] }]));
+  else if (process.platform !== "darwin") win.removeMenu(); // a Mac has one menu for the app, with copy and paste in it
   win.once("ready-to-show", () => { if (!startsHidden()) win.show(); });
   win.on("close", (e) => { if (!quitting) { e.preventDefault(); win.hide(); } });
   win.on("session-end", () => { quitting = true; keeper.stop(); }); // Windows is shutting down: IMPEX is not started again on the way

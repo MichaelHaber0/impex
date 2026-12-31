@@ -167,6 +167,15 @@ const steps: Array<[string, () => Promise<string | void>]> = [
     await until("pasted", 3000, () => text() === "copy mecopy me").catch(() => { throw new Error(`after the paste: ${JSON.stringify(text())}`); });
     expect(before !== undefined && after !== undefined && after !== before, `the clipboard's number: ${before} then ${after}`);
   }],
+  ["Caps Lock is on: what it types still has the case that was asked for, also a capital letter this keyboard does not have", async () => {
+    await empty(); await hands.click(mid("Your name"), "left", 1);
+    await hands.type("Hello Жук", "enter"); await until("written", 4000, () => text() === "Hello Жук").catch(() => { throw new Error(`without Caps Lock: ${JSON.stringify(text())}`); });
+    xdo("key", "Caps_Lock"); await sleep(2600); // the helper takes xdotool for the user: it waits until they are done
+    try {
+      await empty(); await hands.click(mid("Your name"), "left", 1);
+      await hands.type("Hello Жук", "enter"); await until("written", 4000, () => text() === "Hello Жук").catch(() => { throw new Error(`with Caps Lock: ${JSON.stringify(text())}`); });
+    } finally { xdo("key", "Caps_Lock"); await sleep(2600); }
+  }],
   ["the user takes the mouse: it lets go at once, and says when they are done", async () => {
     await arm([], "deliberate");
     const taken = count("taken"), idle = count("idle");

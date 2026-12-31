@@ -23,7 +23,7 @@ Dive's brain and bar already ran on Linux; it had no hands there (no mouse, no k
    against secrets takes away by their letters.
 
 ## Checked
-`scripts/dive-hands-check-linux.ts`, 21 parts on a real X11 screen with the real mouse and keyboard, in a container and in `linux.yml` on GitHub: what is
+`scripts/dive-hands-check-linux.ts`, 22 parts on a real X11 screen with the real mouse and keyboard, in a container and in `linux.yml` on GitHub: what is
 under a point and a small miss; click, right and double click; writing with letters no keyboard has; the list of controls; the words around a point;
 scroll and drag; the screen's lightness; a held key and a turning mouse; copy and paste; the user takes the mouse or types and it lets go, says when they
 are done; a question does not count as taking over; Esc twice stops; what was looked at is compared before a press; IMPEX's own window is never pressed;

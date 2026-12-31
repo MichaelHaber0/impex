@@ -940,6 +940,8 @@ class Secrets:
     ADDRESS = re.compile(r"^(?:edge|chrome|brave|opera|vivaldi|about):(?://)?(?:settings/.*(?:password|payment|wallet)|password-manager|wallet|logins)|^(?:chrome-|moz-)?extension://", re.I)
     BROWSERS = re.compile(r"^(?:chrome|chromium\S*|google-chrome\S*|msedge|microsoft-edge\S*|brave\S*|opera|vivaldi\S*|firefox\S*|librewolf|waterfox|zen\S*|floorp|epiphany|thorium\S*)$")
     THROUGH = re.compile(r"^(?:gnome-terminal\S*|konsole|xterm|kitty|alacritty|wezterm\S*|tilix|xfce4-terminal|terminator|foot|ghostty)$")
+    # The lists that come with `guard` name programs as Windows does; these are the ones only Linux has, by program or by the class of the window.
+    SAFES = re.compile(r"^(?:seahorse|org\.gnome\.seahorse\S*|secrets|org\.gnome\.world\.secrets|gnome-passwordsafe|kwalletmanager\d*|kwalletd\d*|gnome-keyring\S*|keepassxc|org\.keepassxc\.\S*|keepass2?|bitwarden\S*|com\.bitwarden\.\S*|1password\S*|enpass|buttercup|qtpass|pass(?:word)?-?store\S*|lastpass\S*|dashlane\S*|proton-?pass\S*|nordpass\S*|keeper\S*|gcr-prompter|pinentry\S*)$", re.I)
     pages = {}  # window: (title, what its page says, when it was asked)
 
     @staticmethod
@@ -950,6 +952,8 @@ class Secrets:
         if started: return
         def looking():
             Secrets.d = connect()
+            try: AX.start()  # with the hands off nothing else starts the reader, and a browser's page could not be asked
+            except Exception: pass
             while True:
                 try: Secrets.scan(Secrets.d)
                 except Exception: pass
@@ -992,7 +996,8 @@ class Secrets:
         for w in Windows.all(d):
             if w.frame[2] <= 12 or w.frame[3] <= 12: continue
             app = app_of(w.pid)
-            s = (app or w.title or "passwords") if (app and Secrets.apps.search(app)) or (w.title and Secrets.titles.search(w.title)) else Secrets.page(w, fresh)
+            cls = (w.cls or "").lower()
+            s = (app or cls or w.title or "passwords") if any(n and (Secrets.apps.search(n) or Secrets.SAFES.match(n)) for n in (app, cls)) or (w.title and Secrets.titles.search(w.title)) else Secrets.page(w, fresh)
             if s:
                 left = [w.frame]
                 for b in before: left = [p for r in left for p in Secrets.less(r, b)]
@@ -1045,6 +1050,8 @@ class Keys:
         state = (c_ubyte * 32)(); group = 0
         if X.XkbGetState(d, 0x100, byref(state)) == 0: group = state[0] & 3
         if per.value < group * 2 + 2: group = 0
+        far = group >= 2  # this list holds two layouts only: with a third or fourth switched on, every sign is lent a key instead
+        if far: group = 0
         out, spare, lent = {}, [], set(Keys.lent.values())
         for code in range(low.value, high.value + 1):
             row = syms[(code - low.value) * per.value:(code - low.value + 1) * per.value]
@@ -1052,6 +1059,7 @@ class Keys:
             if not any(row): spare.append(code); continue
             for level in (0, 1):
                 s = row[group * 2 + level] or (row[level] if group else 0)
+                if far and not (s == 0x20 or 0xFD00 <= s <= 0xFFFF or s >= 0x10000000): continue
                 if s and s not in out: out[s] = (code, level)
         Keys.layout, Keys.spare = out, spare[-8:]
 
@@ -1068,7 +1076,8 @@ class Keys:
         code = Keys.spare[Keys.turn % len(Keys.spare)]; Keys.turn += 1
         for s, k in list(Keys.lent.items()):
             if k == code: del Keys.lent[s]
-        X.XChangeKeyboardMapping(d, code, 1, (c_ulong * 1)(sym), 1); X.XSync(d, 0)
+        # The sign twice: a key with one letter alone would write its other case with Shift or Caps Lock.
+        X.XChangeKeyboardMapping(d, code, 2, (c_ulong * 2)(sym, sym), 1); X.XSync(d, 0)
         Keys.lent[sym] = code
         rest(25)  # the programs hear of the new key first
         return code, 0
@@ -1083,7 +1092,8 @@ class Keys:
         XT.XTestFakeKeyEvent(d, code, 1 if down else 0, 0); X.XSync(d, 0)
     @staticmethod
     def write(d, c):
-        code, shift = Keys.code(d, Keys.sym(c))
+        sym = Keys.sym(c)
+        code, shift = Keys.code(d, sym)
         if shift: Keys.post(d, Keys.layout.get(0xFFE1, (50, 0))[0], True)
         Keys.post(d, code, True); Keys.post(d, code, False)
         if shift: Keys.post(d, Keys.layout.get(0xFFE1, (50, 0))[0], False)
@@ -1205,6 +1215,15 @@ class Do:
         Keys.learn(d)
         text, soft = str(m.get("text", "")).replace("\r\n", "\n"), m.get("newline") == "shift"
         done, win, speed = 0, Do.in_front(d), S.speed
+        # With Caps Lock on every letter would come out in the other case (the programs turn letters themselves, also those of a lent key):
+        # it is off while this is written, and on again after.
+        caps = bool(Taps.pointer(d)[2] & 2)
+        if caps: X.XkbLockModifiers(d, 0x100, 2, 0); X.XSync(d, 0); rest(30)
+        try: return Do.typed(d, text, soft, done, win, speed)
+        finally:
+            if caps: X.XkbLockModifiers(d, 0x100, 2, 2); X.XSync(d, 0)
+    @staticmethod
+    def typed(d, text, soft, done, win, speed):
         code, long = len(text) <= 24 and sum(c.isdigit() for c in text) * 2 >= len(text), len(text) >= 400
         for i, c in enumerate(text):
             Mouse.check()
@@ -1258,6 +1277,7 @@ class Do:
             P.gdk_pixbuf_get_pixels.restype = c_void_p; P.gdk_pixbuf_get_pixels.argtypes = [c_void_p]; P.gdk_pixbuf_get_rowstride.argtypes = [c_void_p]
             whole = P.gdk_pixbuf_new_from_data(data, 0, 1, 8, w, h, stride, None, None)
             small = P.gdk_pixbuf_scale_simple(whole, cols, rows, 2) if whole else None
+            if whole and not small: GO.g_object_unref(whole)
             if small:
                 step = P.gdk_pixbuf_get_rowstride(small); px = string_at(P.gdk_pixbuf_get_pixels(small), step * (rows - 1) + cols * 4)
                 out = bytearray()
@@ -1304,10 +1324,17 @@ class Do:
         if pw < 16 or ph < 16 or pw * ph > 16000000: raise bad
         high = ph * 0.955; shape = min(pw / cols, high / rows)
         w, h = max(1, int(cols * shape)), max(1, int(rows * shape))
-        part = P.gdk_pixbuf_add_alpha(P.gdk_pixbuf_new_subpixbuf(p, int((pw - w) / 2), int((high - h) / 2), w, h), 0, 0, 0, 0)
-        step = P.gdk_pixbuf_get_rowstride(part)
-        data = string_at(P.gdk_pixbuf_get_pixels(part), step * (h - 1) + w * 4)
-        return Do.scaled(data, w, h, step, cols, rows, (0, 1, 2))
+        cut = part = None
+        try:
+            cut = P.gdk_pixbuf_new_subpixbuf(p, int((pw - w) / 2), int((high - h) / 2), w, h)
+            part = P.gdk_pixbuf_add_alpha(cut, 0, 0, 0, 0) if cut else None
+            if not part: raise bad
+            step = P.gdk_pixbuf_get_rowstride(part)
+            data = string_at(P.gdk_pixbuf_get_pixels(part), step * (h - 1) + w * 4)
+            return Do.scaled(data, w, h, step, cols, rows, (0, 1, 2))
+        finally:
+            for o in (part, cut, loader):
+                if o: GO.g_object_unref(o)
 
     # ---------- opening ----------
     ALSO = {"explorer": "files", "file explorer": "files", "windows explorer": "files", "finder": "files", "file manager": "files", "notepad": "text editor", "textedit": "text editor", "wordpad": "text editor",
@@ -1480,7 +1507,7 @@ def worker(queue_):
 
 def main():
     import queue
-    if os.environ.get("XDG_SESSION_TYPE") == "wayland" or not os.environ.get("DISPLAY"):
+    if os.environ.get("XDG_SESSION_TYPE") == "wayland" or os.environ.get("WAYLAND_DISPLAY") or not os.environ.get("DISPLAY"):
         say({"ev": "gone", "why": "wayland"}); sys.exit(4)
     try: connect()
     except Problem: say({"ev": "gone", "why": "no screen"}); sys.exit(3)

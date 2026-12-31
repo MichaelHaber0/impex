@@ -151,7 +151,7 @@ export function linuxHandsCommand(eyesOnly = false, helper = LINUX_HELPER): [str
  *  secrets by their letters (a file's path, a socket's address, the word "x11"). */
 export function linuxHandsEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const out = childEnv(env);
-  for (const k of ["XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_SESSION_TYPE"]) { const v = env[k]; if (v && v.length < 600 && !/\s/.test(v)) out[k] = v; }
+  for (const k of ["XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_SESSION_TYPE", "WAYLAND_DISPLAY"]) { const v = env[k]; if (v && v.length < 600 && !/\s/.test(v)) out[k] = v; }
   return out;
 }
 export function startHands(o: HandsOptions): Hands {
