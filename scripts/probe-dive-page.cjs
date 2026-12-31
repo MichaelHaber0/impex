@@ -20,6 +20,7 @@ app.whenReady().then(async () => {
     shot: async () => { const p = await win.webContents.capturePage(); return p.resize({ width: 1600 }).toJPEG(74).toString("base64"); },
     grey: async (m) => { const b = (await win.webContents.capturePage()).resize({ width: m.cols, height: m.rows }).toBitmap({ scaleFactor: 1 }), d = []; for (let i = 0; i + 3 < b.length; i += 4) d.push(Math.round((b[i] + b[i + 1] + b[i + 2]) / 3)); return d; },
     click: async (m) => { for (const type of ["mouseDown", "mouseUp"]) win.webContents.sendInputEvent({ type, x: m.x, y: m.y, button: "left", clickCount: 1 }); await new Promise((r) => setTimeout(r, 120)); },
+    title: () => win.webContents.getTitle(),
     all: () => page(`document.activeElement.select?.()`),
     value: () => page(`document.activeElement.value ?? ""`),
     text: async (m) => { await win.webContents.insertText(m.text); },
