@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-31: Dive looks which account is signed in when the user named one (Claude Code, branch claude/project-thread-93wz15; E-2803, for E-2854)
+- Changed: `src/dive/session.ts` (`beforeStep`: one hold for a wish, before the first step that sends, pays or deletes; `namedAccount`), `docs/dive.md`.
+- Verified: `dive-session.test.ts` "the user named an account ..." failed before, passes now; all Dive unit tests pass (mocked).
+- Not verified: Google's live model, a real browser with two accounts. The count of 12 of 12 is the accounts review's, with real free text models and made-up windows.
+- Open: nothing checks that Dive really read the account after the hold; the second press goes through.
+
 ## 2026-12-31: Dive is told what each step changed, knows the user from IMPEX's memory, slow and student writing (Claude Code, branch claude/project-thread-93wz15, PR #457; E-2694, E-2695, E-2800..E-2802, ADR-0506)
 - Changed: `src/dive/session.ts` (`whatChanged`: new, gone or "reads the same" after every step of the live model, numbers that stay), `policy.ts` (a bare
   "Subscribe" is no payment only when the window's own words show a newsletter and no sign of money; `lacks: "words"`), `steps.ts` (a one-line field that still
@@ -116,13 +122,3 @@ Format:
 - Verified: `dive-session.test.ts` (mocked; the new first test failed before), all Dive unit tests, `tsc`. That sound, pictures and looks go on while hidden was already checked on GitHub's Windows (`scripts/dive-steps.ts`).
 - Not verified / assumed: the owner wrote only "fix skydive not working when hidden", from his second PC, which could not be reached. That this stop is what he saw is a reading of the code, not something seen there.
 - Open: if it still stands still hidden on his PC, read `data/log.jsonl` there for the minute it happened.
-
-## 2026-12-30: Dive's leftovers, found and closed with Google's real model (Claude Code, branch claude/project-thread-93wz15; E-2680..E-2687)
-- Changed: `src/dive/aim.ts` (`sameOfMany`), `src/dive/session.ts` (an answer is never pressed as a step that sends; careful thinking by question; a tick is confirmed and not taken away by accident;
-  the buttons of a box that asks before handing in are named; 20 s instead of a minute when the model is silent after its own call; 7 s for the first reading of words),
-  `scripts/probe-dive-test.ts` + `probe-dive-page.cjs` (`careful` thinks with a real free model; `--page=school`: a quiz laid out like a school's site; `--page=essay`: "Only humanized text"),
-  two tests that failed by timing (`guardrails-adr0478.test.ts`, `scripts/dive-steps.ts`).
-- Verified: Dive's unit tests (mocked). Google's real model on the owner's PC, in the probe's hidden window (its hands are the page's own, not the real mouse): math test fast 12 of 12 (44 s) and careful 12 of 12 (55 s);
-  school-like quiz before the repairs 11 of 12 answered in 159 s, after them 12 of 12 right three times (53 s fast, 63 s careful with 6 times thought, 117 s before E-2687); essay page: written, rewritten by a real free model, posted (23 s).
-- Not verified: a real school's site (none may be used for this), the real mouse with Google's real model on such a page, two real monitors, Windows' own 200 % scaling, the Mac.
-- Open: nothing of this list. The live model can still answer a question wrong.

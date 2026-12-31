@@ -1150,6 +1150,14 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     // Said once for each answer: in a poll or a quiz that goes on by itself the press on the answer does send.
     const asSend = `sends ${meant?.id ?? meant?.name}`;
     if (meant && step.do === "click" && step.effect === "sends" && /^(?:RadioButton|CheckBox)$/.test(meant.type) && !pointedOut.has(asSend) && pointedOut.add(asSend)) return { why: `Control ${step.control} is the answer "${meant.name.slice(0, 80)}": it is no button that hands in, so nothing was pressed. If you mean a button, call controls with find for it and take its number from there; if choosing this answer itself sends it, do this step again.` };
+    // The user named an account ("with my school account", an address): a browser on the screen has its own sign-ins, and a line in the
+    // instructions alone did not make free models look (review of PR 465: 3 of 9 without, 8 of 12 with a line, 12 of 12 with one hold).
+    // Once for a wish, before the first step that acts for good; nothing is pressed.
+    const named = step.effect && /^(?:sends|pays|deletes)$/.test(step.effect) ? namedAccount(wish()) : undefined;
+    if (named && accountAsked !== wish()) {
+      accountAsked = wish();
+      return { why: `The user named an account (“${named.slice(0, 80)}”). Nothing was pressed. First read on the screen which account is signed in here (the account button or its menu). If it is the one they named, do this step again. If it is another, switch to the named one first; if you cannot, tell the user which account you see and do not go on with the other.` };
+    }
     doing(DOING[step.do] ?? "");
     pressed = undefined;
     aimed = undefined;
@@ -1188,6 +1196,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   let slowIn = "";
   /** Answers that were pointed at under another name, and it was said once. */
   const pointedOut = new Set<string>();
+  /** The wish for which Dive was asked once to look which account is signed in. */
+  let accountAsked: string | undefined;
   const ofGame = () => goal.on && endOf(goal.words).kind === "game";
   /** An answer of a question that is not whole in view is held back once. */
   function pressed_(items: readonly Listed[], it: Listed): { why: string } | undefined {
@@ -1701,4 +1711,14 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   void arm();
   think();
   return api;
+}
+
+/** The account the user's words name, if any: "with my school account", "the shop account", an address. "my account" alone names none. */
+export function namedAccount(words: string): string | undefined {
+  // An address only where the words make it the account to act with: "as a@b.c", "using a@b.c", "the a@b.c account". "Mail it to a@b.c" names a reader.
+  const A = String.raw`[\w.+-]+@[\w-]+(?:\.[\w-]+)+`;
+  const address = new RegExp(String.raw`\b(?:as|using|account(?:\s+of|\s+for)?)\s+(${A})|\b(${A})\s+account\b`, "i").exec(words);
+  if (address) return address[1] ?? address[2];
+  const kind = /\b(?:my|our|the|his|her|their)\s+((?!own\b|new\b|old\b|same\b|current\b|user\b)[\w.'-]+(?:\s+[\w.'-]+)?)\s+account\b/i.exec(words);
+  return kind ? `${kind[1]} account` : undefined;
 }

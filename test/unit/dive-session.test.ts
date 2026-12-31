@@ -2932,3 +2932,28 @@ test("keys on a step that types: select all goes before the text and only in a f
   assert.deepEqual(did().filter((x) => /^(?:keys|type)/.test(x)), []);
   assert.match(await answer({ do: "type", text: "x", keys: "backspace" }), /NOT done[^\n]*cannot begin with backspace or delete/);
 });
+
+test("the user named an account: before the first press that acts for good Dive is asked once to look which account is signed in (E-2803)", async (t) => {
+  const page = () => btns([{ name: "Google Account: Mike H (mike@example.com)", x: 900, y: 40, id: "acc" }, { name: "Turn in", x: 500, y: 600, id: "t" }]);
+  const s = page(), d = go5(t, s, "Hand in my essay in Classroom with my school account");
+  await d.brains[0]!.ev.call({ id: "c", name: "controls", args: {} });
+  // A press that changes nothing (opening the account menu) is not held.
+  assert.doesNotMatch(JSON.stringify(await d.act({ do: "click", control: 1, effect: "nothing" })), /which account/);
+  s.log.length = 0;
+  const r = JSON.stringify(await d.act({ do: "click", control: 2, effect: "sends" }));
+  assert.match(r, /NOT done.*named an account.*which account is signed in/, r.slice(0, 400));
+  assert.deepEqual(s.log, [], "nothing was pressed");
+  // Once for a wish: the second time it goes through.
+  assert.doesNotMatch(JSON.stringify(await d.act({ do: "click", control: 2, effect: "sends" })), /which account/);
+  assert.deepEqual(s.log, ["t"]);
+  // No account named: no hold. "my account" alone names none.
+  for (const say of ["Hand in my essay in Classroom", "Open my account and hand in the essay", "Send this to anna@example.com and share it with tom@example.com"]) {
+    const s2 = page(), d2 = go5(t, s2, say);
+    await d2.brains[0]!.ev.call({ id: "c", name: "controls", args: {} });
+    assert.doesNotMatch(JSON.stringify(await d2.act({ do: "click", control: 2, effect: "sends" })), /which account/, say);
+  }
+  // An address names one too.
+  const s3 = page(), d3 = go5(t, s3, "post this as shop@example.com");
+  await d3.brains[0]!.ev.call({ id: "c", name: "controls", args: {} });
+  assert.match(JSON.stringify(await d3.act({ do: "click", control: 2, effect: "sends" })), /which account is signed in/);
+});
