@@ -64,7 +64,7 @@ export type Kind = "send" | "delete" | "grant" | "run" | "address" | "end" | "pa
 /** `go`: nobody is asked; only the user's standing rules can still hold it back. */
 export type Decision = { do: "allow" } | { do: "refuse"; why: string } | { do: "review"; kind: Kind; what: string; hold: boolean; go?: true };
 
-export type Lacking = "box" | "files" | "there" | "options" | "item";
+export type Lacking = "box" | "files" | "there" | "options" | "item" | "words";
 export interface Situation {
   step: Step;
   /** The control the step meets; undefined: Windows could not say. */
@@ -91,6 +91,8 @@ export interface Situation {
   secretBefore?: boolean;
   /** Called when the answer would be surer with this, which the control (or the place where a drag ends) does not have. */
   lacks?(what: Lacking): void;
+  /** The names and words in the window, read now. Undefined: nobody has read them (yet). */
+  seen?: string;
 }
 
 const PASSWORD_APPS = /^(1password|bitwarden|keepass|keeper|lastpass|dashlane|nordpass|enpass|proton ?pass|roboform|robotaskbaricon|passwordsafe|pwsafe|padloc|passbolt|buttercup|strongbox|safeincloud|sticky ?password|stpass|avastpasswords|icloudpasswords|zoho ?vault|authenticator|authy|winauth|credentialuibroker|consent|logonui|passwords$|keychain|securityagent|loginwindow|coreauth|uiagent$)/i;
@@ -267,6 +269,17 @@ export const writes = (chord: readonly string[]): boolean => (isLetter(chord) &&
 export const moves = (chord: readonly string[]): boolean => chord.length === 1 && /^(?:up|down|left|right|home|end|pageup|pagedown|backspace)$/.test(chord[0]!);
 /** After these the line in a terminal is no longer the one that was typed. */
 export const changesLine = (chord: readonly string[]): boolean => !isLetter(chord) && !chord.includes("space") && !chord.includes("backspace") && !chord.includes("shift");
+
+/** What one subscribes to without paying, when nothing beside it names a price. */
+const FREE_LIST = /\b(?:newsletter|mailing list|e-?mail list|e-?mail updates|news by e-?mail|digest|rss|feed|notifications?)\b/i;
+const JOINS = /\b(?:subscribe|sign (?:me |us )?up|signup|join|register|add me|put me)\b/i;
+/** Any sign that money is part of it. Wide on purpose: a miss costs the user money, a false hit costs one question. */
+const CODES = /(?:\b(?:USD|EUR|GBP|CHF|CAD|AUD|NZD|JPY|CNY|INR|SEK|NOK|DKK|PLN|CZK|HUF|RON|BGN|TRY|ILS|AED|SAR|ZAR|BRL|MXN|ARS|CLP|COP|KRW|SGD|HKD|TWD|THB|IDR|MYR|PHP|VND|RUB|UAH|NGN|EGP|BTC|ETH)\b)/;
+const COSTS = /\p{Sc}|\d[.,]\d\d\b(?!\.\d)|\b\d+ ?(?:dollars?|euros?|pounds?|cents?|bucks|kr|zł|zl|rs|yen|pesos?|francs?)\b|\b(?:per|a|each|every) (?:month|year|week|day)\b|\/ ?(?:mo|month|yr|year|wk|week)\b|\b(?:monthly|yearly|annual(?:ly)?|weekly|price[sd]?|pricing|cost|costs|fees?|billing|billed|bill|charged?|charges|payments?|pay|paid|card|visa|mastercard|amex|paypal|checkout|cart|trial|premium|pro|plus|tier|membership|members?|subscription|renew\w*|cancel anytime|upgrade|unlock|donat\w+|purchase|buy|order|invoice|refund|free for)\b|\b(?!(?:the|our|a|this|that|no|to|new|we|i|city|town) plan\b)\w+ plan\b|\bplans\b|\bplan:|\bplan \d|\b(?:choose|pick|select|compare|your|change|switch) (?:\w+ )?plan\b|\b(?:usd|eur|gbp|chf|cad|aud|pln|sek|nok|dkk|inr|jpy) ?\d|\d ?(?:usd|eur|gbp|chf|cad|aud|pln|sek|nok|dkk|inr|jpy)\b/iu;
+/** "Our monthly newsletter" names how often it comes, not what it costs. */
+const HOW_OFTEN = /\b(?:daily|weekly|monthly|yearly|annual) (?:\w+ )?(?:newsletter|digest|e-?mails?|updates?|news|roundup|issue)\b/gi;
+/** No sign of money in what was read off the window. */
+export const namesNoMoney = (seen: string): boolean => { const text = seen.replace(HOW_OFTEN, " ").replace(/\b(?:version|v|build|release) ?\d+(?:\.\d+)+/gi, " "); return !COSTS.test(text) && !CODES.test(text); };
 
 export function judge(s: Situation): Decision {
   const d = rules(s);
@@ -607,6 +620,12 @@ function rules(s: Situation): Decision {
       if (aboutCookies(asks) && /^(?:accept|agree|ok|okay|i agree|got it|yes)$/i.test(name)) { const beside = answers(besideCookies(asks)); m = beside?.kind === "grant" ? undefined : beside; }
     }
     if (!m) return allow;
+    // A bare "Subscribe" (owner's test A, 2026-12-31): under a newsletter it costs nothing, under a price it does. The button does not say which;
+    // the user's wish and the window's own words, read now, do. Without those words, or with any sign of money in them, it stays a payment.
+    if (m.kind === "money" && /^subscribe$/i.test(name.trim()) && FREE_LIST.test(said("send"))) {
+      if (s.seen === undefined) s.lacks?.("words");
+      else if (FREE_LIST.test(s.seen) && namesNoMoney(s.seen)) return review("send", `Press “${short(name)}”${inApp(front)}`, JOINS.test(said("send")));
+    }
     if (m.kind === "money") return pays(`Press “${short(name)}”${inApp(front)}: it costs money`, `"${short(name)}" costs money. The user has to press that one: point at it with show and tell them.`);
     if (m.kind === "password" && s.unasked && /^(?:copy|kopieren|copiar|copier)\b/i.test(name)) return allow; // on the clipboard nobody reads it
     if (m.kind === "password") return refuse("That would show a password on the screen. Only the user does that.");
