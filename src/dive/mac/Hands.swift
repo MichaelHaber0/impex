@@ -57,6 +57,7 @@ enum S {
     @Shared static var taken = false
     @Shared static var watching = true
     @Shared static var speed = 1 // 0 deliberate, 1 balanced, 2 fast
+    @Shared static var person = false // letters come as from somebody's fingers
     @Shared static var own = Set<pid_t>()
     @Shared static var lastOutside: pid_t = 0
     @Shared static var lastUser = 0.0
@@ -1126,7 +1127,9 @@ enum Do {
             if c == "\n" { Keys.press(0x24, soft ? .maskShift : []) } else if c == "\t" { Keys.press(0x30) } else { Keys.write(c) }
             done += String(c).utf16.count
             // Some programs lose letters that come faster than they draw.
-            if speed == 0 { rest(30) } else if speed == 1 && !long { rest(8) } else if i % 12 == 11 { rest(10) } else { rest(1) }
+            // About five letters a second, never two alike, a breath after a sentence (owner, 2026-12-30: "like a normal human (normal speed)").
+            if S.person && !code { try Mouse.pause(Double.random(in: 110...240) + (c == "\n" || ".?!,".contains(c) ? Double.random(in: 180...400) : 0)) }
+            else if speed == 0 { rest(30) } else if speed == 1 && !long { rest(8) } else if i % 12 == 11 { rest(10) } else { rest(1) }
         }
         return ["typed": done]
     }
@@ -1270,6 +1273,7 @@ enum Do {
         if op == "arm" {
             S.own = pids(m)
             S.speed = str(m, "speed") == "deliberate" ? 0 : str(m, "speed") == "fast" ? 2 : 1
+            S.person = str(m, "typing") == "person"
             S.taken = false; S.stopped = false; S.armed = true
             Keys.learn()
             for _ in 0..<40 where Access.control && !S.tapped { rest(50) }

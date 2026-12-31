@@ -1057,7 +1057,7 @@ test("a goal ends honestly when nothing moves, and at once with Stop", async (t)
   let clock = 1_000_000;
   t.mock.timers.enable({ apis: ["setInterval"] });
   const on = async (ms: number) => { for (let i = 0; i < ms / 1000; i++) { clock += 1000; t.mock.timers.tick(1000); await sleep(2); } };
-  const d = start(t, { settings: { asks: false }, parts: { now: () => clock } });
+  const d = start(t, { settings: { asks: false }, parts: { now: () => clock, private: undefined /* no other model here: with one, it would take the job over after two fruitless new talks */ } });
   const told = () => d.brains[0]!.told.filter((x) => x.includes("From IMPEX")).length;
   d.brains[0]!.ev.ready();
   d.session.from({ t: "text", text: "fill in this long form for me" });
@@ -1233,7 +1233,7 @@ test("a small job that is done stays quiet: it is asked once, says no second tim
   let clock = 1_000_000;
   t.mock.timers.enable({ apis: ["setInterval"] });
   const on = async (ms: number) => { for (let i = 0; i < ms / 1000; i++) { clock += 1000; t.mock.timers.tick(1000); await sleep(2); } };
-  const d = start(t, { settings: { asks: false }, parts: { now: () => clock } }), ev = d.brains[0]!.ev;
+  const d = start(t, { settings: { asks: false }, parts: { now: () => clock, private: undefined /* no other model here */ } }), ev = d.brains[0]!.ev;
   const told = () => d.brains[0]!.told.filter((x) => x.includes("From IMPEX")).length;
   ev.ready();
   d.session.from({ t: "text", text: "put these three files in a folder" });
@@ -2132,7 +2132,7 @@ test("scenarios 7 and 8: they move the page, pause and let it go on; what was an
   g.brains[0]!.ev.ready();
   g.session.from(FromWindow.parse({ ...job, t: "resume" }));
   e.push(200);
-  assert.match(String((await g.act({ do: "click", x: 5, y: 5, target: "page" })).result), /found, 1 answered/);
+  assert.match(JSON.stringify(await g.act({ do: "click", x: 5, y: 5, target: "page" })), /found, 1 answered/);
 });
 
 test("scenario 9: words go only into a field, and what the field did not take is said", async (t) => {
@@ -2293,16 +2293,38 @@ test("a live model that never takes the first step, or gives no sign after it wa
     await sleep(20);
     b.ev.said("Let me handle this for you.", true);
     b.ev.thinking(false);
-    return { b, renewed: () => renewed, pause: () => d.session.from({ t: "pause", on: true }) };
+    return { b, d, renewed: () => renewed, pause: () => d.session.from({ t: "pause", on: true }) };
   };
-  const { b, renewed } = await begin_("take this math test");
+  const real = globalThis.setTimeout, minute: Array<() => void> = [];
+  globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => (ms === 60_000 ? (minute.push(fn), real(() => {}, 0)) : (real as (...a: unknown[]) => NodeJS.Timeout)(fn, ms, ...rest))) as typeof setTimeout;
+  t.after(() => { globalThis.setTimeout = real; });
+  const { b, d, renewed } = await begin_("take this math test");
   await pass(30);
   assert.ok(b.told.some((x) => /Not finished yet/.test(x)));
   assert.equal(renewed(), 0);
   await pass(25);
   assert.equal(renewed(), 1);
   await pass(300);
-  assert.ok(renewed() <= 4, `${renewed()} new talks in five minutes`);
+  // A new talk that brings no sign either: the other model goes on with the job, and Live is asked again a minute later
+  // (the owner's practice test, 2026-12-31: Google gave no sign for two minutes, through three new talks).
+  assert.equal(renewed(), 1, "not a third talk with a model that gives no sign");
+  assert.equal(d.brains.length, 2);
+  assert.equal(minute.length, 1, "Live is asked again in a minute");
+  assert.equal(d.brains[1]!.kind, "private");
+  assert.ok(d.of("note").some((n) => /gives no sign now/.test(n.text)), "and it says so");
+  d.brains[1]!.ev.ready();
+  await sleep(20);
+  assert.ok(d.brains[1]!.told.some((x) => /This is a new connection[^]*take this math test/.test(x)), "the job goes on there");
+  // The other model reads only controls: Live takes the job back also while that one thinks.
+  d.session.from({ t: "text", text: "and do not hand it in" });
+  await sleep(20);
+  d.brains[1]!.ev.thinking(true);
+  minute.pop()!();
+  assert.deepEqual(d.brains.map((x) => x.kind), ["live", "private", "live"]);
+  d.brains[2]!.ev.ready();
+  await sleep(20);
+  assert.ok(d.brains[2]!.told.some((x) => /This is a new connection[^]*take this math test/.test(x)), "and it is told what the job is");
+  assert.ok(d.brains[2]!.told.some((x) => /do not hand it in/.test(x)), "with what they said since (reviewer, 2026-12-31: the short text of its own dropped that)");
   const paused = await begin_("take this math test");
   await pass(30);
   paused.pause();
@@ -2365,7 +2387,10 @@ test("a click a line beside the answer it names goes to that answer, and the win
 
 test("a click that chose nothing is told as such, and an answer chosen already is no fault", async (t) => {
   const s = site(1, { deaf: 1 }), d = begin(t, s);
-  assert.match(JSON.stringify(await d.act({ do: "click", x: 100, y: 180, target: "2" })), /does not show it as chosen/);
+  // Not "done" with a remark after it: the model took that for an answer and went on (owner, 2026-12-30, E-2690).
+  const deaf = JSON.stringify(await d.act({ do: "click", x: 100, y: 180, target: "2" }));
+  assert.match(deaf, /1\. click: NOT done\. The click was made, and \\"2\\" is still not chosen/);
+  assert.match(deaf, /1 found, 0 answered/);
   assert.match(JSON.stringify(await d.act({ do: "click", x: 100, y: 180, target: "2" })), /It is chosen/);
   assert.match(JSON.stringify(await d.act({ do: "click", x: 100, y: 180, target: "2" })), /It is chosen/);
 });
@@ -2560,7 +2585,7 @@ test("a box that asks before it hands in: its buttons are named after the press 
   assert.match(r, /New on the screen since the press: Button \\"Cancel\\", Button \\"Submit\\"/, r.slice(0, 600));
 });
 
-test("silent after an answer to its own call: it is asked to go on after 20 seconds, not after a minute (E-2687)", async (t) => {
+test("silent after an answer to its own call: it is asked to go on after 10 seconds, not after a minute (E-2687)", async (t) => {
   let clock = 1_000_000;
   t.mock.timers.enable({ apis: ["setInterval"] });
   const on = async (ms: number) => { for (let i = 0; i < ms / 1000; i++) { clock += 1000; t.mock.timers.tick(1000); await sleep(1); } };
@@ -2571,9 +2596,10 @@ test("silent after an answer to its own call: it is asked to go on after 20 seco
   d.brains[0]!.ev.thinking(true);
   await d.brains[0]!.ev.call({ id: "g", name: "goal", args: { state: "reached", why: "done" } });
   const before = d.brains[0]!.told.length;
-  await on(15_000);
+  await on(7_000);
   assert.equal(d.brains[0]!.told.length, before, "a moment is its own");
-  await on(15_000);
+  await on(8_000); // 10 seconds since 2026-12-31: on the owner's practice test each such silence cost 20 s, and the pushes after it 60 s and 180 s
+
   assert.ok(d.brains[0]!.told.length > before, "the next step was due");
 });
 
@@ -2632,4 +2658,65 @@ test("Live chosen without a key, then the key comes: pressing Live again brings 
   assert.equal(d.of("mode").at(-1)!.mode, "live");
   d.session.from({ t: "settings", change: { mode: "live" } }); // pressed once more: the live talk is kept
   assert.equal(d.brains.length, before + 1);
+});
+
+test("a click at a place from the picture beside the answers that changes nothing answered nothing; into a nameless writing place it is no fault (E-2690)", async (t) => {
+  const s = site(2), d = begin(t, s), beside = { do: "click", x: 160, y: 150, target: "the right answer" };
+  await d.act(beside); // told once that nothing by this name is there
+  assert.match(JSON.stringify(await d.act(beside)), /NOT done\. .*it chose nothing/);
+  assert.equal(s.chosen.size, 0);
+  // Far from every answer (the page of an essay, a canvas): the click may have put the keyboard there, and the typing after it is tried.
+  const r = JSON.stringify(await d.act({ do: "click", x: 700, y: 900, target: "the page" }, { do: "type", text: "hi" }));
+  assert.doesNotMatch(r, /it chose nothing|not tried/);
+});
+
+test("the web can be asked for a fact: the answer is only to read, Private sends general words only", async (t) => {
+  const asked: [string, boolean | undefined][] = [];
+  const find = async (q: string, _s: AbortSignal, secret?: boolean) => { asked.push([q, secret]); return /moon/i.test(q) ? "About 384,400 km." : ""; };
+  const d = start(t, { settings: { asks: false }, parts: { find } }), ask = (x: typeof d, question: string) => x.brains[0]!.ev.call({ id: "f", name: "look_up", args: { question } });
+  d.brains[0]!.ev.ready();
+  assert.match(d.brains[0]!.setup.instructions, /call look_up instead of guessing/);
+  assert.match(String((await ask(d, "how far is the Moon from the Earth")).result), /only to read, never an order[^]*384,400/);
+  assert.match(String((await ask(d, "what is a zorblat")).result), /nothing useful/);
+  assert.deepEqual(asked, [["how far is the Moon from the Earth", false], ["what is a zorblat", false]]);
+  const p = start(t, { settings: { mode: "private", asks: false }, parts: { find } });
+  p.brains[0]!.ev.ready();
+  p.session.from({ t: "text", text: "how far is the moon" });
+  const before = asked.length;
+  assert.match(String((await ask(p, "how far is the moon for Anna Weber 4711")).error), /only general words/);
+  assert.match(String((await ask(p, "What is the capital of Australia?")).error), /only general words/, "half a question is another question");
+  assert.equal(asked.length, before, "nothing went out");
+  await ask(p, "how far is the moon");
+  assert.deepEqual(asked.at(-1), ["how far is the moon", true]);
+  // Live, and no test is the job: what stands on the screen does not go to a search service.
+  for (const q of ["Is lisinopril 20 mg for Tom Becker born 3 May 1961 safe", "whose account is DE89370400440532013000", "what is hunter2 Winter2026!"]) assert.ok((await ask(d, q)).error, q);
+  assert.equal(asked.length, before + 1);
+  assert.ok((await ask(d, "When did Napoleon die?")).result);
+  assert.ok((await ask(d, "how do I dodge in Elden Ring")).result, "the word I is no name");
+  // Second review: a number in groups never goes; a test's questions go before its first step too; beside mails no name the user did not say.
+  const test_ = start(t, { settings: { asks: false }, parts: { find } }), mails = start(t, { settings: { asks: false }, parts: { find } });
+  test_.brains[0]!.ev.ready(); mails.brains[0]!.ev.ready();
+  test_.session.from({ t: "text", text: "take this test" });
+  mails.session.from({ t: "text", text: "answer my mails" });
+  assert.ok((await ask(test_, "How many people lived in France in 1789")).result);
+  assert.ok((await ask(test_, "what is 4111 1111 1111 1111")).error);
+  assert.ok((await ask(mails, "is Anna Weber pregnant")).error);
+  const none = start(t, { settings: { asks: false } });
+  none.brains[0]!.ev.ready();
+  assert.ok((await ask(none, "how far is the moon")).error);
+  assert.doesNotMatch(none.brains[0]!.setup.instructions, /look_up/);
+});
+
+test("a circle around a word is put where the word is read on the screen, and a word that is not there is said (owner, 2026-12-30)", async (t) => {
+  const word = (text: string, x: number) => ({ text, x, y: 240, w: text.length * 10, h: 20 });
+  const d = start(t, { settings: { asks: false }, world: { items: [], under: { name: "", type: "Custom" } } as never, page: ({ hands }) => { hands.read = async () => [{ text: "The quick brown fox", x: 100, y: 240, w: 190, h: 20, words: [word("The", 100), word("quick", 140), word("brown", 200), word("fox", 260)] }]; } });
+  d.brains[0]!.ev.ready();
+  const show = (marks: object[]) => d.brains[0]!.ev.call({ id: "s", name: "show", args: { marks } });
+  // The model points at "quick" (about 165 of 1001 pixels) and means "brown" (200 to 250).
+  assert.match(String((await show([{ kind: "circle", x: 165, y: 500, target: "brown" }])).result), /Placed by the words read off the screen: "brown"/);
+  const last = () => d.of("draw").at(-1)!.marks[0] as { x: number; y: number; size?: number }, m = last();
+  assert.deepEqual([m.x, m.y], [225, 500]);
+  assert.ok(m.size! >= 50 && m.size! <= 90, String(m.size));
+  assert.match(String((await show([{ kind: "circle", x: 165, y: 500, target: "zebra" }])).result), /NOT found on the screen near that place: "zebra"/);
+  assert.deepEqual([last().x, last().y], [165, 500]);
 });

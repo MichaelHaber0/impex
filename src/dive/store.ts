@@ -18,6 +18,7 @@ const FIELDS = {
   shortcut: z.string().regex(SHORTCUT, "Use Ctrl, Alt, Shift or the Windows key (on a Mac Command) with one other key."),
   instructions: z.string().max(2000),
   mouseSpeed: z.enum(["deliberate", "balanced", "fast"]),
+  typing: z.enum(["person", "quick"]),
   modelSpeed: z.enum(["fast", "careful"]),
   keepFocus: z.enum(["automatic", "on", "off"]),
   textColor: z.enum(COLORS),
@@ -42,6 +43,7 @@ export const DiveSettings = z.object({
   shortcut: FIELDS.shortcut.default(DEFAULT_SHORTCUT),
   instructions: FIELDS.instructions.default(""),
   mouseSpeed: FIELDS.mouseSpeed.default("balanced"),
+  typing: FIELDS.typing.default("person"), // key by key like somebody at the keyboard (owner, 2026-12-30: "type super slow like a normal human (normal speed)")
   modelSpeed: FIELDS.modelSpeed.default("fast"),
   keepFocus: FIELDS.keepFocus.default("automatic"),
   textColor: FIELDS.textColor.default("yellow"),

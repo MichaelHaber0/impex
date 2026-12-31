@@ -41,6 +41,20 @@ Format:
 - Built: `dive/key.cjs` + the bar: "Open Google's key page", paste, "Use it"; IMPEX tries and stores the key over `/v1/models/key`; the settings point there when Live has no key.
 - Checked: `dive-window.test.ts` (new test), `dive-http.test.ts`, typecheck; the bar's page in Chromium with a pretend window (picture in the PR).
 - Not checked: the real Electron window with a real new key. Open: the owner's choice (card in the thread): a paid key for everybody, or stay with this.
+## 2026-12-31: Dive stands still when Google's live model goes silent (Claude Code, same branch, PR 439; E-2692)
+- Real runs on the owner's PC, Google's live model on the Free project, hidden window, simulated hands, https://www.tests.com/practice/math-test (80 questions): commit a3e7eb95 run A 2 answered in 5.5 min (silent 100 s after the second answer), run B 58 answered in 6 min (silent from 180 s on); commit 42b05d6 (push after 10 s, new talks after 12, 18, 27 s) 51 answered, 47 right, in 6 min, silent 120 s through three new talks. So faster pushes alone do not cure it.
+- Change: `DEAD_OWED_MS` 10 s, `DEAF_LIVE_MS` 12 s, growth by 1.5 up to `DEAF_STEADY_MS`; after `DEAF_HANDS_OVER` (2) fruitless new talks `think("private")` with `handedOver`, `takeOver()` tells the new model the job, `backSoon` brings Live back after a minute (not while a step runs; while the other model only thinks it does). Without a private model Live is kept and renewed as before.
+- Not known: why Google goes silent (no error, no close; a connection refused with 1006 five times in 30 s was seen once at the start of a run). Mocked: everything in `dive-session.test.ts`. Real: the runs above; results in the project files, dive/probe-pr439-real-runs.txt.
+
+## 2026-12-30: Dive on a real test page, and the owner's list of faults (Claude Code, branch claude/project-thread-93wz15; E-2689..E-2691)
+- Owner, 22:14Z to 22:31Z: Dive thinks and does nothing, circles the wrong word, cannot do tests.com/practice/math-test, should type like a person, take its time, wait when a page makes it wait, reach the web, never ask.
+- Changed: `answers.ts`, `aim.ts` (`questionsOf`, `cutOff`, new `inLine`), `session.ts` (`afterStep` can say a step failed; `lookUp`; `wordsAt` for marks), `steps.ts` (`after` may return `{ failed }`),
+  `actions.ts` (tool `look_up`, `target` on a mark), `learn.ts` (`createFinder`), `prompt.ts`, `store.ts` + `bar.html` (setting `typing`, "Like a person" at first), `Hands.cs` and `Hands.swift` (a person's pace; Windows tells each read word's box).
+- New way to try a real page: `xvfb-run -a node scripts/probe-dive-test.ts --dry --url=https://...` (hidden Electron window, hands simulated from the page, a pretend model that takes the first choice). Electron's binary: `node node_modules/electron/install.js`.
+- Verified: Dive's unit tests (mocked), `tsc`, the real page and both made-up pages with the pretend model.
+- Not verified: Google's real model on that page, the real mouse there, the typing pace and the word boxes on a real Windows PC or Mac (the helpers compile only on GitHub), "thinks, does nothing, thinks again" (nothing in the code explains it yet; read `data/log.jsonl` on his PC for such a minute).
+- Never asks: that is the setting "Ask me before risky steps" (`asks` in `data/dive.json`); its default follows `IMPEX_AUTONOMY` and stays. The one press before a payment stays.
+
 ## 2026-12-30: Dive goes on working while it is hidden (Claude Code, branch claude/project-thread-93wz15; E-2688)
 - Changed: `src/dive/session.ts` (`review`: while the bar is hidden a question that goes by itself after its seconds still does; one that needs a press still waits without an end),
   ADR-0472 and `docs/dive.md` say the new rule.

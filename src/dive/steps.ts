@@ -75,7 +75,9 @@ export interface StepWorld {
   /** Asked before a step: why it must wait (questions in view have no answer yet), or a smaller amount for it. */
   before?(step: Step): Promise<{ why?: string; amount?: number; at?: Point; /** Where the thing it names really is. */ aim?: Aim } | undefined>;
   /** What was seen after it, for the model. */
-  after?(step: Step): Promise<string | undefined>;
+  /** What was seen after it. `failed`: the step was carried out and did nothing, so it does not count as done (owner, 2026-12-30: "clicking nothing
+   *  thinking its clicking actual answers so makke it check the page for if it actually did"). */
+  after?(step: Step): Promise<string | { failed: string } | undefined>;
   /** Writes the words of a type step again (ADR-0487), once it is known where they go. Undefined: they stay, and no time went by. */
   rewrite?(text: string, into: { control?: Control; front: Front }): Promise<string | undefined>;
   /** Makes a picture of these words to draw after. */
@@ -172,6 +174,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
       const said = await one({ ...step, ...(wait?.amount === undefined ? {} : { amount: wait.amount }), ...(wait?.at ?? {}) });
       const seen = typeof said === "string" ? await w.after?.(step) : undefined;
       if (movesPage(step)) { moved = true; w.listed.clear(); }
+      if (typeof seen === "object") return stopHere(seen.failed);
       if (typeof said === "string") { lines.push(`${label}${clean(said)}${seen ? ` ${seen}` : ""}`); done++; } else return stopHere(said.why);
     } catch (e) {
       if (e instanceof HandsError && e.code === "taken") {
