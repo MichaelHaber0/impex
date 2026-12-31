@@ -63,6 +63,9 @@ export interface KnowledgeItem {
   grounded?: number;
   /** Tools, programs or commands it needs. */
   tools?: string[];
+  /** For something one does: what is seen when it worked, and how to check it (ADR-0512). */
+  expect?: string;
+  check?: string;
   /** The version of the subject it holds for ("5", "22.04"). */
   version?: string;
   related?: string[];
@@ -79,7 +82,7 @@ export interface KnowledgeItem {
 
 export interface KeepInput {
   title: string; subject: string; category: KnowledgeCategory; explanation: string; instructions?: string;
-  sources: KnowledgeSource[]; grounded?: number; tools?: string[]; version?: string; by?: Learner; private?: boolean;
+  sources: KnowledgeSource[]; grounded?: number; tools?: string[]; expect?: string; check?: string; version?: string; by?: Learner; private?: boolean;
   /** Why this replaces what was known, in a few words. */
   why?: string;
 }
@@ -224,6 +227,7 @@ export function createKnowledgeStore(file: string, now: () => number = Date.now,
       const fresh: KnowledgeItem = {
         id: "", title, subject, category: input.category, explanation, ...(instructions ? { instructions } : {}), sources, acquiredAt: at, verifiedAt: at, updatedAt: at,
         ...(input.grounded !== undefined ? { grounded: input.grounded } : {}), ...(input.tools?.length ? { tools: input.tools.map((t) => t.trim().slice(0, 40)).filter(Boolean).slice(0, 12) } : {}),
+        ...(input.expect?.trim() ? { expect: input.expect.trim().slice(0, 300) } : {}), ...(input.check?.trim() ? { check: input.check.trim().slice(0, 300) } : {}),
         ...(input.version?.trim() ? { version: input.version.trim().slice(0, 20) } : {}), by, uses: 0, ...(input.private ? { private: true as const } : {}),
       };
       const key = subjectKey(subject), mine = textOf(fresh), titleWords = keywords(title);
@@ -252,7 +256,7 @@ export function createKnowledgeStore(file: string, now: () => number = Date.now,
           return { did: "doubt", item: k, note: `${k.id} is ${was} and this is only ${would}: the note was NOT overwritten. What you found is kept on it as a doubt. Settle it with an official source or by trying it` };
         }
         k.history = [...(k.history ?? []), former(k, input.why ?? `replaced by what ${sources[0]?.publisher ?? sources[0]?.how} says`)].slice(-LIMITS.history);
-        Object.assign(k, { title, explanation, sources: mergeSources(sources, k.sources), verifiedAt: at, updatedAt: at, ...(fresh.grounded !== undefined ? { grounded: fresh.grounded } : {}), ...(fresh.tools ? { tools: fresh.tools } : {}), ...(fresh.version ? { version: fresh.version } : {}) });
+        Object.assign(k, { title, explanation, sources: mergeSources(sources, k.sources), verifiedAt: at, updatedAt: at, ...(fresh.grounded !== undefined ? { grounded: fresh.grounded } : {}), ...(fresh.tools ? { tools: fresh.tools } : {}), ...(fresh.expect ? { expect: fresh.expect } : {}), ...(fresh.check ? { check: fresh.check } : {}), ...(fresh.version ? { version: fresh.version } : {}) });
         if (instructions) k.instructions = instructions; else delete k.instructions;
         // The text is new: tries and doubts of the old text say nothing about it.
         delete k.trials; delete k.doubts;
@@ -371,12 +375,16 @@ export function createKnowledgeStore(file: string, now: () => number = Date.now,
       const parts: string[] = [];
       let used = 0;
       for (const f of found) {
-        const k = f.item, last = k.trials?.at(-1);
+        const k = f.item, last = k.trials?.at(-1), worked = (k.trials ?? []).findLast((t) => t.ok);
         const lines = [
           `[${k.id}] ${k.title} — ${k.subject}${k.version ? ` (version ${k.version})` : ""}; ${k.category}; ${f.standing.toUpperCase()}, confidence ${f.confidence}/100; learned ${day(k.acquiredAt)} by ${k.by === "dive" ? "Dive" : "IMPEX"}, last checked ${day(k.verifiedAt)}${f.related ? "; related" : ""}`,
           `What: ${k.explanation}`,
           ...(k.instructions ? [`How: ${k.instructions}`] : []),
           ...(k.tools?.length ? [`Needs: ${k.tools.join(", ")}`] : []),
+          ...(k.expect ? [`Expected result: ${k.expect}`] : []),
+          ...(k.check ? [`How to check: ${k.check}`] : []),
+          ...(worked && worked !== last ? [`Last time it worked: ${day(worked.at)}`] : []),
+          ...(k.trials ?? []).filter((t) => !t.ok && t !== last).slice(-2).map((t) => `Failed before (${day(t.at)}): ${t.note.slice(0, 200)}`),
           `Sources: ${k.sources.map((s) => `${s.publisher ?? s.url ?? "—"} (${s.official ? "official; " : ""}${how[s.how]}, ${day(s.readAt)})`).join("; ")}`,
           ...(last ? [`Last try ${day(last.at)}: ${last.ok ? "worked" : "did NOT work"} — ${last.note}`] : []),
           ...(k.doubts ?? []).map((d) => `Doubt (${day(d.at)}, ${d.sources.map((s) => s.publisher ?? s.how).join(", ")}): ${d.why}: ${d.text.slice(0, 240)}`),

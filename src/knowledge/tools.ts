@@ -26,6 +26,8 @@ export interface KnowledgeToolsOptions {
   readSource?(url: string, ctx: ToolContext): Promise<LedgerSource | undefined>;
   /** Videos and the like this conversation took in, by the number the tool gave them ("v1"). */
   otherSources?(sessionId: string | undefined): ReadonlyMap<string, OtherSource>;
+  /** Told which notes a conversation just read or kept, and asked whether its task did anything (src/knowledge/practice.ts). */
+  practice?: { shown(sessionId: string | undefined, ids: readonly string[]): void; did(sessionId: string | undefined): boolean };
   now?: () => number;
 }
 
@@ -64,11 +66,12 @@ export function knowledgeTools(o: KnowledgeToolsOptions): Tool<any>[] { // eslin
     description: "Look in what IMPEX and Dive studied and kept earlier (concepts, procedures, commands, fixes, findings, what worked and what failed), before researching anything again. Each note says what it has earned (tested, verified, supported, unverified, disputed, failed), when it was last checked and where it came from.",
     risk: "read_only", untrustedOutput: true,
     input: findInput,
-    async run({ query }): Promise<ToolOutput> {
+    async run({ query }, ctx: ToolContext): Promise<ToolOutput> {
       const found: Found[] = store.find(query, { limit: 5, includePrivate: true });
       if (!found.length) return { text: "Nothing on file about this. If it takes more than you know for sure, research it (load_tools research; the subject's own documentation first, then a second independent source) and keep what you understood with knowledge_keep." };
       showsKept(...found.map((f) => f.item));
       for (const f of found) if (!f.related) store.used(f.item.id);
+      o.practice?.shown(ctx.sessionId, found.filter((f) => !f.related).map((f) => f.item.id));
       const settled = found.filter((f) => !f.related && !f.stale && (f.standing === "tested" || f.standing === "verified"));
       const next = settled.length
         ? `${settled.map((f) => f.item.id).join(", ")} ${settled.length === 1 ? "is" : "are"} established and checked recently: work from ${settled.length === 1 ? "it" : "them"} now. Do NOT search or read the web again for what ${settled.length === 1 ? "it covers" : "they cover"}, whatever a skill's steps say about researching first; look up only what the notes do not answer.`
@@ -82,7 +85,9 @@ export function knowledgeTools(o: KnowledgeToolsOptions): Tool<any>[] { // eslin
     subject: z.string().trim().min(2).max(60).describe("The technology, program, site or field by its name, e.g. 'Astro'."),
     category: z.enum(KNOWLEDGE_CATEGORIES).describe("concept: what something is and how it works. skill: how to do a task. technical: commands, code patterns, APIs, configuration. troubleshooting: a problem, its cause, what fixes it and what does not. research: a finding with its evidence. experience: what was tried and how it went."),
     explanation: z.string().trim().min(40).max(1500).describe("In your own words: what it is, how it works, what it depends on, when it applies. Never copied text."),
-    instructions: z.string().trim().max(3000).optional().describe("For something one does: prerequisites, numbered steps with exact commands or settings, the expected result, how to check it, common mistakes and their fix."),
+    instructions: z.string().trim().max(3000).optional().describe("For something one does: prerequisites, numbered steps with exact commands or settings, common mistakes and their fix."),
+    expect: z.string().trim().max(300).optional().describe("What one sees when it worked."),
+    check: z.string().trim().max(300).optional().describe("How to check that it worked: the command, page or sign to look at."),
     sources: z.array(z.union([z.number().int().min(1), z.string().regex(/^(?:v\d+|https?:\/\/\S+)$/)])).max(8).optional().describe("Where it is from: the addresses of the pages you read in this task, or research_read's source numbers, or a video's number like 'v1'. Only what was really read counts."),
     from: z.enum(["practice", "owner"]).optional().describe("Without a source: practice = you found it out by doing it in this task; owner = he said it in his message."),
     tools: z.array(z.string().trim().min(1).max(40)).max(12).optional().describe("Programs or commands on the computer that it needs (node, git, Excel), not your own tools."),
@@ -119,6 +124,7 @@ export function knowledgeTools(o: KnowledgeToolsOptions): Tool<any>[] { // eslin
       const at = new Date(now()).toISOString(), note = `${i.explanation}\n${i.instructions ?? ""}`;
       if (!sources.length) {
         if (!i.from) throw new NotAttempted("Not kept: say where it is from. Pass sources (the numbers research_read gave), or from: practice when you found it out by doing it in this task.");
+        if (i.from === "practice" && o.practice && !o.practice.did(ctx.sessionId)) throw new NotAttempted("Not kept as found out by doing: this task has not done anything yet. Do it first (run it, check the result), or pass the sources you read.");
         if (i.from === "owner" && groundedIn(note, [ctx.said ?? ""]) < 0.5) throw new NotAttempted("Not kept as said by the owner: his message in this task does not say this. Pass from: practice, or the sources you read.");
         sources.push({ how: i.from, readAt: at });
       }
@@ -126,9 +132,10 @@ export function knowledgeTools(o: KnowledgeToolsOptions): Tool<any>[] { // eslin
       const grounded = texts.length ? groundedIn(note, texts) : undefined;
       const kept = store.keep({
         title: i.title, subject: i.subject, category: i.category, explanation: i.explanation, ...(i.instructions ? { instructions: i.instructions } : {}), sources,
-        ...(grounded !== undefined ? { grounded } : {}), ...(i.tools ? { tools: i.tools } : {}), ...(i.version ? { version: i.version } : {}), ...(i.why ? { why: i.why } : {}), private: taskHoldsPrivate(),
+        ...(grounded !== undefined ? { grounded } : {}), ...(i.tools ? { tools: i.tools } : {}), ...(i.expect ? { expect: i.expect } : {}), ...(i.check ? { check: i.check } : {}), ...(i.version ? { version: i.version } : {}), ...(i.why ? { why: i.why } : {}), private: taskHoldsPrivate(),
       });
       if (kept.did === "refused") throw new NotAttempted(`Not kept: ${kept.note}.`);
+      o.practice?.shown(ctx.sessionId, [kept.item.id]);
       // The sources themselves disagree (the ledger compared the claims filed from them): the note carries that until it is settled.
       const open = ledger.contradictions().filter((c) => c.claims.some((n) => pages.includes(ledger.claims.find((x) => x.n === n)?.sourceN ?? -1)));
       if (open.length && kept.did !== "doubt") store.doubt(kept.item.id, `The sources disagree on: ${open.map((c) => c.key).join("; ")}.`, "contradicting sources (see research_report)", sources);

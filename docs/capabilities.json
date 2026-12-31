@@ -2335,6 +2335,31 @@
     "E-2831"
    ],
    "gaps": "Mocked tests only (stub fetch). From the cloud container YouTube answers 429, so only the metadata path was seen with the real site. No real transcript was read by IMPEX yet, no model used the tool in a conversation. No frames of a YouTube video; other video sites give metadata only."
+  },
+  {
+   "id": "knowledge-practice",
+   "area": "memory",
+   "name": "A note's tries are recorded from what a task really did, a second failure points to the notes and the web, and the app shows what was learned (ADR-0511..0513)",
+   "status": "experimental",
+   "paths": [
+    "src/knowledge/practice.ts",
+    "src/tools/registry.ts",
+    "src/http/web/app.js"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/knowledge-practice.test.ts"
+    ]
+   },
+   "issues": [
+    "E-2832",
+    "E-2833",
+    "E-2834",
+    "E-2835",
+    "E-2836",
+    "E-2837"
+   ],
+   "gaps": "Mocked tests only: no live model has called knowledge_tried or followed the line on a second failure. The Learned tab was checked by hand in headless Chromium on practice data, not in the installed window. Dive's session is not watched."
   }
  ]
 }

@@ -345,6 +345,11 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   its transcript with times and its sections; the answer's first line says whether the transcript was read or only title and
   description ("NOT watched"). A note can rest on a transcript ("v1") or on a file `watch_video` saw and heard, never on a title.
   Mocked tests only; YouTube refuses data-centre addresses, so from the server a video is metadata only. No frames of a YouTube video.
+- Learning by doing (ADR-0511, `src/knowledge/practice.ts`): `knowledge_tried` records how a note went only when the task's own calls
+  show it was carried out; a task that read one note, ran something that passed and finished records the try by itself. On the second
+  failure of the same command the failure text says to read the note that fits or to look the error up and keep the fix. A learned skill
+  is a note with steps, expected result and check (ADR-0512). Settings, Memory & skills, tab Learned shows all of it (ADR-0513).
+  Mocked tests; the tab was looked at by hand in a browser. Not seen with a live model.
 - Memory, research and mistakes (ADR-0255 to 0259, mocked, not deployed): notes have one of ten topics, say when they were last
   confirmed and, when old or unconfirmed, that they may be outdated or are an assumption (`src/shared/memory-topics.ts`);
   public accounts' notes can expire and are tested apart per account; a mistake fixed inside the same task becomes a four-part

@@ -212,6 +212,7 @@ import { createResearchCache } from "./research/cache.ts";
 import { createKnowledgeStore, type KnowledgeStore } from "./knowledge/store.ts";
 import { KNOWLEDGE_DESCRIPTION, KNOWLEDGE_GROUP, VIDEO_WORDS, knowledgeFits, knowledgeHint, knowledgeTools } from "./knowledge/tools.ts";
 import { videoLearning } from "./knowledge/video.ts";
+import { createPractice } from "./knowledge/practice.ts";
 import { teacherWithMemory, sharedKnowledge, type SharedKnowledge } from "./knowledge/shared.ts";
 import { connectProviders } from "./business-os/connect.ts";
 import type { Providers as BusinessProviders } from "./business-os/runtime.ts";
@@ -1046,6 +1047,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const people = reloading(path.join(config.dataDir, "people.json"), () => createPeople(path.join(config.dataDir, "people.json"), contacts));
   const knowledge = reloading(path.join(config.dataDir, "knowledge.json"), () => createKnowledgeStore(path.join(config.dataDir, "knowledge.json"), now, (detail) => logger.warn("knowledge_file", { detail })));
   const videos = videoLearning({ now });
+  // What a note is worth after it was used is read from what the task did (ADR-0511).
+  const practice = createPractice({ store: knowledge, canResearch: () => tools.get("web_search") !== undefined, log: (event, data) => logger.info(event, data) });
   const proposals = createProposalStore(path.join(config.dataDir, "skill-proposals.json"), now);
   // The starter lessons and the built-in skills come with self-improvement (ADR-0021, ADR-0025).
   const insights = reloading(path.join(config.dataDir, "insights.json"), () => createInsightStore(path.join(config.dataDir, "insights.json"), now, { seed: config.selfImprove }));
@@ -1548,8 +1551,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const sessionScopes = new Map<string, readonly Scope[]>();
   const scopedHooks: Hooks = {
     ...hooks,
-    before: async (tool, input, risk, sessionId) => (sessionId ? scopeRefusal(sessionScopes.get(sessionId), tool) : undefined) ?? (keepsHere() ? heldBackFrom(tool) : undefined) ?? hooks.before(tool, input, risk, sessionId),
+    after: (tool, input, result, sessionId) => { practice.after(tool, result.ok, sessionId); hooks.after(tool, input, result, sessionId); },
+    before: async (tool, input, risk, sessionId) => { practice.before(tool, risk as Risk, sessionId); return await scopeGate(tool, input, risk, sessionId); },
   };
+  const scopeGate: Hooks["before"] = async (tool, input, risk, sessionId) => (sessionId ? scopeRefusal(sessionScopes.get(sessionId), tool) : undefined) ?? (keepsHere() ? heldBackFrom(tool) : undefined) ?? hooks.before(tool, input, risk, sessionId);
   // A background goal's shell command with no cwd may not write build files or git history into the engine's own checkout (E-373).
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const guardFolder = (t: Tool<any>): Tool<any> => guardEngineFolder(t, { selfRoot, unattended: () => currentTaskOrigin()?.unattended, goalRun: GOAL_RUN });
@@ -1589,13 +1594,13 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const tools = createToolRegistry([
     ...ruleTools(directives, { now, businesses: () => businessIds() }),
     ...research.tools, ...knowledgeTools({
-      store: knowledge, ledgerFor: research.ledgerFor, now, otherSources: videos.sourcesFor,
+      store: knowledge, ledgerFor: research.ledgerFor, now, otherSources: videos.sourcesFor, practice,
       async readSource(url, ctx) {
         const l = research.ledgerFor(ctx.sessionId), before = l.sources.length;
         await research.tools[0]!.run({ url }, ctx);
         return l.source(url) ?? (l.sources.length > before ? l.sources.at(-1) : undefined); // a redirect files it under where it landed
       },
-    }), videos.tool,
+    }), videos.tool, practice.tool,
     ...authzTools(standing, { now, knows: (kind, id) => (kind === "mission" ? goalsRef?.get(id)?.title : kind === "job" && id.startsWith("maint-") ? maintenance.get(id.slice(6))?.name : schedule.list().find((j) => j.id === id)?.objective) }),
     ...muteTools(mutes, RULES_GROUP),
     ...businessTools(businessOs, { origin: () => (currentTaskOrigin()?.unattended ? "agent" : "owner") }),
@@ -1643,7 +1648,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...workspace.map((t) => inItsDescription(t, (id) => workspaceStore.forTenant("owner").get(id))), ...webTools, ...siteBuilder, ...bizops, ...maintenanceTools(maintenance, { onChange: () => maintenanceJob.wake() }).map(restrain),
     ...executionTools({ machines, mode: executionMode, ...(cloudRunner ? { cloud: cloudRunner } : {}) }),
     activityTool(activity, UNDO_GROUP), ...undoTools(changes, { now, inside: (file) => isInside(ownFolder, file) && !isSensitivePath(file) }),
-  ], { guard: placed, hooks: scopedHooks, paid: paidAllowed, conceal: (text) => hideOwnSecrets(text, protect), around: (tool, run) => changes.around(tool, run) });
+  ], { guard: placed, hooks: scopedHooks, paid: paidAllowed, conceal: (text) => hideOwnSecrets(text, protect), around: (tool, run) => changes.around(tool, run), stuck: (m) => practice.stuck(m) });
   tools.describeGroup(EXECUTION_GROUP, EXECUTION_DESCRIPTION);
   tools.describeGroup(WORKSPACE_GROUP, WORKSPACE_DESCRIPTION);
   tools.describeGroup(SANDBOX_BROWSER_GROUP, SANDBOX_BROWSER_DESCRIPTION);
@@ -2006,6 +2011,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
         }
       }
       experience.add(r);
+      try {
+        for (const id of practice.taskEnded(r)) logger.info("knowledge_tried", { note: id, by: "record" });
+      } catch { /* a note's standing never fails a task */ }
       const correction = corrected.get(r.sessionId);
       corrected.delete(r.sessionId);
       if (!r.sessionId.startsWith("sub-")) {
