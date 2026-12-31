@@ -29,6 +29,17 @@ a model writes a confident summary from a title.
 6. When the site refuses the server (YouTube answers a data centre with "sorry", 429), the title and creator still come from the
    site's public oEmbed address, and the state is `video-metadata` with the reason.
 
+## Seen with the real site (owner's PC, 2026-12-31, main db0db571)
+- "Git Explained in 100 Seconds" (hwP7WQkmECE) and "Git and GitHub for Beginners" (RGOj5yH7evk): title, creator, date, length, description
+  and the maker's sections were read in under a second each. **The transcript was not**: the caption address the page gives answers
+  200 with an empty body, for every video. YouTube hands caption text only to its own player (a proof-of-origin token). So today
+  `learn_video` ends at **title and description only** for YouTube, says so, and no note can rest on it (E-2840).
+- An address of a video that does not exist: "Unavailable ... Nothing was learned from it", nothing filed.
+- The ways around the token (posing as YouTube's phone app, a headless player) work against the site's protection. The owner's
+  rule is to respect a site's access restrictions, so they are not built. Open ways that stay: a written guide by the same maker;
+  a video the owner has as a file (`watch_video` sees and hears it); Dive opening the video on the owner's screen and reading
+  the transcript panel like a person (not built).
+
 ## Not done
 - No frames of a YouTube video: that needs the video file, and downloading it breaks the site's terms. Diagrams and code shown only on
   screen are therefore not seen; the answer says so. A video the owner has as a file is seen and heard (`watch_video`).

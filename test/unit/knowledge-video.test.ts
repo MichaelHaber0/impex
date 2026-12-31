@@ -104,7 +104,7 @@ test("E-2830: a video whose words could not be read is metadata only, says it wa
   assert.doesNotMatch(out, /Transcript,/);
   // The page came, the captions did not (YouTube asks for proof of a browser), or there are none.
   const empty = web((u) => u.pathname === "/watch" ? { body: page(player({ tracks: TRACKS })) } : u.pathname === "/api/timedtext" ? { body: "" } : undefined);
-  assert.match(text(await v.tool.run({ url: `https://youtu.be/${ID}` }, ctx(empty.fetch, "s2"))), /TITLE AND DESCRIPTION ONLY \(it has captions, but YouTube did not hand them out here\)/);
+  assert.match(text(await v.tool.run({ url: `https://youtu.be/${ID}` }, ctx(empty.fetch, "s2"))), /TITLE AND DESCRIPTION ONLY \(it has captions, but YouTube gives their text only to its own player\)/);
   const none = web((u) => u.pathname === "/watch" ? { body: page(player()) } : undefined);
   assert.match(text(await v.tool.run({ url: `https://youtu.be/${ID}` }, ctx(none.fetch, "s3"))), /TITLE AND DESCRIPTION ONLY \(it has no captions\)/);
   // Nothing at all.

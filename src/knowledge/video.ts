@@ -165,7 +165,9 @@ export function videoLearning(o: { now?: () => number } = {}): VideoLearning {
       const track = [...page.tracks].sort((a, b) => Number(a.automatic) - Number(b.automatic) || Number(!/^en/.test(a.language)) - Number(!/^en/.test(b.language)))[0];
       let lines: Line[] = [];
       if (track) lines = parseCaptions(await get(`${track.url}&fmt=json3`) ?? "");
-      if (track && !lines.length) why = "it has captions, but YouTube did not hand them out here";
+      // Seen with the real site on the owner's PC, 2026-12-31 (E-2840): the caption address of the page answers 200 with nothing.
+      // YouTube gives the text only to its own player (a proof-of-origin token); pretending to be its app to get it is not done here.
+      if (track && !lines.length) why = "it has captions, but YouTube gives their text only to its own player";
       else if (!track && !why) why = "it has no captions";
 
       const head = `"${page.title}"${page.creator ? ` by ${page.creator}` : ""}${page.published ? `, published ${page.published}` : ""}${page.seconds ? `, ${clock(page.seconds)} long` : ""}. ${watch}`;
@@ -176,7 +178,7 @@ export function videoLearning(o: { now?: () => number } = {}): VideoLearning {
       ];
       if (!lines.length) {
         const n = file(ctx.sessionId, { how: "video-metadata", url: watch, text: `${page.title}\n${page.description ?? ""}`, ...(page.published ? { published: page.published } : {}), readAt });
-        return { text: [`Video ${n}: ${head}`, `Taken in: TITLE AND DESCRIPTION ONLY (${why}). It was NOT watched and its words were not read: you know what it is called, not what it teaches. Say so if you mention it; knowledge_keep does not take it as a source. Look for a written guide to the same thing, or a video with captions.`, ...about].join("\n") };
+        return { text: [`Video ${n}: ${head}`, `Taken in: TITLE AND DESCRIPTION ONLY (${why}). It was NOT watched and its words were not read: you know what it is called, not what it teaches. Say so if you mention it; knowledge_keep does not take it as a source. Look for a written guide to the same thing (the maker's own page often has one, see the links in the description).`, ...about].join("\n") };
       }
       const whole = passages(lines);
       const n = file(ctx.sessionId, { how: "video-transcript", url: watch, text: `${page.title}\n${lines.map((l) => l.text).join(" ")}`, ...(page.published ? { published: page.published } : {}), readAt });

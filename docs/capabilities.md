@@ -344,7 +344,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - Learning from videos (ADR-0510, `src/knowledge/video.ts`): `learn_video` reads a YouTube video's own data and, when it has captions,
   its transcript with times and its sections; the answer's first line says whether the transcript was read or only title and
   description ("NOT watched"). A note can rest on a transcript ("v1") or on a file `watch_video` saw and heard, never on a title.
-  Mocked tests only; YouTube refuses data-centre addresses, so from the server a video is metadata only. No frames of a YouTube video.
+  Tried with the real site on the owner's PC (2026-12-31): title, date, length and sections are read, the transcript is NOT (YouTube
+  gives caption text only to its own player), so a YouTube video ends as title and description only (E-2840). No frames either.
 - Learning by doing (ADR-0511, `src/knowledge/practice.ts`): `knowledge_tried` records how a note went only when the task's own calls
   show it was carried out; a task that read one note, ran something that passed and finished records the try by itself. On the second
   failure of the same command the failure text says to read the note that fits or to look the error up and keep the fix. A learned skill
