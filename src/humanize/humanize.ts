@@ -182,31 +182,35 @@ Write it the way a tenth grader writes for school: someone of fifteen who knows 
 - A little loose here and there: "a lot", "kind of", "really", "I think", where the text gives an opinion.
 - Make no spelling mistakes yourself: that is done afterwards.`;
 
-/** Words that may get a slip: plain, lower case, long enough that the word stays readable. Never a name, a number or the word beside one (its unit), a "not" or anything kept word for word. */
-const SLIPPABLE = /^[a-z]{5,12}$/;
 /**
- * Rare slips of the hand, as in something typed and not read again: two letters swapped, one of a double letter missing, a letter left out.
- * About one in \`every\` words, at least 60 words apart, none in a text under 60 words. Code does it, not the model: so the facts, which were
- * checked before, cannot change (numbers, names, links, quoted and kept passages and denials are never touched).
+ * Words with a slip that is known to be harmless. Free slips made other words: public lost its l, three became there, united untied (review
+ * 2026-12-31), so only these are ever changed, and each only into the spelling beside it.
+ */
+export const SLIPS: Record<string, string> = {
+  because: "becuase", really: "realy", different: "diffrent", people: "poeple", which: "wich", believe: "beleive", friend: "freind", probably: "probaly",
+  again: "agian", before: "befor", always: "allways", until: "untill", something: "somthing", together: "togather", already: "allready", though: "thogh",
+  important: "importnat", through: "throgh", another: "anohter", without: "wihtout", between: "bewteen", school: "shcool", should: "shoud", about: "abuot",
+  their: "thier", first: "frist", other: "ohter", would: "woud", could: "coud", students: "studnets", teacher: "teahcer", usually: "usualy", example: "exmaple",
+  problem: "problme", better: "beter", little: "litle", happen: "hapen", sometimes: "somtimes", government: "goverment", business: "buisness", tomorrow: "tommorow",
+};
+/**
+ * Rare slips of the hand, as in something typed and not read again. About one in \`every\` words, at least 60 words apart, none in a text under
+ * 60 words. Code does it, not the model, so the facts, which were checked before, cannot change: only the words of the list above, in lower case,
+ * never beside a number, in a link, a path, an address, a name with @ or _, code, a quoted or a kept passage.
  */
 export function slips(text: string, o: { random?: () => number; every?: number; keep?: readonly string[] } = {}): string {
   const random = o.random ?? Math.random, every = o.every ?? 110;
   const shut: Array<[number, number]> = [];
-  for (const m of text.matchAll(/["“„«][^"“”„«»\n]{1,600}["”“»]|\`\`\`[\s\S]*?\`\`\`|\bhttps?:\/\/\S+|\S+@\S+/g)) shut.push([m.index, m.index + m[0].length]);
+  for (const m of text.matchAll(/["“„«][^"“”„«»\n]{1,600}["”“»]|\`\`\`[\s\S]*?\`\`\`|\`[^\`\n]+\`|\S*(?:[\/\\@_#]|\w\.\w)\S*/g)) shut.push([m.index, m.index + m[0].length]);
   for (const k of o.keep ?? []) { const i = text.indexOf(k); if (i >= 0 && k) shut.push([i, i + k.length]); }
   const words = [...text.matchAll(/[\p{L}\p{N}'’-]+/gu)];
   if (words.length < 60) return text;
+  const able = words.filter((m) => SLIPS[m[0]]).length || 1;
   let out = "", from = 0, last = -60;
   for (let n = 0; n < words.length; n++) {
-    const m = words[n]!, w = m[0];
-    if (n - last < 60 || !SLIPPABLE.test(w) || NO.test(w) || /\d/.test(`${words[n - 1]?.[0] ?? ""}${words[n + 1]?.[0] ?? ""}`) || shut.some(([a, b]) => m.index >= a && m.index < b) || random() >= 1 / every * 4) continue; // about one word in four can take one
-    const kind = random(), double = /([a-z])\1/.exec(w);
-    let to = w;
-    if (double && kind < 0.35) to = w.slice(0, double.index) + w.slice(double.index + 1);
-    else if (kind < 0.75) { const i = 1 + Math.floor(random() * (w.length - 3)); if (w[i] !== w[i + 1]) to = w.slice(0, i) + w[i + 1] + w[i] + w.slice(i + 2); }
-    else { const i = 2 + Math.floor(random() * (w.length - 3)); to = w.slice(0, i) + w.slice(i + 1); }
-    if (to === w) continue;
-    out += text.slice(from, m.index) + to; from = m.index + w.length; last = n;
+    const m = words[n]!, to = SLIPS[m[0]];
+    if (!to || n - last < 60 || /\d/.test(`${words[n - 1]?.[0] ?? ""}${words[n + 1]?.[0] ?? ""}`) || shut.some(([a, b]) => m.index >= a && m.index < b) || random() >= Math.min(0.5, words.length / every / able)) continue;
+    out += text.slice(from, m.index) + to; from = m.index + m[0].length; last = n;
   }
   return out + text.slice(from);
 }

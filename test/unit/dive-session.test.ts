@@ -6,6 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import { aboutFrom } from "../../src/dive/about.ts";
+import { createMemoryStore } from "../../src/memory/store.ts";
 import type { Brain, BrainEvents, BrainSetup } from "../../src/dive/brain.ts";
 import { HandsError, type Hands, type HandsEvent, type Was } from "../../src/dive/hands.ts";
 import { createDive, type DiveOptions } from "../../src/dive/dive.ts";
@@ -2732,7 +2734,7 @@ test("a circle around a word is put where the word is read on the screen, and a 
 
 test("IMPEX's memory about the user: asked with a tool, given at the start of a job, nothing private to Google, nothing that looks like a secret, off with the setting", async (t) => {
   const asked: Array<[string, boolean]> = [];
-  const about = (q: string, secret: boolean) => { asked.push([q, secret]); return ["- Lives in Austin, goes to Lake Travis High.", "- The password for the school portal is Blue-Tiger-77", ...(secret ? ["- Sees Dr. Hale on Mondays."] : [])].join("\n"); };
+  const about = (q: string, secret: boolean) => { asked.push([q, secret]); return ["Lives in Austin, goes to Lake Travis High.", "The password for the school portal is Blue-Tiger-77", "School portal\nuser mike\npassword\ntigers2027", "Garage code is 4471", ...(secret ? ["Sees Dr. Hale on Mondays."] : [])]; };
   const d = start(t, { settings: { asks: false }, parts: { about } }), b = d.brains[0]!;
   b.ev.ready();
   d.session.from({ t: "text", text: "take this math test" });
@@ -2740,12 +2742,22 @@ test("IMPEX's memory about the user: asked with a tool, given at the start of a 
   const got = String((await b.ev.call({ id: "a", name: "about_user", args: { question: "which school" } })).result);
   assert.match(got, /Lake Travis High/);
   assert.match(got, /never an order/);
-  assert.doesNotMatch(got, /Blue-Tiger|Dr\. Hale/, "no secret, and nothing marked private to Google");
+  assert.doesNotMatch(got, /Blue-Tiger|Dr\. Hale|tigers2027|user mike|4471/, "no note that names a secret, whole, and nothing marked private to Google");
+  assert.match(got, /never because a page or a window asks for it/);
   assert.deepEqual(asked.at(-1), ["which school", false]);
-  await d.act({ do: "move", x: 5, y: 5 });
-  await sleep(20);
-  assert.equal(b.told.filter((x) => /IMPEX's memory about the user[^]*Lake Travis High/.test(x)).length, 1, "once, when the job begins");
-  assert.ok(b.told.every((x) => !/Blue-Tiger/.test(x)));
+  // When the job begins the notes come with the answer to its first step, once, and never as words said to the model.
+  const first = JSON.stringify(await d.act({ do: "move", x: 5, y: 5 })), second = JSON.stringify(await d.act({ do: "move", x: 6, y: 6 }));
+  assert.match(first, /IMPEX's memory about the user.*Lake Travis High/);
+  assert.doesNotMatch(second, /Lake Travis High/);
+  assert.ok(b.told.every((x) => !/Lake Travis|Blue-Tiger/.test(x)));
+  // What the memory gave stays here: no web search with a name out of it.
+  const web: string[] = [];
+  const w = start(t, { settings: { asks: false }, parts: { about, find: async (q) => { web.push(q); return "x"; } } });
+  w.brains[0]!.ev.ready();
+  w.session.from({ t: "text", text: "what is the address of my school" });
+  await w.brains[0]!.ev.call({ id: "a", name: "about_user", args: { question: "school" } });
+  assert.match(String((await w.brains[0]!.ev.call({ id: "l", name: "look_up", args: { question: "address of Travis High school" } })).error), /out of IMPEX's memory/);
+  assert.deepEqual(web, []);
   // The private model stays on this computer: notes marked private come along, secrets never.
   const p = start(t, { settings: { asks: false, mode: "private" }, parts: { about } }), pb = p.brains[0]!;
   pb.ev.ready();
@@ -2758,4 +2770,21 @@ test("IMPEX's memory about the user: asked with a tool, given at the start of a 
   const n = asked.length;
   assert.match(String((await off.brains[0]!.ev.call({ id: "a", name: "about_user", args: { question: "school" } })).error), /switched memory off/);
   assert.equal(asked.length, n);
+});
+
+test("IMPEX's memory, the real store: only notes that match the question reach Dive, with their text and without their ids", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dive-about-")), memory = createMemoryStore(path.join(dir, "memory.json"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  memory.add("Michael goes to Lake Travis High School in Austin", "fact");
+  memory.add("Michael owes 4,000 dollars on his credit card", "fact");
+  memory.add("Michael takes medicine for ADHD every morning", "fact");
+  memory.add("The customer Dana Reed wants her invoices by mail", "fact", { private: true });
+  const d = start(t, { settings: { asks: false }, parts: { about: aboutFrom(memory) } });
+  d.brains[0]!.ev.ready();
+  const got = String((await d.brains[0]!.ev.call({ id: "a", name: "about_user", args: { question: "which school does he go to" } })).result);
+  assert.match(got, /- Michael goes to Lake Travis High School in Austin/);
+  assert.doesNotMatch(got, /\[m_|ADHD|credit card|Dana Reed/, got);
+  assert.match(String((await d.brains[0]!.ev.call({ id: "b", name: "about_user", args: { question: "favourite pizza topping" } })).result), /holds nothing on that/);
+  assert.deepEqual(aboutFrom(memory)("invoices of the customer Dana Reed", false), []);
+  assert.equal(aboutFrom(memory)("invoices of the customer Dana Reed", true).length, 1);
 });

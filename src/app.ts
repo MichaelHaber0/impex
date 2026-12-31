@@ -193,6 +193,7 @@ import { createPrivateBrain } from "./dive/private.ts";
 import { createFinder, createTeacher } from "./dive/learn.ts";
 import { createThinker } from "./dive/think.ts";
 import { createPictureMaker } from "./dive/picture.ts";
+import { aboutFrom } from "./dive/about.ts";
 import { createDiveStore } from "./dive/store.ts";
 import { applyOwnerMessage, changeNote } from "./directives/owner.ts";
 import { applyMuteMessage, createMuteStore, muteNote, muteTools, termMatches, type MuteStore } from "./notify/mutes.ts";
@@ -2277,7 +2278,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       complete: (req) => router.complete(req),
     }),
     // What long-term memory holds about the user (ADR-0135), for Dive's steps: to Google's model only what is not marked private.
-    about: (question, secret) => memory.relevantBlock(question, 12, 1500, { includePrivate: secret }),
+    about: aboutFrom(memory),
     think: createThinker((req) => router.complete(req)),
     picture: createPictureMaker({ fetch: overrides.fetch ?? fetch }),
     humanize: (text, signal, secret, keep, student) => humanize(humanAsk("dive", secret), text, { signal, keep, ...(student ? { student } : {}) }),

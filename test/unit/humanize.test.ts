@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { groupsFor } from "../../src/brain/intent.ts";
-import { check, humanize, MOST_CHARS, slips, tidy, type Ask } from "../../src/humanize/humanize.ts";
+import { check, humanize, MOST_CHARS, slips, SLIPS, tidy, type Ask } from "../../src/humanize/humanize.ts";
 import { broughtText, humanizeTool } from "../../src/humanize/tool.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import { offerTools } from "../../src/public/tool-offer.ts";
@@ -146,12 +146,17 @@ test("slips of the hand: rare, in plain words only, never in a name, a number, a
     assert.equal(a.length, b.length);
     const diff = a.flatMap((w, i) => (w === b[i] ? [] : [[w, b[i]!]]));
     assert.ok(diff.length <= 3, `${diff.length} slips in ${a.length} words`);
-    for (const [was, now] of diff) { assert.match(was!, /^[a-z]{5,12}[.,]?$/, `${was} -> ${now}`); assert.notEqual(was, "never"); assert.ok(Math.abs(was!.length - now!.length) <= 1); }
+    for (const [was, now] of diff) assert.equal(SLIPS[was!.replace(/[.,]$/, "")], now!.replace(/[.,]$/, ""), `${was} -> ${now}: only a slip from the list`);
     for (const kept of ["48,000", "Maria Okafor", "\"we will not wait for another flood\"", "March 14", "612", "https://river.example/petition", "collected signatures during lunch", " not ", "nobody"]) assert.ok(out.includes(kept), kept);
     assert.deepEqual(check(ESSAY, out, []), { lost: [], added: [] }, "the facts are as they were");
     changed += diff.length; runs += diff.length ? 1 : 0;
   }
   assert.ok(runs >= 60 && changed <= 400, `${runs} of 200 texts with a slip, ${changed} slips`);
+  // No slip makes another word, and none lands in a path, code, a name with @ or a bare domain (reviewer, 2026-12-31: public, shift, three, united).
+  const real = new Set("there seen untied form from trail diary angel quite quiet being begin".split(" "));
+  for (const [was, now] of Object.entries(SLIPS)) { assert.ok(!real.has(now) && now !== was && !SLIPS[now], `${was} -> ${now}`); assert.match(was, /^[a-z]{5,}$/); }
+  const tricky = `${"people ".repeat(70)}see /home/people/because.txt and \`which people\` and @people_first and school.example/about and three united public shift`;
+  for (let seed = 1; seed <= 50; seed++) { const out = slips(tricky, { random: dice(seed) }); for (const kept of ["/home/people/because.txt", "\`which people\`", "@people_first", "school.example/about", "three united public shift"]) assert.ok(out.includes(kept), kept); }
   assert.equal(slips("A short note that has far too few words for a slip to look like chance and not like a fault.", { random: () => 0 }), "A short note that has far too few words for a slip to look like chance and not like a fault.");
 });
 
