@@ -66,6 +66,9 @@ test("E-2829: a video's address, page, captions and sections are read by rule", 
   assert.match("learn git rebase from a youtube tutorial", VIDEO_WORDS);
   assert.match("watch this video and tell me the steps", VIDEO_WORDS);
   assert.doesNotMatch("make a video of my holiday photos", VIDEO_WORDS);
+  for (const said of ["https://youtu.be/dQw4w9WgXcQ what does he do at 2:10?", "sum up https://www.youtube.com/watch?v=dQw4w9WgXcQ", "watch a youtube video about sourdough and tell me the steps", "what does this YouTube video say about rebase?"]) assert.match(said, VIDEO_WORDS);
+  // His own channels, playlists and sign-in have their own tools: these notes would only make the first request too long for the small free models.
+  for (const said of ["Which channels am I subscribed to on YouTube?", "connect my YouTube", "add it to my YouTube playlist Cooking", "open YouTube"]) assert.doesNotMatch(said, VIDEO_WORDS);
 });
 
 test("E-2829: with captions the transcript is read, its maker's captions first, and the answer says nothing of the picture was seen", async () => {
