@@ -185,6 +185,10 @@ export function createPhotonOutbox(source: string | DatabaseSync, now: () => num
 
   return {
     get,
+    /** The states of the parts sent under one name, in order; empty when nothing was. */
+    statesOf(chat: string, origin: string): DeliveryState[] {
+      return use((db) => (db.prepare("SELECT state FROM photon_outbox WHERE chat = ? AND origin = ? ORDER BY part").all(chat, origin) as { state: string }[]).map((r) => r.state as DeliveryState));
+    },
     mark,
     now,
 

@@ -1,0 +1,11 @@
+```
+[2025-01-12] - User's name is Sam Rivera and they live in Austin, Texas.
+[2025-01-12] - Works as a product designer at a fintech startup.
+[2025-02-03] - Prefers concise answers with bullet points; no emojis.
+[2025-03-20] - Is building a budgeting app called Pennywise (React Native, TypeScript).
+[unknown] - Has a dog named Biscuit.
+[unknown] - Vegetarian, allergic to peanuts.
+[2025-06-01] - Always wants code examples in TypeScript.
+```
+
+That is the complete set of memories I have stored.

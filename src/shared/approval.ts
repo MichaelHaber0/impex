@@ -58,6 +58,7 @@ const DOES: Record<string, readonly [does: string, text?: string]> = {
   memory_confirm: ["mark the note {id} in memory as right"],
   save_skill: ['keep a way of working as the skill "{name}"'],
   delete_skill: ['delete the skill "{name}"'],
+  knowledge_forget: ['remove the note {id} from what I learned'],
   proposal_decide: ["answer the suggestion {id}"],
   rule_set: ["keep this as a standing rule of yours"],
   rule_lift: ["lift your standing rule {rule}"],

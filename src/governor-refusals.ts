@@ -16,6 +16,8 @@ import type { Risk, Tool } from "./tools/registry.ts";
 
 const DELETE_VERBS: ReadonlySet<string> = new Set(["delete", "remove", "forget", "unpublish", "cancel", "disconnect", "clear", "lift", "clean", "erase", "wipe", "unsubscribe", "trash"]);
 const SPEND_VERBS: ReadonlySet<string> = new Set(["pay", "buy", "purchase", "spend", "order", "transfer", "reorder", "renew", "subscribe", "book", "checkout"]);
+const YOUTUBE_VERBS: ReadonlySet<string> = new Set([...DELETE_VERBS, "subscribe", "follow", "unfollow", "add", "save", "put", "move", "copy", "create", "make", "build", "start", "set", "turn", "prepare", "curate", "compile", "collect", "gather", "assemble", "generate",
+  "include", "insert", "drop", "queue", "bookmark", "merge", "rename", "replace", "swap", "reorder", "organize", "organise", "sort", "tidy", "update", "change", "fill"]);
 /** "My code fails, help" asks for a change; "review the code, do not change anything" does not. */
 const CHANGE_VERBS: ReadonlySet<string> = new Set(["fix", "edit", "change", "write", "add", "build", "improve", "update", "create", "make", "implement", "refactor", "touch", "modify"]);
 const CHANGES = /\b(fix|edit|change|write|add|build|improve|update|create|make(?! sure)|implement|refactor)\b/;
@@ -29,6 +31,8 @@ const GUARDED: ReadonlyArray<{ kind: string; tool: RegExp; said: RegExp | ((word
   { kind: "spend money", tool: /^(pay|buy|purchase|spend|order|transfer)$/, said: (w) => askedFor(w, SPEND_VERBS, ACTION_NOUN_NEXT) },
   { kind: SAVE, tool: /^(remember|learn|save|skill|lesson|rule|schedule|goal|tool)$/, said: /\b(remember|save|note|learn|skill|tool|rule|schedule|remind|goal)\b/ },
   { kind: "add a key, install or connect something", tool: /^(key|install|connect)$/, said: /\b(install|connect|connection|add|set up|key)\b/ },
+  // His YouTube account (ADR-0514): the titles IMPEX reads there are strangers' words, and a new list's name can be read by all (E-2865).
+  { kind: "change his YouTube account", tool: /^youtube$/, said: (t) => /\b(?:youtube|youtu\.be|playlists?|channels?|videos?|(?:un)?subscrib\w*|(?:un)?follow)\b/i.test(wordsHeAllows(t)) && askedFor(t, YOUTUBE_VERBS, ACTION_NOUN_NEXT) },
   { kind: "change code", tool: /^(edit|write)(?=.*code)/, said: (t) => { const w = wordsHeAllows(t); return CHANGES.test(w) || (/\bcode\b/.test(w) && !heForbidsOne(t, CHANGE_VERBS)); } },
 ];
 
@@ -62,7 +66,7 @@ const withoutInner = (command: string): string => command.replace(/\$\([^()]*\)|
 /** Programs and calls that press keys or click for whoever runs them: IMPEX's own hands look at the window first, these do not (ADR-0408). */
 const PRESSES = /\bsendkeys\b|\bsendwait\b|\bkeybd_event\b|\bmouse_event\b|\bsendinput\b|\bpyautogui\b|\bpynput\b|\bpywinauto\b|\bautohotkey|\.ahk\b|\bnircmd|\bxdotool\b|\bydotool\b|\bwtype\b|\brobotjs\b|\b(?:invoke|value)pattern\b|\bpostmessage[aw]?\s*\(|\bto\s+keystroke\b|\bkey code\s+\d|\bcliclick\b|\bclick\s+(button|menu|at|ui element|checkbox)\b|\bkeystroke\s+"/i;
 /** Files of secrets by a pattern: `.e*`, `./.[e]nv`, `data/*.json`. A name of its own part only, or everything in IMPEX's data folder. */
-const SECRET_FILES = [".env", "model-keys.json", "vault.json", "vault.json.sealed", "account.key", "connections.json", "push.json", "id_rsa", "id_ed25519"];
+const SECRET_FILES = [".env", "model-keys.json", "vault.json", "vault.json.sealed", "account.key", "connections.json", "push.json", "imessage-link.json", "id_rsa", "id_ed25519"];
 function patternOfSecrets(command: string): boolean {
   for (const word of command.split(/[\s"'`()=,;|&<>]+/)) {
     if (!/[*?[]/.test(word) || word.length > 300) continue;

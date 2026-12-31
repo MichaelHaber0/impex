@@ -3,6 +3,60 @@
 Entries moved out of `docs/engineering/HANDOFF.md`, which keeps the newest 15. Newest first; history, not current state
 (some name files at the paths they had then).
 
+## 2026-12-30: "Humanize this", and Dive's setting "Only humanized text" (Claude Code, branch claude/project-thread-gfcewf; ADR-0486, ADR-0487, E-2660, E-2661)
+- Changed: `src/humanize/` and `src/dive/human.ts` new; `src/app.ts`, `src/public/conversation.ts` (one place for side calls to a model), `src/dive/session.ts`, the settings of the bar.
+- Verified: unit tests with made-up models; the finished rewriting live with two free models, measured with two open detectors (`docs/evals/humanizer-2026-12-30.md`).
+- Not reached: 0% on AI detectors. 27 of 29 rewrites are still called AI by one of them. No text or setting may claim it.
+- Not verified: Dive's setting with Google's real model or on the owner's PC; GPTZero, ZeroGPT, Turnitin.
+- Open: review. Builds on PR #431 and goes after it.
+
+## 2026-12-30: Dive finds what it clicks, shows what it sees, can think slowly (Claude Code, PR #431; ADR-0483, ADR-0484, E-2670..2673)
+- Changed: `src/dive/` (`aim.ts`, `think.ts` new; session, steps, both helpers), `src/app.ts`, `sight.js` in the bar, `scripts/dive-aim-check.ts`. "Careful" sends no thinking level any more; a tool `think` asks a free chat model.
+- Verified: all Dive tests with a pretend model and pretend page ; the probe's dry run in a real browser page.
+- Not verified: a real thinking model, a real school page, two monitors on real Windows.
+- Real runs before this (fast pace): 6452c852 12 of 12 answered, 11 right, 145 s; 1080b842 12 of 12, 6 right, 57 s; a6fb9f68 12 of 12 right three times, 40 to 49 s; with thinking 0 of 12 twice.
+- Open: review, release.
+
+## 2026-12-30: Dive checks each step and keeps a list of all questions (Claude Code, branch claude/dive-checks-its-work; ADR-0482, E-2643..2647)
+- Changed: `src/dive/` (`checks.ts` new; answers, session, steps, words, both helpers), the bar in `src/desktop/electron/dive/`, the probe.
+- Verified: the owner's 12 scenarios with a pretend page and model; the probe's dry run takes a 12-question test in a real browser page and hands it in; the window check on Linux.
+- Not verified: Google's real model, the owner's PC, a test that names no fields.
+- Open: review, then his PC and the downloads. Builds on PR #429.
+
+## 2026-12-30: Dive answers what is in view before it scrolls on (Claude Code, branch claude/dive-answers-after-scroll, PR #429; E-2642)
+- Changed: `src/dive/` (`answers.ts` new; session, steps, live, goal, both helpers), `scripts/probe-dive-test.ts`; ADR-0475 "Changed 2026-12-30".
+- Verified: session, goal, answers and live tests with a pretend model; the probe's dry run on Linux and on the owner's PC.
+- Not verified: Google's real model on the made-up test, a real test on the owner's PC.
+- Open: the probe, then his PC and the downloads; the list of all questions and the check of each step follow on `claude/dive-checks-its-work`.
+
+## 2026-12-30: a build request is no standing rule (Claude Code, branch claude/project-thread-2zkye5; E-2650, E-2651)
+- Changed: `src/directives/` (owner, store, tools): in an order to make something a bare "never" about the thing or its looks is no rule, and of the
+  rest only the forbidding sentence is kept; Dive and the system prompt get rules as forbidden things, never as a job; a curly apostrophe forbids too.
+- Verified: `directives.test.ts`, both faults repeated on main first; the evals. All with made-up models.
+- Not verified: Google's real model in Dive with the new wording. His own rule is lifted on his PC, so Dive gets none there now.
+- Known limit: a bare "never delete a task without asking" in a build request is still saved as a rule: in doubt it is one.
+
+## 2026-12-29: Dive hides completely, clicks the right place, and does not stop early (Claude Code, branch claude/dive-hide-completely; E-2580, E-2600)
+- Changed: `src/dive/` (goal, session, steps, live, both helpers), `src/desktop/electron/dive/`; ADR-0472 and ADR-0475 each have a part "Changed 2026-12-29".
+- Verified: session, goal and window tests; `npm run check:window -- --only=Dive:` on Linux (15 of 15) with a pretend Google.
+- Not verified: Google's real model, a real test on a web page, the owner's PC. His log said nothing about his run; it does now (`dive_act`, `dive_goal`).
+- Open: review, then his PC and the downloads.
+
+## 2026-12-29: IMPEX emails its owner only what is urgent (Claude Code, branch claude/project-thread-ljjq4o; E-2640, ADR-0481)
+- Changed: `src/notify/by-email.ts` (new), `notifier.ts`, `tools.ts`, `cli/agent-runner.ts`, `scheduler/runner.ts`, `email/tools.ts`, `feedback-mail.ts`.
+- Verified: `by-email-adr0481.test.ts` (a mailbox in memory), red without the gate. Not verified: his real mailbox, which phone channels he has on.
+- Live on the server since 06:27Z (8e93032e). Open: the PC's own folder (a4424aaa) gets it with its next update.
+
+## 2026-12-29: IMPEX is open source, ready to ask for a free signature (Claude Code, branch claude/project-thread-nluo0n; E-2501, ADR-0461)
+- Changed: `LICENSE` (AGPL-3.0-or-later), `THIRD-PARTY-NOTICES.md`, `docs/code-signing.md`, privacy page for the download too, README, text of the releases; both files come with every download. No program code; `IMPEX-Setup.exe` keeps its bytes.
+- Verified: `pc-app.test.ts` (a runtime package that is not named or not free fails); licences read from the lock file and the files themselves.
+- Not verified: that a signature ends the block (nothing is signed yet), what blocked the file on 2026-12-29 (no record on the owner's first PC, the second was off).
+- Open: SignPath declined on 2026-12-29. The owner reports the file to Microsoft; else the Store or a paid signature (end of the ADR).
+
+## 2026-12-28: Dive carries a game or an assignment to its real end (Claude Code, branch claude/dive-whole-goals; ADR-0475)
+- Changed: `src/dive/goal.ts` (`endOf`, schoolwork as a goal, `changed`, `sent`), `session.ts`, `prompt.ts`, `words.ts` ("let me check it first" now holds the last press back).
+- Verified: Dive's unit tests (pretend model). Not verified: Google's real model, a real game or a real school page.
+
 ## 2026-12-28: Dive sees the screen live, and hides with a key (Claude Code, branch claude/project-thread-ldmy06; ADR-0472)
 - Changed: `bar.*`, new `motion.js`, `glass.*`, `dive.cjs` (`tuck`, `follow`), `src/dive/{session,hands,store,prompt}.ts`, new `noticed.ts`, `Hands.cs` (`Notice`). Settings `watch` and `hideKeys` in `data/dive.json`.
 - A flaw repaired on the way: a picture that came too soon after the last one was dropped, so the model could stay with an old screen; now it waits for its second.

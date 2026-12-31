@@ -1,0 +1,10 @@
+Is named Sam Rivera.
+Lives in Austin, Texas.
+Works as a product designer at a fintech startup.
+Has a dog named Biscuit and a partner named Jordan.
+Prefers concise answers with bullet points.
+Is building a budgeting app called Pennywise using React Native.
+User is vegetarian and allergic to peanuts.
+User's birthday is March 14.
+Wants code examples in TypeScript.
+Is training for a half marathon in October 2026.

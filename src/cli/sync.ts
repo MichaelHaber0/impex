@@ -18,6 +18,8 @@ const FILES = [
   { name: "memory.json", list: "items", key: "id" },
   { name: "skills.json", list: "skills", key: "name" },
   { name: "insights.json", list: "insights", key: "id" },
+  // What IMPEX and Dive studied (ADR-0509): learned on one computer, known on the other. A removed note may come back from the other side.
+  { name: "knowledge.json", list: "items", key: "id" },
   { name: "contacts.json", list: "contacts", key: "id" }, // ADR-0069
   // Michael's standing rules (ADR-0090): a rule set on one computer holds on the other; a lift is newer, so it wins.
   { name: "directives.json", list: "directives", key: "id" },

@@ -34,10 +34,10 @@ export const PERMISSION_STATE: readonly string[] = [
 export const OWN_STATE: readonly string[] = [
   ...PERMISSION_STATE,
   "schedule.json", "goals.json", "workflows.json", "opportunities.json", "observers.json", "initiative.json", "recovery.json", "followups.json", "rehearsals.json", // what is planned
-  "memory.json", "learning.json", "skills.json", "skill-proposals.json", "insights.json", "contacts.json", "lists.json", "people.json", "obligations.json", "records.json", "flashcards.json", "meetings.json", "writing-style.json", "places.json", "forgotten-talk.json", // what IMPEX knows of him, and what it is not to bring up again
-  "photon-queue.json", "telegram-queue.json", "whatsapp-queue.json", "photon-chats.json", "telegram.json", "whatsapp.json", "email.json", // his messages
+  "memory.json", "learning.json", "skills.json", "skill-proposals.json", "insights.json", "knowledge.json", "contacts.json", "lists.json", "people.json", "obligations.json", "records.json", "flashcards.json", "meetings.json", "writing-style.json", "places.json", "forgotten-talk.json", "memory-import.json", // what IMPEX knows of him, and what it is not to bring up again
+  "photon-queue.json", "telegram-queue.json", "whatsapp-queue.json", "photon-chats.json", "imessage-link.json", "imessage-link-queue.json", "imessage-link-chats.json", "telegram.json", "whatsapp.json", "email.json", // his messages
   "inbox.json", "quiet-held.json", "quiet-hours.json", "email-wish.json", "notify-prefs.json", "push.json", "email-sent.json", // what reaches him, and what was sent
-  "connections.json", "connections.device.json", "model-keys.json", "vault.json", "vault.json.sealed", "reminders-widget.key", "pc-bridge.key", "pc-bridge.ready", // what IMPEX is connected to
+  "connections.json", "connections.device.json", "accounts-health.json", "model-keys.json", "vault.json", "vault.json.sealed", "reminders-widget.key", "pc-bridge.key", "pc-bridge.ready", // what IMPEX is connected to
   "account.json", "account.key", // his IMPEX account and this computer's login to it (ADR-0424)
   "paid-claude.json", // the locked key and the switch of the paid Claude models
   "backups/index.json", "restore/ready.json", // which backups are IMPEX's own, and the one that is put back at the next start (ADR-0419)
@@ -48,7 +48,7 @@ export const OWN_STATE: readonly string[] = [
 ];
 
 /** What the owner's computer writes into the server's data folder over ssh (cli/sync.ts, cli/schedules.ts, bridge.ts). */
-const FROM_THE_PC = new Set(["schedule.json", "memory.json", "skills.json", "insights.json", "contacts.json", "directives.json", "alert-mutes.json", "connections.json", "vault.json", "safeword.json", "pc-bridge.key"]);
+const FROM_THE_PC = new Set(["schedule.json", "memory.json", "skills.json", "insights.json", "knowledge.json", "contacts.json", "directives.json", "alert-mutes.json", "connections.json", "vault.json", "safeword.json", "pc-bridge.key"]);
 
 /** Files in the data folder a change of which says nothing in his name, or that others write on purpose. */
 export const LEFT_OUT: Readonly<Record<string, string>> = {

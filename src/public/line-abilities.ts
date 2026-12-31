@@ -10,6 +10,7 @@ import type { AccountState } from "./account-state.ts";
 import { spoken } from "./call.ts";
 import type { PublicCalls } from "./calls.ts";
 import type { PcRelay } from "../phone/relay.ts";
+import type { AppLinks } from "./app-link.ts";
 import type { PlatformChat, TurnResult } from "./conversation.ts";
 import type { TurnAnswer, TurnFile, TurnInput } from "./imessage-os.ts";
 import { scopeOf } from "./forget.ts";
@@ -64,6 +65,8 @@ export function lineAbilities(o: {
   calls?: PublicCalls;
   /** The person's own PC on their iPhone (ADR-0457). */
   pc?: Pick<PcRelay, "text" | "stop">;
+  /** The person's own IMPEX app, linked to this chat (ADR-0519). */
+  app?: Pick<AppLinks, "text" | "takes">;
   background: (account: string, choice: BackgroundChoice) => Promise<boolean>;
   encode?: (sound: Buffer) => Promise<Buffer | undefined>;
 }) {
@@ -96,6 +99,8 @@ export function lineAbilities(o: {
       // First: while the person's own PC is on their phone, what they text is for it (ADR-0457). Never what is about their life or their data here.
       if (text === "stop" && o.pc?.stop(account)) return { handled: true };
       if (text && text !== "stop" && o.pc && !helpLine(text) && !aboutThemselves(text)) { const x = o.pc.text(account, text); if (x.handled) return x; }
+      // Then the person's own IMPEX app (ADR-0519): the link words, and, when they said "use my app" and it is running, every text. STOP in capitals, help and what is about their account here never go there.
+      if (text && o.app && !helpLine(text) && !aboutThemselves(text) && (text !== "stop" || o.app.takes(account))) { const x = o.app.text(account, text); if (x.handled) return x; }
       if (text === "stop") { // the line's own word for any plain stop
         const n = on.busy ? 0 : o.work.stopJobs(account);
         return n ? done(n === 1 ? "Stopped that job." : `Stopped ${n} jobs.`) : { handled: false };

@@ -118,6 +118,7 @@ import { LINKS_DESCRIPTION, LINKS_GROUP, LOOKUP_DESCRIPTION, LOOKUP_GROUP, looku
 import { SONG_DESCRIPTION, SONG_GROUP, songCall, songCheck, SongDesk, songTool } from "./tools/builtin/song.ts";
 import { bringMemoryTools, EDIT_DESCRIPTION, EDIT_GROUP, ownFileTools } from "./tools/builtin/own-files.ts";
 import { asksToBring } from "./shared/memory-import.ts";
+import { type Bringer, createBringer } from "./memory/bring.ts";
 import { LIBRARY_DESCRIPTION, LIBRARY_GROUP, libraryTools } from "./tools/builtin/library.ts";
 import { imageTools } from "./tools/builtin/image.ts";
 import { officeTools } from "./tools/builtin/office.ts";
@@ -210,6 +211,11 @@ import { createBusinessOs, unsafeReason, type BusinessContext, type BusinessOs }
 import { BUSINESS_GROUP, businessTools } from "./business-os/tools.ts";
 import { RESEARCH_GROUP, researchTools } from "./research/tools.ts";
 import { createResearchCache } from "./research/cache.ts";
+import { createKnowledgeStore, type KnowledgeStore } from "./knowledge/store.ts";
+import { KNOWLEDGE_DESCRIPTION, KNOWLEDGE_GROUP, LEARN_WORDS, VIDEO_WORDS, knowledgeFits, knowledgeHint, knowledgeTools } from "./knowledge/tools.ts";
+import { videoLearning } from "./knowledge/video.ts";
+import { createPractice } from "./knowledge/practice.ts";
+import { teacherWithMemory, sharedKnowledge, type SharedKnowledge } from "./knowledge/shared.ts";
 import { connectProviders } from "./business-os/connect.ts";
 import type { Providers as BusinessProviders } from "./business-os/runtime.ts";
 import { currentTaskOrigin, fullAccessOpen, requestWords } from "./brain/initiative.ts";
@@ -228,6 +234,7 @@ import { SHORTCUTS_DESCRIPTION, SHORTCUTS_GROUP } from "./shortcuts/tools.ts";
 import { createApprovalDesk, type ApprovalDesk } from "./notify/approvals.ts";
 import { createSmsChannel } from "./notify/sms.ts";
 import { createNtfyChannel } from "./notify/ntfy.ts";
+import { createIMessageLink, type IMessageLink } from "./notify/imessage-link.ts";
 import { createWebPush, type WebPush } from "./notify/webpush.ts";
 import { createPrompts, promptTool, type Prompts } from "./notify/prompts.ts";
 import { contactFileTools } from "./memory/contact-import.ts";
@@ -255,7 +262,10 @@ import { createVoice, isPhantom, type Voice } from "./voice/voice.ts";
 import { type CallDesk, createCallDesk } from "./call/desk.ts";
 import { createConnections, type Connections } from "./connections/manager.ts";
 import { createInitiativeLedger, restrained, type InitiativeKind, type InitiativeMode } from "./brain/initiative.ts";
-import { createConnectionSetup, isGoogle, type ConnectionSetup } from "./connections/setup.ts";
+import { createConnectionSetup, extrasFor, isGoogle, type ConnectionSetup } from "./connections/setup.ts";
+import { createAccounts, type Accounts } from "./accounts/registry.ts";
+import { YOUTUBE_GROUP, youtubeTools } from "./tools/builtin/youtube.ts";
+import { NotAttempted } from "./tools/outcome.ts";
 import { createObserver, type Observer } from "./observer/observer.ts";
 import { OBSERVE_DESCRIPTION, OBSERVE_GRANTED, OBSERVE_GROUP, observerTools } from "./observer/tools.ts";
 import { CONNECTIONS_DESCRIPTION, CONNECTIONS_GRANTED, CONNECTIONS_GROUP, connectionTools } from "./connections/tools.ts";
@@ -281,8 +291,14 @@ export interface App {
   router: Router;
   logger: Logger;
   memory: MemoryStore;
+  /** What another assistant knew of him, brought over and taken out again: the chat and the Memory page share it (ADR-0503). */
+  bring: Bringer;
   /** Saved procedures (data/skills.json). */
   skills: SkillStore;
+  /** What IMPEX and Dive studied and kept (data/knowledge.json, ADR-0509). */
+  knowledge: KnowledgeStore;
+  /** The same store as Dive uses it. */
+  sharedKnowledge: SharedKnowledge;
   /** Skill and lesson drafts from reflection, waiting for Michael (ADR-0019, ADR-0021). */
   proposals: ProposalStore;
   /** Accept or discard a draft. Returns what was saved, or undefined when the draft is gone. */
@@ -414,6 +430,8 @@ export interface App {
   toldPrivate(text: string): void;
   /** Browser notifications on the PC and the iPhone app (ADR-0045). */
   webPush: WebPush;
+  /** His phone by iMessage (ADR-0519): the link to his chat on the IMPEX number, its state, and what waits. */
+  imessageLink: IMessageLink;
   /** Questions waiting for Michael in the chat window. */
   approvals: ApprovalDesk;
   /** Ask Michael to approve an action of background work (a goal, a schedule): on his phone when a channel can ask, else in the chat window. */
@@ -434,6 +452,8 @@ export interface App {
   /** The IMPEX account he can log in to from the window (ADR-0424). */
   account: Account;
   connectionSetup: ConnectionSetup;
+  /** Every account of his IMPEX can act with, in one list (ADR-0514). */
+  accounts: Accounts;
   /** Watch-only connections (ADR-0186): API tokens, feeds, a mailbox, a webhook; they can read, never change. */
   observer: Observer;
   /** The local web server's address once it is listening (sign-ins come back to it), or undefined. */
@@ -932,6 +952,17 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   }
   pushOn();
   if (config.ntfyTopic) notifier.addChannel(createNtfyChannel({ topic: config.ntfyTopic, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) }));
+  // His phone by iMessage (ADR-0519): the first way a reminder goes, once he has linked his number. The channel exists only while the link does.
+  const linkSealer = overrides.vaultSeal ?? windowsSealer() ?? serverKeySealer();
+  let leaveIMessage: (() => void) | undefined;
+  const imessageLink = createIMessageLink({
+    file: path.join(config.dataDir, "imessage-link.json"), ...(config.imessageUrl ? { origin: config.imessageUrl } : {}), ...(linkSealer ? { sealer: linkSealer } : {}),
+    ...(overrides.fetch ? { fetch: overrides.fetch } : {}), now, warn: (event, data) => logger.warn(event, data),
+    tell: (title, text) => { try { inbox.add({ kind: "alert", title, text }); } catch (e) { logger.error("inbox_failed", { detail: e instanceof Error ? e.message : String(e) }); } },
+    confirmed: (key, state) => { courier.confirm(key, "imessage", state); },
+    onLinked: (on) => { leaveIMessage?.(); leaveIMessage = on ? notifier.addChannel(imessageLink.channel) : undefined; },
+  });
+  imessageLink.start();
   const approvals = createApprovalDesk({ now });
   const askMichael = (req: ApprovalRequest, context: string): Promise<boolean> => {
     if (notifier.canAsk()) return notifier.ask(req, context);
@@ -1037,6 +1068,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const skills = reloading(path.join(config.dataDir, "skills.json"), () => createSkillStore(path.join(config.dataDir, "skills.json"), now));
   const contacts = reloading(path.join(config.dataDir, "contacts.json"), () => createContactStore(path.join(config.dataDir, "contacts.json"), now));
   const people = reloading(path.join(config.dataDir, "people.json"), () => createPeople(path.join(config.dataDir, "people.json"), contacts));
+  const knowledge = reloading(path.join(config.dataDir, "knowledge.json"), () => createKnowledgeStore(path.join(config.dataDir, "knowledge.json"), now, (detail) => logger.warn("knowledge_file", { detail })));
+  const videos = videoLearning({ now });
+  // What a note is worth after it was used is read from what the task did (ADR-0511).
+  const practice = createPractice({ store: knowledge, canResearch: () => tools.get("web_search") !== undefined, log: (event, data) => logger.info(event, data) });
   const proposals = createProposalStore(path.join(config.dataDir, "skill-proposals.json"), now);
   // The starter lessons and the built-in skills come with self-improvement (ADR-0021, ADR-0025).
   const insights = reloading(path.join(config.dataDir, "insights.json"), () => createInsightStore(path.join(config.dataDir, "insights.json"), now, { seed: config.selfImprove }));
@@ -1208,7 +1243,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   }
   // Michael's Gmail accounts (ADR-0085): the main one is whichever client the email tools use now.
   let mailPrimary: GmailClient | undefined = legacyGmail;
-  const mailAccounts = createMailAccounts({ vault, primary: () => mailPrimary });
+  const mailAccounts = createMailAccounts({ vault, primary: () => mailPrimary,
+    onSignIn: (label, outcome) => (outcome.ok ? accounts?.worked(`gmail:${label}`) : accounts?.failed(`gmail:${label}`, outcome.error)) });
   /** A file of its own source is kept as it was. `was`: what it held, when a command has changed it already. */
   function keepOwn(file: string, was?: Buffer | null): void {
     if (!journal) return;
@@ -1382,7 +1418,12 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const placesStore = createPlaces(path.join(config.dataDir, "places.json"), (detail) => logger.warn("places_damaged", { detail })); // when he has to leave (ADR-0441)
   const mapDesk = new MapDesk({ fetch: (...a) => fetch(...a) }); // one for every tool, so that all questions to the free map wait in one line
   const styleFor = (request: string, sessionId?: string) => orNothing(() => (tools.get("email_draft") ? writingStyle.note(request, { private: sessionHoldsPrivate(sessionId) }) : ""));
-  function googleTools(client: GmailClient, access = { gmail: true, driveRead: true, driveFile: true, calendar: true }) {
+  // Set once the account list exists (below): until then a Google call is not recorded.
+  let accounts: Accounts | undefined;
+  function googleTools(client: GmailClient, access: { gmail: boolean; driveRead: boolean; driveFile: boolean; calendar: boolean; youtube?: boolean; youtubeManage?: boolean } = { gmail: true, driveRead: true, driveFile: true, calendar: true }) {
+    // His YouTube account, only with the permission he gave for it (ADR-0514). What its calls say about the sign-in is kept for the account list.
+    const youtube = access.youtube ? youtubeTools({ token: (signal, refused) => client.token(signal, refused), manage: access.youtubeManage === true, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })
+      .map((t) => ({ ...t, run: async (i: unknown, ctx: Parameters<typeof t.run>[1]) => { try { return await t.run(i, ctx); } catch (e) { if (!(e instanceof NotAttempted)) accounts?.failed("google", e instanceof Error ? e.message : String(e)); throw e; } } })) : []; // "no playlist of that name" is no word about the sign-in (E-2861)
     // Everyone IMPEX emails becomes a contact, with the last contact recorded (ADR-0077).
     // Sent emails are remembered (hashes only) so no later task, retry or restart sends the same one again (audit P8).
     const mail = access.gmail ? emailTools(mailAccounts, { ledger: sentLedger, later: laterSends, scans, style: writingStyle, saveIn: path.resolve("workspace", "downloads"), own: config.email.owner,
@@ -1397,7 +1438,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     }) : [];
     const drive = driveTools((signal) => client.token(signal), { backupFile: path.join(config.dataDir, "vault.json"), ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })
       .filter((t) => t.name === "drive_vault_backup" ? access.driveFile : access.driveRead);
-    return [...mail, ...(access.gmail ? [writingStyle.tool] : []), ...(access.gmail ? [...followUpTools(followUps, followUpOptions), ...billTools(bills, billOptions, billJobs)].map(restrain) : []), ...drive, ...(access.calendar ? googleCalendarTools((signal) => client.token(signal), overrides.fetch).map((t) => withLeaveNote(t, schedules)) : [])];
+    return [...mail, ...(access.gmail ? [writingStyle.tool] : []), ...(access.gmail ? [...followUpTools(followUps, followUpOptions), ...billTools(bills, billOptions, billJobs)].map(restrain) : []), ...drive, ...(access.calendar ? googleCalendarTools((signal) => client.token(signal), overrides.fetch).map((t) => withLeaveNote(t, schedules)) : []), ...youtube];
   }
   // Work IMPEX would give itself (ADR-0086): a reminder, task, goal or list item Michael did not ask for needs his yes
   // at every autonomy level, a run nobody watches cannot create one, and each of IMPEX's own ideas is counted and told.
@@ -1539,8 +1580,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const sessionScopes = new Map<string, readonly Scope[]>();
   const scopedHooks: Hooks = {
     ...hooks,
-    before: async (tool, input, risk, sessionId) => (sessionId ? scopeRefusal(sessionScopes.get(sessionId), tool) : undefined) ?? (keepsHere() ? heldBackFrom(tool) : undefined) ?? hooks.before(tool, input, risk, sessionId),
+    after: (tool, input, result, sessionId) => { practice.after(tool, result.ok, sessionId); hooks.after(tool, input, result, sessionId); },
+    before: async (tool, input, risk, sessionId) => { practice.before(tool, risk as Risk, sessionId); return await scopeGate(tool, input, risk, sessionId); },
   };
+  const scopeGate: Hooks["before"] = async (tool, input, risk, sessionId) => (sessionId ? scopeRefusal(sessionScopes.get(sessionId), tool) : undefined) ?? (keepsHere() ? heldBackFrom(tool) : undefined) ?? hooks.before(tool, input, risk, sessionId);
   // A background goal's shell command with no cwd may not write build files or git history into the engine's own checkout (E-373).
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const guardFolder = (t: Tool<any>): Tool<any> => guardEngineFolder(t, { selfRoot, unattended: () => currentTaskOrigin()?.unattended, goalRun: GOAL_RUN });
@@ -1550,6 +1593,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     system, messages: [{ role: "user", text, untrusted: true, ...(secret ? { privateData: true } : {}) }], tools: [], maxTokens, sessionId, signal, strongFirst: true, freeOnly: true,
     maxRateLimitWaitMs: 15_000, ...(secret ? { privateData: true, privateAlways: true } : {}),
   });
+  const bring = createBringer({ memory, file: path.join(config.dataDir, "memory-import.json") });
   const hisWords = (): string => { const o = currentTaskOrigin(); return withoutSteer(o?.unattended ? o.objective ?? "" : o?.said[0] ?? ""); };
   // Research ledger (ADR-0256): sources read, claims checked against their quotes, one ledger per conversation.
   const research = researchTools({ cache: createResearchCache({ file: path.join(config.dataDir, "research-cache.json"), now, warn: (detail) => logger.warn("research_cache", { detail }) }), now });
@@ -1579,11 +1623,18 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const activity = createActivityLog({ file: tasksFile, now, changes: () => changes.list(), redact: (t) => logger.redact(t) });
   const tools = createToolRegistry([
     ...ruleTools(directives, { now, businesses: () => businessIds() }),
-    ...research.tools,
+    ...research.tools, ...knowledgeTools({
+      store: knowledge, ledgerFor: research.ledgerFor, now, otherSources: videos.sourcesFor, practice,
+      async readSource(url, ctx) {
+        const l = research.ledgerFor(ctx.sessionId), before = l.sources.length;
+        await research.tools[0]!.run({ url }, ctx);
+        return l.source(url) ?? (l.sources.length > before ? l.sources.at(-1) : undefined); // a redirect files it under where it landed
+      },
+    }), videos.tool, practice.tool,
     ...authzTools(standing, { now, knows: (kind, id) => (kind === "mission" ? goalsRef?.get(id)?.title : kind === "job" && id.startsWith("maint-") ? maintenance.get(id.slice(6))?.name : schedule.list().find((j) => j.id === id)?.objective) }),
     ...muteTools(mutes, RULES_GROUP),
     ...businessTools(businessOs, { origin: () => (currentTaskOrigin()?.unattended ? "agent" : "owner") }),
-    getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), ...ownerMakers({ dataDir: config.dataDir, said: hisWords }), humanizeTool({ ask: humanAsk("humanize"), said: hisWords, group: WRITING_GROUP }), ...bringMemoryTools({ memory, said: hisWords }), getWeather, createWebSearch({ agentSearch: true, encyclopedia: true, ...searchService }), fetchUrl,
+    getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), ...ownerMakers({ dataDir: config.dataDir, said: hisWords }), humanizeTool({ ask: humanAsk("humanize"), said: hisWords, group: WRITING_GROUP }), ...bringMemoryTools({ bring, said: hisWords }), getWeather, createWebSearch({ agentSearch: true, encyclopedia: true, ...searchService }), fetchUrl,
     ...memoryTools(memory, undefined, { crossProject: () => config.crossProjectLinks, talk, privateOpen: () => settings.get().privateRouting === "off" }), ...contactTools(contacts), ...ownerPeopleTools(people, contacts).map(restrain),
     ...contactFileTools({ store: contacts, people, workspace: path.resolve("workspace"), keep(f) {
       const name = artifactName(f.name), kept = storeArtifact(config.dataDir, { name, bytes: f.bytes, contentType: f.mime, tenant: "owner" });
@@ -1627,7 +1678,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...workspace.map((t) => inItsDescription(t, (id) => workspaceStore.forTenant("owner").get(id))), ...webTools, ...siteBuilder, ...bizops, ...maintenanceTools(maintenance, { onChange: () => maintenanceJob.wake() }).map(restrain),
     ...executionTools({ machines, mode: executionMode, ...(cloudRunner ? { cloud: cloudRunner } : {}) }),
     activityTool(activity, UNDO_GROUP), ...undoTools(changes, { now, inside: (file) => isInside(ownFolder, file) && !isSensitivePath(file) }),
-  ], { guard: placed, hooks: scopedHooks, paid: paidAllowed, conceal: (text) => hideOwnSecrets(text, protect), around: (tool, run) => changes.around(tool, run) });
+  ], { guard: placed, hooks: scopedHooks, paid: paidAllowed, conceal: (text) => hideOwnSecrets(text, protect), around: (tool, run) => changes.around(tool, run), stuck: (m) => practice.stuck(m) });
   tools.describeGroup(EXECUTION_GROUP, EXECUTION_DESCRIPTION);
   tools.describeGroup(WORKSPACE_GROUP, WORKSPACE_DESCRIPTION);
   tools.describeGroup(SANDBOX_BROWSER_GROUP, SANDBOX_BROWSER_DESCRIPTION);
@@ -1682,6 +1733,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(MODELS_GROUP, MODELS_DESCRIPTION);
   tools.describeGroup(DASHBOARD_GROUP, DASHBOARD_DESCRIPTION);
   tools.describeGroup(RESEARCH_GROUP, "reports from several checked sources, not for one quick fact");
+  tools.describeGroup(KNOWLEDGE_GROUP, KNOWLEDGE_DESCRIPTION);
   tools.describeGroup(BUSINESS_GROUP, "the businesses IMPEX runs: reports, customers, spending, lead and campaign review, setup, stop");
   // The sub-agent borrows the registry's read-only tools at call time, so it is added after the registry exists.
   tools.add([healthTool({ config })]);
@@ -1744,15 +1796,21 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const connectionSetup: ConnectionSetup = createConnectionSetup({
     vault, connections: hostedConnections, baseUrl: () => localUrl, now, fetch: overrides.fetch, refreshTools: refreshGoogleTools,
     openWebsite: (url) => browser.act({ do: "go", to: url }),
+    onGoogleSignIn: (outcome) => (outcome.ok ? accounts?.worked("google") : accounts?.failed("google", outcome.error)),
     startGmailAccount: (label) => {
       if (!connectionSetupGmail) throw new Error("No Gmail sign-in app is set up (GMAIL_CLIENT_ID and GMAIL_CLIENT_SECRET in .env).");
       return connectionSetupGmail(label);
     },
     // The main account's address is learned first: a second label for the same mailbox is refused.
     addGmailAccount: async (label, grant, address) => { await mailAccounts.learnAddresses(); mailAccounts.add(label, grant, address); },
-    onGmailAccount: (label, outcome) => void notifier.deliver("address" in outcome
-      ? `Gmail account ${label} <${outcome.address}> is connected. IMPEX can now read it and, with your approval, send from it.`
-      : `Adding the Gmail account ${label} did not finish: ${outcome.error}`, { title: "Gmail" }).catch(() => {}),
+    onGmailAccount: (label, outcome) => {
+      if ("address" in outcome) accounts?.worked(`gmail:${label}`);
+      void notifier.deliver("address" in outcome
+        ? `Gmail account ${label} <${outcome.address}> is connected. IMPEX can now read it and, with your approval, send from it.`
+        : `Adding the Gmail account ${label} did not finish: ${outcome.error}`, { title: "Gmail" }).catch(() => {});
+    },
+    googleEnded: () => accounts?.list().find((a) => a.id === "google")?.status === "needs_sign_in",
+    envMail: () => legacyGmail,
     ...(googleId && googleSecret ? { googleConfig: { clientId: googleId, clientSecret: googleSecret } } : {}),
   });
   const connections: Connections = {
@@ -1765,16 +1823,31 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     async add(spec) {
       if (isGoogle(spec.name) && !spec.url) {
         const google = connectionSetup.googleView();
-        return google?.status === "connected" ? google : connectionSetup.request(spec);
+        // Connected, and every permission this request names is held: nothing to ask. A permission he has not given yet gets its own question on Google's page.
+        const ended = google?.status === "sign_in" && connectionSetup.account() !== undefined; // Google refused the sign-in: the same account signs in again
+        return google?.status === "connected" && !connectionSetup.lacking(extrasFor(spec)).length ? google : connectionSetup.request({ ...spec, ...(ended ? { renew: true } : {}) });
       }
       return hostedConnections.add(spec);
     },
     async reconnect(name) {
-      if (name === "google" && !hostedConnections.get(name)) return connectionSetup.request({ name });
+      if (name === "google" && !hostedConnections.get(name)) return connectionSetup.request({ name, renew: true });
       return hostedConnections.reconnect(name);
     },
     remove(name) { return (name === "google" && connectionSetup.removeGoogle()) || hostedConnections.remove(name); },
   };
+  // One list of his accounts for the model, the window and Dive (ADR-0514). It keeps no sign-in, only when each last worked.
+  accounts = createAccounts({
+    file: path.join(config.dataDir, "accounts-health.json"), now, vaultState: () => vault.state(),
+    google: () => connectionSetup.account(),
+    googleIdentity: (signal) => connectionSetup.identity(signal),
+    // The main mailbox is the Google connection's, or the one of .env while there is none: then it stands here (E-2859).
+    extraMail: () => { const d = mailAccounts.defaultLabel(), google = connectionSetup.account() !== undefined; return mailAccounts.list().filter((a) => !a.primary || !google).map((a) => ({ label: a.label, ...(a.address ? { address: a.address } : {}), isDefault: a.label === d, ...(a.primary ? { env: true } : {}) })); },
+    mainMailIsDefault: () => { const d = mailAccounts.defaultLabel(); return mailAccounts.list().some((a) => a.primary && a.label === d); },
+    connections: () => hostedConnections.list(),
+    warn: (detail) => logger.warn("accounts_health_file", { detail: logger.redact(detail).slice(0, 200) }),
+  });
+  tools.add([accounts.tool]);
+  tools.describeGroup(YOUTUBE_GROUP, "His YouTube account and YouTube search");
   const account = createAccount({
     dataDir: config.dataDir, settings, env: process.env, now, sealer: overrides.vaultSeal ?? windowsSealer(),
     service: config.accountUrl ? accountService(config.accountUrl, overrides.fetch) : undefined,
@@ -1989,6 +2062,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
         }
       }
       experience.add(r);
+      try {
+        for (const id of practice.taskEnded(r)) logger.info("knowledge_tried", { note: id, by: "record" });
+      } catch { /* a note's standing never fails a task */ }
       const correction = corrected.get(r.sessionId);
       corrected.delete(r.sessionId);
       if (!r.sessionId.startsWith("sub-")) {
@@ -2023,6 +2099,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     preload: (objective) => {
       // "dog" is an answer while a quiz waits for one (ADR-0437).
       const wanted = [...new Set([...groupsFor(objective, tools.groups()), ...(cards.asking(now()) ? [STUDY_GROUP] : [])])];
+      // What was studied before is at hand when notes fit the request, and when it is research (what is learned gets kept): ADR-0509.
+      const learning = LEARN_WORDS.test(objective);
+      if (learning && !wanted.includes(RESEARCH_GROUP) && tools.groups().some((g) => g.name === RESEARCH_GROUP)) wanted.push(RESEARCH_GROUP);
+      if (learning || wanted.includes(RESEARCH_GROUP) || VIDEO_WORDS.test(objective) || knowledgeFits(knowledge, objective, { includePrivate: true })) wanted.push(KNOWLEDGE_GROUP);
       return [...wanted, ...makerGroups(objective, wanted, tools.groups())];
     },
     command: async (text, { freeOnly, sessionId }) => slashGoal(goals, text, { now, freeOnly, sessionId, maxRounds: config.goals.maxRounds, halted: () => Boolean(halt.refusal("background")), elsewhere: () => Boolean(cloudRunner) && executionMode() === "cloud" })
@@ -2047,7 +2127,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       messages: asked.messages, ...(asked.pointsAt ? { pointsAt: asked.pointsAt } : {}), shown,
       private: settings.get().privateRouting === "off" || asked.messages.some((m) => m.privateData === true),
     })),
-    skillsBlock: (objective, sessionId) => [skills.relevantBlock(objective, 4, { includePrivate: sessionHoldsPrivate(sessionId) }), customTools?.promptBlock() ?? ""].filter(Boolean).join("\n\n"),
+    skillsBlock: (objective, sessionId) => [skills.relevantBlock(objective, 4, { includePrivate: sessionHoldsPrivate(sessionId) }), knowledgeHint(knowledge, objective, { includePrivate: sessionHoldsPrivate(sessionId) }), customTools?.promptBlock() ?? ""].filter(Boolean).join("\n\n"),
     compactAboveChars: config.compactChars,
     onCompact: (id, replaced) => {
       // Nothing is lost: the full conversation is kept beside the sessions before the summary replaces it.
@@ -2138,10 +2218,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     problem: () => !config.voice.calls ? "Live calls are switched off here (IMPEX_CALLS=off)."
       : !voice.canTranscribe() ? "I can't hear you on a call yet: speech-to-text isn't set up on this machine (a GROQ_API_KEY or a local Whisper server). Text works." : undefined,
   });
-  const closers: Array<() => void> = [() => talk.close(), () => dive.close(), () => clearInterval(wordWatch), () => pcNews?.stop(), () => guardrails.stop(), () => calls.close(), () => clearInterval(quietTimer), () => courier.stop(), () => proactive.stop(), () => sessionLog?.stop(), () => connections.close(), () => account.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), ...siteClosers, () => maintenanceJob.stop(), () => { processes.stopAll(); releaseOwn(protect.dataDir!); forgetDoor(); }];
+  const closers: Array<() => void> = [() => talk.close(), () => dive.close(), () => clearInterval(wordWatch), () => pcNews?.stop(), () => guardrails.stop(), () => calls.close(), () => clearInterval(quietTimer), () => imessageLink.close(), () => courier.stop(), () => proactive.stop(), () => sessionLog?.stop(), () => connections.close(), () => account.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), ...siteClosers, () => maintenanceJob.stop(), () => { processes.stopAll(); releaseOwn(protect.dataDir!); forgetDoor(); }];
   let closed = false;
   // Documents (ADR-0073): Word and web pages by code; PDFs printed by IMPEX's own Chrome.
-  tools.add(ownFileTools({ dataDir: config.dataDir, workspace: path.resolve("workspace"), host: hostOn, ask: (req) => router.complete(req), hear: () => voice.canTranscribe() ? (a, m, s) => voice.transcribe(a, m, s) : undefined }));
+  tools.add(ownFileTools({ dataDir: config.dataDir, workspace: path.resolve("workspace"), host: hostOn, ask: (req) => router.complete(req), hear: () => voice.canTranscribe() ? (a, m, s) => voice.transcribe(a, m, s) : undefined, watched: videos.watched }));
   tools.describeGroup(EDIT_GROUP, EDIT_DESCRIPTION);
   tools.add([transcribeTool({ workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, transcribe: (a, m, s) => voice.transcribe(a, m, s), can: () => voice.canTranscribe() })]);
   tools.add([compareTool({ workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, windows: platform === "win32", ...(hostOn ? { exec: hostShell } : {}) })]);
@@ -2267,11 +2347,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       ...(voice.canTranscribe() ? { transcribe: async (wav: Buffer, signal: AbortSignal) => safeword.clean(await voice.transcribe(wav, "audio/wav", signal)) } : {}),
     }),
     // Learning and drawing (ADR-0444): general words go to a web search and a free model, and to the free picture service.
-    teach: createTeacher({
+    teach: teacherWithMemory(createTeacher, {
       search: (query, signal) => searchUrls(webSearch, query, 5, { signal, fetch: overrides.fetch ?? fetch, now }),
       async read(url, signal) { const page = await fetchUrl.run({ url, maxChars: 5000 }, { signal, fetch: overrides.fetch ?? fetch, now }); return typeof page === "string" ? page : page.failed ? "" : page.text; },
       complete: (req) => router.complete(req),
-    }),
+    }, knowledge, now),
     find: createFinder({
       search: (query, signal) => searchUrls(webSearch, query, 5, { signal, fetch: overrides.fetch ?? fetch, now }),
       async read(url, signal) { const page = await fetchUrl.run({ url, maxChars: 5000 }, { signal, fetch: overrides.fetch ?? fetch, now }); return typeof page === "string" ? page : page.failed ? "" : page.text; },
@@ -2288,8 +2368,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   });
 
   const app: App = {
-    dive, config, folderPlaces, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workspaces: workspaceStore.forTenant("owner"), workspaceOutputs, halt, workflows, vault, tools, modelPlan, grants,
-    get providers() { return registry.ids(); }, inbox, notifier, quiet, byEmail, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, people, changes, sendLater, followUps, lookFor, bills, records, meetings: meetingStore, dueTodos: () => { for (const s of [lists, people]) sayDueTodos(s, schedule, now()); sayHabitNudges(records, schedule, now()); }, webPush, approvals, askMichael, settings, autonomy, voice, calls, browser, connections, connectionSetup, observer,
+    dive, config, folderPlaces, machines, orchestrator, usage, router, logger, memory, bring, skills, knowledge, sharedKnowledge: sharedKnowledge(knowledge, now), proposals, sessions, experience, insights, schedule, schedules, goals, workspaces: workspaceStore.forTenant("owner"), workspaceOutputs, halt, workflows, vault, tools, modelPlan, grants,
+    get providers() { return registry.ids(); }, inbox, notifier, quiet, byEmail, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, people, changes, sendLater, followUps, lookFor, bills, records, meetings: meetingStore, dueTodos: () => { for (const s of [lists, people]) sayDueTodos(s, schedule, now()); sayHabitNudges(records, schedule, now()); }, webPush, imessageLink, approvals, askMichael, settings, autonomy, voice, calls, browser, connections, connectionSetup, accounts, observer,
     mailAccounts, processes, hands, contactNamed: (name) => contacts.resolve(name), contactPhoneConfirmed: (id, number) => contacts.confirmPhone(id, number),
     ...(pcControl ? { pcControl } : {}),
     pcScopes: { set: (sessionId, scopes) => void (scopes ? sessionScopes.set(sessionId, scopes) : sessionScopes.delete(sessionId)) },

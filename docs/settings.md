@@ -7,7 +7,7 @@ Generated from src/config/registry.ts by `npm run settings:docs`: change the tab
 Settings go in `.env` beside `package.json` on the PC or the server (a value already in the real environment wins); free
 provider keys can also be pasted on the Models page. Never commit a `.env`, and never paste a secret into a chat or a document.
 
-315 settings in use, 19 retired. 151 are read once at start by `src/config/` (Loader: yes):
+316 settings in use, 19 retired. 152 are read once at start by `src/config/` (Loader: yes):
 a wrong value there stops the start with a message that names the setting. The others are read where they are used, so a
 typo is not reported; new settings go through the loader (the test lets the others only shrink).
 
@@ -188,6 +188,7 @@ IMPEX never shows, logs or sends.
 | `TWILIO_FROM` (secret) |  | a phone number with country code, e.g. +15551234567 | PC or server | yes | Outbound SMS: your Twilio number. |
 | `IMPEX_SMS_TO` (secret) |  | a phone number with country code, e.g. +15551234567 | PC or server | yes | Outbound SMS: your own mobile number. |
 | `IMPEX_QUIET_HOURS` |  | 24-hour start-end, e.g. 22:00-07:00 | PC or server | yes | Quiet hours: progress texts and background results wait for the morning and arrive as one summary, never reminders, alerts or replies, and Michael's own words in any chat ("quiet hours 10pm to 7am") replace this. |
+| `IMPEX_IMESSAGE_URL` | `https://theimpex.duckdns.org` | off, or an HTTPS origin | PC or server | yes | The IMPEX iMessage line that reminders reach your linked phone through (ADR-0519); off: no iMessage reminders. |
 | `IMPEX_NTFY_TOPIC` (secret) |  | a long random topic name (letters, digits, - and _) | PC or server | yes | A private ntfy topic: free push notifications to the phone. |
 
 ## Voice

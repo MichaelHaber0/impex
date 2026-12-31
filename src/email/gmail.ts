@@ -74,8 +74,8 @@ export interface OutgoingMail {
 }
 
 export interface GmailClient {
-  /** A current access token for Google APIs (Drive uses the same sign-in). */
-  token(signal?: AbortSignal): Promise<string>;
+  /** A current access token for Google APIs (Drive uses the same sign-in). `refused`: the one a Google service has just turned away, so a new one is fetched. */
+  token(signal?: AbortSignal, refused?: string): Promise<string>;
   /** Ids of matching messages, newest first: one API call per 100 (no per-message fetch). */
   listIds(query: string, max: number, signal?: AbortSignal): Promise<string[]>;
   search(query: string, max: number, signal?: AbortSignal): Promise<MailSummary[]>;
@@ -229,6 +229,8 @@ export interface GmailOptions {
   now?: () => number;
   checkAccess?: () => void;
   reauthorizeHint?: string;
+  /** Told each time Google answers a request for a new access token: accepted, or refused with Google's own error word (never a token). */
+  onSignIn?: (outcome: { ok: true } | { ok: false; error: string }) => void;
 }
 
 export function createGmailClient(creds: GmailCredentials, opts: GmailOptions = {}): GmailClient {
@@ -241,9 +243,9 @@ export function createGmailClient(creds: GmailCredentials, opts: GmailOptions = 
   };
   const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-  async function accessToken(signal?: AbortSignal): Promise<string> {
+  async function accessToken(signal?: AbortSignal, refused?: string): Promise<string> {
     opts.checkAccess?.();
-    if (cached && now() < cached.expiresAt) return cached.token;
+    if (cached && cached.token !== refused && now() < cached.expiresAt) return cached.token;
     const form = new URLSearchParams({
       grant_type: "refresh_token", refresh_token: creds.refreshToken, client_id: creds.clientId, client_secret: creds.clientSecret,
     });
@@ -258,10 +260,12 @@ export function createGmailClient(creds: GmailCredentials, opts: GmailOptions = 
     const data = (await res.json().catch(() => ({}))) as { access_token?: string; expires_in?: number; error?: string; error_description?: string };
     opts.checkAccess?.();
     if (!res.ok || !data.access_token) {
+      if (res.status >= 400 && res.status < 500) opts.onSignIn?.({ ok: false, error: String(data.error ?? `HTTP ${res.status}`).replace(/[^\w .-]/g, "").slice(0, 40) });
       const detail = `${data.error ?? `HTTP ${res.status}`}${data.error_description ? ` (${data.error_description})` : ""}`;
       throw new Error(scrub(`Gmail sign-in failed: ${detail}. ${opts.reauthorizeHint ?? "Run npm run gmail:auth again and update GMAIL_REFRESH_TOKEN in .env."}`));
     }
     cached = { token: data.access_token, expiresAt: now() + (data.expires_in ?? 3600) * 1000 - 60_000 };
+    opts.onSignIn?.({ ok: true });
     return cached.token;
   }
 

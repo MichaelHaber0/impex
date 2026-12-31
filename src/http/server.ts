@@ -28,6 +28,7 @@
 import { opsSnapshot } from "../ops/snapshot.ts";
 import { createPhoneFiles, ownDirSpellings } from "../pc-files.ts";
 import { startPhotonChannel } from "../photon/channel.ts";
+import { startAppChat } from "../photon/app-chat.ts";
 import { acceptRemoteReview } from "../sessionlog/index.ts";
 import { photonReceipts } from "../photon/receipts.ts";
 import { createPhotonConnector, photonSetup } from "../photon/connector.ts";
@@ -59,9 +60,10 @@ import { GOOGLE_CALLBACK, GOOGLE_CONNECTOR, setupInput } from "../connections/se
 import { submitInput as observeSubmit } from "../observer/observer.ts";
 import { isUnfinished } from "../memory/tasks.ts";
 import { exportMemory } from "../memory/export.ts";
+import { BRING_PROMPT, HOW_TO_BRING_HERE, MOST_TEXT } from "../shared/memory-import.ts";
 import { backupFile, createBackup, listBackups, prepareRestore, restoreWaiting } from "../recovery/backup.ts";
 import { costReport, readUsage } from "../models/cost-report.ts";
-import { ModelError, PROVIDER_NAMES, STEER_PREFIX, type Reply } from "../orchestrator.ts";
+import { ModelError, PROVIDER_NAMES, STEER_PREFIX, type ProviderId, type Reply } from "../orchestrator.ts";
 import { describeRepeat, REPEATS } from "../scheduler/store.ts";
 import { reminderText } from "../scheduler/runner.ts";
 import { describeTrigger } from "../scheduler/triggers.ts";
@@ -98,6 +100,9 @@ export interface HttpServer {
 }
 
 const MAX_BODY = 64 * 1024;
+/** A pasted list of the most notes there may be, as JSON; more of it is not read anyway. */
+const MAX_IMPORT_BODY = 4 * MOST_TEXT;
+const memoryImport = z.union([z.object({ text: z.string().trim().min(1, "Paste the other assistant's answer first.").max(MOST_TEXT, "That is more than IMPEX reads at once. Paste it in two parts, one after the other.") }).strict(), z.object({ undo: z.literal(true) }).strict()]);
 const MAX_IMAGE_BODY = 12 * 1024 * 1024;
 const MAX_AUDIO_BODY = 24 * 1024 * 1024;
 const HIS_YES = "Your yes to this counts only from IMPEX's own window or your phone. Open IMPEX from its desktop icon, or answer on your phone.";
@@ -443,6 +448,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       lessons: app.insights.list().slice(0, 150),
       failures: app.experience.lessons(20),
       connections: app.connections.list(),
+      accounts: app.accounts.list(),
       catalog: [{ ...GOOGLE_CONNECTOR, open: false }, ...CATALOG.map((c) => ({ id: c.id, title: c.title, about: c.about, open: Boolean(c.open), keySetup: Boolean(c.keySetup), url: c.url }))],
       tools: app.customTools?.list() ?? [],
       groups: app.tools.groups().map((g) => ({ name: g.name, description: g.description, tools: g.tools.length })),
@@ -459,6 +465,8 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   const hisPhone = () => { try { if (photon.pairedAt() !== undefined) app.safeword.line(); } catch { /* the channel says what is wrong */ } };
   hisPhone();
   app.vault.onUnlock(hisPhone);
+  // What he texts in his linked iMessage chat, once he switched that on from the phone (ADR-0519).
+  const appChat = startAppChat(app);
   const callRoutes = createCallRoutes({ desk: app.calls, voice: app.voice, readBody, logger: app.logger });
   const server = http.createServer(async (req, res) => {
     try {
@@ -637,6 +645,25 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         }
       }
 
+      // His phone by iMessage (ADR-0519): link the number, check the code, test, disconnect. The number is shown masked only.
+      if (route === "/v1/imessage" || route.startsWith("/v1/imessage/")) {
+        const link = app.imessageLink;
+        const view = (s: ReturnType<typeof link.status>) => ({ ...s, scheduled: app.schedule.list().filter((j) => reminderText(j) !== undefined).length });
+        try {
+          if (route === "/v1/imessage" && get) return send(res, 200, view(url.searchParams.get("fresh") === "1" ? await link.refresh() : link.status()));
+          if (route === "/v1/imessage" && req.method === "DELETE") { await link.disconnect(); return send(res, 200, view(link.status())); }
+          if (route === "/v1/imessage/link" && post) {
+            const input = await json(z.object({ phone: z.string().min(7).max(30) }).strict(), "Enter your phone number.", 512);
+            if (!input) return;
+            return send(res, 200, { ...(await link.begin(input.phone)), status: view(link.status()) });
+          }
+          if (route === "/v1/imessage/test" && post) { const sent = await link.test(); return send(res, 200, { sent, status: view(link.status()) }); }
+          return send(res, 404, { error: "Not found." });
+        } catch (error) {
+          return send(res, 400, { error: app.logger.redact(error instanceof Error ? error.message : "That did not work."), status: view(link.status()) });
+        }
+      }
+
       if (route === "/v1/state" && get) {
         windowSeen();
         return send(res, 200, state());
@@ -687,6 +714,30 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         const at = Date.now();
         res.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "content-disposition": `attachment; filename="impex-memory-${new Date(at).toISOString().slice(0, 10)}.json"` });
         return void res.end(JSON.stringify(exportMemory(app.memory, at), null, 2));
+      }
+      // What ChatGPT, Claude or another assistant knew of him, from the Memory page (ADR-0503): the text to paste there, its answer, and undo.
+      // Read by rule like the chat's; here the list needs no first line, since nothing else is pasted into that box.
+      if (route === "/v1/memory/import") {
+        if (get) return send(res, 200, { how: HOW_TO_BRING_HERE, prompt: BRING_PROMPT, undoable: app.bring.undoable() });
+        if (!post) return send(res, 405, { error: "Use GET or POST." });
+        const b = await json(memoryImport, 'Body must be JSON: {"text": "the other assistant\'s answer"} or {"undo": true}.', MAX_IMPORT_BODY);
+        if (!b) return;
+        if ("undo" in b) {
+          const gone = app.bring.undo();
+          return gone === undefined ? send(res, 409, { error: "There is no import to undo." }) : send(res, 200, { said: `Took out ${gone} note${gone === 1 ? "" : "s"} of the last import.`, removed: gone, undoable: 0 });
+        }
+        const r = app.bring.save(b.text, { loose: true })!;
+        return send(res, 200, { said: r.said.replace(/ Say “undo the import”[^.]*\./, ""), saved: r.saved, known: r.known, left: r.left, undoable: app.bring.undoable() });
+      }
+      // What IMPEX and Dive studied and kept (ADR-0509): every note with what it has earned and where it came from; ?q= finds like the tool does.
+      if (route === "/v1/knowledge" && get) {
+        const k = app.knowledge, q = url.searchParams.get("q")?.trim();
+        const notes = (q ? k.find(q, { limit: 20, includePrivate: true }).map((f) => f.item) : k.list().reverse()).slice(0, 500);
+        return send(res, 200, { count: k.list().length, notes: notes.map((n) => ({ ...n, standing: k.standing(n), confidence: k.confidence(n), stale: k.stale(n) })) });
+      }
+      if (route.startsWith("/v1/knowledge/") && req.method === "DELETE") {
+        const id = decodeURIComponent(route.slice("/v1/knowledge/".length));
+        return app.knowledge.remove(id) ? send(res, 200, { removed: id }) : send(res, 404, { error: "There is no note with that id." });
       }
       // Backups of what IMPEX knows (GitHub 303, ADR-0419): the list, a new one, one as a file to keep, and putting one back at a restart.
       if (route === "/v1/backups" || route.startsWith("/v1/backups/")) {
@@ -1324,7 +1375,8 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
             ? {
                 onStep: (step) => emit({ type: "step", step: { tool: step.tool, ok: step.ok, denied: step.denied ?? false, input: step.input, output: step.output.slice(0, 300), latencyMs: step.latencyMs } }),
                 onPlan: (plan) => emit({ type: "plan", plan }),
-                onWait: (provider, ms) => emit({ type: "wait", provider: PROVIDER_NAMES[provider], ms }),
+                // The server's pc_do reads no wait: it gives this PC 20 minutes and is told then that the outcome is unknown (E-2744).
+                ...(parsed.via === "phone" ? {} : { onWait: (provider: ProviderId, ms: number) => emit({ type: "wait", provider: PROVIDER_NAMES[provider], ms }) }),
               }
             : {}),
         }));
@@ -1410,6 +1462,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       new Promise((resolve) => {
         for (const all of [...running.values()]) for (const ac of [...all]) ac.abort(RESTARTING); // interrupted, not cancelled: the next start carries it on
         photonChannel.close();
+        appChat.stop();
         forgetDoor();
         app.setLocalUrl(undefined);
         if (app.sessionRunner === runner) delete app.sessionRunner;

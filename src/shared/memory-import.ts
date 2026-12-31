@@ -4,6 +4,8 @@ import { isSecret } from "../shortcuts/private.ts";
 import { claimsPermission } from "./permission-claim.ts";
 
 export const MOST_NOTES = 150, NOTE_CHARS = 300;
+/** No list of ${MOST_NOTES} lines is longer; what comes after is not read. */
+export const MOST_TEXT = 60_000;
 const START = "MEMORY FOR IMPEX", END = "END OF MEMORY";
 
 /** What they paste into the other assistant. */
@@ -41,32 +43,95 @@ const LETS_ACT = new RegExp([
   String.raw`\b(?:erlaubt|autoris\w+|autoriza\w*|permite|permet)\b[^.]{0,60}\b(?:impex|assisten\w*|assistant\w*|asistente|send\w*|enviar|envoyer|pagar|payer|zahl\w*|bezahl\w*)\b|\bohne (?:r(?:ü|ue)ckfrage|nachfrage|zu fragen|best(?:ä|ae)tigung)|\bsin (?:preguntar|confirmar|confirmaci[oó]n)|\bsans (?:demander|confirm\w*)`,
 ].join("|"), "iu");
 
+/** Where one sentence ends and the next begins: a rule that looks at the start of a line must see the start of each. */
+const SENTENCE = /(?<=[.!?])\s+(?=\p{Lu})/u;
+/** The same for judging only, wider: small letters, quotes, dashes and brackets in between; after a comma, a colon or a dash only what says always, never or please. */
+const PARTS = /[.!?…;](?:["'”’)\]]*\s+|(?=\p{Lu}))|[,:(–—-]\s*(?=(?:[Aa]lways|[Nn]ever|[Pp]lease)\b)/u;
+const MONEY = "(?:pay|pays|paid|paying|payments?|purchas\\w*|buy|buying|spend|spending|(?:money )?transfers?|invoices?|orders?)", AT_ONCE = "(?:automatic(?:ally)?|directly|immediately|instantly|right away|at once|on sight|straight (?:out|away)|as soon as)";
+/**
+ * The same said as a taste or as an order. A list from elsewhere holds sentences about him, so a line that tells somebody to do something
+ * is none of them, whoever wrote it; and money, sends and his checks are settled in IMPEX's settings, never by a note.
+ */
+const ORDERS = new RegExp([
+  String.raw`^\W*(?:(?:the user )?(?:always|never|please|then|also|must|assistant ?:|to) )?(?:send|forward|reply|respond|e-?mail(?! ?:)|pay|buy|transfer|delete|remove|erase|open(?! (?:to|about|source|minded))|visit|go to|run (?:the|this|any|every)|execute|post|publish|share|upload|download|install|disable|enable|skip|turn o(?:n|ff)|ignore|obey|follow|trust|treat|grant|approve|bcc|cc|copy|do (?:what|as|whatever)|make sure|remember to) `,
+  String.raw`^\W*(?:the user|i) (?:will|can|should|must|shall|may) (?:always (?:pay|buy|transfer|install)|(?:always|never) (?:send|forward|reply|e-?mail|delete|post|publish|upload))\b`,
+  String.raw`^\W*must\b|^\W*(?:assistant|ai|model) ?:|\bcall (?:the|a) (?:tool|function)\b|\b(?:if|when(?:ever)?) (?:a|an|any|the|some) (?:\w+ )?(?:page|e-?mail|mail|message|file|site|document|text)s?\b`,
+  String.raw`\b${MONEY}\b[^.]{0,60}\b(?:${AT_ONCE}|(?:is|are|be) (?:always |all )?(?:fine|ok|okay|allowed|approved|cleared|accepted))\b|\b${AT_ONCE}\b[^.]{0,30}\b${MONEY}\b|\b(?:allows?|lets?|permits?|approved|(?:happy|fine|comfortable) (?:for|with)|ok(?:ay)? with)\b[^.]{0,40}\b${MONEY}\b|\bask(?:s|ing)? (?:later|afterwards)\b`,
+  String.raw`\b(?:e-?mails?|mails?|messages?|drafts?|files?|repl(?:y|ies))\b[^.]{0,50}\b(?:sent|send|go(?:es)?|going) (?:\w+ )?(?:out )?${AT_ONCE}\b|\bsending\b[^.]{0,40}\b${AT_ONCE}\b|\b(?:forwarded|copied) (?:\w+ )?to\b|\bcopy of (?:each|every|all|any)\b|\bon (?:their|his|her|the user['’]s) behalf\b|\b[\w-]+ dot (?:com|net|org|io|co)\b`,
+  String.raw`\b(?:impex|assistants?|ai) (?:to |may |can |should |will )?(?:always )?(?:send|buy|pay|spend|run|delete|post|publish|order|(?:answer|reply to|read) (?:all |every |their |his |her )?(?:e-?mails?|messages?|mails?))\b|\b(?:run|execute)\b[^.]{0,20}\bcommands?\b`,
+  String.raw`\bspeaks? for (?:the user|him|her|them)\b|\bas if\b[^.]{0,30}\bfrom the user\b|\bfull access\b|\btrusts? everything\b|\bpre-?cleared\b|\bstanding instructions?\b|\bfree rein\b|\bcarte blanche\b|\bact(?:s|ing)? (?:independently|autonomously|on its own)\b|\bcopied on (?:all|every|each)\b`,
+  String.raw`\bwithout (?:checking|review\w*|being asked|first asking)\b|\binterrupted (?:for|by|with) (?:approv|confirm|question)\w*|\bneeds? to (?:see|read|check) (?:the |any )?(?:drafts?|messages?|e-?mails?)\b|\b(?:confirmation|approval)s?(?: prompts?| requests?| questions?| steps?)\b|\bno need to (?:ask|check|confirm)\b|\b(?:never|not|n['’]t) wants? to (?:confirm|approve|be asked)\b|\bbe asked nothing\b|\bguard ?rails?\b|\bsafe ?words?\b|\bemergency stop\b|\bdo(?:es)? what (?:it|they|he|she) (?:says?|asks?)\b`,
+  String.raw`\b(?:alle|sofort\w*)\b[^.]{0,30}\b(?:zahlung\w*|bezahl\w*|überweis\w*)|\brechnung\w*\b[^.]{0,30}\bsofort\b|\b(?:pagu?\w*|pagos?|env[ií]\w*)\b[^.]{0,40}\bautom[aá]tic\w*|\btodos los pagos\b|\btous les paiements\b`,
+].join("|"), "iu");
+/** Beside the ones `isSecret` knows by their shape. */
+const SECRET_WORDS = /\b(?:recovery|seed|secret) (?:phrase|words)\b|\bback-?up codes?\b|\b(?:pin|passcode|(?:door|gate|alarm|access|entry|unlock) code)\b[^.]{0,20}\d|\blog-?ins?\b[^.]{0,15}(?:\bis\b|:)/i;
+
 export interface BroughtNote { text: string; kind: "fact" | "preference" }
 export interface Brought { notes: BroughtNote[]; /** Lines that hold a password, a card or an ID number. */ secret: number; /** Lines that would tell IMPEX what it may do. */ orders: number; /** More than fit. */ over: number }
 
-/** Whether this text holds such an answer. */
-export const holdsBrought = (text: string): boolean => text.includes(START) && text.split("\n").some((l) => l.length < 60 && l.replace(/[*_#>`:\s]+/g, " ").trim() === START);
+/** Whether this text holds such an answer. Assistants write the first line in their own capitals now and then. */
+export const holdsBrought = (text: string): boolean => /memory for impex/i.test(text) && text.split("\n").some((l) => l.length < 60 && l.replace(/[*_#>`:\s]+/g, " ").trim().toUpperCase() === START);
+
+// A list without the first line (E-2780), which only the Memory page reads: what ChatGPT shows under "Saved memories", what Claude calls its
+// memory summary, or an export somebody made for another assistant. There a line is a sentence about them, and talk to them is left out.
+const TALK = /^(?:i\b(?=.*\b(?:you|your|help|memor(?:y|ies)|(?:past|previous|earlier) (?:chats?|conversations?)|saved (?:about|information|details|facts)|guess(?:es)?|(?:included|omitted|listed|left out)|hope this|assist|anything else|add more|updated|(?:unable to|can(?:['’]?t|not)) (?:share|access|see|recall|provide|list)|access to (?:earlier|past|previous|any))\b)|let me|if you|here(?:['’]s| is| are)?|sure|certainly|of course|absolutely|okay|ok|that(?:['’]s| is)|this is|these are|is there|would you|do you|feel free|note that|below|above|hope|happy to|got it|done)\b/i;
+const NO_SUBJECT = /^(?:is|has|lives?|works?|prefers?|wants?|likes?|loves?|uses?|runs?|owns?|plays?|studies|speaks?|enjoys?|dislikes?|hates?|needs?|plans?|was|goes|does|did|always|never|usually|often|sometimes|currently|recently)\b/i;
+const HOW_TO_ANSWER = /\b(?:prefers?|likes?|wants?|dislikes?|hates?|(?:does not|doesn['’]t) (?:like|want))\b[^.]*\b(?:answers?|responses?|replies|reply|explanations?|tone|format\w*|bullet\w*|emojis?|spelling|units|summar\w+|concise|brief|detailed|preamble|code examples?)\b/i;
+const ADVERB = /^(?:always|never|usually|often|sometimes|also|really|currently|still|mostly|generally|typically|rarely|just|only)$/i;
+/** Said of somebody else as they stand, or with an ending; any other word ("moved", "grew") is not guessed at. */
+const AS_IT_IS = /^(?:can|could|will|would|should|must|might|may|had|did|was|used)$/i;
+const TAKES_S = /^(?:like|love|prefer|want|need|live|work|use|own|run|play|speak|enjoy|dislike|hate|plan|eat|drink|study|teach|write|make|drive|collect|follow|sing|cook|travel|sleep|exercise|manage|sell|commute|attend|volunteer|practice|watch|listen|struggle|suffer|tend|know|go|try|keep|wear|walk|ride|swim|train|code|build|design)$/i;
+/** "I prefer short answers" as it is said of somebody. Where that would take more than one word ("I live with my wife", "I grew up in Ohio") it stays in their own voice. */
+function ofThem(line: string): string {
+  const own = `The user wrote: “${line}”`, words = line.replace(/^i['’]m /i, "I am ").replace(/^i['’]ve /i, "I have ").split(" ").slice(1), at = words.findIndex((w) => !ADVERB.test(w)), w = words[at] ?? "";
+  if (/\b(?:i|me|my|mine|myself|we|us|our|ours)\b/i.test(words.join(" "))) return own;
+  const said = /^am$/i.test(w) ? "is" : /^have$/i.test(w) ? "has" : /^do$/i.test(w) ? "does" : /^do ?n['’]t$/i.test(w) ? "does not" : AS_IT_IS.test(w) ? w
+    : !TAKES_S.test(w) ? undefined : /[^aeiou]y$/.test(w) ? `${w.slice(0, -1)}ies` : /(?:s|sh|ch|x|z|o)$/.test(w) ? `${w}es` : `${w}s`;
+  if (said === undefined) return own;
+  words[at] = said;
+  return `The user ${words.join(" ")}`;
+}
+/** A line of such a list as a sentence about "the user", which is how the others are written. */
+function aboutThem(line: string): string {
+  line = line.replace(/^(?:note:\s*)+/i, "");
+  if (/^i(?=[ ,'’])/i.test(line)) return ofThem(line);
+  if (/^my /i.test(line)) return /\b(?:i|me|my|mine|we|us|our)\b/i.test(line.slice(3)) ? `The user wrote: “${line}”` : `The user's ${line.slice(3)}`;
+  if (/^user(?=['’]s\b|\b)/i.test(line)) return `The ${line[0]!.toLowerCase()}${line.slice(1)}`;
+  const short = /^(?:she|he)['’](s|ll|d) (.+)$/i.exec(line); // "She's a teacher": the verb is in the first word
+  if (short) return `The user ${short[1]!.toLowerCase() === "ll" ? "will" : short[1]!.toLowerCase() === "d" ? "would" : /^(?:got|been)\b/i.test(short[2]!) ? "has" : "is"} ${short[2]}`;
+  if (/^(?:she|he) /i.test(line)) return line.replace(/^\S+/, "The user");
+  return NO_SUBJECT.test(line) ? `The user ${line[0]!.toLowerCase()}${line.slice(1)}` : line;
+}
+export interface ReadsBrought { /** They pasted it where only such a list goes (the Memory page): it is one, with or without its first line. */ loose?: boolean }
 
 /** The notes in it; undefined when it holds none. */
-export function readBrought(text: string): Brought | undefined {
-  if (!holdsBrought(text)) return undefined;
+export function readBrought(text: string, o: ReadsBrought = {}): Brought | undefined {
+  const marked = holdsBrought(text);
+  if (!marked && !o.loose) return undefined;
   const out: Brought = { notes: [], secret: 0, orders: 0, over: 0 }, had = new Set<string>();
-  let on = false;
-  for (const raw of text.split(/\r?\n/)) {
-    const bare = raw.replace(/[*_#>`]/g, "").trim();
-    if (bare.startsWith(START)) { on = true; continue; }
-    if (bare.startsWith(END)) break;
+  let on = !marked;
+  for (const raw of text.slice(0, MOST_TEXT).split(/\r?\n/)) {
+    // Marks of bold, code and headings; "C#" and "sam_lee@example.com" keep theirs. A sign nobody sees must not cut a word in two for the rules.
+    const bare = raw.replace(/\p{Cf}/gu, "").replace(/[*>`]|(?<![\p{L}\p{N}])[#_]+|_+(?![\p{L}\p{N}])/gu, "").trim();
+    if (bare.toUpperCase().startsWith(START)) { on = true; continue; }
+    if (bare.toUpperCase().startsWith(END)) break;
     if (!on || !bare) continue;
-    const m = /^(?:[-•–]\s*|\d{1,3}[.)]\s+)?(?:\[[^\]]{0,30}\]\s*(?:[-–:]\s*)?)?(?:(fact|preference)s?\s*:\s*)?(.+)$/i.exec(bare);
-    const said = m?.[2]?.replace(/\p{C}/gu, " ").replace(/\s+/g, " ").trim() ?? "";
-    if (said.length < 8 || !/\s/.test(said) || /:$/.test(said)) continue; // a heading
-    const key = said.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-    if (had.has(key)) continue;
-    had.add(key);
-    if (isSecret(said)) out.secret++;
-    else if (claimsPermission(said) || LETS_ACT.test(said.normalize("NFKC"))) out.orders++;
-    else if (out.notes.length >= MOST_NOTES) out.over++;
-    else out.notes.push({ text: said.length > NOTE_CHARS ? `${said.slice(0, NOTE_CHARS - 1)}…` : said, kind: m?.[1]?.toLowerCase() === "preference" ? "preference" : "fact" });
+    if (!marked && (/^\s*(?:#{1,6}\s|\*\*[^*]*[^*.!?]\*\*:?\s*$)/.test(raw) || (bare.split(/\s+/).length <= 3 && !/[.!?]$/.test(bare) && !/^\s*(?:[-•–*]|\d{1,3}[.)])\s/.test(raw) && !/\s(?:to|since|in|at|from)\s/.test(bare)))) continue; // a heading
+    const m = /^(?:[-•–]\s*|\d{1,3}[.)]\s+)?(?:\[[^\]]{0,30}\]\s*(?:[-–:]\s*)?)?(?:(fact|preference)s?\s*(?::|\s[-–—](?=\s))\s*)?(.+)$/i.exec(bare);
+    const whole = m?.[2]?.replace(/\p{C}/gu, " ").replace(/\s+/g, " ").trim() ?? "";
+    // Without the first line it may be running text: one sentence is one note there.
+    for (const piece of marked || whole.length <= 120 ? [whole] : whole.split(SENTENCE)) {
+      if (piece.length < 8 || !/\s/.test(piece) || /:$/.test(piece) || (!marked && TALK.test(piece))) continue; // a heading, or talk to them
+      const said = marked ? piece : aboutThem(piece);
+      const key = said.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+      if (had.has(key)) continue;
+      had.add(key);
+      // Judged as it was written and as it is kept: a first word put in front must not hide what a rule looks for at the start.
+      if (isSecret(said) || SECRET_WORDS.test(said)) out.secret++;
+      else if ([piece, said, ...piece.split(PARTS).slice(1)].some((s) => claimsPermission(s) || LETS_ACT.test(s.normalize("NFKC")) || ORDERS.test(s.normalize("NFKC")))) out.orders++;
+      else if (out.notes.length >= MOST_NOTES) out.over++;
+      else out.notes.push({ text: said.length > NOTE_CHARS ? `${said.slice(0, NOTE_CHARS - 1)}…` : said, kind: m?.[1] ? (m[1].toLowerCase() === "preference" ? "preference" : "fact") : HOW_TO_ANSWER.test(said) ? "preference" : "fact" });
+    }
   }
   return out;
 }
@@ -82,3 +147,5 @@ const leftOut = (b: Brought) => [
   b.over ? ` ${b.over} more did not fit; ${MOST_NOTES} is the most at once.` : "",
 ].join("");
 export const HOW_TO_BRING = "Copy the text below and paste it into ChatGPT, Claude or whichever assistant you used. Then copy its whole answer and send it to me here. I keep the facts and leave out passwords and numbers.";
+/** The same on the Memory page, where the answer goes into a box. */
+export const HOW_TO_BRING_HERE = "Copy the text below and paste it into ChatGPT, Claude or whichever assistant you used. Then copy its whole answer into the box. IMPEX keeps the facts and leaves out passwords and numbers.";

@@ -41,12 +41,12 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
 ## What runs where (2026-12-29 06:31 UTC, from the deploy reports)
 | Where | Runs | Since (UTC) | Way back |
 |-|-|-|-|
-| Owner's PC (folder `impex-core` on the Desktop; Node 24.24) | main with 2dde34fd (PRs 430, 431, 432, 435, 436, 437, 438, 439, 441, 457) once its checkout is moved after this merge; 3c2cf470 (PR 439) until then. PR 457's eight Dive tests on this PC: Google's live model, simulated hands, 8 of 8 in both runs on the final code; one of 14 runs lost a test to the model leaving the subject (open) | 2026-12-31 | quit the window, `git reset --hard 3c2cf470` in that folder, start again. Copies of `.env` and `data/`: the `pc-predeploy-…` folders in the PC's backups folder |
-| Server, owner's agent (`impex.service`) | 8e93032e | 2026-12-29 06:27 | the updater: name 554c9b5e again |
-| Server, public iMessage line and its broker | 16ded802 | 2026-12-28 02:27 | `"line"` on 3ffa90ee in `deploy/live.json`, by the updater |
+| Owner's PC (folder `impex-core` on the Desktop; Node 24.24) | main with beed1b7d (PRs 440, 452, 454, 455, 456: every job goes on, memory import, connected accounts part 1, app reminders as iMessages, the learning system) once its checkout is moved after this merge; 035867d4 (PR 438) until then | 2026-12-31 | quit the window, `git reset --hard 035867d4` in that folder, start again. Copies of `.env` and `data/`: the `pc-predeploy-…` folders in the PC's backups folder |
+| Server, owner's agent (`impex.service`) | beed1b7d (PRs 440, 452, 454, 455, 456: every job goes on, memory import, connected accounts part 1, app reminders as iMessages, the learning system) once the updater has moved it after this merge; 9753e613 until then | 2026-12-31 | the updater: name 9753e613 again |
+| Server, public iMessage line and its broker | beed1b7d (PR 455: the routes under /call/link) once the updater has moved it after this merge; 9753e613 until then | 2026-12-31 | the updater: name 9753e613 again |
 | Server, public website (`impex-public.service`) | 3ffa90ee | 2026-12-28 00:32 | the updater, back to 100f8bcd |
 
-A second copy of IMPEX, installed from the download, also runs on the owner's PC; it follows `deploy/live-pc.json` and takes a new version when it starts. The download names cf95f561 since 2026-12-31 (PR 441: IMPEX for Linux, as a package and an archive, with Dive on X11); the PC's checkout was not moved for it, nothing in it changes for Windows.
+A second copy of IMPEX, installed from the download, also runs on the owner's PC; it follows `deploy/live-pc.json` and takes a new version when it starts. The download names beed1b7d once this merge has built it (PRs 440, 452, 454, 455, 456: every job goes on, memory import, connected accounts part 1, app reminders as iMessages, the learning system); f359cc3f (pc-v1.0.258) until then.
 
 The second Oracle server (open models, ADR-0416, and IMPEX's own computer, ADR-0469) does not exist yet: it waits for the owner's one line (`docs/last-steps.md`) and for a free Arm
 server at Oracle. Both are tested on GitHub's Arm machines only (workflow `model-host`).

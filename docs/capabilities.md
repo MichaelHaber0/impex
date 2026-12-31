@@ -333,6 +333,23 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   again only what changed, in small steps (`src/tools/builtin/past-index.ts`, E-1499; mocked, sized like the server); skills (`save_skill`/`use_skill`, ADR-0017); 31 seed skills and 8 business playbooks, seeded only when `IMPEX_SELF_IMPROVE=on` (default off, E-413).
 - Memory lifecycle (ADR-0212, mocked): notes can expire (`remember` `expires_in_days`), export through `memory_export` and `GET /v1/memory/export`. Skills are refused with a credential or a claimed permission, carry a version and origin (ADR-0213).
 - Lessons learned and post-mortems (`src/memory/insights.ts`, `src/brain/postmortem.ts`, ADR-0020 to 0026).
+- Knowledge that is kept (ADR-0509, `src/knowledge/`): what IMPEX studies (`research_read`, then `knowledge_keep`) and what Dive's
+  teacher looks up goes into one store, `data/knowledge.json`, as notes in IMPEX's own words with their sources. Code decides what a
+  note has earned (tested, verified, supported, unverified, disputed, failed) and its confidence; a weaker source never overwrites a
+  stronger note, another version is its own note, an old note says so. When notes fit a request the prompt gets one code-built line
+  and the group `knowledge`; the text comes only through `knowledge_find` (untrusted, like the page). `GET /v1/knowledge` lists
+  everything. Live on keyless free models 2026-12-31 (`npm run eval:learning:live`: the learn-then-apply job failed twice and passed
+  on the third run, `docs/evals/learning-live-2026-12-31.md`); not on the PC or the server yet. No search by meaning and no try
+  recorded from step records yet.
+- Learning from videos (ADR-0510, `src/knowledge/video.ts`): `learn_video` reads a YouTube video's own data and, when it has captions,
+  its transcript with times and its sections; the answer's first line says whether the transcript was read or only title and
+  description ("NOT watched"). A note can rest on a transcript ("v1") or on a file `watch_video` saw and heard, never on a title.
+  Mocked tests only; YouTube refuses data-centre addresses, so from the server a video is metadata only. No frames of a YouTube video.
+- Learning by doing (ADR-0511, `src/knowledge/practice.ts`): `knowledge_tried` records how a note went only when the task's own calls
+  show it was carried out; a task that read one note, ran something that passed and finished records the try by itself. On the second
+  failure of the same command the failure text says to read the note that fits or to look the error up and keep the fix. A learned skill
+  is a note with steps, expected result and check (ADR-0512). Settings, Memory & skills, tab Learned shows all of it (ADR-0513).
+  Mocked tests; the tab was looked at by hand in a browser. Not seen with a live model.
 - Memory, research and mistakes (ADR-0255 to 0259, mocked, not deployed): notes have one of ten topics, say when they were last
   confirmed and, when old or unconfirmed, that they may be outdated or are an assumption (`src/shared/memory-topics.ts`);
   public accounts' notes can expire and are tested apart per account; a mistake fixed inside the same task becomes a four-part
@@ -428,6 +445,10 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   Words made with private data are spoken only on this computer or by a service whose terms keep them (`src/voice/private-words.ts`, E-1481);
   a spoken Telegram answer is spoken whole (E-1482); the doctor names the installed Piper voice and says when its licence rules out
   business use (E-1222).
+- His phone by iMessage (ADR-0519, `src/notify/imessage-link.ts`, `src/public/app-link.ts`; mocked, no phone yet: E-2881): the app links a phone number to its chat
+  on the IMPEX number by a code texted from that phone, then reminders go there as iMessages from the IMPEX number, once per key; what the line could not take is kept
+  and tried again for a day; "delivered" is said only when Photon reported it; after "use my app" in the chat his texts are answered by his own app. Not his own
+  Apple account as sender (needs an always-on Mac, E-2882).
 - Inbox and notifier (`src/notify/`, `notify_michael`, Windows toasts, Twilio SMS); a scheduled message reaches the phone
   through the notifier (ADR-0098).
 - Email to the owner only when urgent (ADR-0481, `src/notify/by-email.ts`): the rest waits in the IMPEX window and goes to the phone's channels; a one-time
@@ -456,6 +477,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - PDFs, photos, videos and memory from elsewhere (ADR-0451..0453, scripted models, both lines): `edit_pdf` joins, picks, removes, turns and splits pages, makes a PDF of photos and fills in forms
   (`src/pdf/`, no library); `edit_photo` crops, turns, sizes, recolours, writes on and puts two side by side (`src/shared/photo.ts`), iPhone HEIC too; a video is looked at in up to 12 moments and
   heard (`src/shared/video.ts`; `watch_video` on his own IMPEX, by itself on the public number); "import my memory from ChatGPT" gives a text to paste there and keeps the answer, by rule.
+  In the app the same is a card on Settings, Memory & skills and an entry of the Menu (ADR-0503, `/v1/memory/import`, `src/memory/bring.ts`): it also reads a list without the first line
+  (ChatGPT's saved memories, Claude's memory summary), and its undo outlasts a restart. Tried with answers written to the shape of real ones and in a headless Chrome; no live assistant's answer.
 - Flashcards and a quiz marked by code (ADR-0437, mocked): decks from text or a file, due again after 1 day, then 3, then longer as they are known (`src/study/`, `src/public/study.ts`).
 - "What did you do today?" is answered from the step records (`src/memory/activity.ts`, E-2300, mocked).
 - Putting off and moving (ADR-0421..0423, mocked, no real phone, Google account or calendar link): `reschedule_reminder` moves a waiting reminder or sets the one that just
@@ -508,8 +531,10 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - `start_goal` `where: cloud` puts a goal on the server over the cloud link (`src/cli/cloud.ts goal`, `/v1/manage` goal add,
   `addGoal`) so it runs with the PC off (ADR-0100).
 - Restart journals (`<channel>-queue.json`, `data/tasks-open.jsonl`, task status `interrupted`, ADR-0086).
-- A building job goes on by itself until it is done (ADR-0454, `src/brain/agent.ts`): past a fault in IMPEX's own code, free models at
+- A job goes on by itself until it is done (ADR-0454, `src/brain/agent.ts`): past a fault in IMPEX's own code, free models at
   their limit (it waits, up to 24 h), cut-off replies, an answer with work open and failed steps; it ends when nothing new happens, and says what is missing.
+  Every job since E-2740, not only one that builds: one that looks things up or acts, and a scheduled one (not a goal's run, not a job that comes round within the hour).
+  A choice he wants to make stays his, an answer that was ready is kept, a check that says no is an answer (E-2741 to E-2747). Scripted models; live only the words of the note (three free models, made-up data).
 - Interrupted tasks go on by themselves (ADR-0301, `src/cli/resume.ts`, `src/brain/carry-on.ts`; mocked model, real process kills,
   not deployed): his own recent task continues in the chat, window or email thread it came from; finished steps are not repeated, a
   cut-off email is looked up in SENT, and an action nobody can settle is left and named to him. The emergency stop, /stop, model
@@ -540,6 +565,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   with a password; hosted-server OAuth never reaches a private address; the window and API answer 421 to unknown `Host`
   names (`IMPEX_HTTP_HOSTS`), sign-in hashes off the event loop, doctor warns on a proxy without `IMPEX_TRUST_PROXY`;
   compaction archives and the session store are always redacted (E-442, E-443, E-447, E-449, E-457).
+- Connected accounts, part 1 (ADR-0514, `src/accounts/registry.ts`, `test/unit/accounts-youtube.test.ts`; pretend Google only, no real account tried): `my_accounts` (group `connections`) and `accounts` in `GET /v1/overview` list every account IMPEX can act with: the Google sign-in with each permission, further Gmail accounts, every connection (API key, hosted connector, website in IMPEX's browser), with who is signed in, the state, when it last worked and the default. A Google permission is asked for by itself (`connect_service {"name":"youtube"}`, `permissions`), a later sign-in must be the same address or nothing changes, and a sign-in Google refuses shows as "needs sign-in" and gets a new link. His YouTube account by Google's API (group `youtube`): `youtube_mine` (channel, subscriptions, playlists, a playlist's videos, liked, uploads), `youtube_search` (public), and with its own permission `youtube_playlist_change` and `youtube_subscription_change`. Watch later and history exist only on the signed-in website: the tool names the page. Not built: Dive's use of the list, the account page, who is signed in on a website.
 - Observers, watch-only connections (ADR-0186, `src/observer/`, group `observe`): Canvas (courses, grades, todo, due dates, missing work, assignments, announcements, inbox), GitHub, GitLab, Todoist, Microsoft Graph, Google APIs and any API by address and header; RSS, Atom and iCalendar feeds (a Canvas calendar link works); a read-only IMAP mailbox (EXAMINE and BODY.PEEK only, mail is never marked read); a page or JSON address; a webhook inbox. Read-only is enforced in code (GET only, https only, no redirect, no write verb anywhere in the folder, IMAP allow-list), tokens live in the vault, answers are untrusted and private. One-time setup page with a QR code made locally (a phone opens it) and a scan or paste of an `impex-observe://` pairing code. Mocked tests only: no live Canvas, mailbox or phone camera yet (E-384..E-387).
 
 ## Business
