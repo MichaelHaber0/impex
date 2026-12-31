@@ -11,6 +11,8 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { createApp } from "../src/app.ts";
+import { loadConfig } from "../src/config/index.ts";
 import { storedKeys } from "../src/config/keys.ts";
 import type { BrainEvents } from "../src/dive/brain.ts";
 import type { Hands, Listed } from "../src/dive/hands.ts";
@@ -33,15 +35,28 @@ const data = args.find((a) => a.startsWith("--data="))?.slice(7);
 const key = dry ? "" : process.env.GEMINI_API_KEY || (data && storedKeys(data).GEMINI_API_KEY) || "";
 // Careful: the questions go, as text, to the free model that thinks for Dive (ADR-0483). Here straight to Groq with IMPEX's own key, which is never printed.
 const groq = dry ? "" : process.env.GROQ_API_KEY || (data && storedKeys(data).GROQ_API_KEY) || "";
-if (!dry && level === "careful" && !groq) throw new Error("Careful needs GROQ_API_KEY: neither in the environment nor in the folder given with --data=");
-let thoughts = 0;
-const think = createThinker(async (req) => {
-  thoughts++;
+if (!dry && level === "careful" && !groq && args.includes("--groq")) throw new Error("Careful with --groq needs GROQ_API_KEY: neither in the environment nor in the folder given with --data=");
+let thoughts = 0, lost = 0;
+// The slow model as the app reaches it: IMPEX's own router with its fallbacks (createApp, as scripts/probe-dive-check.ts). --groq: straight to
+// Groq as before, which meets Groq's limit within one test.
+const viaRouter = !dry && !args.includes("--groq");
+let router: { complete(req: never): Promise<unknown> } | undefined;
+const direct = createThinker(async (req) => {
+  if (viaRouter) {
+    router ??= createApp(loadConfig({ ...(data ? storedKeys(data) : {}), ...process.env, IMPEX_DATA_DIR: path.join(tmp, "app") } as Record<string, string>)).router as never;
+    return await router!.complete(req as never) as never;
+  }
   const res = await fetch(`${GROQ_BASE_URL}/chat/completions`, { method: "POST", signal: req.signal ?? null, headers: { authorization: `Bearer ${groq}`, "content-type": "application/json" },
     body: JSON.stringify({ model: DEFAULT_GROQ_MODEL, max_completion_tokens: req.maxTokens, messages: [{ role: "system", content: req.system }, ...req.messages.map((m) => ({ role: m.role, content: m.text }))] }) });
   if (!res.ok) throw new Error(`Groq answered ${res.status}`);
   return { text: String(((await res.json()) as { choices?: Array<{ message?: { content?: string } }> }).choices?.[0]?.message?.content ?? "") } as never;
 });
+/** Counted, and with LOUD=1 shown whole: what was asked and what came back. */
+const think: typeof direct = async (questions, signal) => {
+  thoughts++;
+  try { const text = await direct(questions, signal); if (process.env.LOUD) console.log(`THOUGHT ${JSON.stringify(questions)} -> ${JSON.stringify(text)}`); return text; }
+  catch (e) { lost++; throw e; }
+};
 let rewrites = 0;
 const groqAsk: Ask = async (system, text, maxTokens, signal) => {
   rewrites++;
@@ -135,6 +150,9 @@ const logger = { info: (e: string, d: unknown) => print(e, JSON.stringify(d)), w
 const kinds = new Map<string, number>();
 /** Which kinds of messages Google sends, never what is in them, except the numbers it counts tokens with. */
 let lines_ = 0;
+/** Google's own count for each connection: the highest total it reported, and how much of it came from its cache. */
+const used = new Map<object, { all: number; cached: number }>();
+const tokens = () => { const u = [...used.values()]; return `${Math.round(u.reduce((n, x) => n + x.all, 0) / 1000)}K tokens by Google's count (${Math.round(u.reduce((n, x) => n + x.cached, 0) / 1000)}K from its cache) on ${u.length} connections`; };
 function listen(url: string): Socket {
   if (++lines_ > 6) { why = "six connections"; over = true; throw new Error("Six connections were made."); }
   const ws = new WebSocket(url);
@@ -142,6 +160,7 @@ function listen(url: string): Socket {
     const text = typeof e.data === "string" ? e.data : Buffer.from(e.data instanceof Blob ? await e.data.arrayBuffer() : e.data as ArrayBuffer).toString("utf8");
     const m = JSON.parse(text) as Record<string, any>;
     for (const k of Object.keys(m)) for (const n of k === "serverContent" ? Object.keys(m[k]).map((x) => (x === "interactionStatus" ? `${x}=${m[k][x]}` : x)) : [k]) { if (!kinds.has(n)) print("first", n); kinds.set(n, (kinds.get(n) ?? 0) + 1); }
+    if (m.usageMetadata?.totalTokenCount) used.set(ws, { all: Math.max(used.get(ws)?.all ?? 0, Number(m.usageMetadata.totalTokenCount)), cached: Math.max(used.get(ws)?.cached ?? 0, Number(m.usageMetadata.cachedContentTokenCount ?? 0)) });
     if (m.usageMetadata) print("usage", JSON.stringify(m.usageMetadata, (_k, v) => (typeof v === "string" ? v.slice(0, 20) : v)));
   })().catch(() => {}));
   ws.addEventListener("close", (e) => print("closed", e.code, logger.redact(e.reason).slice(0, 200)));
@@ -152,10 +171,10 @@ let pretend: BrainEvents | undefined;
 const store = createDiveStore(tmp);
 store.change({ mode: "live", asks: false, modelSpeed: level, ...(essay ? { human: true } : {}) });
 const session = openDive("probe", { screen: { x: 0, y: 0, w: 1920, h: 1040 }, screens: 1, own: [] }, {
-  store, logger, autonomy: () => "full", halted: () => undefined, hands: () => hands, ...(!dry && groq ? { think } : {}), ...(essay && !dry ? { humanize: (text: string, signal: AbortSignal, _secret: boolean, keep: readonly string[]) => { print("first text", JSON.stringify(text)); return humanize(groqAsk, text, { signal, keep }); } } : {}),
+  store, logger, autonomy: () => "full", halted: () => undefined, hands: () => hands, ...(!dry && (viaRouter || groq) ? { think } : {}), ...(essay && !dry ? { humanize: (text: string, signal: AbortSignal, _secret: boolean, keep: readonly string[]) => { print("first text", JSON.stringify(text)); return humanize(groqAsk, text, { signal, keep }); } } : {}),
   live(setup, tools, ev) {
     if (dry) { pretend = ev; return { kind: "live", hear() {}, micOff() {}, see() {}, tell() {}, close() {} }; }
-    const events: BrainEvents = { ...ev, call: async (c) => { if (++acts > 80) { why = "80 acts"; over = true; } const t = Date.now(), r = await ev.call(c); print(c.name, JSON.stringify(c.args).slice(0, 400), "->", JSON.stringify(r).slice(0, 200), `(${Date.now() - t} ms)`); return r; }, said: (text, done) => { if (text) print("said", text); ev.said(text, done); } };
+    const events: BrainEvents = { ...ev, call: async (c) => { if (++acts > 80) { why = "80 acts"; over = true; } const t = Date.now(), r = await ev.call(c); print(c.name, JSON.stringify(c.args).slice(0, process.env.LOUD ? 3000 : 400), "->", JSON.stringify(r).slice(0, process.env.LOUD ? 8000 : 200), `(${Date.now() - t} ms)`); return r; }, said: (text, done) => { if (text) print("said", text); ev.said(text, done); } };
     const brain = createLiveBrain({ key, baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", setup, tools, events, models: [LIVE_MODELS[0]!], connect: listen, redact: logger.redact});
     return brain;
   },
@@ -200,12 +219,12 @@ if (dry) {
     if (s.sent) { why = "handed in"; await sleep(8000); break; }
   }
   const s = await state();
-  if (url) print(`RESULT ${level}, ${title}: ${s.answers.filter(Boolean).length} of ${s.answers.length} answered, ${s.right} right; ended: ${why}; ${acts} calls, ${pictures} pictures, ${thoughts} times thought`);
+  if (url) print(`RESULT ${level}, ${title}: ${s.answers.filter(Boolean).length} of ${s.answers.length} answered, ${s.right} right; ended: ${why}; ${acts} calls, ${pictures} pictures, ${thoughts} times thought (${lost} without an answer), ${Math.round((Date.now() - began) / 1000)} s, ${tokens()}`);
   if (url) for (const w of wrong) print("WRONG", w);
   const right = url ? 0 : QUESTIONS.filter((q, i) => s.answers[i]?.trim().toLowerCase() === q.right.toLowerCase()).length;
   if (school || essay) print("answers", JSON.stringify(s.answers));
   if (essay) print(`rewriting asked a model ${rewrites} times`);
-  if (!url) print(`RESULT ${level}${school ? ", school page" : ""}: ${s.answers.filter(Boolean).length} of ${QUESTIONS.length} answered, ${right} right, ${s.sent ? "handed in" : "not handed in"}; ended: ${why}; ${acts} calls, ${pictures} pictures, ${thoughts} times thought; messages ${JSON.stringify(Object.fromEntries(kinds))}`);
+  if (!url) print(`RESULT ${level}${school ? ", school page" : ""}: ${s.answers.filter(Boolean).length} of ${QUESTIONS.length} answered, ${right} right, ${s.sent ? "handed in" : "not handed in"}; ended: ${why}; ${acts} calls, ${pictures} pictures, ${thoughts} times thought (${lost} without an answer), ${Math.round((Date.now() - began) / 1000)} s, ${tokens()}; messages ${JSON.stringify(Object.fromEntries(kinds))}`);
 }
 over = ending = true;
 session.close("done");

@@ -15,11 +15,13 @@ const MONEY = new RegExp([
   String.raw`^subscribe\b(?! to (?:the |our |my |this |a )?(?:\w+ )?(?:newsletter|blog|channel|feed|calendar|rss|updates|mailing list|thread|issue|topic|comments))|^upgrade\b(?! (?:notes|windows|firmware|node|pip|packages?|all|apps?|software|available|guide|history|assistant|browser|driver))`,
   String.raw`^(?:start|begin|try|get|claim|activate|continue|join|unlock)\b.*\btrial\b|^(?:(?:apple|google|g|samsung|shop|amazon|garmin|link) ?pay|paypal(?: checkout| buy now)?|klarna|afterpay|clearpay|venmo|cash app)$|\b(?:pay|check ?out|order|continue|buy) (?:with|using|via) (?:apple|google|g ?pay|paypal|amazon|shop|card|klarna|venmo|link|stripe|crypto)\b|\bpay (?:with|\$|€|£|now)`,
   String.raw`\b(?:place|complete|confirm|submit|finish|finali[sz]e|authori[sz]e|approve|make|send|start|execute|release|schedule) (?:and pay |your |my |the |this |an? )?(?:pickup |delivery )?(?:order|purchase|payment|payments|bid|trade|transaction|transfer|donation|deposit|withdrawal|booking|reservation|checkout|subscription|upgrade|plan|wire)\b`,
-  String.raw`\b(?:buy|order|pay|subscribe & pay|book|bid|subscribe|donate|rent) (?:it |this |them )?now\b|\bconfirm (?:and|&) (?:pay|buy|book|order|subscribe)\b|\bsend (?:the )?(?:money|payment|funds|cash|tip)\b|^order$|^order (?:and|&) pay|^(?:1|one)-?(?:click|tap)\b|^(?:swipe|slide|hold|tap|press|double.click) to (?:pay|buy|order|book|confirm (?:pay|purchase))`,
+  String.raw`\b(?:buy|order|pay|subscribe & pay|book|bid|bet|wager|subscribe|donate|rent) (?:it |this |them )?now\b|^(?:place|confirm|submit) (?:an? |the |your |my )?(?:bet|wager)s?\b|\bconfirm (?:and|&) (?:pay|buy|book|order|subscribe)\b|\bsend (?:the )?(?:money|payment|funds|cash|tip)\b|^order$|^order (?:and|&) pay|^(?:1|one)-?(?:click|tap)\b|^(?:swipe|slide|hold|tap|press|double.click) to (?:pay|buy|order|book|confirm (?:pay|purchase))`,
   String.raw`^(?:book|reserve)(?:$| (?:now|it|this|and pay|flight|flights|room|stay|trip|ride|tickets?|hotel|car)\b)|^transfer(?:$| (?:now|money|funds|all|to)\b)|^add (?:to )?(?:my |your )?(?:funds|money|credits?|balance|cash|tip)\b|^(?:give|tip) (?:now|a gift|gift)`,
   // Other languages: the button of an order is a sentence of its own in some.
   String.raw`\b(?:zahlungspflichtig|kostenpflichtig)\b|^(?:jetzt |nun )?(?:kaufen|bezahlen|zahlen|bestellen|buchen|spenden|abonnieren|überweisen)\b|^(?:comprar|pagar|suscribirse|donar|transferir|realizar (?:el )?pedido|finalizar compra)\b|^(?:acheter|payer|commander|s['’]abonner|réserver|virer|valider (?:la |ma )?commande)\b|^(?:acquista|compra|paga|ordina|abbonati|prenota)\b|^(?:finalizar pedido|assinar|doar)\b|^(?:kopen|koop|betalen|betaal|bestellen|bestel|doneren|abonneren)\b`,
 ].join("|"), "i");
+/** Paying that is switched on once and then goes by itself. A page about it ("Autopay settings") is not that. */
+const AUTOPAY = /^(?:(?:enable|turn on|activate|set up|enroll in|use|yes,? (?:enroll|use|turn on)(?: me in)?) )?auto(?:matic)?[- ]?pay(?:ments?)?(?:$| (?:on|now|with|from|every|monthly|each)\b)/i;
 /** A verb that is harmless by itself, with a price behind it. */
 /** A button with a price on it, unless it only puts something aside, sorts or shows. */
 const NO_PRICE = /\b(?:cart|basket|bag|wish ?list|details|filters?|under|over|sort|show|see|view|learn|from|compare|coupon|clip|save|off|range|max|min|up to|less|more)\b/i;
@@ -161,6 +163,8 @@ export function meaning(raw: string, at: Place): Meaning | undefined {
   const free = (isCalled(at.title, /(?:^|\s-\s)youtube$/i) && /^subscribe\b/i.test(name)) || (/^(?:your )?amazon\.[a-z]/i.test(at.title) && /^buy (?:it )?again$/i.test(name));
   const loud = /^boost$/i.test(name) && /\b(?:volume|audio|sound|mixer|equali[sz]er|bass)\b/i.test(at.title);
   if (any(MONEY) && !free && !loud) return { kind: "money" };
+  // A switch or a choice that makes payments go by themselves: nothing on it says "pay" (E-2807).
+  if (/^(?:RadioButton|CheckBox|Button|ToggleButton)$/i.test(at.type ?? "") && any(AUTOPAY)) return { kind: "money" };
   if (!holds && PRICE.test(name) && !PRICE_FILTER.test(name) && (any(WITH_A_PRICE) || (/^(?:Button|SplitButton)$/i.test(at.type ?? "") && !NO_PRICE.test(name)))) return { kind: "money" };
   if (!holds && FINANCE.test(at.title) && any(IN_FINANCE)) return { kind: "money" };
   for (const [r, verbs] of DELETES) if (any(r)) return !verbs.size || harmless() ? undefined : { kind: "delete", verbs };

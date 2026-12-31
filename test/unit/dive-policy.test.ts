@@ -796,3 +796,14 @@ test("an answer or option that names a price is chosen, not paid; a button with 
       assert.notEqual(at({ front, autonomy, control: { name: "$12.00", type, around: [inside] }, step: { do: "click", x: 1, y: 1, target: "$12.00" } }).do, "allow", `$12.00 inside ${inside}`);
   }
 });
+
+test("a bet and a switch that makes payments go by themselves are payments, also as a choice (E-2807)", () => {
+  const front = { app: "chrome", title: "Account" };
+  for (const autonomy of ["auto", "full"] as const) {
+    for (const type of ["RadioButton", "CheckBox", "Button"]) for (const name of ["Bet now", "Place bet", "Autopay", "Enable AutoPay", "Turn on automatic payments", "Auto-pay monthly"])
+      assert.notEqual(at({ front, autonomy, control: { name, type }, step: { do: "click", x: 1, y: 1, target: name } }).do, "allow", `${name} as ${type}`);
+    // Pages and words about it are no payment.
+    for (const [name, type] of [["Autopay settings", "Hyperlink"], ["Autopay history", "Button"], ["I bet you can", "Text"], ["Best bets", "Hyperlink"], ["Alphabet now", "Button"]] as const)
+      assert.equal(at({ front, autonomy, control: { name, type }, step: { do: "click", x: 1, y: 1, target: name } }).do, "allow", `${name} as ${type}`);
+  }
+});
