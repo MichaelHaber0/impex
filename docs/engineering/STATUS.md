@@ -46,7 +46,7 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
 | Server, public iMessage line and its broker | 16ded802 | 2026-12-28 02:27 | `"line"` on 3ffa90ee in `deploy/live.json`, by the updater |
 | Server, public website (`impex-public.service`) | 3ffa90ee | 2026-12-28 00:32 | the updater, back to 100f8bcd |
 
-A second copy of IMPEX, installed from the download, also runs on the owner's PC; it follows `deploy/live-pc.json` and takes a new version when it starts.
+A second copy of IMPEX, installed from the download, also runs on the owner's PC; it follows `deploy/live-pc.json` and takes a new version when it starts. The download names cf95f561 since 2026-12-31 (PR 441: IMPEX for Linux, as a package and an archive, with Dive on X11); the PC's checkout was not moved for it, nothing in it changes for Windows.
 
 The second Oracle server (open models, ADR-0416, and IMPEX's own computer, ADR-0469) does not exist yet: it waits for the owner's one line (`docs/last-steps.md`) and for a free Arm
 server at Oracle. Both are tested on GitHub's Arm machines only (workflow `model-host`).
