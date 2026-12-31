@@ -204,7 +204,10 @@ export function videoLearning(o: { now?: () => number } = {}): VideoLearning {
     // English captions first; a caption file is read from the page's own site or wherever the page points, through the same guarded fetch.
     const track = [...page.tracks].sort((a, b) => Number(!/^en/.test(a.language)) - Number(!/^en/.test(b.language)))[0];
     let lines: Line[] = [];
-    if (track) { try { lines = parseVtt((await get(new URL(track.src, got.url)))?.text ?? ""); } catch (e) { if (ctx.signal.aborted) throw e; } }
+    // The caption address is the page's word, so anything may stand there: only a web address is asked for (the guarded fetch
+    // refuses private hosts by itself; this keeps that from being the only line of defence).
+    const captions = track ? (() => { try { const u = new URL(track.src, got.url); return /^https?:$/.test(u.protocol) ? u : undefined; } catch { return undefined; } })() : undefined;
+    if (captions) lines = parseVtt((await get(captions))?.text ?? "");
     const head = `"${page.title}"${page.creator ? ` by ${page.creator}` : ""}${page.published ? `, published ${page.published}` : ""}${page.seconds ? `, ${clock(page.seconds)} long` : ""}. ${here}`;
     const about = page.description ? [`Description (its publisher's words): ${page.description.replace(/\s+/g, " ").slice(0, 600)}`] : [];
     const said = lines.length ? lines.map((l) => l.text).join(" ") : page.transcript ?? "";

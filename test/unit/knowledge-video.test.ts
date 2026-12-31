@@ -163,6 +163,10 @@ test("E-2842: a lecture page that publishes its captions is read as a transcript
   const clip = text(await v.tool.run({ url: "https://site.example/clip" }, ctx(bare.fetch, "s3")));
   assert.match(clip, /TITLE AND DESCRIPTION ONLY \(the page publishes no captions and no transcript\)\. It was NOT watched/);
   assert.equal(v.sourcesFor("s3").get("v1")!.how, "video-metadata");
+  // A caption address that is not a web address is never asked for: title only.
+  const odd = web((u) => u.pathname === "/odd" ? { body: `<html><head><title>Odd</title></head><body><video><track kind="captions" src="file:///etc/passwd" srclang="en"></video></body></html>` } : undefined);
+  assert.match(text(await v.tool.run({ url: "https://site.example/odd" }, ctx(odd.fetch, "s6"))), /TITLE AND DESCRIPTION ONLY/);
+  assert.deepEqual(odd.asked.map((x) => new URL(x).pathname), ["/odd"]);
   // An article is not a video; a page that does not come is unavailable.
   const post = await v.tool.run({ url: "https://site.example/post" }, ctx(bare.fetch, "s4"));
   assert.match(text(post), /No video was found/);
