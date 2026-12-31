@@ -72,6 +72,12 @@ test("E-2946: Ctrl+K goes to any page from the keyboard, Esc closes it without t
   assert.equal(await page.until(`String(document.querySelectorAll('#view-settings [role="tab"][tabindex="0"]').length)`, "the tab stops"), "1");
   await page.until(`(() => { const on = document.querySelector('#view-settings [role="tab"].is-on'); on.focus(); on.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true })); return true; })()`, "the arrow");
   await page.until(`document.querySelector("#view-connections.is-on") && document.activeElement?.textContent === "Connectors" && document.activeElement.getAttribute("aria-selected") === "true"`, "Connectors with the focus on its tab");
+  // A redraw of a long page leaves it where the reader is: only the row of pages may move to show the open one.
+  await page.until(`(() => { const on = document.querySelector('#view-connections [role="tab"].is-on'); on.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true })); return true; })()`, "the arrow again");
+  const SCROLLER = `(() => { let n = document.querySelector("#view-models.is-on .page"); while (n && !(n.scrollHeight > n.clientHeight + 300 && /auto|scroll/.test(getComputedStyle(n).overflowY))) n = n.parentElement; return n; })()`;
+  await page.until(`(() => { const s = ${SCROLLER}; if (!s) return false; s.scrollTop = 300; if (s.scrollTop < 250) return false; document.querySelector('#view-models [role="tab"].is-on').click(); window.__redrawn = Date.now(); return true; })()`, "the Models page, scrolled down and drawn again");
+  const kept = await page.until<string>(`Date.now() - window.__redrawn > 1200 && "at " + (${SCROLLER})?.scrollTop`, "the page after the redraw");
+  assert.ok(Number(kept.slice(3)) >= 250, `the page jumped back up: ${kept}`);
   // The list of keys opens from the keyboard and closes with Esc.
   await page.until(`(() => { document.body.${KEY("/")}; return !document.querySelector("#shortcuts").hidden && document.querySelectorAll("#shortcuts-body dt").length >= 9; })()`, "the list of keys");
   await page.until(`(() => { document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); return document.querySelector("#shortcuts").hidden; })()`, "closed");

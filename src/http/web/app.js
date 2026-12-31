@@ -3518,7 +3518,9 @@ renderView = async function (view) {
     page.prepend(head);
   }
   const open = bar.querySelector(".tab.is-on");
-  open?.scrollIntoView({ block: "nearest", inline: "nearest" }); // on a phone the row of pages is wider than the screen
+  // On a phone the row of pages is wider than the screen: bring the open one into the row's view. Only the row moves.
+  // (scrollIntoView would also pull the whole page back up to the row at every redraw, under the reader's eyes.)
+  if (open) { const row = bar.getBoundingClientRect(), tab = open.getBoundingClientRect(); if (tab.left < row.left || tab.right > row.right) bar.scrollLeft += tab.left - row.left - (row.width - tab.width) / 2; }
   if (tabsHadFocus) { tabsHadFocus = false; open?.focus({ preventScroll: true }); }
 };
 let tabsHadFocus = false;
