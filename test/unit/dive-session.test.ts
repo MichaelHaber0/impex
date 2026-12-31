@@ -2987,3 +2987,42 @@ test("a lesson counts as seen on the screen only within the wish whose step chan
   await learn({ task: "draw a tree in a painting program", worked: "Brush for the trunk, then the spray can for the leaves." });
   assert.deepEqual(offered[2], { task: "draw a tree in a painting program", shown: false });
 });
+
+test("the user named an account: before the first press that acts for good Dive is asked once to look which account is signed in (E-2803)", async (t) => {
+  const page = () => btns([{ name: "Google Account: Mike H (mike@example.com)", x: 900, y: 40, id: "acc" }, { name: "Turn in", x: 500, y: 600, id: "t" }]);
+  const s = page(), d = go5(t, s, "Hand in my essay in Classroom with my school account");
+  await d.brains[0]!.ev.call({ id: "c", name: "controls", args: {} });
+  // A press that changes nothing (opening the account menu) is not held.
+  assert.doesNotMatch(JSON.stringify(await d.act({ do: "click", control: 1, effect: "nothing" })), /which account/);
+  s.log.length = 0;
+  const r = JSON.stringify(await d.act({ do: "click", control: 2, effect: "sends" }));
+  assert.match(r, /NOT done.*named an account.*which account is signed in/, r.slice(0, 400));
+  assert.deepEqual(s.log, [], "nothing was pressed");
+  // Once for a wish: the second time it goes through.
+  assert.doesNotMatch(JSON.stringify(await d.act({ do: "click", control: 2, effect: "sends" })), /which account/);
+  assert.deepEqual(s.log, ["t"]);
+  // No account named: no hold. "my account" alone names none.
+  for (const say of ["Hand in my essay in Classroom", "Open my account and hand in the essay", "Send this to anna@example.com and share it with tom@example.com"]) {
+    const s2 = page(), d2 = go5(t, s2, say);
+    await d2.brains[0]!.ev.call({ id: "c", name: "controls", args: {} });
+    assert.doesNotMatch(JSON.stringify(await d2.act({ do: "click", control: 2, effect: "sends" })), /which account/, say);
+  }
+  // Words said after the wish do not take it back, and the rules' own word for the press counts when the model gives no effect (review).
+  const s4 = page(), d4 = go5(t, s4, "Hand in my essay in Classroom with my school account");
+  await d4.brains[0]!.ev.call({ id: "c", name: "controls", args: {} });
+  d4.session.from({ t: "text", text: "please make it quick this time" });
+  await new Promise((r) => setTimeout(r, 20));
+  const r4 = JSON.stringify(await d4.act({ do: "click", control: 2 })) + JSON.stringify(await d4.act({ do: "click", control: 2, effect: "nothing" }));
+  assert.ok(!s4.log.includes("t") || /which account is signed in/.test(r4), r4.slice(0, 400));
+  // A second wish in the same talk that names another account gets its own look (review).
+  d.session.from({ t: "text", text: "now post the notes in the team room with my work account" });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.match(JSON.stringify(await d.act({ do: "click", control: 2, effect: "sends" })), /named an account \(“work account”\)/);
+  const { namedAccount } = await import("../../src/dive/session.ts");
+  for (const yes of ["sign in with sam@school.edu", "send it from sam@school.edu", "use sam@school.edu to hand it in", "from my work Gmail", "post it with school account", "with my personal Google Workspace account"]) assert.ok(namedAccount(yes), yes);
+  for (const no of ["forward the mail from anna@example.com", "share it with tom@example.com", "open my account", "create a new account"]) assert.equal(namedAccount(no), undefined, no);
+  // An address names one too.
+  const s3 = page(), d3 = go5(t, s3, "post this as shop@example.com");
+  await d3.brains[0]!.ev.call({ id: "c", name: "controls", args: {} });
+  assert.match(JSON.stringify(await d3.act({ do: "click", control: 2, effect: "sends" })), /which account is signed in/);
+});
