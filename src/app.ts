@@ -262,7 +262,7 @@ import { type CallDesk, createCallDesk } from "./call/desk.ts";
 import { createConnections, type Connections } from "./connections/manager.ts";
 import { createInitiativeLedger, restrained, type InitiativeKind, type InitiativeMode } from "./brain/initiative.ts";
 import { createConnectionSetup, extrasFor, isGoogle, type ConnectionSetup } from "./connections/setup.ts";
-import { createAccounts, type Accounts } from "./accounts/registry.ts";
+import { createAccounts, forDive, type Accounts } from "./accounts/registry.ts";
 import { YOUTUBE_GROUP, youtubeTools } from "./tools/builtin/youtube.ts";
 import { NotAttempted } from "./tools/outcome.ts";
 import { createObserver, type Observer } from "./observer/observer.ts";
@@ -2333,7 +2333,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const dive = createDive({
     store: diveWithoutQuestions(createDiveStore(config.dataDir, { now, asksByDefault: () => autonomy() !== "full", warn: (detail) => logger.warn("dive_file", { detail }) }), guardrails.off),
     logger, now, autonomy, halted: () => halt.refusal("tool"), unsaid: (text) => safeword.clean(text),
-    rules: () => [...(accounts?.forDive() ?? []), ...shortRules(directives.active())], // the account lines first: Dive keeps twelve (E-2854)
+    rules: () => forDive(shortRules(directives.active())),
     rule: standingRule({ gate, directives }),
     noLive: () => (liveKey() ? undefined : "it needs a free key from Google, once (aistudio.google.com/apikey)"),
     noHands, hears: voice.canTranscribe(),

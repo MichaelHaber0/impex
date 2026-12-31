@@ -198,22 +198,19 @@ export function createAccounts(o: AccountsDeps) {
     },
   };
 
-  /**
-   * Two lines for Dive, which works his real screen (ADR-0514, E-2854): what IMPEX itself is signed in to, and that the page says who
-   * is signed in there. Only what code made: a service's name from IMPEX's own list and an address that looks like one. Never a key.
-   */
-  const ADDRESS = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$/;
-  const forDive = (): string[] => {
-    const mine = list().filter((a) => a.status === "connected" || a.status === "unverified").slice(0, 8)
-      // A connection's title is free text that a model may have written: Dive gets the short name the connection is stored under.
-      .map((a) => `${a.method === "oauth" ? a.service : a.id.replace(/[^a-z0-9_.:-]/gi, "").slice(0, 30)}${a.identity && ADDRESS.test(a.identity) ? ` as ${a.identity}` : ""}`);
-    return [
-      ...(mine.length ? [`IMPEX's own tools are signed in to: ${mine.join("; ")}. A browser on this screen has its own sign-ins, which can be another account.`] : []),
-      "Before you change, send, buy or delete anything in an account on a website or in an app, read on the screen which account is signed in. If it is not the one he named, or it cannot be seen, stop and tell him which account you see. A sign-in page, a password, a code or a check that one is human is his to do: say so and wait.",
-    ];
-  };
-
-  return { list, learnIdentity, worked, failed, watch, tool, forDive, flush: () => save(true) };
+  return { list, learnIdentity, worked, failed, watch, tool, flush: () => save(true) };
 }
 
 export type Accounts = ReturnType<typeof createAccounts>;
+
+/**
+ * For Dive, which works his real screen (ADR-0514, E-2854): how it treats the accounts there, in the words of its own instructions ("the
+ * user"; "him" would be whoever he writes to). It names no account of his: `my_accounts` keeps that list from models that may learn from it,
+ * and Dive's live model is one (E-2868). Passwords and sign-in pages stay as ADR-0443 has them.
+ */
+const DIVE_ACCOUNTS = "Accounts, no job by itself: when the user names an account (my school account, my work mail), first of all see which one is signed in, on the page or in its account menu, "
+  + "and switch to theirs there before you do anything else. If you cannot switch, stop and say which account is signed in. When they name none, use the one that is signed in, and after you sent, "
+  + "bought or deleted something say with which account. A code sent to the user and a check that one is human are theirs to do: say so, wait, then go on.";
+/** His own rules first. Dive takes the first twelve entries: from twelve rules on the line stands under the twelfth, so that neither falls out. */
+export const forDive = (rules: readonly string[]): string[] =>
+  rules.length < 12 ? [...rules, DIVE_ACCOUNTS] : rules.map((r, i) => (i === 11 ? `${r}\n${DIVE_ACCOUNTS}` : r));

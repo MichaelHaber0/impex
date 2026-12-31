@@ -41,3 +41,31 @@ test("the Connectors page lists his accounts: who, how, what is allowed, and off
   const at = await page.until<string>(`location.pathname === "/connect/setup" ? location.href : (window.__clicked ||= (${row}.querySelector("button").click(), true), "")`, "the setup page opens");
   assert.match(at, /\/connect\/setup\?id=/);
 });
+
+test("E-2867, E-2869: \"Sign in again\" asks Google for the same permissions as before, and the rows speak to him, not to the model", { skip: findChrome() ? false : "no Chrome or Edge here", timeout: 120_000 }, async (t) => {
+  const TOKEN = "a".repeat(32), scope = `${GMAIL_SCOPE} https://www.googleapis.com/auth/youtube.readonly`;
+  const x = testApp({}, {}, { fetch: google });
+  t.after(() => x.app.close());
+  x.app.vault.create("a long vault passphrase");
+  x.app.vault.put("account.google", JSON.stringify({ clientId: "web.apps.googleusercontent.com", clientSecret: "GOCSPX-PAGE-SECRET", refreshToken: "1//PAGE-REFRESH", scope, address: "owner@example.com" }));
+  x.app.accounts.failed("google", "invalid_grant: Token has been expired or revoked.");
+  const list = x.app.accounts.list.bind(x.app.accounts);
+  x.app.accounts.list = () => [...list(), { id: "shop", service: "<b>Shop</b>", method: "api_key", status: "error", permissions: ["what the key he entered allows"], capabilities: [], health: 'Not working. check_connection {"name":"shop"} tries it now and says why.' },
+    { id: "blog", service: "Blog", method: "browser_session", status: "needs_sign_in", permissions: ["whatever he can do on the website himself"], capabilities: [], health: "Blog asks for a one-time code. Type it yourself in the IMPEX Browser panel." }];
+  const srv = await startHttpServer(x.app, { token: TOKEN, port: 0, who: createWho({ given: false }) });
+  t.after(() => srv.close());
+  const page = await openApp(t, `http://127.0.0.1:${srv.port}/#token=${TOKEN}`);
+  await page.until(`document.documentElement.dataset.appReady === "1" && (document.querySelector('[data-view="connections"]').click(), true)`, "Connectors opens");
+  const text = await page.until<string>(`[...document.querySelectorAll("h3")].find((h) => h.textContent === "Your accounts")?.nextElementSibling.innerText`, "the account rows");
+  assert.match(text, /Google no longer accepts the sign-in/);
+  assert.match(text, /<b>Shop<\/b>/, "a name is text, never a part of the page");
+  assert.match(text, /what your key allows/);
+  assert.match(text, /Type it yourself in the IMPEX Browser panel/, "what a website waits for is already said to him");
+  assert.doesNotMatch(text, /connect_service|check_connection|\bhe\b/i);
+  const at = await page.until<string>(`location.pathname === "/connect/setup" ? location.href : (window.__clicked ||= ([...document.querySelectorAll("button")].find((b) => b.textContent === "Sign in again").click(), true), "")`, "the setup page opens");
+  const { url } = await x.app.connectionSetup.submit({ id: new URL(at).searchParams.get("id")! });
+  assert.ok(url, "Google's page opens; before, the answer was \"Google Account is connected\"");
+  const asked = new URL(url).searchParams;
+  for (const one of scope.split(" ")) assert.ok(asked.get("scope")!.split(" ").includes(one), one);
+  assert.equal(asked.get("login_hint"), "owner@example.com");
+});

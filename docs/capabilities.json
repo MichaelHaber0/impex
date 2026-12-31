@@ -2325,9 +2325,12 @@
     "E-2863",
     "E-2864",
     "E-2865",
-    "E-2866"
+    "E-2866",
+    "E-2867",
+    "E-2868",
+    "E-2869"
    ],
-   "gaps": "Seen on the owner's PC on 2026-12-31: the list names his real Google account and seven connections. Everything else ran against a pretend Google: no YouTube channel, no revoked or expired sign-in was tried. Dive's two account lines were not tried with a real model. Not built yet: who is signed in on a website, choosing a default account in the window, going on with a task after a new sign-in, Microsoft/Spotify/Dropbox by their own APIs."
+   "gaps": "Seen on the owner's PC on 2026-12-31: the list names his real Google account and seven connections. Everything else ran against a pretend Google: no YouTube channel, no revoked or expired sign-in was tried. Dive's line about accounts was tried with three free text models only (8 of 12 tries used the named account), never with its live model. Not built yet: who is signed in on a website, choosing a default account in the window, going on with a task after a new sign-in, Microsoft/Spotify/Dropbox by their own APIs."
   },
   {
    "id": "knowledge-store",
