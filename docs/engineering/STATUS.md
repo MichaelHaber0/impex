@@ -41,8 +41,8 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
 ## What runs where (2026-12-29 06:31 UTC, from the deploy reports)
 | Where | Runs | Since (UTC) | Way back |
 |-|-|-|-|
-| Owner's PC (folder `impex-core` on the Desktop; Node 24.24) | main with 778963cf (PRs 430, 431, 432, 435, 436, 437, 438) once its checkout is moved after this merge; 1bfd82e7 (PR 435) until then | 2026-12-30 | quit the window, `git reset --hard 7579f769` in that folder, start again. Copies of `.env` and `data/`: the `pc-predeploy-…` folders in the PC's backups folder |
-| Server, owner's agent (`impex.service`) | 8e93032e | 2026-12-29 06:27 | the updater: name 554c9b5e again |
+| Owner's PC (folder `impex-core` on the Desktop; Node 24.24) | main with 4c88a2c6 (PRs 430 to 438, 440) once its checkout is moved after this merge; 035867d4 (PR 438) until then | 2026-12-31 | quit the window, `git reset --hard 7579f769` in that folder, start again. Copies of `.env` and `data/`: the `pc-predeploy-…` folders in the PC's backups folder |
+| Server, owner's agent (`impex.service`) | 4c88a2c6 (PR 440: every job goes on until it is done) once the updater has moved it after this merge; 9753e613 until then | 2026-12-31 | the updater: name 9753e613 again |
 | Server, public iMessage line and its broker | 16ded802 | 2026-12-28 02:27 | `"line"` on 3ffa90ee in `deploy/live.json`, by the updater |
 | Server, public website (`impex-public.service`) | 3ffa90ee | 2026-12-28 00:32 | the updater, back to 100f8bcd |
 
