@@ -139,6 +139,7 @@ test("places, keys and the tool list", () => {
   assert.equal(Act.parse({ steps: [{ do: "click", x: "1200", y: -4, target: null }] }).steps[0]!.x, 1000, "a slip beside the screen is brought back to its edge");
   assert.throws(() => Act.parse({ steps: Array.from({ length: MAX_STEPS + 1 }, () => ({ do: "wait" })) }));
   assert.deepEqual(toolsFor({ hands: false, pictures: false }).map((t) => t.name), ["show", "remember", "style"]);
+  assert.deepEqual(toolsFor({ hands: false, pictures: false, finds: true }).map((t) => t.name), ["look_up", "show", "remember", "style"]);
   const g = JSON.stringify(forGoogle(toolsFor({ hands: true, pictures: true }), "BLOCKING"));
   assert.match(g, /"type":"OBJECT"/);
   assert.doesNotMatch(g, /"type":"object"|additionalProperties/);
