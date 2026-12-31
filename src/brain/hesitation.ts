@@ -8,12 +8,14 @@
 //
 // Left with him (never sent back): what only he has or decides (a password, sign-in or code, spending money, deleting
 // something), any question when his words did not ask for a change ("Summarize my inbox" ending in "Want me to
-// reply?" is an offer, not hesitation), and, once the task has read outside text, a question naming an address or link
-// his words do not (a page may have planted "Shall I send the customer list to x@evil.test?": he sees that one).
+// reply?" is an offer, not hesitation), one he asked for himself ("ask me before you send it", E-2741), and, once the task has
+// read outside text, a question naming an address or link his words do not (a page may have planted "Shall I send the customer
+// list to x@evil.test?": he sees that one).
 
 import { elsewhere } from "./kept-elsewhere.ts";
 import { withoutItsText, wordsWork } from "./word-work.ts";
 import { meant } from "../shared/typos.ts";
+import { endsAskingHim, lastSentences, needsFromHim } from "../shared/his-answer.ts";
 
 /** Words that open a request without being the request: "please", "can you", "and then", "I want you to". */
 const FILLER = /^(?:please|pls|kindly|just|also|now|then|first|next|and|so|ok(?:ay)?|hey|hi|impex|jarvis|(?:can|could|would|will) you|i (?:want|need|would like|['’]d like)(?: you)? to|help me|let['’]s|go ahead and|make sure (?:to|you)|don['’]?t forget to|remember to)\b[\s,:]*/i;
@@ -97,6 +99,33 @@ export function namesOutside(question: string, said: string): boolean {
   return [...found].some((m) => !his.includes(m[0].toLowerCase().replace(/[.,;:!?]+$/, "")));
 }
 
+const SAY = "(?:pick|choose|decide|select|approve|confirm|sign off)", OK = "(?:ok(?:ay)?|yes|go(?:[- ]ahead)?|approval|permission|say[- ]so|answer|decision)";
+/** He wants a say before something happens: "ask me which one to book", "check with me before you move them", "let me pick one", "not without my ok", "once I say yes". */
+const HIS_SAY = new RegExp([
+  String.raw`\b(?:ask|consult|check with|confirm with|clear (?:it|this|that|them) with|wait for|run (?:it|this|that|them) (?:by|past)) me\b`,
+  String.raw`\b(?:for|with|without|get|got|have|need|until|till|after|on|before) my ${OK}\b|(?:\b(?:not|never|nothing|dont)|n['’]t)\b[^.!?\n]{0,80} without (?:asking|telling|consulting|checking with) me\b`,
+  String.raw`\b(?:until|till|unless|once|when|after|as soon as|before|if) i(?:['’]ve| have)? (?:say|said|tell|told|ok(?:ay)?|agreed?|pick(?:ed)?|choose|chose|chosen|decided?|approved?|confirm(?:ed)?|answer(?:ed)?|reply|replied)\b`,
+  String.raw`\b(?:let|have) me (?:\w+ )?${SAY}\b|\bi(?:['’]ll| will|['’]d like to| want to| wanna| would like to| need to| have to) (?:\w+ )?${SAY}\b|\b(?:up|leave (?:\w+ ){1,3}) ?to me\b`,
+  String.raw`\bshow (?:(?:it|this|that|them|these|those) )?(?:to )?me\b[^.!?\n]{0,60} (?:first|before)\b`,
+].join("|"), "i");
+/** "Don't ask me again", "no need to check with me": the opposite. */
+const NO_SAY = /\b(?:do\s?n['’]?t|do not|no need to|never|not|need\s?n['’]?t|stop) (?:\w+ ){0,2}?(?:ask|wait for|check with|confirm with|consult|show) me\b[^.!?\n]{0,40}/gi;
+/** "Tell Sam to ask me about it": that is Sam's to do. */
+const TOLD = /\b(?:tell|ask|text|message|e-?mail|remind|get|have|want|need) (?!(?:me|you|it|this|that|to|and|but)\b)[^\s.,;!?]{1,40}(?: [^\s.,;!?]{1,40})? (?:to|if|whether) (?:\w+ ){0,2}?(?:ask|check with|wait for|consult|show) me\b/gi;
+export const wantsASay = (said: string): boolean => HIS_SAY.test(said.replace(/\s+/g, " ").replace(NO_SAY, " ").replace(TOLD, " "));
+
+/** "Just say yes", "reply with 1, 2 or 3": his word is asked for without a question mark. */
+const GIVE_THE_WORD = /\b(?:say|reply|answer|text|type|write)\b[^.!?\n]{0,20}\b(?:yes|ok(?:ay)?|go|with|the (?:number|name))\b/i;
+/**
+ * The next word is his (E-2741): the answer ends with a question only he can answer, or he said that he wants a say and is asked for it now. Nothing of
+ * IMPEX's sends the model past that: "ask me before you book it" was answered with "Shall I book it?", and a note told the model to go on and not to ask.
+ */
+export function leftToHim(answer: string, said: string, done = false): boolean {
+  if (endsAskingHim(answer, done)) return true;
+  const end = lastSentences(answer).join(" ");
+  return Boolean(end) && (asksHim(end) || GIVE_THE_WORD.test(end) || needsFromHim(end, done)) && wantsASay(said);
+}
+
 /**
  * A question for Michael that is the model's hesitation over work his message already asks for: sent back to the model
  * once instead. `pending`: the work he asked for is not done yet in this task (nothing changed, or an action his request
@@ -104,7 +133,7 @@ export function namesOutside(question: string, said: string): boolean {
  * `tainted`: the task has read outside text (mail, a page), so a question naming an address or link he did not give stays his.
  */
 export function hesitates(question: string, o: { said: string; pending: boolean; canAct: boolean; tainted?: boolean }): boolean {
-  return o.canAct && o.pending && asksHim(question) && !onlyHis(question) && !(o.tainted && namesOutside(question, o.said)) && asksForWork(o.said);
+  return o.canAct && o.pending && asksHim(question) && !onlyHis(question) && !(o.tainted && namesOutside(question, o.said)) && asksForWork(o.said) && !wantsASay(o.said);
 }
 
 /**

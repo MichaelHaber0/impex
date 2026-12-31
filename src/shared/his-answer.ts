@@ -62,6 +62,20 @@ export function needsFromHim(answer: string, done = false): boolean {
   });
 }
 
+const LAST_WORDS = 400;
+/** Where a question to him stands in an answer of any length: in its last sentences. The first piece of a cut may have lost its beginning. */
+export const lastSentences = (answer: string): string[] => { const t = answer.trim(); return t.length <= LAST_WORDS ? sentences(t) : sentences(t.slice(-LAST_WORDS)).slice(1); };
+/** "What should I do next?", "the menu or the levels first?": the order of the work is IMPEX's own. "If you share your budget, I can ..." is an offer. */
+const ITS_OWN_ORDER = /\b(?:next|first|(?:start|begin|continue|proceed|go on|carry on)(?:ing)?|move on)\b|^\W*if you\b/i;
+/**
+ * The answer ends with a question that is his (E-2741). A long one has given him something, a list to choose from, so its last words count, not its
+ * length: "... Which one should I book?" The question speaks of him or of IMPEX; the last one of a quiz it wrote does not.
+ */
+export function endsAskingHim(answer: string, done = false): boolean {
+  if (answer.trim().length < ASK_LENGTH) return needsFromHim(answer, done);
+  return lastSentences(answer).some((s) => (/\?\W*$/.test(s) || ASKS_ANYWAY.test(s) || HAND_OVER.test(s.replace(HIS_TO_DO, " "))) && /\b(?:I|me|we|us|you|your)\b/i.test(s) && !ITS_OWN_ORDER.test(s) && needsFromHim(s, done));
+}
+
 /** A question about how a file is to look and about nothing else: IMPEX decides that itself when it has what goes in. */
 const LOOKS = new RegExp(String.raw`^\W*(?:(?:please |just )?(?:tell me|let me know) )?(?:(?:how|what|which)\b(?:(?! and (?!(?:format(?:ted)?|lay|laid|arranged?|organi[sz]ed?|styled?)\b))[^,;]){0,30}?\b(?:should|would|do|shall)? ?(?:you|I)\b(?:(?! and (?!(?:format(?:ted)?|lay|laid|arranged?|organi[sz]ed?|styled?)\b))[^,;]){0,30}?\b(?:lay (?:it|them|this) out|laid out|formatted|organi[sz]ed|arranged|format it|lay it out)` +
   String.raw`|(?:what|which) (?:columns?|layout|format|style|headings?|headers?|colou?rs?)(?: and (?:columns?|layout|format|style|headings?|headers?|colou?rs?))? (?:do|would|should|shall) (?:you|I|it|the (?:sheet|file|spreadsheet))\b(?:(?! and (?!(?:format(?:ted)?|lay|laid|arranged?|organi[sz]ed?|styled?)\b))[^,;]){0,40}|(?:do|would|should|shall) (?:you|I)\b(?:(?! and (?!(?:format(?:ted)?|lay|laid|arranged?|organi[sz]ed?|styled?)\b))[^,;]){0,30}?\b(?:a total row|totals?|headings|headers))\W*$`, "i");

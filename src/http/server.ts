@@ -61,7 +61,7 @@ import { isUnfinished } from "../memory/tasks.ts";
 import { exportMemory } from "../memory/export.ts";
 import { backupFile, createBackup, listBackups, prepareRestore, restoreWaiting } from "../recovery/backup.ts";
 import { costReport, readUsage } from "../models/cost-report.ts";
-import { ModelError, PROVIDER_NAMES, STEER_PREFIX, type Reply } from "../orchestrator.ts";
+import { ModelError, PROVIDER_NAMES, STEER_PREFIX, type ProviderId, type Reply } from "../orchestrator.ts";
 import { describeRepeat, REPEATS } from "../scheduler/store.ts";
 import { reminderText } from "../scheduler/runner.ts";
 import { describeTrigger } from "../scheduler/triggers.ts";
@@ -1324,7 +1324,8 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
             ? {
                 onStep: (step) => emit({ type: "step", step: { tool: step.tool, ok: step.ok, denied: step.denied ?? false, input: step.input, output: step.output.slice(0, 300), latencyMs: step.latencyMs } }),
                 onPlan: (plan) => emit({ type: "plan", plan }),
-                onWait: (provider, ms) => emit({ type: "wait", provider: PROVIDER_NAMES[provider], ms }),
+                // The server's pc_do reads no wait: it gives this PC 20 minutes and is told then that the outcome is unknown (E-2744).
+                ...(parsed.via === "phone" ? {} : { onWait: (provider: ProviderId, ms: number) => emit({ type: "wait", provider: PROVIDER_NAMES[provider], ms }) }),
               }
             : {}),
         }));
