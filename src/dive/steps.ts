@@ -31,8 +31,10 @@ export interface Draft {
   secret?: { clip: number | undefined };
   /** That was so once in this talk: Windows can keep a list of what was copied. */
   secretBefore?: boolean;
-  /** The last step was keys that ended in "select all": what is typed next into that field goes into the selection. */
-  allSelected?: boolean;
+  /** The last step was keys that ended in "select all", pressed right after a click at this place: what is typed there next goes into the selection. */
+  allSelected?: Point | false;
+  /** Where the last click or typing step put the keyboard; forgotten with any key that could move it. */
+  lastAt?: Point | undefined;
   /** A drawing that is not finished, or was just now. */
   drawing?: { what: string; win: number | undefined; title: string; on: Rect; strokes: Stroke[]; done: number; at: number; before?: Grey };
 }
@@ -442,6 +444,15 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
     return `${into ? ` into ${quoted(into)}` : ""}: done (${typed} characters).${await arrived_(text, into, held)}`;
   }
   /** What was typed is in the field, as far as the computer can say what stands in it. */
+  /** The old text is still there with the new one behind it, before it or in the middle of it (a click puts the caret where it lands:
+   *  "Riverside braRiversidench hours", real run 2026-12-31). */
+  function stillHolds(now: string, text: string, held: string): boolean {
+    const old = held.trim();
+    if (now.includes(old)) return true;
+    for (let i = now.indexOf(text); i >= 0; i = now.indexOf(text, i + 1)) if ((now.slice(0, i) + now.slice(i + text.length)).trim() === old) return true;
+    return false;
+  }
+
   async function arrived_(text: string, into: string, held?: string): Promise<string> {
     const bare = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
     const now = into && !text.includes("\n") ? (await focus().catch(() => undefined))?.control : undefined;
@@ -449,7 +460,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
     // A field of one line that held text before (real run, 2026-12-31: "sam_r" became "sam_rSam Rivers" and was saved as the new name): what it
     // reads now is said, so that an addition that was meant as a replacement is seen before anything is saved. Only when the text from before is
     // known and still there: a field that fills itself in ("Ber" becomes "Berlin, Germany", "50" becomes "50.00") held nothing before.
-    if (bare(now.value).includes(bare(text).slice(-200))) return now.lines === false && now.value.length <= 200 && bare(now.value) !== bare(text) && held?.trim() && now.value.includes(held.trim()) ? ` ${HELD_BEFORE} and now reads “${now.value.replace(/\s+/g, " ").trim()}”. If the new text was meant to replace the old, type it again with keys ctrl+a on that step (on a Mac cmd+a) to select all first.` : "";
+    if (bare(now.value).includes(bare(text).slice(-200))) return now.lines === false && now.value.length <= 200 && bare(now.value) !== bare(text) && held?.trim() && stillHolds(now.value, text, held) ? ` ${HELD_BEFORE} and now reads “${now.value.replace(/\s+/g, " ").trim()}”. If the new text was meant to replace the old, type it again with keys ctrl+a on that step (on a Mac cmd+a) to select all first.` : "";
     return " But the field does not hold all of it now: look at it, and write what is missing or write it anew.";
   }
 
@@ -575,7 +586,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
   }
 
   async function one(step: Step): Promise<string | { why: string }> {
-    const selected = w.draft.allSelected === true;
+    const selected = w.draft.allSelected || undefined;
     w.draft.allSelected = false;
     switch (step.do) {
       case "wait": await sleep(Math.min(60, Math.max(0.1, Math.abs(step.amount ?? 1))) * 1000); return ": done.";
@@ -591,6 +602,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
       case "click": case "double_click": case "right_click": case "drag": {
         // Where the mouse is: a game that has caught it knows no places.
         const at = place(step) ?? (step.do !== "drag" && !step.target ? await w.hands.cursor() : undefined);
+        w.draft.lastAt = step.do === "click" ? at : undefined;
         return at ? press(step, at) : { why: "Give x and y (0 to 1000), or the number of a control." };
       }
       case "draw": return draw(step);
@@ -631,8 +643,10 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
         if (step.keys?.trim()) { try { chords = await asked({ ...step, do: "keys", text: undefined }); } catch (e) { return { why: e instanceof Error ? e.message : String(e) }; } }
         const first = chords.length && selectsAll(chords[0]!), after = first ? chords.slice(1).filter((c, i, all) => !(empties(c) && all.slice(0, i).every(empties))) : chords;
         if (!first && chords.some((c, i) => empties(c) && chords.slice(0, i).every(empties))) return { why: "A typing step cannot begin with backspace or delete. To replace what a field holds, give keys ctrl+a on the typing step; to delete something, use a keys step." };
-        // Right after "select all" in this very field the click is left out: it would let go of the selection. In any other field it is clicked.
-        const here = selected && at ? sameControl(await w.hands.at(at), (await focus()).control) : false;
+        // Right after "select all" in this very field the click is left out: it would let go of the selection. In any other field it is clicked,
+        // also in one with the same name (two rows "Amount"): it must be the field that was clicked before the selection, at its own place.
+        const here = Boolean(selected && at && at.x === selected.x && at.y === selected.y && sameControl(await w.hands.at(at), (await focus()).control));
+        w.draft.lastAt = at;
         if (at && !here) { const clicked = await press({ ...step, do: "click", keys: undefined, effect: "nothing" }, at, true); if (typeof clicked !== "string") return clicked; }
         // Only a short one in a field that surely has one line: a paragraph of an essay is written on.
         // A second answer takes the place of the first: "10" and then "6" stood there as "106" (Google's real model, 2026-12-30).
@@ -641,13 +655,17 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
         if (there && (first || (/^(?:Edit|ComboBox)$/.test(there.type) && there.lines === false && !there.password && there.value?.trim() && there.value.length <= 60))) { const why = await keys({ ...step, do: "keys" }, await asked({ ...step, do: "keys", text: undefined, keys: "ctrl+a" })); if (why) return { why }; }
         const wrote = await type({ ...step, x: undefined, y: undefined, control: undefined, keys: undefined }, text);
         if (typeof wrote !== "string" || !after.length) return wrote;
+        // The field does not read as meant: Enter now would save or send it so (review, 2026-12-31).
+        if (wrote.includes(HELD_BEFORE)) return `${wrote} So ${keyed(after)} was NOT pressed: put the field right first.`;
         const why = await keys({ ...step, do: "keys", x: undefined, y: undefined, control: undefined }, after);
         return why ? { why: `The text was written. Then: ${why}` } : `${wrote} Then ${keyed(after)}: done.`;
       }
       case "keys": {
         const chords = await asked(step);
         const why = await keys(step, chords);
-        if (!why && chords.length && selectsAll(chords.at(-1)!)) w.draft.allSelected = true;
+        const only = chords.length > 0 && chords.every(selectsAll);
+        if (!why && only && w.draft.lastAt) w.draft.allSelected = w.draft.lastAt;
+        if (!only) w.draft.lastAt = undefined; // a tab, an arrow, Enter: the keyboard may be elsewhere now
         return why ? { why } : ` ${keyed(chords)}: done.`;
       }
     }

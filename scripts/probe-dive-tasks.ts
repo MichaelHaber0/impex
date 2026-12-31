@@ -104,7 +104,7 @@ async function withDive(t: Task): Promise<{ title: string; said: string; acts: n
   const session = openDive("probe", { screen: { x: 0, y: 0, w: 1920, h: 1040 }, screens: 1, own: [] }, {
     store, logger, autonomy: () => "full", halted: () => undefined, hands: () => hands,
     live(setup, tools, ev) {
-      const events: BrainEvents = { ...ev, call: async (c) => { if (++acts > 40) over = true; const r = await ev.call(c); if ("error" in r) errors++; print(c.name, JSON.stringify(c.args).replace(/"(?:dx|dy|to_x|to_y)":0,?|"(?:text|keys|lines)":"",?/g, "").slice(0, 300), "->", JSON.stringify(r).slice(0, 260)); return r; }, said: (text, done) => { if (text) said += text; ev.said(text, done); } };
+      const events: BrainEvents = { ...ev, call: async (c) => { if (++acts > 40) over = true; const r = await ev.call(c); if ("error" in r) errors++; print(c.name, JSON.stringify(c.args).replace(/"(?:dx|dy|to_x|to_y)":0,?|"(?:text|keys|lines)":"",?/g, "").slice(0, 300), "->", JSON.stringify(r).slice(0, process.env.LOUD ? 3000 : 260)); return r; }, said: (text, done) => { if (text) said += text; ev.said(text, done); } };
       if (play) {
         void (async () => { await sleep(4500); for (const steps of JSON.parse(play) as object[][]) { if (over) return; await events.call({ id: `p${acts}`, name: "act", args: { steps } }); await sleep(300); } over = true; })();
         return { kind: "live", hear() {}, micOff() {}, see() {}, tell() {}, close() {} };

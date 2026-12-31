@@ -2857,6 +2857,16 @@ test("typing into a one-line field that held text: what it reads now is said, so
   d.world.did.length = 0;
   assert.match(JSON.stringify(await d.act({ do: "type", text: "Sam Rivers" }, { do: "click", x: 500, y: 500, target: "Save" })), /held text before.*The other step was not tried: put the field right first/);
   assert.equal(d.world.did.some((x) => x.startsWith("left")), false, "Save is not pressed");
+  // The click put the caret into the middle of the old text (real run: a search for "Riverside" read "Riverside braRiversidench hours").
+  d.world.focus = { name: "Name shown to others", type: "Edit", value: "sam_r", lines: false };
+  d.world.before = (what) => { if (what === "type") d.world.focus = { name: "Name shown to others", type: "Edit", value: "saSam Riversm_r", lines: false }; };
+  assert.match(JSON.stringify(await d.act({ do: "type", text: "Sam Rivers" })), /held text before and now reads “saSam Riversm_r”/);
+  d.world.before = undefined;
+  d.world.focus = { name: "Name shown to others", type: "Edit", value: "sam_rSam Rivers", lines: false };
+  // Nor is Enter on the typing step itself pressed: it would save the wrong name just the same (review).
+  d.world.did.length = 0;
+  assert.match(JSON.stringify(await d.act({ do: "type", text: "Sam Rivers", keys: "enter" })), /held text before.*enter was NOT pressed/);
+  assert.equal(d.world.did.some((x) => /^keys enter/.test(x)), false, "Enter is not pressed");
   d.world.focus = { name: "Name shown to others", type: "Edit", value: "Sam Rivers", lines: false };
   assert.doesNotMatch(JSON.stringify(await d.act({ do: "type", text: "Sam Rivers" })), /held text before/);
   // A field that fills itself in held nothing before: nothing is said (review).
@@ -2881,10 +2891,20 @@ test("keys on a step that types: select all goes before the text and only in a f
   assert.match(await answer({ do: "type", text: "Riverside", keys: "ctrl+a, backspace enter", effect: "sends" }), /Then enter: done\./);
   assert.deepEqual(did().filter((x) => !x.startsWith("click")), ["keys ctrl+a", "type Riverside", "keys enter"]);
   // Select all in a field, then a typing step at that very field: it is not clicked again.
-  await answer({ do: "keys", keys: "ctrl+a" });
+  await answer({ do: "click", x: 500, y: 500 }, { do: "keys", keys: "ctrl+a" });
   did();
   await answer({ do: "type", x: 500, y: 500, text: "Sam" });
   assert.deepEqual(did(), ["type Sam"], "the click would let go of the selection");
+  // A field of the same name at another place (two rows "Amount") is clicked: the selection is not there (review).
+  await answer({ do: "click", x: 500, y: 500 }, { do: "keys", keys: "ctrl+a" });
+  did();
+  await answer({ do: "type", x: 500, y: 600, text: "Sam" });
+  assert.deepEqual(did(), ["click", "type Sam"], "another field of the same name");
+  // A key that may move the keyboard between the click and the selection: clicked as well.
+  await answer({ do: "click", x: 500, y: 500 }, { do: "keys", keys: "tab" }, { do: "keys", keys: "ctrl+a" });
+  did();
+  await answer({ do: "type", x: 500, y: 500, text: "Sam" });
+  assert.deepEqual(did(), ["click", "type Sam"], "after a tab the selection may be elsewhere");
   // In another field it is clicked as always.
   await answer({ do: "keys", keys: "ctrl+a ctrl+c" });
   did();
