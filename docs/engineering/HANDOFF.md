@@ -16,6 +16,31 @@ Format:
 - Not verified / assumed: <anything not checked>
 - Open: <what the next agent or the owner should do>
 ```
+## 2026-12-31: Faster start, less memory at rest, one Electron, the updater's retry (Claude Code, branch claude/project-thread-b6h2yu; E-2980..E-2985, E-2876, ADR-0534)
+- Changed: `src/cli/boot.ts`, `src/app.ts` (`toolsComing`: the interfaces start before the tool servers answered; a job waits for them, 15 s at most);
+  `src/shared/room.ts` (`givesBackWhenIdle`); `src/self/guard.ts` (no self-heal where the code is not IMPEX's to write); `deploy/updater/impex-updater.mjs`
+  (a merge GitHub does not list yet is "not yet" for 15 minutes, E-2876); `package.json` + lock (Electron 45.8.2 exact, root `postinstall`);
+  `src/desktop/electron/dive/dive.cjs`, `phone/call.cjs` (the screen under the permission name of Electron 45); `mac.yml`, `linux.yml` (run on a lock change).
+- Verified (before: PC 10.8 s median from `app_started` to `http_started` over 259 starts, server 15 s, 317 MB at rest here): the new tests fail without their change (`start-before-tools-e2980`, `room` E-2983, `self-heal` E-2981, `server-updater` E-2876, `one-electron-e2985`).
+  Real Electron 45.8.2 on Linux (xvfb): the whole `check:window`, Dive's 14 steps, `check-phone.ts` 14 of 14; before the change two of them were red.
+  Real `serve.ts`: `/health` after about 2 s with a silent tool server; 317 to 186 MB after 36 s of rest. `npm audit` 0 (was 2 high).
+- Not verified: a person's Mac; the gain on the server (1 GB, smaller young room) and on the owner's PC until the release is on them; the updater's race for real.
+- Traps: Electron's package has no install step any more (`require("electron")` fetches the program on first use): keep the root `postinstall`.
+  Under Electron 45 the film of the screen is the permission `display-capture`, not `media`, and the window list of a desktop without a window manager takes 3 s. `--max-semi-space-size` set after the start does nothing.
+- Open: nothing in code. The server keeps 11 GB of old copies from before each deploy in the service user's `impex-backups`; deleting them is the owner's word.
+
+## 2026-12-31: The public iMessage number: a voice of its own, and faults seen with made-up users (Claude Code, branch claude/project-thread-2ugps6, PR #514; ADR-0531, E-2960..E-2978)
+- Changed: new `src/voice/gemini-tts.ts`; the broker's `gemini` voice and its rest after a limit (`model-broker.ts`, `model-broker-client.ts`); `src/public/`: `conversation.ts` (voices in order, the background sentence, no "no file was made" after a job started), `closing.ts` (`saidOnce`, `ownOrigin`), `forget.ts` (list lines), `claims.ts` ("is sent" about privacy), `imessage-os.ts` (log line `public_imessage_turn`), `calls.ts` (hello: 4 s, begun at the link), `reminders.ts` (a corrected time moves the reminder whatever its new words, "tomorrow" on another day is refused, a model may take back what it set in the same message). `eval:talk:live`: `--set fresh` (ten new people), `--trace`, a photo step.
+- Verified: `public-line-e2961.test.ts`, `public-voice-adr0531.test.ts`, `public-line-review-514.test.ts`, two tests in `public-conversations.test.ts` and one in `public-line-abilities.test.ts`, each failing before its fix (scripted model, stub `fetch`). Live with the line's own key and made-up words: Google's voice answered five times in 2.2 to 4.5 s; a model without a free tier refused the key with `FreeTier` quotas, so the key has no billing. Live with made-up people on four keyless free models: `docs/evals/public-talk-2026-12-31.md`.
+- Independent review (another Claude thread, `/mnt/project-files/qa/pr514-review/`): five faults in the first cures (E-2971..E-2975) and three in the first reminder rules (`suggestion-2.diff`, 11 of its 12 cases failed), all reproduced and fixed with its diffs unchanged.
+- Not verified / assumed: a voice note or a call heard on a real phone; Google's daily limit for the voice; the server's own models (Groq, Gemini) in the measurement; a photo read by any keyless free model.
+- Open: E-2968 (free models wander through tools after "I can't"), E-2969 (one "models didn't answer", not reproduced), E-2976 (texts wait behind a photo no model can read). After release: read `public_imessage_turn` on the server for real answer times. If billing is ever switched on for the Google project: `IMPEX_BROKER_GEMINI_VOICE=off` first.
+
+## 2026-12-31: The app people see: answers drawn in full, the window's place, right click and text size, the keyboard, a first start, the download page (Claude Code, branch claude/project-thread-68t93t; ADR-0528..0530, E-2940..E-2954)
+- Changed: `src/http/web/` (`app.js`: the markdown part, the palette, shortcuts, tabs, the welcome; `index.html`, `mono.css`, `app.css`), new `src/desktop/electron/comfort.cjs` called from `main.cjs`, `scripts/window-check.ts` (one new step), `src/public/web/messages-landing.*` with the new `/app-window.jpg` (one route in `src/public/server.ts`).
+- Verified: `web-markdown.test.ts` 8, `window-comfort.test.ts` 9, `web-keys.test.ts` 4 and `public-landing.test.ts` 3 pass (the first and third fail on c0be8441); axe-core 4.14: 19 failures before, 0 after on 11 screens and 4 site pages; a real Electron window under xvfb: place kept, menus as written, zoom by key and from the page. Independent review (`/mnt/project-files/qa/pr528-review/`): yes with six repairs, all in (E-2951..E-2953). RELEASE NOTE (E-2954): the page is served by the public LINE (7723) behind an exact list of addresses in the server's Caddyfile; `/app-window.jpg` must be added there by hand (`deploy/impex-messages-landing.caddy` says how), until then the page shows without its picture.
+- Not verified / assumed: Windows and a Mac by hand, a real screen reader, spelling suggestions, a maximized window coming back, Safari, Firefox and a phone on the download page (headless Chrome with their names).
+- Open: the download page is served by the public line's unit, so it shows only after that unit is moved. `mono.css` is a layer of `!important` rules: an override belongs in a later `@layer mono` block. The picture on the page is retaken with the practice model when the window's look changes.
 
 ## 2027-01-01: IMPEX finishes more of its own work: what real jobs showed, four repairs (Claude Code, branch claude/project-thread-us7t58, PR #515; ADR-0525, E-2920..E-2927)
 - Measured first: the job records of the owner's PC (404 of 1,545 commands failed, about 125 only because a model wrote bash for Windows PowerShell 5.1; 38 of 59 timeouts at the default limit) and a new live battery, `npm run eval:work:live` (`evals/work-live.ts`).
@@ -33,24 +58,39 @@ Format:
 - Fifth real run on fb1e3f76 (69a): all 80 answered after 208 s and handed in after 225 s by itself (the named button was pressed), but 70 of 80 right: the slow models were gone after 32 s and the live model miscalculated alone. So a question that is nothing but a sum is now calculated by IMPEX itself (E-3007, `src/dive/sums.ts`, the `calculate` tool's arithmetic), given like a worked-out answer. E-3004 is open again: the second "reached" came 64.5 s late in this run (the model spoke all the same). A test opened below its top is still sent to the top after an early "reached" (review).
 - Sixth real run (71a, 8ff4f236 = joined with main e35b4d86, PR 515): 59 sums calculated, no `think` call, all 80 answered after 221 s, 79 of 80 right by the answers chosen at the hand-in. But the model said "reached" before the page's end, was sent to the top and came all the way down again: handed in after 362 s. Now such a "reached" sends it on down from where it is. (A run before it, 70a, ended at 42 answered, 42 right: the PC lost its network for a moment and Google's connection closed.)
 - Seventh real run (72a, e35a6da9, the reviewed code): all 80 answered after 207 s, handed in by itself after 223 s, the page's own score 79 of 80, "done" 65 s after the first "reached" (E-3004 stays open). 58 sums calculated, no `think` call, the slow models failed after 160 s.
+- Joined 2027-01-01 with the first release of the night (PR 530 at 0199ddaa = PRs 527, 514, 528, 529; Electron 33 to 45.8.2, and PR 527 changes `src/desktop/electron/dive/dive.cjs`, `places.cjs`, `phone/call.cjs`): conflicts only in these notes. On the join, in a Linux container: all `dive-*.test.ts` 373 pass (fake brain), typecheck clean, and the window check's 15 "Dive:" steps pass in a real window on Electron 45.8.2 (pretend model, pretend hands). No real run with Google's model was made on Electron 45.
 - GitHub's window check "Dive: a goal ..." was red on every platform since fb1e3f76: it typed "really?" between the two "reached", and new words from the user end a claim now (review). The check says it both ways now (`scripts/dive-steps.ts`): after new words a first one again, and the second one without words ends the goal.
 - Not verified / assumed: the gain over several runs; the real mouse; a real school site; E-3006 in a real run (the state cannot be called up); the careful pace is unchanged; the calculator works only at the quick pace and where a slow model is set up.
 - Open: the worked-out answer is one free model's answer, and an evening of probe runs uses the free models up (Dive then works at about its old speed). A one-question-at-a-time quiz counts as one question in "Questions so far" (`answers.ts` knows questions by their fields). Window-check flakes (scroll "up,down" on Ubuntu, Intel Mac goal timing) and `public-records.test.ts:67` are still unrepaired.
+
+## 2027-01-01: Chat questions are answered, not turned into jobs: a live test of 80 questions (Claude Code, branch claude/project-thread-04a0ss; E-2900..E-2905)
+- Changed: new `evals/smart-live.ts` (`npm run eval:smart:live`, 80 chat questions whose answers code checks); `src/brain/deliverables.ts` (a question about a scene in
+  which something is made orders nothing), `src/shared/song-named.ts` + `song.ts` (bold text is a song's name only with a singer or a word of music), new
+  `src/brain/unseen-draft.ts` + the checks' wording in `agent.ts` (no "Correction:" about a try nobody saw), `src/orchestrator.ts` + `common-sense.ts` (a message that
+  only tells something comes with a sentence saying so; the prompts themselves are unchanged).
+- Verified: `smart-chat-e2900.test.ts` 10 pass (each case failed before; no model). LIVE on keyless free models in a container, one run each: the 55 first questions
+  45 right and clean before (main c0be844), 52 after; 20 written after the fixes 19; numbers and every question in `docs/evals/smart-live-2026-12-31.md`.
+- Not verified: the owner's PC with his keys (memory questions need a model that keeps data private; the container has none), Windows, the public number.
+- Open: E-2904 (tool groups load by loose words), E-2905 (one made-up fact in three tries; a settled fact researched for 157 s). "Celsius only" still got "451 °F" twice.
+
 ## 2026-12-31: Dive is right more often at the quick pace (Claude Code, branch claude/project-thread-93wz15; E-2804..E-2806)
 - Changed: new `src/dive/second.ts`; `session.ts` (`checkSoon`, the wait before a scroll or a press that leaves the page), `actions.ts` and `prompt.ts` (`think` at the quick pace), `policy.ts` (an answer naming a price), probes `scripts/probe-dive-test.ts` (`--ask`, WRONG lines) and new `scripts/probe-dive-check.ts`.
 - Verified: all `dive-*.test.ts` (fake brain, no network). Real, owner's PC, Google's live model, simulated hands, https://www.tests.com/practice/math-test: 71 of 80 right before, 75 of 80 after, one run each. The check alone through the app's router: 9 of 9 wrong caught, 0 of 9 right doubted.
 - Not verified / assumed: the gain over several runs; the real mouse; a real answer of `think` to a spoken calculation (Groq answered 429 to the probe twice); tests whose choices are not radio buttons.
 - Open: the probe calls Groq directly and meets its limit (9 of 28 checks lost); the app goes through the router. Window-check flakes (scroll "up,down" on Ubuntu, Intel Mac goal timing) and `public-records.test.ts:67` are still unrepaired.
+
 ## 2026-12-31: Connected accounts, part 3: a job goes on by itself after he signed in again (Claude Code, branch claude/project-thread-9du7qx; ADR-0514, E-2870)
 - Changed: new `src/accounts/go-on.ts`; `registry.ts` (`endedAt`, `onBack`), `src/app.ts` (the task-end hook, closing), `accounts-waiting.json` in the two data-file lists. After the review (E-2871..E-2875): the job keeps its limits (`agent.ts` marks the finished record), takes its turn (`hub.ts`, the window's runner), yields to Stop and another account, and has a note of its own (`carry-on.ts`).
 - Verified: `accounts-go-on.test.ts` 6 pass, `accounts-go-on-review.test.ts` 18 pass (all 18 fail on 8fda9296): the whole app, window and chat, with a pretend Google and a scripted model. The note alone with three free text models: right first call in 26 of 26 tries.
 - Not verified / assumed: a real Google account whose sign-in really ended; a real model inside the whole loop; Windows, a phone. Hosted connections do not take part: nothing says that their sign-in ended.
 - Open: other providers by their own APIs need an app registered by the owner at each; the real-account tests A to H wait for his three steps at Google.
+
 ## 2026-12-31: Dive's lessons from the screen go into the shared knowledge store (Claude Code, branch claude/project-thread-0jrop3; E-2844)
 - Changed: `src/dive/session.ts` (optional part `found`, called after `learn` with `worked` was kept), `src/knowledge/shared.ts` (a note without a try; the teacher reads any note with steps), wiring in `src/app.ts`.
 - Verified: `dive-session.test.ts`, `knowledge.test.ts`, all `dive*.test.ts` (fake brain, no network). Release 6f38d0b6 (PRs 457, 464, 465) is on the owner's PC as main 5e5af6aa since 11:08Z: health 200, `learn_video` read a real MIT OpenCourseWare lecture and a TED talk there.
 - Not verified / assumed: Dive's live model on a real screen keeping a lesson and IMPEX finding it; that needs the owner's window.
 - Open: E-2840 (YouTube gives no transcript). No search by meaning.
+
 ## 2026-12-31: Dive looks which account is signed in when the user named one (Claude Code, branch claude/project-thread-93wz15; E-2803, for E-2854)
 - Changed: `src/dive/session.ts` (`beforeStep`: one hold for a wish, before the first step that sends, pays or deletes; `namedAccount`), `docs/dive.md`.
 - Verified: `dive-session.test.ts` "the user named an account ..." failed before, passes now; all Dive unit tests pass (mocked).
@@ -94,39 +134,3 @@ Format:
 - Verified: `memory-import-adr0503.test.ts` and `edit-files.test.ts`; the page in a headless Chrome (copy, paste, import, undo, phone width). The answers are written to the shape of real ones.
 - Not verified: an answer of a live ChatGPT or Claude; the installed app on the owner's PC.
 - Known limit: without the first line a line that is no sentence about the person can become a note; undo takes the whole import out.
-
-## 2026-12-31: Learning by doing, research when stuck, the Learned tab: parts 3 and 4 of the learning system (Claude Code, branch claude/project-thread-0jrop3, PR #456; E-2832..E-2837, ADR-0511..0513)
-- Changed: `src/knowledge/practice.ts` (`knowledge_tried`, tries recorded from a task's calls, the line on a second failure), option `stuck` of `createToolRegistry`, fields `expect`/`check` on a note, tab Learned in `src/http/web/app.js`.
-- Verified: `knowledge-practice.test.ts` 6 pass (mocked: calls fed by hand, no model); the tab by hand in headless Chromium on practice data (`/mnt/project-files/learning/learned-tab.png` in the project files).
-- Not verified / assumed: a live model calling `knowledge_tried` or following the stuck line; the tab in the installed window on the PC.
-- Open: Dive's own session (its thread); search by meaning; frames of YouTube videos.
-
-## 2026-12-31: Learning from videos, part 2 of the learning system (Claude Code, branch claude/project-thread-0jrop3, PR #456; E-2829..E-2831, ADR-0510)
-- Changed: `src/knowledge/video.ts` (`learn_video`: YouTube data, transcript with times, sections; four states), `watch_video` files what it saw as a source, `knowledge_keep` takes "v1"; the group `knowledge` is preloaded when a request speaks of a video.
-- Verified: `knowledge-video.test.ts` 3 pass with a stub `fetch` (mocked); typecheck. Live from the cloud container YouTube refuses (429): only the metadata path was seen there.
-- Not verified / assumed: a real YouTube transcript read by IMPEX on the owner's PC; a free model using `learn_video` in a conversation.
-- Open: no frames of a YouTube video (terms); ADR-0511..0513 as below.
-
-## 2026-12-31: One knowledge store for IMPEX and Dive, part 1 of the learning system (Claude Code, branch claude/project-thread-0jrop3; E-2820..E-2828, ADR-0509)
-- Changed: `src/knowledge/` (store, tools, shared.ts for Dive), wiring in `src/app.ts` (store, tool group `knowledge` preloaded when notes fit or the request is research, one code-built prompt line, Dive's teacher wrapped), routes `/v1/knowledge`, backup, sync and own-state lists, intent words for research, `evals/learning-live.ts`.
-- Verified: `npm run check` (see the PR); `knowledge.test.ts` 13 pass; live on keyless free models `npm run eval:learning:live` (`docs/evals/learning-live-2026-12-31.md`).
-- Not verified / assumed: the owner's PC and the server (not deployed when this was written); Dive's own session using the store (its thread adds the calls); retrieval by meaning does not exist.
-- Open: ADR-0510 videos, ADR-0511 learning by doing from step records, ADR-0512 skills made from notes and research when stuck, ADR-0513 the page in the app. `src/dive/` belongs to the Dive thread.
-
-## 2026-12-30: every job goes on until it is done, not only a building one (Claude Code, branch claude/project-thread-peuqyp; E-2740, ADR-0454 "Changed 2026-12-30")
-- Changed: `src/brain/agent.ts` (`goesOn`, `underWay`: one step of real work is enough, scheduled jobs too, not one that comes round within the hour), `src/orchestrator.ts` (a goal's run gets no `persist`).
-- Verified: `every-job-goes-on-e2740.test.ts` (three cases fail on main), `build-goes-on-adr0454.test.ts` unchanged; `npm test` 8,054 pass, 0 fail; scripted models.
-- Not verified: a real free model, the owner's PC, the server, a phone. Found in his PC's record of jobs; no job of his was run again.
-- Reviewed 2026-12-31: E-2741 to E-2747 found and fixed in the same PR (`every-job-goes-on-review-e2741.test.ts`); also `src/brain/hesitation.ts` (`wantsASay`, `leftToHim`), `src/shared/his-answer.ts` (`endsAskingHim`),
-  `src/shared/asks.ts` (`asksWhether`), `src/brain/evidence.ts` (`Unsettled.command`), `src/http/server.ts` (a handed-over job hears of no wait).
-- Open: the public number has a loop of its own (`src/public/conversation.ts`) and is not reached by this. Next free: E-2753, ADR 0497. E-2752 (reviewer's third patch, applied unchanged): `ordersTheCure` reads requests through `askedFor`, not words.
-
-## 2026-12-31: App reminders as iMessages on the owner's linked phone (Claude Code, branch claude/project-thread-cneu0z; ADR-0519, E-2880..E-2883)
-- Changed: new `src/public/app-link.ts` (the line: register, code, send into the tied chat only, state, wait), `src/notify/imessage-link.ts` (the app: number, code,
-  notifier channel `imessage`, kept retries, states), `src/photon/app-chat.ts` (his texts answered by his app after "use my app"), routes `/v1/imessage*`, a tile on
-  the Connections page, `IMPEX_IMESSAGE_URL`, the line's host in the egress list, one sentence in the schedule tool. Small additions in `imessage-os.ts`, `imessage.ts`, `outbox.ts`.
-- Verified: `imessage-link-adr0519.test.ts` 10 pass: the real line and app code over loopback with Photon as a stub, one of them in headless Chrome through the page
-  and the real scheduler. `npm run check`: see the PR.
-- Not verified: any real phone, Photon itself, the server's egress fence with the new host, delivery receipts from Photon (stubbed), a long two-way talk on a free model.
-- Open: E-2881 (the owner links his phone and presses the test button). The sender is the IMPEX number; his own Apple account needs an always-on Mac (E-2882).
-

@@ -8,6 +8,7 @@ import type { StepRecord } from "./agent.ts";
 import { CHANGES_CODE } from "./code-modes.ts";
 import { changesSite, codeGate, filesMadeBy, workspaceOf } from "./evidence.ts";
 import { asksForShortcut } from "../shortcuts/asked.ts";
+import { DOES as ACTS } from "../shared/asks.ts";
 
 export type DeliverableKind = "document" | "spreadsheet" | "presentation" | "website" | "app" | "shortcut";
 
@@ -258,7 +259,8 @@ function kindsNamed(kind: DeliverableKind, text: string): DeliverableKind[] {
 const STORE = "(?:save|export|store|put|turn(?!\\s+(?:[\\w'’-]+\\s+){0,5}?(?:on|off|up|down|over|around)\\b)|collect|gather|compile|organi[sz]e|record)";
 /** "Convert the menu to PowerPoint"; "convert pdf to word" may be typed to find a program for it. */
 const CONVERT = "convert(?=\\s+(?:this|that|the|my|our|his|her|their|these|those|it|them|all|both)\\b)";
-const LEAD = "^\\W*(?:(?:hi|hey|hello|ok(?:ay)?|impex|pl(?:ea?|ae?)?[sz]+e?|also|then|now|next|finally|just|(?:can|could|would|will) (?:you|u)|i (?:want|need) you to|i['’]d like you to|help me(?: to)?)\\W+)*";
+const LEADS = "hi|hey|hello|ok(?:ay)?|impex|pl(?:ea?|ae?)?[sz]+e?|also|then|now|next|finally|just|(?:can|could|would|will) (?:you|u)|i (?:want|need) you to|i['’]d like you to|help me(?: to)?";
+const LEAD = `^\\W*(?:(?:${LEADS})\\W+)*`;
 const ORDER = new RegExp(`${LEAD}(?:(?:${MAKE}|${STORE}|${CONVERT}|track|translate|summari[sz]e|rewrite|type up|plan|list|compare|calculate)\\b|(?:i\\s+)?${NEED}\\s+(?:(?:me|us)\\s+)?(?:an?|some)\\s)`, "i");
 /** "We need the opening hours as a PDF", "I'd like the menu as a Word doc" (E-1878); "I need the offer letter in Word" may say where it is. */
 const WANTS_AS = new RegExp(`${LEAD}(?:(?:i|we)\\s+)?${NEED}\\s+(?:(?:my|our|the|this|these|those|that|\\w+\\s+list)\\s|(?:(?!(?:help|with|about|for|of|on|to|from)\\b)[\\w'’-]+\\s+){0,3}(?:${WRITTEN}|${TABLED}|${SHOWN})s?$)`, "i");
@@ -435,6 +437,36 @@ const THINGS = new RegExp(`(?:\\b${MAKE}(?:\\s+(?:me|us))?|,|\\b(?:and|plus)\\b|
 const NOT_WANTED = new RegExp(`(?:\\b(?:do not|does not|not|never|no need|without|instead of|rather than)|n['’]t)\\s+(?:(?:to|for|really|even|also|actually|have to|need to|want to|want you to|need you to)\\s+)*` +
   `(?:(?:need|want|like|make|making|create|creating|write|writing|build|prepare|generate|produce|draft|design|give|send|use|using|put|save|turn|export|convert)\\b(?:\\s+(?!and\\b|but\\b)[\\w'’-]+){0,4}?|(?:as|in)(?:\\s+an?)?|an?|the|any|it)\\s+(?:${KINDS.map((k) => k.noun).join("|")}|${FORMAT})\\b|\\bnot?\\s+${FORMAT}\\b`, "gi");
 
+/**
+ * The message ends in a question that opens with a question word, behind a scene it describes: "If 5 machines take 5 minutes to
+ * make 5 widgets, how long do 100 machines take?", "My friend wants to build an app, how much would that cost?" (E-2900). The verb
+ * of making stands in the scene. "Can you build me one?" asks for the thing itself and is none of these.
+ */
+const ENDS_ASKING = /(?:^|[.!?;:,\n]\s*|\b(?:then|so|and|but)\s+)(?:how|what|why|which|when|where|who|whose|is|are|was|were|does|do|did|should|(?:would|will|can|could)(?!\s+(?:you|u)\b))\b(?:[^.!?\n]|(?<=\d)\.(?=\d))*\?[\s"'”’)\]]*$/i;
+/** Said to IMPEX wherever it stands: "can you", "I'd love for you to", "I was wondering if you could", "let's". */
+const TO_IMPEX = "(?:(?:can|could|would|will) (?:you|u)(?: be able to)?|(?:i|we)(?:['’]d| would)?(?: (?:really|just|also))? (?:want|need|like|love)(?: for)? (?:you|u) to|(?:wondering|hoping|chance)(?: (?:if|whether|that))? (?:you|u) (?:can|could|would|might)|let['’]?s|let us)";
+/** And what may stand between that, or the start of the sentence, and the verb. "My friend will help me build it" starts with somebody else. No two
+ *  words here may read the same text ("go and" beside "and"): each of a hundred would double the tries, and one message could stop the server. */
+const LEADS_UP = `(?:(?:${LEADS}|yo|dude|bro|bruh|man|mate|kindly|possibly|perhaps|want (?:you|u) to|and|so|but|yes|yeah|yep|sure|great|perfect|cool|thanks|al ?right|well|first|quick(?:ly)?|maybe|go(?: ahead)?|try (?:to|and)|help us(?: to)?)[\\s,]+)*`;
+/** Another order in front of it: "Research my competitors and", "Take my notes, then". "Research shows that" and "take a team of five and" are none. */
+const WORKS_FIRST = `(?:(?:${ACTS}|research|analy[sz]e|review|read|look|check|compare|summari[sz]e|find|search|get|take(?! an?\\b)|use|go|open|pick|choose|list|plan|extract|translate|study|sort|write|draft)` +
+  "\\s+(?:me|us|my|our|the|this|that|these|those|it|them|at|up|out|for|through|into|over|all|some|an?|what|how|which|two|three|\\d+)\\b[^.!?;:\\n]*?[\\s,](?:and|then)[\\s,]+)";
+/** "For my sister's shop build ...", "With plain JavaScript make ...": no "s" and no "can" before the verb, else somebody in a scene makes it ("In 12 days three students build"). */
+const FOR_WHAT = "(?:(?:for|with|using|in|on|by|from)\\s+(?:(?:my|our|these|those|this)\\s+[\\w'’-]+|(?:(?!and\\b)[\\w'’-]+\\s+){0,5}(?!(?:to|can|could|will|would|may|might|should|must|not|they|he|she|it|we|i|who|that|which|people|men|women|children)\\b|[\\w-]+s\\b(?!['’]))[\\w'’-]+)\\s+)";
+const ORDER_LEAD = new RegExp(`(?:(?:^|[.!?;:\\n])\\s*${LEADS_UP}(?:${WORKS_FIRST}|${FOR_WHAT})?|,\\s*|\\bso\\s+|\\b${TO_IMPEX}[\\s,]+)${LEADS_UP}$`, "i");
+/** "Build me ..." is said to IMPEX behind anything that names nobody who does it: "something like Stripe build me", but "a guy will build me", "they want $900 to build me". */
+const TO_ME = /^\S+(?:\s(?:up|together))?\s+(?:me|us)\b/i, SOMEBODY = /\b(?:to|can|could|will|would|may|might|should|must|not|never|i|we|they|you|u|who|people|(?:any|some|every|no)(?:one|body))(?:['’]\w+)?(?:\s+(?:just|also|really|maybe|probably|easily|quickly|even|always|then|now))*\s*$/i;
+/** "You can build me ...": only with "me". "You can build a website with WordPress" says what anybody can. */
+const YOU_CAN = new RegExp(`(?:^|[.!?;:,\\n]|\\b(?:and|so|but))\\s*(?:you|u) (?:can|could|may|should|must|need to|have to)\\s+${LEADS_UP}$`, "i");
+/** He asks what IMPEX needs for it: then "I want to build a website" hands the work over. "Where do I start?" and "What do you think?" want advice. */
+const HANDS_OVER = /\b(?:do|will|would) (?:you|u) (?:(?:still|also|first) )?(?:need|require|want)\b/i;
+const HIS_PLAN = new RegExp(`(?:^|[.!?;:,\\n])\\s*${LEADS_UP}(?:(?:can|could|shall) )?(?:i|we)\\b[^.!?;:\\n]*$`, "i");
+/** The verb of making at `at` is said to IMPEX, not about somebody in a scene. */
+function ordersIt(text: string, at: number): boolean {
+  const before = text.slice(0, at), from = text.slice(at);
+  return ORDER_LEAD.test(before) || (TO_ME.test(from) && (YOU_CAN.test(before) || !SOMEBODY.test(before))) || (HANDS_OVER.test(from) && HIS_PLAN.test(before));
+}
+
 /** What the objective asks to be made. Empty for a question, a lookup, an action on something that exists, or a simple chat. */
 export function requestedDeliverables(objective: string): Deliverable[] {
   if (asksForShortcut(objective.slice(0, 4000))) return [SHORTCUT];
@@ -442,6 +474,8 @@ export function requestedDeliverables(objective: string): Deliverable[] {
   if (QUESTION_LEAD.test(said) && !/\b(?:please|can you|could you)\b/i.test(said.slice(0, 40))) return [];
   const text = MAKE_ONE.test(said) ? said : said.replace(ASKS_HOW, " "), asked = text.replace(ITS_JOB, "$1 $2 ");
   const out: Deliverable[] = [];
+  // Asked about a scene (E-2900): only a verb said to IMPEX itself orders something.
+  const scene = ENDS_ASKING.test(said);
   for (const k of KINDS) {
     // "make the website faster" changes a thing that exists: only the other verbs take "the".
     const maker = new RegExp(`\\b${NO_VERB}${MAKE}\\b(?:\\s+(?:a|an|some|me|us|my|our|the))?${NAME}\\s+${k.noun}\\b${AFTER}`, "i");
@@ -450,7 +484,7 @@ export function requestedDeliverables(objective: string): Deliverable[] {
     let making = asked.replace(NOT_MAKE, " ").replace(/\bmake\s+the\b/gi, " ");
     // "Set up my bank app": it exists. "Make cleaning a game for the kids": no program.
     if (k.kind === "app") making = making.replace(/\bset up\s+(?:the|my|our|this|that)\b/gi, " ").replace(/\bmake\s+(?!(?:me|us)\b)[\w'’-]+\s+a\s+(?:[\w'’-]+\s+)?game\b/gi, " ");
-    const loosely = () => k.weak !== undefined && new RegExp(`\\b${NO_VERB}${k.kind === "app" ? MAKE : BUILD}\\b(?:\\s+(?:a|an|some|me|us|my|our))*${NAME}\\s+${k.weak}${AFTER}`, "i").test(making) && !(k.kind === "app" ? SPOKEN : k.kind === "website" ? THEIR_PAGE : /(?!x)x/).test(text);
+    const loosely = () => { const m = k.weak === undefined ? null : new RegExp(`\\b${NO_VERB}${k.kind === "app" ? MAKE : BUILD}\\b(?:\\s+(?:a|an|some|me|us|my|our))*${NAME}\\s+${k.weak}${AFTER}`, "i").exec(making); return m !== null && !(scene && !ordersIt(making, m.index)) && !(k.kind === "app" ? SPOKEN : k.kind === "website" ? THEIR_PAGE : /(?!x)x/).test(text); };
     const needed = () => LACKS.some(([kind, re]) => kind === k.kind && re.test(text)) && !(k.kind === "app" ? SPOKEN : k.kind === "website" ? THEIR_PAGE : /(?!x)x/).test(text);
     const verbless = () => VERBLESS.some(([kind, re]) => kind === k.kind && re.test(text)) && !SAYS_OF_IT.test(text);
     const heading = () => { const name = HEADING[k.kind].exec(text); return name !== null && listsParts(text.slice(name[0].length)) && !A_FAULT.test(text.replace(POLITE, " ")) && !BEST_ONE.test(text); };
@@ -459,7 +493,7 @@ export function requestedDeliverables(objective: string): Deliverable[] {
     const program = opens !== undefined && OPENS_IN.some(([kind, re]) => kind === k.kind && re.test(opens));
     if ((k.kind === "document" || k.kind === "spreadsheet") && IN_THEIR_APP.test(text)) continue;
     // Ordered, or said in words that may as well only be about one: then `maybe`.
-    const made = maker.exec(making), asks = ASKS.test(text);
+    const found = maker.exec(making), made = found && scene && !ordersIt(making, found.index) ? null : found, asks = ASKS.test(text);
     const sure = (made !== null && !(asks && /^\S+\s+(?:my|our)\b/i.test(made[0]))) || into() || program || (k.kind === "document" && TO_PRINT.test(text)) ||
       (!asks && ((wants && !THEY_WANT.test(asked) && (!(k.kind === "app" || k.kind === "website") || FOR_HIM.test(text))) || needed() || (verbless() && (!(k.kind === "app" || k.kind === "website") || FOR_HIM.test(text)))));
     const loose = !sure && loosely();

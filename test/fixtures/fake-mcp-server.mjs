@@ -1,5 +1,7 @@
 // Minimal MCP server over stdio (newline-delimited JSON-RPC) for tests.
 // Behaviour switches via env: FAKE_MCP_MODE = "normal" | "crash-on-init" | "silent".
+// FAKE_MCP_GO: a file; the server answers nothing before it is there (a server that is slow to start, E-2980).
+import fs from "node:fs";
 import readline from "node:readline";
 
 const mode = process.env.FAKE_MCP_MODE ?? "normal";
@@ -23,9 +25,11 @@ const tools = [
   { name: "slow", description: "Takes 5 seconds", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } },
 ];
 
+const go = process.env.FAKE_MCP_GO;
 const rl = readline.createInterface({ input: process.stdin });
-rl.on("line", (line) => {
+rl.on("line", async (line) => {
   if (mode === "silent") return;
+  while (go && !fs.existsSync(go)) await new Promise((r) => setTimeout(r, 25));
   const msg = JSON.parse(line);
   if (msg.id === undefined) return; // notification
   const reply = (result) => send({ id: msg.id, result });

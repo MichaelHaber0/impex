@@ -82,6 +82,16 @@ function caller(s: S) {
 }
 const linkIn = (words: string) => /https:\/\/public\.example\/call#([a-f0-9]{64})/.exec(words)?.[1];
 
+test("a voice that needs close to three seconds for the hello still speaks on a call (ADR-0531: Google's voice needed 2.2 to 2.9 s live)", async (t) => {
+  const s = await setup(t, () => ({ text: "Noted." }), { speech: { synthesize: async (text: string) => { await new Promise((r) => setTimeout(r, 2_800)); return { audio: Buffer.from("mp3:" + text), mime: "audio/mpeg" }; } } });
+  await s.pair(alice);
+  const key = linkIn((await s.say(alice, "Call me"))[0]!)!;
+  await new Promise((r) => setTimeout(r, 1_000)); // the person finds the link and taps it
+  const a = caller(s), from = Date.now();
+  assert.deepEqual(JSON.parse((await a.req("/call/open", JSON.stringify({ key }))).body), { voice: true });
+  assert.ok(Date.now() - from < 2_400, "the hello was begun when the link was texted, not at the tap");
+});
+
 test("\"call me\" gives each person a call of their own: heard, answered aloud, same conversation, and what they missed is texted", async (t) => {
   const s = await setup(t, (_r, last) => ({ text: /what is my dog/.test(last) ? "Your dog is called Rex.\n[text]\nhttps://example.com/rex" : "Noted." }));
   await s.pair(alice); await s.pair(bob);

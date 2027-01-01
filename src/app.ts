@@ -478,6 +478,11 @@ export interface App {
   restart(note: string): Promise<string> | undefined;
   /** A task is running right now. */
   busy(): boolean;
+  /**
+   * The tool servers are connecting (E-2980): until `work` ends, a job that begins waits for it, so it starts with the tools it
+   * would have had when the whole start waited. The interfaces themselves are open at once.
+   */
+  toolsComing(work: Promise<unknown>): void;
   /** Register cleanup (e.g. stopping an MCP server); run by close(). */
   onClose(fn: () => void): void;
   /** Stop child processes (MCP servers). */
@@ -2017,6 +2022,17 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // /workspace or a temp path (E-321). The coding prompt holds it; any other job that names the workspace is told as well (E-1641).
   const workspaceLine = `Your workspace folder, where "your workspace" and new projects live: ${path.resolve("workspace")}. Use absolute paths under it.`;
   const workspaceFor = (objective: string) => hostOn && /\bworkspace\b/i.test(objective) && !groupsFor(objective, tools.groups()).some((g) => g === CODE_GROUP || g === SELF_GROUP) ? workspaceLine : "";
+  // E-2980: a message that comes while the tool servers still connect waits for them (as long as the start itself used to wait), or for its own Stop.
+  let toolsWork: Promise<unknown> | undefined;
+  const toolsThere = (signal?: AbortSignal): Promise<void> | undefined => {
+    const work = toolsWork;
+    if (!work || signal?.aborted) return undefined;
+    return new Promise<void>((resolve) => {
+      const done = () => { signal?.removeEventListener("abort", done); resolve(); };
+      signal?.addEventListener("abort", done, { once: true });
+      void work.then(done, done);
+    });
+  };
   const inner = createOrchestrator({
     rehearsals: { store: createRehearsals(path.join(config.dataDir, "rehearsals.json"), now, (detail) => logger.warn("rehearsals_damaged", { detail })), roots: [path.resolve("workspace"), process.cwd()] },
     router, tools, logger, persist: { pause: overrides.sleep ?? pause }, maxTokens: config.maxTokens, limits: config.limits, paid: claude.lane, ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
@@ -2185,6 +2201,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     async handle(session, text, h) {
       inFlight++;
       try {
+        await toolsThere(h?.signal); // before anything looks at the tools: "go ahead" on a shown list begins without a model's first call
         // The last place his safeword is taken out, whichever way the text came (ADR-0404); the chats did it before.
         const said = safeword.clean(text);
         // A test of his models is run by IMPEX itself: a model that is asked for it may be the one that is down (E-1840).
@@ -2526,6 +2543,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     restart: (note) => restarter?.(note),
     busy: () => inFlight > 0,
     ...(sessionLog ? { sessionLog } : {}),
+    toolsComing: (work) => { toolsWork = work; const over = () => { if (toolsWork === work) toolsWork = undefined; }; void work.then(over, over); },
     onClose: (fn) => { if (closed) fn(); else closers.push(fn); }, // what starts after the end is closed at once (E-1557)
     close: () => { closed = true; closers.splice(0).forEach((c) => c()); },
   };

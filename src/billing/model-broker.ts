@@ -10,6 +10,7 @@ import { z } from "zod";
 import { BROKER_PROVIDERS, FREE_PROVIDERS, GROQ_BASE_URL, resolveBaseUrl } from "../models/free-providers.ts";
 import { parseRetryAfter, ProviderFailure } from "../models/errors.ts";
 import { OpenAiCompatProvider } from "../models/providers/openai-compat.ts";
+import { DEFAULT_GEMINI_VOICE, geminiSpeak, geminiTtsTokens, isGeminiVoice } from "../voice/gemini-tts.ts";
 import { cloudflareSpeak, DEFAULT_TTS_MODEL, DEFAULT_TTS_SPEAKER, isTtsModel, MAX_TTS_CHARS, neurons, type CloudflareTtsModel } from "../voice/cloudflare-tts.ts";
 import type { AdapterRequest, AdapterResult, ChatMessage, ProviderAdapter, ProviderId } from "../models/types.ts";
 import { HEARS_A_DAY, ModelGate, type Candidate, type ProviderPolicy } from "../public/model-gate.ts";
@@ -215,6 +216,7 @@ export const SPEECH_POOL_SHARE = 0.4;
 export const speakRequest = z.object({ provider: text(40).min(1), text: z.string().trim().min(1).max(MAX_TTS_CHARS), private: z.boolean().optional() }).strict();
 
 /**
+ * The voices the broker can speak with, by provider. First, when the owner gave its key and account:
  * Cloudflare Workers AI speech with the broker's own key and account (fixed host, fixed model list). One neuron is
  * about ten pool tokens (10,000 Neurons = the 100,000 tokens the policy builder gives Cloudflare), so a sentence is
  * charged what it really costs and cannot eat the day's chat allowance unseen.
@@ -232,6 +234,10 @@ export function speakTransports(env: Record<string, string | undefined>, fetchFn
       say: (t, signal) => cloudflareSpeak({ accountId, apiToken, model, speaker, ...(fetchFn ? { fetch: fetchFn } : {}) }, t, signal),
     });
   }
+  // Google's free voice with the key the broker already has for chat (ADR-0531): no account of its own to set up. It is
+  // counted in Gemini's pool like a chat request; `off` is the owner's switch.
+  const apiKey = env.IMPEX_BROKER_GEMINI_API_KEY?.trim(), voice = env.IMPEX_BROKER_GEMINI_VOICE?.trim() || DEFAULT_GEMINI_VOICE;
+  if (apiKey && isGeminiVoice(voice)) out.set("gemini", { cost: geminiTtsTokens, say: (t, signal) => geminiSpeak({ apiKey, voice, ...(fetchFn ? { fetch: fetchFn } : {}) }, t, signal) });
   return out;
 }
 
@@ -484,7 +490,9 @@ export function modelBroker(o: ModelBrokerOptions) {
     const transport = o.speak?.get(req.provider);
     if (!transport) return { status: 503, body: { error: "not-connected" } };
     if ((inFlight.get(`tts:${req.provider}`) ?? 0) >= 3) return { status: 429, body: { error: "busy", retryAfterMs: 1500 } };
-    const t = now();
+    const t = now(), rest = cooldown.get(`tts:${req.provider}`) ?? 0;
+    // A voice at its limit rests: asking again cannot help, and each try cost the chat's pool a request.
+    if (rest > t) return { status: 429, body: { error: "busy", retryAfterMs: rest - t } };
     const own = { requestsPerDay: Math.floor(policy.pool.requestsPerDay * SPEECH_POOL_SHARE), tokensPerDay: Math.floor(policy.pool.tokensPerDay * SPEECH_POOL_SHARE) };
     const taken = o.pool.takeModel(req.provider, "tts", transport.cost(req.text.length), policy.pool, own, t);
     if (taken === "stopped") return { status: 503, body: { error: "stopped" } };
@@ -495,7 +503,8 @@ export function modelBroker(o: ModelBrokerOptions) {
       return { status: 200, body: { audio: made.audio.toString("base64"), mime: made.mime } };
     } catch (e) {
       const f = e instanceof ProviderFailure ? e : undefined;
-      if (f?.billing) o.pool.stop(req.provider, "provider-reported-billing", t);
+      if (f?.billing || f?.status === 402) o.pool.stop(req.provider, "provider-reported-billing", t);
+      if (f?.status === 429 || f?.status === 401 || f?.status === 403) cooldown.set(`tts:${req.provider}`, t + Math.min(DAY, Math.max(15_000, f.retryAfterMs ?? (f.status === 429 ? 60_000 : 3_600_000))));
       if (f?.status === 429) return { status: 429, body: { error: "provider", ...(f.retryAfterMs !== undefined ? { retryAfterMs: f.retryAfterMs } : {}) } };
       return { status: 502, body: { error: "provider" } };
     } finally { inFlight.set(`tts:${req.provider}`, (inFlight.get(`tts:${req.provider}`) ?? 1) - 1); }

@@ -22,6 +22,7 @@ const u = await import(pathToFileURL(file).href) as {
   stopWhole(ctl: (...a: string[]) => Promise<string>, service: { unit: string; front?: string[] }): Promise<void>;
   main(file: string, o: unknown): Promise<void>;
   readConfig(file: string): { targets: Record<string, unknown> };
+  LISTING_WAIT_MS: number;
 };
 const posix = { skip: process.platform === "win32" ? "runs on the Linux server only" : false };
 
@@ -540,12 +541,32 @@ test("nothing goes live without a merge by an approver, a title that says so, a 
   next(); w.github.by = "boss"; w.github.title = "A big change";
   assert.match((await w.go()).targets.line!.detail, /does not say \[live\]/);
   w.github.title = "[live]"; w.commit({ "deploy/live.json": JSON.stringify({ line: { commit: w.one } }) }, "a plain push");
+  // E-2876: GitHub may only be late with its list, so the answer is asked again for a quarter of an hour; then it is a refusal.
+  assert.match((await w.go()).targets.line!.detail, /does not list the pull request/);
+  assert.equal((await w.go()).targets.line!.result, "waiting");
+  w.at.now += u.LISTING_WAIT_MS + 1000;
   assert.match((await w.go()).targets.line!.detail, /not the merge of a pull request/);
   w.approve({ line: { commit: "a".repeat(40) } });
   assert.match((await w.go()).targets.line!.detail, /not part of main/);
   w.approve({ line: { commit: w.one } });
   assert.match((await w.go()).targets.line!.detail, /does not hold the main/);
   assert.equal(w.calls(), "");
+});
+
+test("E-2876: a merge that GitHub does not list yet waits and goes live when it is listed; it is not refused for good", posix, async (t) => {
+  const w = await world(t);
+  const change = w.approve({ line: { commit: w.one } });
+  w.github.merges.delete(change); // two seconds after the merge: GitHub knows no pull request for the commit yet
+  const first = await w.go();
+  assert.equal(first.targets.line!.result, "waiting");
+  assert.match(first.targets.line!.detail, /does not list the pull request/);
+  assert.equal(w.calls(), "", "nothing was touched while waiting");
+  w.at.now += 4 * 60_000; // the next runs of the timer
+  assert.equal((await w.go()).targets.line!.result, "waiting");
+  w.github.merges.add(change);
+  w.at.now += 4 * 60_000;
+  assert.equal((await w.go()).targets.line!.result, "live");
+  assert.match(w.running("line"), new RegExp(w.one.slice(0, 12)));
 });
 
 test("a plain push cannot bring an older approval back", posix, async (t) => {

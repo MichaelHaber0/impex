@@ -61,16 +61,17 @@ const SPEECH_TRIES = 12;
 /** Voice notes written down by the broker's speech engine (ADR-0170); the broker checks the provider's terms again. */
 export function brokerSpeech(o: { provider?: string; speakProvider?: string; url?: string; fetch?: typeof fetch } = {}): Speech {
   const provider = o.provider ?? "groq";
-  const speakProvider = o.speakProvider ?? "cloudflare";
+  // Cloudflare's warm voice where the owner gave the broker its token; otherwise Google's, with the key the broker has (ADR-0531).
+  const speakProviders = o.speakProvider ? [o.speakProvider] : ["cloudflare", "gemini"], speakProvider = speakProviders[0]!;
   const url = `${o.url ?? BROKER}/v1/speech/transcribe`;
   const speakUrl = `${o.url ?? BROKER}/v1/speech/synthesize`;
   const fetchFn = o.fetch ?? fetch;
   return {
-    provider, speakProvider,
+    provider, speakProvider, speakProviders,
     async synthesize(text, signal, opts) {
       const res = await fetchFn(speakUrl, {
         method: "POST", headers: { "content-type": "application/json" }, redirect: "error", ...(signal ? { signal } : {}),
-        body: JSON.stringify({ provider: speakProvider, text, ...(opts?.private ? { private: true } : {}) }),
+        body: JSON.stringify({ provider: opts?.provider ?? speakProvider, text, ...(opts?.private ? { private: true } : {}) }),
       });
       const body = await res.json().catch(() => ({})) as { audio?: unknown; mime?: unknown; error?: unknown };
       if (res.status !== 200 || typeof body.audio !== "string" || typeof body.mime !== "string") throw new Error(`speech broker: ${String(body.error ?? res.status)}`);

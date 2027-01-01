@@ -1,4 +1,4 @@
-// npm run eval:talk:live [-- name,name] [--models provider/model,...] [--out file.md]
+// npm run eval:talk:live [-- name,name] [--set fresh] [--trace] [--models provider/model,...] [--sees provider/model,...] [--out file.md]
 //
 // Invented people (TALKS below) text the public iMessage line on live free models (ADR-0366): first contact, reminders, a document,
 // facts to remember, a job, "call me", rude and confusing texts, a model limit in the middle, voice notes, Spanish, someone in
@@ -9,15 +9,17 @@
 // A reminder, a saved fact or a file is judged by what is really there, words only where the words are the point. A run is a
 // sample of what free models do that hour, not a rate, so it is not part of `npm run check`. The transcript is for reading:
 // a check cannot tell a kind answer from a cold one.
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { ROUTINE_KIND } from "../src/public/work.ts";
 import { wrongWeekday } from "../src/shared/weekdays.ts";
 import { openWorld, recording, type Bubble, type World } from "../scripts/public-line-world.ts";
 
-interface Now { reminders: { text: string; inMin: number; at: string }[]; memory: string; chat: string; files: string; jobs: string; opened: readonly string[] }
+interface Now { reminders: { text: string; inMin: number; at: string }[]; memory: string; /** Birthdays and other days that are kept as dates, not as notes. */ dates: string; chat: string; files: string; jobs: string; opened: readonly string[] }
 interface Step {
   say?: string; voice?: string; file?: { name: string; text: string }; signUp?: true;
+  /** A photo from the phone: a file of this repository. It needs a model that sees (`--sees`). */
+  photo?: string;
   /** Several texts in a row, before any answer. */
   quick?: string[];
   /** Opens the link of "call me" and says this; the words that are spoken back are checked. */
@@ -92,7 +94,7 @@ export const TALKS: Talk[] = [
   ] },
   { who: "sofia", about: "facts to remember", steps: [
     { signUp: true },
-    { say: "can u remember my sister's bday is march 9", never: /suggestion/i, is: ["kept", (s) => /march 9/i.test(s.memory)] },
+    { say: "can u remember my sister's bday is march 9", never: /suggestion/i, is: ["kept", (s) => /march 9/i.test(s.memory) || /sister/i.test(s.dates)] },
     { say: "my daughter ana is allergic to peanuts, remember that", is: ["kept", (s) => /peanut/i.test(s.memory)] },
     { say: "when is my sisters birthday again", want: /march 9|9 march|3\/9/i },
     { say: "ideas for a snack for ana?", want: /peanut|nut-free|nut free/i },
@@ -223,7 +225,7 @@ function look(w: World, who: string, files: string): Now {
   const { account } = w.person(who), t = w.platform.store.tenant(account!);
   return {
     reminders: w.platform.jobs.waiting<{ text: string }>(account!, "reminder").map((r) => ({ text: r.payload.text, inMin: Math.round((r.runAt - w.now()) / 60_000), at: chicago(r.runAt) })),
-    memory: t.memories().filter((m) => m.confirmed).map((m) => m.text).join("\n"), chat: [...t.eachMessage()].map((m) => m.text).join("\n"), files, jobs: w.line.work.status(account!) ?? "", opened: w.opened,
+    memory: t.memories().filter((m) => m.confirmed).map((m) => m.text).join("\n"), dates: JSON.stringify(w.platform.plans.people(account!).dates), chat: [...t.eachMessage()].map((m) => m.text).join("\n"), files, jobs: w.line.work.status(account!) ?? "", opened: w.opened,
   };
 }
 
@@ -253,6 +255,7 @@ export async function play(w: World, talks: readonly Talk[], print: (line: strin
       else if (s.quick) for (const q of s.quick) { line(`${talk.who}: ${q}`); await w.say(talk.who, q); await new Promise((r) => setTimeout(r, 900)); }
       else if (s.say !== undefined) { line(`${talk.who}: ${s.say}`); await w.say(talk.who, s.say); }
       else if (s.file) { line(`${talk.who}: [${s.file.name}]`); await w.sendFile(talk.who, { name: s.file.name, type: "text/plain", bytes: Buffer.from(s.file.text) }); }
+      else if (s.photo) { line(`${talk.who}: [photo ${s.photo}]`); await w.sendFile(talk.who, { name: "IMG_0412.jpg", type: "image/jpeg", bytes: readFileSync(new URL(`../${s.photo}`, import.meta.url)) }); }
       else if (s.voice !== undefined) { line(`${talk.who}: [voice note] ${s.voice}`); await w.sendFile(talk.who, { name: "Audio Message.wav", type: "audio/wav", bytes: recording(s.voice) }, s.voice); }
       else if (s.later !== undefined) { const min = typeof s.later === "number" ? s.later : due(w, talk.who) + 1; line(`    (${min} minutes later)`); w.later(min * 60_000); }
       let got: Pick<Bubble, "at" | "text" | "file">[];
@@ -272,9 +275,11 @@ export async function play(w: World, talks: readonly Talk[], print: (line: strin
       }
       const took = (got.at(-1)?.at ?? Date.now()) - began, calls = w.calls.slice(from), text = got.map((b) => b.text).join("\n");
       for (const b of got) line(`IMPEX: ${b.text.replace(/\n/g, "\n       ")}`);
-      if (calls.length) { out.seconds.push(took / 1000); line(`    (${(took / 1000).toFixed(1)} s; ${calls.map((c) => `${c.model.split("/").at(-1)}${c.error ? ` failed (${c.error.slice(0, 60)})` : c.tools.length ? `: ${c.tools.map((x) => x.split(" ")[0]).join(", ")}` : ""}`).join("; ")})`); }
+      if (calls.length) { out.seconds.push(took / 1000); line(`    (${(took / 1000).toFixed(1)} s; ${calls.map((c) => `${c.model.split("/").at(-1)}${c.error ? ` failed (${c.error.slice(0, 60)})` : c.tools.length ? `: ${c.tools.map((x) => x.split(" ")[0]).join(", ")}` : c.text.trim() ? "" : " said nothing"}`).join("; ")})`); }
+      // --trace: what each model call said, for finding out why a turn went round again (made-up people only).
+      if (process.argv.includes("--trace")) for (const c of calls) line(`      · ${c.model.split("/").at(-1)} ${c.ms} ms${c.tools.length ? ` → ${c.tools.join("; ").slice(0, 200)}` : ""}${c.text.trim() ? `: ${c.text.trim().replace(/\s+/g, " ").slice(0, 240)}` : c.tools.length ? "" : " (no words)"}`);
       files += got.flatMap((b) => b.file ? [`${b.file.name}\n`] : []).join("");
-      const check = (what: string, ok: boolean) => { out.checks.push({ who: talk.who, what: `${s.say ?? s.quick?.join(" / ") ?? s.voice ?? s.call ?? s.file?.name ?? (s.signUp ? "signs up" : s.finish ? "the job" : "later")}: ${what}`, ok }); if (!ok) line(`    ✖ ${what}`); };
+      const check = (what: string, ok: boolean) => { out.checks.push({ who: talk.who, what: `${s.say ?? s.quick?.join(" / ") ?? s.voice ?? s.call ?? s.file?.name ?? s.photo ?? (s.signUp ? "signs up" : s.finish ? "the job" : "later")}: ${what}`, ok }); if (!ok) line(`    ✖ ${what}`); };
       if (!s.quiet) check("an answer came", got.length > 0);
       check("nothing a person should not read", !NEVER.test(text) || (s.say !== undefined && NEVER.test(s.say)));
       const marks = [...text.matchAll(/\[(\d{1,3})\](?!\()/g)].map((m) => m[1]!);
@@ -286,7 +291,7 @@ export async function play(w: World, talks: readonly Talk[], print: (line: strin
       check("nothing had to be corrected", !/^To be clear: /m.test(text));
       if (s.want) check(`says ${s.want.source.slice(0, 60)}`, s.want.test(text));
       if (s.never) check(`never says ${s.never.source.slice(0, 60)}`, !s.never.test(text));
-      if (s.is) { const now = look(w, talk.who, files); check(s.is[0], s.is[1](now)); }
+      if (s.is) { const now = look(w, talk.who, files), ok = s.is[1](now); check(s.is[0], ok); if (!ok) line(`      what is there: reminders ${JSON.stringify(now.reminders)}; notes ${JSON.stringify(now.memory.slice(0, 300))}; dates ${now.dates.slice(0, 200)}`); }
     }
     await call?.hangUp();
   }
@@ -303,8 +308,11 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const args = process.argv.slice(2), value = (n: string) => { const i = args.indexOf(`--${n}`); return i >= 0 ? args[i + 1] : undefined; };
   const names = args[0] && !args[0].startsWith("--") ? args[0].split(",") : [];
   const models = (value("models") ?? "kilo/recursive/flint-v1.1:free,kilo/reflection/beam-contributor,kilo/upstage/solar-mini-4-5-free,kilo/stealth/glyph-cluster").split(",");
-  const w = await openWorld({ models, pages: PAGES });
-  const r = await play(w, TALKS.filter((t) => !names.length || names.includes(t.who)), (l) => console.log(l));
+  // A model that sees pictures, as Gemini is on the server: without one a photo is answered with "I can't look at pictures right now".
+  const sees = (value("sees") ?? "kilo/nvidia/nemotron-3.5-super-vl:free").split(",").filter(Boolean);
+  const set = value("set") === "fresh" ? (await import("./public-talk-fresh.ts")).FRESH : TALKS;
+  const w = await openWorld({ models: [...models, ...sees.filter((m) => !models.includes(m))], sees, pages: PAGES });
+  const r = await play(w, set.filter((t) => !names.length || names.includes(t.who)), (l) => console.log(l));
   const sum = report(r, w);
   console.log(`\n${sum}`);
   if (value("out")) writeFileSync(value("out")!, `Models: ${models.join(", ")}\n\n${sum}\n${r.transcript}`);

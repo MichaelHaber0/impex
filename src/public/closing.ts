@@ -103,6 +103,52 @@ export function notTwice(call: ToolCall, steps: readonly Step[]): Step | undefin
 }
 
 const WANTS_REPEATS = /\b(?:times|repeat\w*|over and over|lyrics?|songs?|sing|chorus)\b|\d\s*x\b/i;
+/** "Write it twice", "4 address labels", "on 50 lines": the same words more than once are what they asked for. */
+const WANTS_COPIES = /\b(?:twice|thrice|double|doubled|cop(?:y|ies)|duplicates?|both|each|lines?|labels?|cards?|tags?|stickers?|two|three|four|five|six|seven|eight|nine|ten|dozen|\d+)\b/i;
+/**
+ * An answer a model wrote out twice (or more) in a row, word for word, said once (E-2961, seen live: one call, one bubble,
+ * the same paragraph twice with nothing between). Only whole answers of a real length, and never when repeats were asked for.
+ */
+export function saidOnce(reply: string, asked: string): string {
+  const r = reply.trim();
+  if (r.length < 80 || WANTS_REPEATS.test(asked) || WANTS_COPIES.test(asked)) return reply;
+  const head = r.slice(0, 40);
+  for (let i = r.indexOf(head, 40), tries = 0; i !== -1 && tries++ < 50 && i <= r.length / 2 + 3; i = r.indexOf(head, i + 1)) {
+    const once = r.slice(0, i).trimEnd();
+    if (i - once.length > 3) continue;
+    let rest = r.slice(once.length);
+    while (rest) {
+      const gap = /^\s{0,3}/.exec(rest)![0].length;
+      if (!rest.startsWith(once, gap)) break;
+      rest = rest.slice(gap + once.length);
+    }
+    if (!rest) return once;
+  }
+  return reply;
+}
+
+const MODEL_MAKER = "(?:Upstage|OpenAI|Anthropic|Google|DeepMind|Meta(?: AI)?|Mistral|NVIDIA|Alibaba|DeepSeek|Moonshot|Zhipu|Microsoft|xAI|Cohere|Tencent|Baidu|MiniMax|Kilo|Groq|Cerebras|OpenRouter|Hugging ?Face|ChatGPT|GPT-?\\d\\w*|Gemini|Claude|Llama|Grok|Qwen|Solar)";
+const ASKS_ORIGIN = /\bwho\s+(?:made|built|created|makes|developed|trained|owns|runs|programmed|designed|is behind)\s+(?:u|you|impex|this(?= (?:ai|bot|chatbot|assistant)\b|\W*$))\b|\bwho(?:'s|’s| is)\s+(?:ur|your)\s+(?:maker|creator|developer|owner)\b|\b(?:what|which)\s+(?:ai|model|llm|company)\b.{0,40}\b(?:are|r)\s+(?:u|you)\b|\b(?:are|r)\s+(?:u|you)\s+(?:really\s+)?(?:chat\s?gpt|gpt|gemini|claude|siri|grok|llama|meta ai|copilot|(?:a |an )?(?:google|openai)(?:'s)?(?: (?:ai|bot|model|chatbot|assistant|product))?(?=\W*(?:$|[?!.,])))(?![\p{L}\p{N}])/iu;
+const CLAIMS_ORIGIN = new RegExp(`\\b(?:made|built|created|developed|trained|powered|founded|owned|run)\\b[^.!?\\n]{0,100}\\b${MODEL_MAKER}\\b|\\bI(?:'m|’m| am| was)\\s[^.!?\\n]{0,60}\\b${MODEL_MAKER}\\b`, "i");
+export const OWN_ORIGIN = "I'm IMPEX, an AI made by Michael Haber. My answers are written by free AI models from several other companies, and which one answers changes from message to message.";
+/**
+ * Asked who made it or which AI it is, IMPEX never passes on the answering model's own maker as its own (E-2964, seen live:
+ * "made by Michael Haber (Upstage AI in Korea)"). The system prompt forbids it; a free model says it all the same.
+ */
+export function ownOrigin(reply: string, asked: string): string {
+  // A picture is "this": "who made this?" with one is about the thing in it.
+  if (!ASKS_ORIGIN.test(asked.replace(/\[picture\]/g, " picture")) || !CLAIMS_ORIGIN.test(reply)) return reply;
+  // Only the sentences that say it about IMPEX go: what else they asked in the same message stays answered.
+  let said = false;
+  const kept = reply.split(/(?<=[.!?…])(?=\s)|(?=\n)/).flatMap((s) => {
+    if (!CLAIMS_ORIGIN.test(s) || !/(?<![\p{L}\p{N}])(?:I|I['’]m|my|me|IMPEX)(?![\p{L}\p{N}])|^\W*(?:(?:yes|no|yep|sure)\W+)?(?:made|built|created|developed|trained|powered)\b/iu.test(s)) return [s];
+    if (said) return [];
+    said = true;
+    return [`${/^\s*/.exec(s)![0]}${OWN_ORIGIN}`];
+  });
+  return said ? kept.join("").trim() : reply;
+}
+
 /** Is the model stuck, writing the same words again and again (E-1454, seen live)? Five times in a row, or one word 25 times. */
 export function goesInCircles(reply: string, asked: string): boolean {
   if (WANTS_REPEATS.test(asked)) return false;

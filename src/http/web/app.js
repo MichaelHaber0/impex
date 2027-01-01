@@ -321,7 +321,9 @@ function inline(raw) {
     return "\u0001" + (codes.length - 1) + "\u0001";
   });
   s = s
+    .replace(/\*\*\*([^*\n]+)\*\*\*/g, "<strong><em>$1</em></strong>")
     .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[\s(])__([^_\s][^_\n]*)__(?=[\s).,!?:;]|$)/g, "$1<strong>$2</strong>")
     .replace(/(^|[\s(])\*([^*\s][^*\n]*)\*(?=[\s).,!?:;]|$)/g, "$1<em>$2</em>")
     .replace(/(^|[\s(])_([^_\s][^_\n]*)_(?=[\s).,!?:;]|$)/g, "$1<em>$2</em>")
     .replace(/~~([^~\n]+)~~/g, "<del>$1</del>");
@@ -330,16 +332,68 @@ function inline(raw) {
     links.push(html);
     return "\u0002" + (links.length - 1) + "\u0002";
   };
-  const anchor = (url, label) => keep('<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + label + "</a>");
+  // A picture inside a link's words (the badges of a README) is already a link there: only its words stay.
+  const words = (label) => label.replace(/\u0002(\d+)\u0002/g, (_, i) => (links[i] ?? "").replace(/^<a [^>]*>|<\/a>$/g, ""));
+  const anchor = (url, label) => keep('<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + words(label) + "</a>");
   s = s.replace(/\[([^\]\n]+)\]\((\/v1\/artifacts\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\)/g,
     (_, label, url) => keep('<a href="' + url + '" data-artifact>' + label + "</a>"));
+  // A picture from the web is a link, not loaded: opening an answer must not call a stranger's server.
+  s = s.replace(/!\[([^\]\n]*)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => anchor(url, label || "picture"));
   s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => anchor(url, label));
   s = s.replace(/(^|[\s(])(https?:\/\/[^\s<)]*[^\s<).,!?:;])/g, (_, pre, url) => pre + anchor(url, url));
   return s.replace(/\u0002(\d+)\u0002/g, (_, i) => links[i]).replace(/\u0001(\d+)\u0001/g, (_, i) => "<code>" + codes[i] + "</code>");
 }
 
 const LIST = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
-const starts = (line) => /^\s*```/.test(line) || /^#{1,3}\s/.test(line) || /^\s*>/.test(line) || LIST.test(line);
+const HEADING = /^\s{0,3}(#{1,6})\s+(.*)$/;
+/** A heading's words. Hashes that close it stand after a space ("## Plan ##"); those of "Learn C#" are its own. */
+const headingText = (t) => {
+  const s = t.trimEnd(); // by hand: one pattern for all of it took seconds on a line of thousands of spaces
+  let end = s.length;
+  while (end > 0 && s[end - 1] === "#") end--;
+  return end === s.length || (end > 0 && !/\s/.test(s[end - 1])) ? s : s.slice(0, end).trimEnd();
+};
+const TABLE_ROW = /^\s*\|.*\|\s*$/;
+// The line under a table's head: |---|---| with one dash or more per column (E-2940: `|-|-|` was shown as text).
+const TABLE_RULE = /^\s*\|\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+const tableAt = (lines, i) => TABLE_ROW.test(lines[i]) && i + 1 < lines.length && TABLE_RULE.test(lines[i + 1]);
+const starts = (line) => /^\s*```/.test(line) || HEADING.test(line) || /^\s*>/.test(line) || LIST.test(line) || /^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line);
+const indentOf = (line) => /^\s*/.exec(line)[0].replace(/\t/g, "    ").length;
+
+/** One list from line `i` on, with the lists inside its points: [html, the line after it]. */
+function mdList(lines, i) {
+  const first = LIST.exec(lines[i]);
+  const base = indentOf(lines[i]), ordered = /\d/.test(first[2]);
+  const items = [];
+  while (i < lines.length) {
+    const line = lines[i], m = LIST.exec(line);
+    if (m) {
+      const depth = indentOf(line);
+      if (depth < base) break;
+      if (depth >= base + 2 && items.length) { const [inner, next] = mdList(lines, i); items[items.length - 1].inner += inner; i = next; continue; }
+      if (/\d/.test(m[2]) !== ordered) break;
+      items.push({ text: m[3], inner: "" });
+      i++;
+    } else if (items.length && line.trim() && indentOf(line) >= 2 && !starts(line)) { items[items.length - 1].text += "\n" + line.trim(); i++; }
+    else if (!line.trim() && items.length) {
+      // An empty line between two points of one list ("1. …" / "" / "2. …") does not end it: it began again at 1.
+      let next = i + 1;
+      while (next < lines.length && !lines[next].trim()) next++;
+      const m2 = next < lines.length && next - i <= 2 ? LIST.exec(lines[next]) : null;
+      if (!m2 || indentOf(lines[next]) < base || (indentOf(lines[next]) < base + 2 && /\d/.test(m2[2]) !== ordered)) break;
+      i = next;
+    } else break;
+  }
+  const from = ordered ? Number(/\d+/.exec(first[2])[0]) : 1;
+  const point = ({ text, inner }) => {
+    const box = /^\[([ xX])\]\s+(.*)$/s.exec(text);
+    return box
+      ? '<li class="task"><input type="checkbox" disabled' + (box[1] === " " ? "" : " checked") + ' aria-label="' + (box[1] === " " ? "Not done" : "Done") + '"> ' + inline(box[2]).replace(/\n/g, "<br>") + inner + "</li>"
+      : "<li>" + inline(text).replace(/\n/g, "<br>") + inner + "</li>";
+  };
+  const tag = ordered ? "ol" : "ul";
+  return ["<" + tag + (ordered && from !== 1 && from < 1e6 ? ' start="' + from + '"' : "") + ">" + items.map(point).join("") + "</" + tag + ">", i];
+}
 
 function md(src) {
   const lines = String(src).replace(/\r\n?/g, "\n").split("\n");
@@ -347,17 +401,18 @@ function md(src) {
   let i = 0;
   while (i < lines.length) {
     const line = lines[i];
-    if (/^\s*```/.test(line)) {
+    const fence = /^\s*```\s*([\w+#.-]{0,24})/.exec(line);
+    if (fence) {
       const buf = [];
       i++;
       while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) buf.push(lines[i++]);
       i++;
-      out.push('<pre><button type="button" class="copy">Copy</button><code>' + escapeHtml(buf.join("\n")) + "</code></pre>");
+      out.push("<pre" + (fence[1] ? ' data-lang="' + escapeHtml(fence[1].toLowerCase()) + '"' : "") + '><button type="button" class="copy">Copy</button><code>' + escapeHtml(buf.join("\n")) + "</code></pre>");
       continue;
     }
     if (!line.trim()) { i++; continue; }
-    const h = /^(#{1,3})\s+(.*)$/.exec(line);
-    if (h) { out.push("<h" + h[1].length + ">" + inline(h[2]) + "</h" + h[1].length + ">"); i++; continue; }
+    const h = HEADING.exec(line);
+    if (h) { out.push("<h" + h[1].length + ">" + inline(headingText(h[2])) + "</h" + h[1].length + ">"); i++; continue; }
     if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) { out.push("<hr>"); i++; continue; }
     if (/^\s*>/.test(line)) {
       const buf = [];
@@ -365,33 +420,32 @@ function md(src) {
       out.push("<blockquote>" + md(buf.join("\n")) + "</blockquote>");
       continue;
     }
-    if (/^\s*\|.*\|\s*$/.test(line) && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}[\s:|-]*$/.test(lines[i + 1])) {
-      const cells = (row) => row.trim().replace(/^\||\|$/g, "").split("|").map((c) => inline(c.trim()));
+    if (tableAt(lines, i)) {
+      // A "|" inside `code` or written "\|" belongs to its cell.
+      const cells = (row) => {
+        const kept = [];
+        const safe = row.trim().replace(/`[^`\n]*`/g, (c) => { kept.push(c); return "\u0003" + (kept.length - 1) + "\u0003"; }).replace(/\\\|/g, "\u0004");
+        return safe.replace(/^\||\|$/g, "").split("|").map((c) => inline(c.replace(/\u0004/g, "|").replace(/\u0003(\d+)\u0003/g, (_, n) => kept[n]).trim()));
+      };
       const head = cells(line);
+      const side = lines[i + 1].trim().replace(/^\||\|$/g, "").split("|").map((c) => (/^\s*:-+:\s*$/.test(c) ? ' class="ta-c"' : /-:\s*$/.test(c) ? ' class="ta-r"' : ""));
       i += 2;
       const rows = [];
-      while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) rows.push(cells(lines[i++]));
-      out.push("<table><thead><tr>" + head.map((c) => "<th>" + c + "</th>").join("") + "</tr></thead><tbody>" +
-        rows.map((r) => "<tr>" + r.map((c) => "<td>" + c + "</td>").join("") + "</tr>").join("") + "</tbody></table>");
+      while (i < lines.length && TABLE_ROW.test(lines[i])) rows.push(cells(lines[i++]));
+      // Wide tables scroll inside their own box (reachable by keyboard) and never widen the chat.
+      out.push('<div class="table-wrap" tabindex="0" role="group" aria-label="Table"><table><thead><tr>' + head.map((c, n) => "<th" + (side[n] ?? "") + ' scope="col">' + c + "</th>").join("") + "</tr></thead><tbody>" +
+        rows.map((r) => "<tr>" + head.map((_, n) => "<td" + (side[n] ?? "") + ">" + (r[n] ?? "") + "</td>").join("") + "</tr>").join("") + "</tbody></table></div>");
       continue;
     }
-    const li = LIST.exec(line);
-    if (li) {
-      const ordered = /\d/.test(li[2]);
-      const items = [];
-      while (i < lines.length) {
-        const m = LIST.exec(lines[i]);
-        if (m && /\d/.test(m[2]) === ordered) { items.push(m[3]); i++; }
-        else if (items.length && lines[i].trim() && /^\s{2,}/.test(lines[i]) && !LIST.test(lines[i])) { items[items.length - 1] += "\n" + lines[i].trim(); i++; }
-        else break;
-      }
-      const tag = ordered ? "ol" : "ul";
-      out.push("<" + tag + ">" + items.map((t) => "<li>" + inline(t).replace(/\n/g, "<br>") + "</li>").join("") + "</" + tag + ">");
+    if (LIST.test(line)) {
+      const [html, next] = mdList(lines, i);
+      out.push(html);
+      i = next;
       continue;
     }
     const buf = [line];
     i++;
-    while (i < lines.length && lines[i].trim() && !starts(lines[i])) buf.push(lines[i++]);
+    while (i < lines.length && lines[i].trim() && !starts(lines[i]) && !tableAt(lines, i)) buf.push(lines[i++]);
     out.push("<p>" + inline(buf.join("\n")).replace(/\n/g, "<br>") + "</p>");
   }
   return out.join("");
@@ -515,7 +569,9 @@ function reactPicker(m) {
   });
   const cancel = (e) => { if (timer && (!start || e.type !== "pointermove" || Math.hypot(e.clientX - start[0], e.clientY - start[1]) > 10)) { clearTimeout(timer); timer = null; } };
   for (const ev of ["pointerup", "pointercancel", "pointermove"]) msgs.addEventListener(ev, cancel);
-  msgs.addEventListener("contextmenu", (e) => { const m = e.target.closest(".msg"); if (m && !e.target.closest("a")) { e.preventDefault(); reactPicker(m); } });
+  // With words picked, or on a code block, the right click belongs to Copy (E-2945); otherwise it opens the reactions.
+  const picked = () => { const sel = getSelection(); return Boolean(sel && !sel.isCollapsed && String(sel).trim()); };
+  msgs.addEventListener("contextmenu", (e) => { const m = e.target.closest(".msg"); if (m && !e.target.closest("a") && !picked()) { e.preventDefault(); reactPicker(m); } });
 })();
 
 /** An IMPEX message: first a live view of the work (plan, steps), then the answer typed out. */
@@ -1430,7 +1486,9 @@ function renderChips() {
 
 function greet() {
   const h = new Date().getHours();
-  $("greeting").textContent = (h < 5 ? "Still up, Michael?" : h < 12 ? "Good morning, Michael" : h < 18 ? "Good afternoon, Michael" : "Good evening, Michael");
+  const said = (h < 5 ? "Still up, Michael?" : h < 12 ? "Good morning, Michael" : h < 18 ? "Good afternoon, Michael" : "Good evening, Michael");
+  // A copy whose owner gave no name is served with "friend" in place of the name (src/shared/owner-name.ts): greet without one (E-2942).
+  $("greeting").textContent = said.replace(/, friend(\??)$/, "$1");
 }
 
 // ---------------------------------------------------------------- views
@@ -1601,7 +1659,9 @@ async function memoryImportCard(page, view) {
   card.id = "memory-import";
   const head = el("div", "row");
   const words = el("div", "grow");
-  words.append(el("h4", "", "Import from ChatGPT or Claude"), el("p", "why", "Bring over what another assistant already knows about you, so you do not have to tell IMPEX again."));
+  const importTitle = el("h4", "", "Import from ChatGPT or Claude");
+  importTitle.setAttribute("aria-level", "3"); // it stands right under the page's title
+  words.append(importTitle, el("p", "why", "Bring over what another assistant already knows about you, so you do not have to tell IMPEX again."));
   const open = el("button", "btn" + (S.bringing ? "" : " go"), S.bringing ? "Close" : "Import memory");
   open.type = "button";
   open.id = "memory-import-open";
@@ -3425,14 +3485,24 @@ renderView = async function (view) {
   back.onclick = () => show("chat");
   const bar = el("div", "tabs");
   bar.setAttribute("role", "tablist");
+  bar.setAttribute("aria-label", "Settings pages");
   for (const [v, label] of SETTINGS_PAGES) {
     const t = el("button", "tab" + (v === view ? " is-on" : ""), label);
     t.type = "button";
     t.setAttribute("role", "tab");
     t.setAttribute("aria-selected", String(v === view));
+    t.tabIndex = v === view ? 0 : -1; // one stop for Tab; the arrows move between the pages (E-2946)
     t.onclick = () => show(v);
     bar.appendChild(t);
   }
+  bar.addEventListener("keydown", (e) => {
+    const order = SETTINGS_PAGES.map(([v]) => v), i = order.indexOf(view);
+    const next = { ArrowRight: (i + 1) % order.length, ArrowLeft: (i - 1 + order.length) % order.length, Home: 0, End: order.length - 1 }[e.key];
+    if (next === undefined || e.ctrlKey || e.metaKey || e.altKey) return;
+    e.preventDefault();
+    tabsHadFocus = true;
+    show(order[next]);
+  });
   const head = el("div", "page-tabs");
   head.append(back, bar);
   const personality = page.querySelector(".personality-settings");
@@ -3451,10 +3521,17 @@ renderView = async function (view) {
     conn.append(g, go);
     page.append(conn, vaultRow());
     if (restart) page.appendChild(restart);
+    page.append(...comfortRows());
   } else {
     page.prepend(head);
   }
+  const open = bar.querySelector(".tab.is-on");
+  // On a phone the row of pages is wider than the screen: bring the open one into the row's view. Only the row moves.
+  // (scrollIntoView would also pull the whole page back up to the row at every redraw, under the reader's eyes.)
+  if (open) { const row = bar.getBoundingClientRect(), tab = open.getBoundingClientRect(); if (tab.left < row.left || tab.right > row.right) bar.scrollLeft += tab.left - row.left - (row.width - tab.width) / 2; }
+  if (tabsHadFocus) { tabsHadFocus = false; open?.focus({ preventScroll: true }); }
 };
+let tabsHadFocus = false;
 // The fixed choices, set once on the server (they are remembered there).
 (async () => {
   try {
@@ -3955,6 +4032,7 @@ new MutationObserver(() => {
     const every = input("number", { min: 5, value: 30 });
     const cron = input("text", { placeholder: "0 7 * * 1-5", spellcheck: false });
     const quiet = input("checkbox");
+    for (const [control, name] of [[what, "What should I remind you of?"], [n, "How many"], [unit, "Minutes, hours or days"], [at, "Date and time"], [time, "Time of day"], [day, "Day of the week"], [every, "Every how many minutes"], [cron, "Cron expression"]]) control.setAttribute("aria-label", name);
     const quietRow = field("Only tell me when there is something new", quiet);
     quietRow.classList.add("sf-check");
     const repeating = () => !["in", "at"].includes(when.value);
@@ -3970,13 +4048,16 @@ new MutationObserver(() => {
       quietRow.hidden = mode !== "task" || !repeating();
     };
     const kind = el("div", "seg");
-    kind.setAttribute("role", "tablist");
+    kind.setAttribute("role", "group");
+    kind.setAttribute("aria-label", "What to schedule");
     for (const [v, label] of [["reminder", "Reminder"], ["task", "Task for IMPEX"]]) {
       const b = el("button", v === mode ? "is-on" : "", label);
       b.type = "button";
+      b.setAttribute("aria-pressed", String(v === mode));
       b.onclick = () => {
         mode = v;
-        kind.querySelectorAll("button").forEach((x) => x.classList.toggle("is-on", x === b));
+        kind.querySelectorAll("button").forEach((x) => { x.classList.toggle("is-on", x === b); x.setAttribute("aria-pressed", String(x === b)); });
+        what.setAttribute("aria-label", v === "reminder" ? "What should I remind you of?" : "What should IMPEX do?");
         what.placeholder = v === "reminder" ? "What should I remind you? e.g. Stretch" : "What should IMPEX do? e.g. Brief me on my day";
         draw();
       };
@@ -4151,6 +4232,220 @@ new MutationObserver(() => {
   addEventListener("focus", check);
   addEventListener("pageshow", (event) => { if (event.persisted) check(); });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) check(); });
+})();
+
+// ---------------------------------------------------------------- keyboard and comfort (ADR-0529, 2026-12-31)
+// Everything the mouse reaches, the keyboard reaches: a palette that goes to any page, switch or conversation (Ctrl+K),
+// a few direct keys, and a list of them. On a Mac the key is Cmd.
+const MAC_KEYS = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+const MOD = MAC_KEYS ? "⌘" : "Ctrl";
+const toggleSidebar = () => $("expand").click();
+const openStatus = () => window.open("/status", desktopShell ? "_self" : "_blank");
+let showShortcuts = () => {};
+
+/** The rows at the end of Settings: text size (the desktop window), the keys, and what is set up. */
+function comfortRows() {
+  const row = (name, desc, ...controls) => {
+    const s = el("div", "set"), g = el("div", "grow"), c = el("div", "set-acts");
+    g.append(el("div", "name", name), el("div", "desc", desc));
+    c.append(...controls);
+    s.append(g, c);
+    return s;
+  };
+  const button = (label, title, go) => { const b = el("button", "btn sm", label); b.type = "button"; if (title) { b.title = title; b.setAttribute("aria-label", title); } b.onclick = go; return b; };
+  const rows = [el("h3", "", "Comfort")];
+  // The window changes the size itself (src/desktop/electron/comfort.cjs); a browser has its own zoom.
+  if (desktopShell) rows.push(row("Text size", `Everything in this window larger or smaller. Also ${MOD} with plus, minus and 0.`,
+    button("A−", "Smaller text", () => window.open("impex://zoom/out")), button("Usual", "The usual text size", () => window.open("impex://zoom/reset")), button("A+", "Larger text", () => window.open("impex://zoom/in"))));
+  // A phone or tablet without a keyboard has no use for the keys.
+  if (!matchMedia("(hover: none) and (pointer: coarse)").matches) rows.push(row("Keyboard shortcuts", `${MOD}+K goes to any page, switch or chat. The other keys are in this list.`, button("Show", "", () => showShortcuts())));
+  rows.push(row("Setup status", "What works, what is missing, and the next step for each: models, voice, connectors, the phone.", button("Open", "Open the setup status", openStatus)));
+  return rows;
+}
+
+(() => {
+  const pal = $("palette"), input = $("palette-input"), results = $("palette-results"), keys = $("shortcuts");
+  if (!pal || !keys) return;
+  $("palette-hint").textContent = MOD + " K";
+  let back = null, items = [], lastChats = [], at = 0, asked = 0, timer = 0;
+  const open = (dialog, first) => {
+    if (!dialog.hidden) return;
+    back = document.activeElement;
+    dialog.hidden = false;
+    $("app").inert = true; // Tab stays in the dialog, and a screen reader does not read the page behind it
+    first.focus();
+  };
+  const close = (dialog) => {
+    if (dialog.hidden) return;
+    dialog.hidden = true;
+    $("app").inert = false;
+    if (back?.isConnected) back.focus({ preventScroll: true });
+    back = null;
+  };
+  const shown = (id) => $(id) && !$(id).hidden;
+  const commands = () => [
+    ["New chat", MOD + "+Shift+O", () => $("new").click()],
+    ["Scheduled: reminders and tasks", "", () => show("scheduled")],
+    ["Connectors: Gmail, calendar and other accounts", "", () => show("connections")],
+    ["Settings", MOD + "+,", () => show("settings")],
+    ["Models", "", () => show("models")],
+    ["Automations", "", () => show("automations")],
+    ["Goals", "", () => show("goals")],
+    ["Workflows", "", () => show("workflows")],
+    ["Memory & skills", "", () => { S.tab = "memory"; show("knowledge"); }],
+    ["Import memory from ChatGPT or Claude", "", () => { S.tab = "memory"; S.bringing = true; show("knowledge"); }],
+    ["Businesses", "", () => document.querySelector(".nav-business")?.click()],
+    ["IMPEX's browser", "", () => $("browser-btn").click()],
+    ["Side chats", "", () => $("side-btn").click()],
+    ...(shown("dive-btn") ? [["Dive: IMPEX works on your screen", "", () => $("dive-btn").click()]] : []),
+    ...(shown("t3code-btn") ? [["T3 Code", "", () => $("t3code-btn").click()]] : []),
+    [S.ultracode ? "Turn Ultra code off" : "Turn Ultra code on", "", () => setMode("ultracode", !S.ultracode)],
+    [S.deepcode ? "Turn Deep code off" : "Turn Deep code on", "", () => setMode("deepcode", !S.deepcode)],
+    ["Show or hide the sidebar", MOD + "+B", toggleSidebar],
+    ["Setup status", "", openStatus],
+    ["Keyboard shortcuts", MOD + "+/", () => showShortcuts()],
+    ...(shown("account-nav") ? [[$("account-nav").textContent.trim() === "Log in" ? "Log in to your IMPEX account" : "Your IMPEX account", "", () => $("account-nav").click()]] : []),
+  ];
+  const draw = (chats) => {
+    const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const fits = (label) => words.every((w) => label.toLowerCase().includes(w));
+    items = [...commands().filter(([label]) => fits(label)).map(([label, key, go]) => ({ label, key, go })),
+      ...chats.map((c) => ({ label: c.title || "Untitled", chat: true, go: () => openChat(c.id, c.title) }))];
+    at = Math.min(at, Math.max(0, items.length - 1));
+    results.textContent = "";
+    let section = "";
+    items.forEach((it, i) => {
+      const name = it.chat ? "Chats" : "Go to";
+      if (name !== section) { section = name; const h = el("div", "palette-section", name); h.setAttribute("role", "presentation"); results.appendChild(h); }
+      const row = el("div", "palette-item" + (i === at ? " is-on" : ""));
+      row.id = "palette-item-" + i;
+      row.setAttribute("role", "option");
+      row.setAttribute("aria-selected", String(i === at));
+      row.append(el("span", "palette-label", it.label));
+      if (it.key) row.append(el("kbd", "", it.key));
+      row.onmousemove = () => { if (at !== i) { at = i; mark(); } };
+      row.onclick = () => run(i);
+      results.appendChild(row);
+    });
+    if (!items.length) results.appendChild(el("div", "palette-none", "Nothing by that name. Press Esc and ask IMPEX in the chat."));
+    mark();
+  };
+  const mark = () => {
+    results.querySelectorAll(".palette-item").forEach((row, i) => { row.classList.toggle("is-on", i === at); row.setAttribute("aria-selected", String(i === at)); });
+    if (items.length) { input.setAttribute("aria-activedescendant", "palette-item-" + at); $("palette-item-" + at)?.scrollIntoView({ block: "nearest" }); } else input.removeAttribute("aria-activedescendant");
+  };
+  const run = (i) => { const it = items[i]; if (!it) return; close(pal); it.go(); };
+  // The conversations that fit, asked from IMPEX (it searches what was said in them too); the newest when nothing is typed.
+  const search = () => {
+    const mine = ++asked, q = input.value.trim();
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      let chats = [];
+      try { chats = (await api("/v1/sessions?limit=7" + (q ? "&q=" + encodeURIComponent(q) : ""))).sessions || []; } catch { /* the pages and switches are still there */ }
+      if (mine === asked && !pal.hidden) draw((lastChats = chats));
+    }, q ? 160 : 0);
+  };
+  const openPalette = () => { input.value = ""; at = 0; lastChats = []; draw([]); open(pal, input); search(); };
+  input.addEventListener("input", () => { at = 0; draw(lastChats); search(); }); // the pages at once, the chats when IMPEX has answered
+  $("palette-backdrop").addEventListener("click", () => close(pal));
+
+  const KEYS = [
+    [MOD + " K", "Go to any page, switch or chat"],
+    [MOD + " Shift O", "New chat"],
+    [MOD + " ,", "Settings"],
+    [MOD + " B", "Show or hide the sidebar"],
+    ["/", "Write a message"],
+    ["Enter", "Send the message"],
+    ["Shift Enter", "A new line in the message"],
+    ["Esc", "Stop the answer, or close what is open"],
+    ["← →", "The next page of Settings, on its row of pages"],
+    ...(desktopShell ? [[MOD + " +", "Larger text"], [MOD + " −", "Smaller text"], [MOD + " 0", "The usual text size"]] : []),
+    [MOD + " /", "This list"],
+  ];
+  showShortcuts = () => {
+    const body = $("shortcuts-body");
+    body.textContent = "";
+    for (const [key, what] of KEYS) {
+      const dt = el("dt"), dd = el("dd", "", what);
+      for (const part of key.split(" ")) dt.appendChild(el("kbd", "", part));
+      body.append(dt, dd);
+    }
+    close(pal);
+    open(keys, $("shortcuts-close"));
+  };
+  $("shortcuts-close").addEventListener("click", () => close(keys));
+  $("shortcuts-backdrop").addEventListener("click", () => close(keys));
+
+  // First in line (capture): a dialog that is open takes Esc, so the answer that is being written is not stopped by it.
+  addEventListener("keydown", (e) => {
+    const mod = MAC_KEYS ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+    const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    // IMPEX asked for the sign-in while a dialog was open (the window looks at IMPEX every few seconds): the card lies over it
+    // and its Tab and Enter are the card's.
+    if (document.querySelector(".login")) { pal.hidden = keys.hidden = true; return; }
+    const dialog = !pal.hidden ? pal : !keys.hidden ? keys : null;
+    if (dialog) {
+      if (key === "Escape" || (mod && key === "k")) { e.preventDefault(); e.stopImmediatePropagation(); close(dialog); return; }
+      if (key === "Tab") { // two things at most can hold the focus in either dialog
+        const stops = [...dialog.querySelectorAll("input, button")];
+        const next = stops[(stops.indexOf(document.activeElement) + (e.shiftKey ? -1 : 1) + stops.length) % stops.length];
+        e.preventDefault();
+        next?.focus();
+        return;
+      }
+      if (dialog === pal && !e.isComposing) {
+        const move = { ArrowDown: 1, ArrowUp: -1 }[key];
+        if (move && items.length) { e.preventDefault(); at = (at + move + items.length) % items.length; mark(); }
+        else if (key === "Home" && e.ctrlKey) { e.preventDefault(); at = 0; mark(); }
+        else if (key === "Enter") { e.preventDefault(); e.stopImmediatePropagation(); run(at); }
+      }
+      return;
+    }
+    // Not while another program's page is being typed into (IMPEX's browser), a sign-in is open, or a menu is.
+    if (e.altKey || e.isComposing || e.defaultPrevented || !$("menu-sheet").hidden || document.querySelector(".login, .login-card, .account-card") || e.target.closest?.("#browser, [aria-modal='true']")) return;
+    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName ?? "") || e.target.isContentEditable;
+    if (mod && !e.shiftKey && key === "k") { e.preventDefault(); openPalette(); }
+    else if (mod && e.shiftKey && key === "o") { e.preventDefault(); $("new").click(); }
+    else if (mod && !e.shiftKey && key === ",") { e.preventDefault(); show("settings"); }
+    else if (mod && !e.shiftKey && key === "b") { e.preventDefault(); toggleSidebar(); }
+    else if (mod && key === "/") { e.preventDefault(); showShortcuts(); }
+    else if (!mod && !typing && key === "/" && !e.target.closest?.("#sidechats")) { e.preventDefault(); if (S.view !== "chat") show("chat"); box.focus(); }
+  }, true);
+})();
+
+// ---------------------------------------------------------------- first start (ADR-0530)
+// A new copy opens on an empty chat and a row of three example questions: nothing said what else there is. Until the
+// first conversation exists, the empty chat shows where the things are that people ask for first. Closed once, it stays closed.
+(async () => {
+  if (store.get("impex.welcomed")) return;
+  let chats;
+  try { chats = (await api("/v1/sessions?limit=1")).sessions; } catch { return; }
+  if (!Array.isArray(chats) || chats.length) { store.set("impex.welcomed", "1"); return; } // somebody who has used IMPEX needs no tour
+  const card = el("section", "welcome");
+  card.id = "welcome";
+  card.setAttribute("aria-label", "Getting started");
+  const head = el("div", "welcome-head"), done = el("button", "welcome-done", "Got it");
+  done.type = "button";
+  done.onclick = () => { store.set("impex.welcomed", "1"); card.remove(); box.focus({ preventScroll: true }); };
+  head.append(el("h3", "", "IMPEX does the work, not only the talking"), done);
+  const grid = el("div", "welcome-grid");
+  const tile = (title, text, go) => {
+    const b = el("button", "welcome-tile");
+    b.type = "button";
+    b.append(el("b", "", title), el("span", "", text));
+    b.onclick = go;
+    grid.appendChild(b);
+  };
+  const ask = (text) => () => { box.value = text; grow(); syncComposer(); box.focus(); };
+  tile("Ask for a result", "“Research the three best options and put them in a table.” It plans, does the steps and checks them.", ask("Research the three best project management tools for a five-person team and compare them in a table."));
+  tile("Connect your accounts", "Gmail, calendar, Drive and more, so it can read, draft and schedule for you.", () => show("connections"));
+  if (shown_("dive-btn")) tile("Let it use your screen", "Dive sees the window you are in and clicks and types for you while you watch.", () => $("dive-btn").click());
+  tile("Set a reminder or a daily task", "“Every weekday at 8, brief me on my day.” It runs by itself.", () => show("scheduled"));
+  tile("Bring what ChatGPT or Claude knows", "Import your memory from another assistant instead of starting over.", () => { S.tab = "memory"; S.bringing = true; show("knowledge"); });
+  tile("Make it faster, still free", "It works without a key. With a free key of your own it answers sooner and waits less.", () => show("models"));
+  card.append(head, grid);
+  $("chips").after(card);
+  function shown_(id) { return $(id) && !$(id).hidden; }
 })();
 
 // Last line of the app (2026-12-09, E-170): every button is wired. src/http/ui-check.ts waits for this mark before it

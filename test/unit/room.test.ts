@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { documentText } from "../../src/public/media.ts";
 import { inTurn, ROOM_WAIT, SLOW_FILE } from "../../src/shared/convert.ts";
-import { MEMORY_SETTINGS, ownMemory, roomBeside, SMALL_FLAGS, tidyUp } from "../../src/shared/room.ts";
+import { givesBackWhenIdle, MEMORY_SETTINGS, ownMemory, roomBeside, SMALL_FLAGS, tidyUp } from "../../src/shared/room.ts";
 import { zipStore } from "./zip-helper.ts";
 
 const MB = 1024 * 1024;
@@ -117,4 +117,50 @@ test("E-2244: slow files do not keep the places in which texts are answered: the
   assert.deepEqual(ended.slice(7), [0, 1, 2, 3, 4].map((i) => `read ${i}`), "in their order");
   await assert.rejects(inTurn(async () => { throw new Error("broken"); }), /broken/);
   assert.deepEqual(await Promise.all(Array.from({ length: 13 }, (_, i) => quick(i))), [...Array(12).keys(), undefined], "one was quick: twelve again");
+});
+
+test("E-2983: memory goes back only when nothing runs, after a quiet while, and only when there is something to give back", () => {
+  let busy = true, young = 128 * MB, at = 0, tidied = 0, cpu = 0;
+  const idle = givesBackWhenIdle({ busy: () => busy, young: () => young, now: () => at, cpu: () => cpu, tidy: () => { tidied++; young = 1 * MB; }, everyMs: 3_600_000 });
+  try {
+    at = 60_000;
+    assert.equal(idle.look(), false, "a job runs");
+    busy = false; at = 70_000;
+    assert.equal(idle.look(), false, "the job ended ten seconds ago: the next one may follow at once");
+    at = 101_000;
+    assert.equal(idle.look(), true);
+    assert.equal(idle.look(), false, "nothing is left to give back");
+    assert.equal(tidied, 1);
+    busy = true; young = 128 * MB; at = 200_000; idle.look(); // the next job
+    busy = false; at = 231_000;
+    assert.equal(idle.look(), true, "and again after each job");
+    // A file comes in, a film is cut: no job is counted, but the processor works. Nothing may stand still for it then.
+    young = 128 * MB; at = 331_000; cpu += 30_000 * 0.2;
+    assert.equal(idle.look(), false, "a fifth of the time at work is not rest");
+    at = 362_000; cpu += 100;
+    assert.equal(idle.look(), true, "half a minute after that work ended");
+    young = 64 * MB; at = 400_000;
+    const failing = givesBackWhenIdle({ busy: () => false, young: () => young, now: () => at, cpu: () => 0, quietMs: 0, tidy: () => { throw new Error("no gc here"); }, everyMs: 3_600_000 });
+    assert.equal(failing.look(), false, "a computer where it cannot be done goes on as before");
+    failing.stop();
+  } finally { idle.stop(); }
+});
+
+test("E-2983: for real: the room V8 took for new things under work is given back", () => {
+  // In a process of its own: the test runner's own memory is not this test's to measure.
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", `
+    import { tidyUp, youngRoom } from ${JSON.stringify(room)};
+    let junk = [];
+    for (let round = 0; round < 40; round++) { junk = []; for (let i = 0; i < 100000; i++) junk.push({ i, s: "x".repeat(40) + i }); }
+    junk = null;
+    const before = youngRoom(), rssBefore = process.memoryUsage().rss;
+    tidyUp("back");
+    console.log(JSON.stringify({ before, after: youngRoom(), rssBefore, rssAfter: process.memoryUsage().rss }));
+  `], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  const m = JSON.parse(r.stdout) as { before: number; after: number; rssBefore: number; rssAfter: number };
+  assert.ok(m.before >= 8 * MB, `work makes the room grow (${Math.round(m.before / MB)} MB)`);
+  assert.ok(m.after <= 2 * MB, `and it is small again afterwards (${Math.round(m.after / MB)} MB)`);
+  assert.ok(m.rssAfter < m.rssBefore, `the process itself is smaller: ${Math.round(m.rssBefore / MB)} MB before, ${Math.round(m.rssAfter / MB)} after`);
+  console.error(`young room ${Math.round(m.before / MB)} -> ${Math.round(m.after / MB)} MB, process ${Math.round(m.rssBefore / MB)} -> ${Math.round(m.rssAfter / MB)} MB`);
 });

@@ -64,4 +64,33 @@ button, input, textarea { font: inherit; }
 .download-button { display:inline-flex; align-items:center; gap:.55rem; border:1px solid var(--accent); border-radius:999px; padding:.65rem 1.3rem; color:var(--accent); font-weight:750; text-decoration:none; }
 .download-button:hover { background:#e9f3cf; }
 .download .fine { margin:.6rem 0 0; }
-.download .fine + .download-button { margin-top:1.3rem; }
+.get + .get { margin-top:1.3rem; }
+
+/* The visitor's own system first and filled; the others fold away below it (E-2950). */
+.get.is-yours .download-button, .again .download-button { background:var(--accent); color:#fff; padding:.8rem 1.6rem; font-size:1.05rem; }
+.get.is-yours .download-button:hover, .again .download-button:hover { background:#263819; }
+.others { margin-top:1.3rem; }
+.others > summary, .help > summary { cursor:pointer; color:var(--accent); font-weight:650; font-size:.92rem; width:fit-content; padding:.35rem 0; }
+.others[open] > summary { margin-bottom:.9rem; }
+.help { margin-top:.35rem; }
+.help .fine { margin-top:.2rem; }
+.phone-note { padding:.8rem 1rem; background:var(--panel); border:1px solid var(--edge); border-radius:12px; margin:0 0 1.2rem !important; color:var(--text); }
+.link-button { border:0; background:none; padding:0; color:var(--accent); font-weight:650; text-decoration:underline; cursor:pointer; }
+/* Closed sign-ups are a footnote under the downloads, not the first thing said. */
+.hero-copy { display:flex; flex-direction:column; align-items:flex-start; }
+.hero-copy > * { min-width:0; }
+.availability:not(.is-open) { order:9; margin:1.6rem 0 0; font-weight:400; font-size:.88rem; color:var(--dim); }
+
+.what { padding-block:4.5rem 4rem; border-top:1px solid var(--edge); }
+.what h2 { margin:0 0 2.2rem; font:normal clamp(2.2rem,4.6vw,3.6rem)/1.02 Georgia,serif; letter-spacing:-.035em; max-width:18ch; }
+.what h2 em { font-weight:normal; }
+.window { margin:0; border-radius:14px; overflow:hidden; background:#171717; border:1px solid #2c2c2a; box-shadow:0 30px 60px -30px #2a2c2380, 0 6px 16px -8px #2a2c2340; }
+.window img { display:block; width:100%; height:auto; }
+.does { list-style:none; padding:0; margin:2.6rem 0 0; display:grid; grid-template-columns:repeat(3,1fr); gap:1.8rem 2.2rem; }
+.does h3 { margin:0 0 .3rem; font-size:1.02rem; font-weight:750; }
+.does p { margin:0; color:var(--dim); font-size:.96rem; }
+.again { margin:2.8rem 0 0; }
+.site-footer { display:flex; gap:1.6rem; flex-wrap:wrap; padding-block:1.6rem 2.4rem; border-top:1px solid var(--edge); font-size:.9rem; }
+@media(max-width:60rem) { .does { grid-template-columns:repeat(2,1fr); } }
+@media(max-width:34rem) { .does { grid-template-columns:1fr; gap:1.3rem; } .what { padding-block:3rem; } }
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior:smooth; } }

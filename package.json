@@ -8,6 +8,7 @@
     "node": ">=24"
   },
   "scripts": {
+    "postinstall": "node -e \"if(process.env.ELECTRON_SKIP_BINARY_DOWNLOAD)process.exit(0);try{require.resolve('electron/install.js')}catch{process.exit(0)};require('electron/install.js')\"",
     "start": "node src/cli/index.ts",
     "agent": "node src/cli/agent.ts",
     "engineering": "node src/cli/engineering.ts",
@@ -58,6 +59,7 @@
     "eval:everyday:more:live": "node --import ./test/temp-sandbox.ts evals/everyday-more-live.ts",
     "eval:work:live": "node --import ./test/temp-sandbox.ts evals/work-live.ts",
     "eval:learning:live": "node --import ./test/temp-sandbox.ts evals/learning-live.ts",
+    "eval:smart:live": "node --import ./test/temp-sandbox.ts evals/smart-live.ts",
     "eval:coding:live": "node --import ./test/temp-sandbox.ts evals/coding-live.ts",
     "eval:business:readout": "node evals/business-readout.ts",
     "benchmark": "node --import ./test/temp-sandbox.ts evals/benchmark/run.ts",
@@ -75,7 +77,7 @@
   },
   "devDependencies": {
     "@types/node": "^24.19.2",
-    "electron": "^33.4.11",
+    "electron": "45.8.2",
     "typescript": "^7.0.2"
   }
 }

@@ -16,6 +16,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { createAddress, createSettings } = require("./address.cjs");
 const { watchFolder } = require("./changes.cjs");
+const { createComfort } = require("./comfort.cjs");
 const { installedAt, homeOf, NEWER } = require("./installed.cjs");
 const { createKeeper, createOutput, helperAtWork, nodeProgram } = require("./keeper.cjs");
 const { createDive } = require("./dive/dive.cjs");
@@ -75,6 +76,8 @@ function openAgain(wake) {
   if (!wake && win && !win.isDestroyed() && atImpex(win.webContents.getURL())) win.webContents.reloadIgnoringCache();
 }
 const atImpex = (url) => address.owns(url);
+// A right click, the window's place and text size (ADR-0528).
+const comfort = createComfort({ electron: require("electron"), file: path.join(app.getPath("userData"), "window-place.json"), own: atImpex });
 
 /** Start IMPEX. It runs on by itself when this app quits. */
 function startImpex() {
@@ -161,8 +164,9 @@ function waitingPage(text) {
 const startsHidden = () => process.argv.includes("--hidden") || (Boolean(MAC) && app.getLoginItemSettings().wasOpenedAtLogin);
 
 function createWindow(wake) {
+  const { maximized, ...at } = comfort.place(); // where it was closed, as large as it was
   win = new BrowserWindow({
-    width: 1180, height: 820, minWidth: 380, minHeight: 500,
+    ...at, minWidth: 380, minHeight: 500,
     title: "IMPEX", icon: ICON, backgroundColor: WINDOW_BACKGROUND, autoHideMenuBar: true, show: false,
     webPreferences: { contextIsolation: true, sandbox: true, spellcheck: true, backgroundThrottling: false },
   });
@@ -183,7 +187,9 @@ function createWindow(wake) {
     { label: "Quit IMPEX", accelerator: "Ctrl+Q", click: () => handOver("--end") },
   ] }]));
   else if (process.platform !== "darwin") win.removeMenu(); // a Mac has one menu for the app, with copy and paste in it
-  win.once("ready-to-show", () => { if (!startsHidden()) win.show(); });
+  // Maximizing shows a window: one that starts hidden is made large when it is first opened.
+  win.once("ready-to-show", () => { if (startsHidden()) { if (maximized) win.once("show", () => win.maximize()); } else { if (maximized) win.maximize(); win.show(); } });
+  comfort.remember(win);
   win.on("close", (e) => { if (!quitting) { e.preventDefault(); win.hide(); } });
   win.on("session-end", () => { quitting = true; keeper.stop(); }); // Windows is shutting down: IMPEX is not started again on the way
   // The app's page could not be loaded (IMPEX is gone or restarting): the waiting page says so, and the keeper goes on.
@@ -381,7 +387,9 @@ const atLogin = () => (process.platform === "darwin" ? {} : INSTALLED ? { path: 
 // also in one that such a page opened (E-1766).
 app.on("web-contents-created", (_e, page) => {
   if (t3code.mine(page)) return t3code.guard(page); // T3 Code's pages stay at T3 Code's own address
+  comfort.serve(page);
   page.setWindowOpenHandler(({ url }) => {
+    if (comfort.zoomLink(page, url)) return { action: "deny" }; // the text size buttons in Settings
     if (url === DIVE_LINK && atImpex(page.getURL())) { dive.toggle(); return { action: "deny" }; }
     if (url === T3CODE_LINK && atImpex(page.getURL())) { t3code.open(); return { action: "deny" }; }
     if (atImpex(url)) return { action: "allow", overrideBrowserWindowOptions: { icon: ICON, autoHideMenuBar: true, backgroundColor: WINDOW_BACKGROUND } };
