@@ -24,13 +24,13 @@ Format:
 - Verified: every GitHub check green on 0199ddaa and on 141474e9 (check on Linux and Windows, window, Dive on four machines, phone, browser, the install tries).
   Here on 0199ddaa: `npm test` with 8,397 tests (8,374 pass, 0 fail, 23 skipped), the seven offline evals of `npm run check` and the typecheck, all green. The three reviewers' yes for exactly these commits. Pretend models and phones, unless a part's own entry says otherwise.
   Live by the builders on the joined commits, one run each: made-up users on the public line, 184 of 189 checks (0199ddaa, free models); Dive on the real practice test with Electron 45.8.2 on the owner's PC (141474e9): all 80 answered after 167 s, handed in by itself after 179 s, 79 of 80 counted from the chosen answers, simulated hands.
-- Not verified when this was written: the move itself (what was seen afterwards is in `STATUS.md` and on PR 530); the voice on a real phone; a person's Windows
-  or Mac window; Dive's gain over more than one run, and the real mouse.
+- Seen after the merge (3780dda9, 04:51 UTC): the server's updater took it on its first run (updater 04:53; owner 05:00, away 74.7 s; line 05:07, the broker away 8.4 s and the line 29.0 s); all units 0 restarts, health 200, unsigned webhook 400, 0 error lines. The PC: checkout at 3780dda9, Electron 45.8.2, health 200 after 18 s, no error line. Download `pc-v1.0.291` from 141474e9: its package equals the manifest's checksum, every source file in it equals the commit. The page's picture from outside after the Caddy step of 05:10 (E-2954). The speed thread's numbers: rows E-2980, E-2981, E-2983.
+- Not verified: the voice on a real phone (the live broker answered one made-up sentence with a voice); a person's Windows or Mac window; Dive's gain over more than one run, and the real mouse.
 - Traps: push nothing on top of a release commit while its `check` runs: the run is cancelled (one per branch) and the updater waits for it for good. A joined
   branch and the go-live commit go up in ONE push, so that the joined commit keeps the checks of its own pull request. The red `dive (macos-15-intel)` on
-  5602e632 was the check, not Dive (E-3008). After an Electron change the PC checkout needs `npm ci` once, with the window closed.
+  5602e632 was the check, not Dive (E-3008). After an Electron change the PC checkout needs `npm ci --include=dev` once, with the window closed: plain `npm ci` in a shell with `NODE_ENV=production` took Electron away that night and IMPEX on the PC was away four and a half minutes (E-3020).
 - Open: E-3008 (that check); E-2979 ("forget all of that" on the public number can leave a note worded unlike the list, found with made-up users on the
-  joined commit). By hand after the line has moved: `/app-window.jpg` into the server's Caddy list (E-2954).
+  joined commit); E-2988 (the copy of `src` one minute after a start holds the loop); E-3020 (no check notices a PC checkout without Electron).
 
 ## 2026-12-31: Faster start, less memory at rest, one Electron, the updater's retry (Claude Code, branch claude/project-thread-b6h2yu; E-2980..E-2985, E-2876, ADR-0534)
 - Changed: `src/cli/boot.ts`, `src/app.ts` (`toolsComing`: the interfaces start before the tool servers answered; a job waits for them, 15 s at most);
