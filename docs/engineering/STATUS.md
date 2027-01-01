@@ -35,6 +35,8 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
   questions 45 right and clean before E-2900..E-2903 and 52 after; 20 written after the fixes 19. Memory 2 of 5 (two of the three need a model that keeps data private,
   which a setup without a key does not have). Of the 7 gained, 4 rest on a repair, 1 on a repaired check, 2 on that run's models. After the independent review's
   patch (E-2906..E-2909) 13 of them again: 10 right and clean; two told messages were still looked up, one code question built a project. `docs/evals/smart-live-2026-12-31.md`.
+  E-2911 and E-2912 repaired 2027-01-01 (PR 548, with the independent review's cures), live on the same models: the Celsius question right in 18 of 22 runs
+  (before 0 of 2), seven more wish questions 7 of 7 twice; 13 small code questions five times, 64 of 65 right and no project built. `docs/evals/smart-live-2027-01-01.md`.
 
 ## Acceptance tests and capability inventory (mocked run of 2026-12-23; the live column from the PC's runs)
 - `npm run acceptance`: the owner's 15 end-to-end tests: 4 passing mocked (8, 11, 13, 14), 10 partial (1, 2, 3, 4, 5, 6, 7, 9, 10, 12), 1 pending (15). None is

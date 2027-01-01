@@ -51,6 +51,8 @@ Right in this run as before: the riddle (5 s), the Moon (6 s), the correction, t
 plate, the told job and the told move. Log: `cure-live-1.log` beside the other logs.
 
 ## Still wrong
+E-2911 and E-2912 were repaired on 2027-01-01: `smart-live-2027-01-01.md`.
+
 - **Memory, 2 of 5.** Two of the three misses are the container's, not the code's: `birthday` answers "March 9" and is marked
   unfinished because the birthday list is held when no model that keeps data private can answer (no key here; the owner's PC has
   keys). `trip-nights` answered "9 nights" and "45" right, but in the measured run a model still searched for the told hotel, and

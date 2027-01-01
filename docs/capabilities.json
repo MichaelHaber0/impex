@@ -929,17 +929,26 @@
    "name": "Adaptive preferences and per-request notes (ADR-0135)",
    "status": "partially-verified",
    "paths": [
-    "src/memory/learn.ts"
+    "src/memory/learn.ts",
+    "src/shared/preference-reader.ts",
+    "src/shared/unit-wish.ts"
    ],
    "checks": {
     "suites": [
      "eval:adaptive"
     ],
     "units": [
-     "test/unit/adaptive-memory.test.ts"
+     "test/unit/adaptive-memory.test.ts",
+     "test/unit/smart-chat-e2911.test.ts",
+     "test/unit/smart-chat-e2911-review.test.ts"
     ]
    },
-   "gaps": "Whether a real model follows the learned style is not measured."
+   "issues": [
+    "E-2913",
+    "E-2914",
+    "E-2915"
+   ],
+   "gaps": "Live on free keyless models only for a unit: the Celsius question right in 18 of 22 runs, seven more wish questions 7 of 7 twice (docs/evals/smart-live-2027-01-01.md). Whether a real model follows the other learned styles is not measured; a standing wish that is no unit rests on a model's own note (E-2913)."
   },
   {
    "id": "earlier-talk",

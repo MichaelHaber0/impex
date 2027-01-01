@@ -2,15 +2,24 @@ import { linkLines } from "./links.ts";
 import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
 import { holdPrivate, keptPrivate, taskHoldsPrivate } from "../models/private-data.ts";
+import { ownerNames } from "../shared/owner.ts";
 import { heldThenNear } from "../shared/recall.ts";
+import { noteOnWish } from "../shared/unit-wish.ts";
 import { MEMORY_KINDS, type MemoryItem, type MemoryStore } from "./store.ts";
 import { FROM_OUTSIDE, type TalkMemory } from "./talk.ts";
 import { MEMORY_TOPICS, doubts } from "./topics.ts";
 
 export const MEMORY_TOOL_NAMES = ["remember", "forget"] as const; // reversible: granted by default
 
-export function memoryTools(store: MemoryStore, semantic?: (query: string, items: MemoryItem[], signal: AbortSignal) => Promise<MemoryItem[]>, options: { crossProject?: () => boolean; talk?: TalkMemory; privateOpen?: () => boolean } = {}): Tool<any>[] {
+export function memoryTools(store: MemoryStore, semantic?: (query: string, items: MemoryItem[], signal: AbortSignal) => Promise<MemoryItem[]>, options: { crossProject?: () => boolean; talk?: TalkMemory; privateOpen?: () => boolean; /** The note holds what his newest message said (learn.ts). */ justSaid?: (id: string) => boolean } = {}): Tool<any>[] {
   const { talk } = options;
+  /**
+   * E-2916: the unit Michael asked for, as IMPEX read it from his own words: held against every answer as long as this note stands, and not among
+   * the notes a prompt shows by their id. So a note about his units says here what it means for that wish.
+   */
+  const unitWishes = () => store.current().filter((m) => m.dim === "units" && m.value && m.source === "owner" && (m.confidence ?? "confirmed") === "confirmed");
+  const stillHeld = (notes: readonly MemoryItem[]) => notes.map((m) => ` His own wish [${m.id}] "${m.text}" still holds for every answer; only if he took it back, forget that one too.`).join("");
+  const outdated = (notes: readonly MemoryItem[]) => notes.length ? ` It replaces the older note${notes.length > 1 ? "s" : ""} ${notes.map((m) => `[${m.id}] "${m.text}"`).join(", ")}, now marked outdated; if both are true, save the older one again.` : "";
   const rememberInput = z
     .object({
       text: z.string().trim().min(3).max(500).describe("One self-contained fact, preference or standing instruction, written in third person about Michael."),
@@ -34,14 +43,24 @@ export function memoryTools(store: MemoryStore, semantic?: (query: string, items
     input: rememberInput,
     async run({ text, kind, replaces, topic, expires_in_days }, ctx) {
       const expiresAt = expires_in_days ? new Date(ctx.now() + expires_in_days * 86_400_000).toISOString() : undefined;
-      if (replaces) {
-        const item = store.update(replaces, text, kind, keptPrivate(text).private === true, expiresAt || topic ? { ...(expiresAt ? { expiresAt } : {}), ...(topic ? { topic } : {}) } : undefined);
+      // E-2916: a rewritten note is only its text (store.update), so a free model that "saved" his unit wish again over it switched the check of
+      // every later answer off without a word. While its text still says the wish, his note stays and the model's words are a note of their
+      // own; so they are in the turn he said it, whatever words repeat it. Any other text corrects the note, as for every other one: he may
+      // have taken the wish back in words that only the model understood. So does a text that ends it on any other note, or on a new one.
+      const wishes = unitWishes(), says = new Map(wishes.map((m) => [m.id, noteOnWish(text, m.value!, ownerNames())])), others = wishes.filter((m) => m.id !== replaces);
+      const over = others.filter((m) => says.get(m.id) === "over"), unclear = stillHeld(others.filter((m) => says.get(m.id) === "unclear"));
+      const his = wishes.find((m) => m.id === replaces && (says.get(m.id) === "same" || (says.get(m.id) !== "over" && options.justSaid?.(m.id))));
+      const extra = { ...(expiresAt ? { expiresAt } : {}), ...(topic ? { topic } : {}), ...(over.length ? { retires: over.map((m) => m.id) } : {}) };
+      if (replaces && !his) {
+        const item = store.update(replaces, text, kind, keptPrivate(text).private === true, extra);
         if (!item) throw new Error(`No memory with id ${replaces}.`);
-        return `Updated [${item.id}]: ${item.text}`;
+        return `Updated [${item.id}]: ${item.text}${outdated(over)}${unclear}`;
       }
-      const { item, created, replaced } = store.add(text, kind ?? "fact", { source: "model", ...keptPrivate(text), ...(expiresAt ? { expiresAt } : {}), ...(topic ? { topic } : {}) });
-      const retired = replaced.length ? ` It replaces the older note${replaced.length > 1 ? "s" : ""} ${replaced.map((m) => `[${m.id}] "${m.text}"`).join(", ")}, now marked outdated; if both are true, save the older one again.` : "";
-      return created ? `Remembered [${item.id}]: ${item.text}${retired}` : `Already remembered as [${item.id}].`;
+      const { item, created, replaced } = store.add(text, kind ?? his?.kind ?? "fact", { source: "model", ...keptPrivate(text), ...extra });
+      const stays = his && !replaced.some((m) => m.id === his.id) ? ` [${his.id}] stays as it is: IMPEX read it from Michael's own words.` : "";
+      if (created) return `Remembered [${item.id}]: ${item.text}${outdated(replaced)}${stays}${unclear}`;
+      if (over.length) store.update(item.id, item.text, undefined, false, extra); // an old note, said again after the wish it ends
+      return `Already remembered as [${item.id}].${outdated(over)}${unclear}`;
     },
   };
 
@@ -112,8 +131,8 @@ export function memoryTools(store: MemoryStore, semantic?: (query: string, items
       }
       const item = store.get(id);
       if (!store.remove(id)) throw new Error(`No memory with id ${id}.`);
-      const also = talk?.forgetLike(item?.text ?? "") ?? 0;
-      return `Forgot [${id}]: ${item?.text ?? ""}${also ? ` (${also} earlier message${also > 1 ? "s" : ""} that said it ${also > 1 ? "are" : "is"} not recalled any more either)` : ""}`;
+      const also = talk?.forgetLike(item?.text ?? "") ?? 0, wish = stillHeld(unitWishes().filter((m) => noteOnWish(item?.text ?? "", m.value!, ownerNames()) === "same"));
+      return `Forgot [${id}]: ${item?.text ?? ""}${wish}${also ? ` (${also} earlier message${also > 1 ? "s" : ""} that said it ${also > 1 ? "are" : "is"} not recalled any more either)` : ""}`;
     },
   };
 

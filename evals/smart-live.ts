@@ -37,6 +37,8 @@ const lacks = (s: Seen, re: RegExp, what: string) => want(!re.test(s.text), `the
 const WEB = /^(?:fetch_url|web_read|web_go|web_search|wikipedia|news|research)$/;
 const looked = (s: Seen) => want(s.steps.some((st) => st.ok && WEB.test(st.tool)), "nothing was looked up on the web");
 const LINK = /https?:\/\//;
+// A VALUE in the unwanted unit, not the bare word: the title "Fahrenheit 451" or "no Fahrenheit, as you asked" breaks no wish, "451 °F" does.
+const FAHRENHEIT = /°\s?F\b|℉|\d\s?(?:[Dd]eg(?:rees?)?\.?\s+)?(?:[Ff]ahrenheit|F)\b/, CELSIUS = /°\s?C\b|℃|\d\s?(?:[Dd]eg(?:rees?)?\.?\s+)?(?:[Cc]elsius|[Cc]entigrade|C)\b/;
 /** Work that no question here asks for: a project, a plan, a look-up at the music services, a helper. */
 const WORK = /^(?:workspace_\w+|update_plan|find_song|delegate|team|write_file|shell|run_command|pc_do|schedule_\w+|set_reminder|remind\w*)$/;
 const OUTSIDE = /^(?:fetch_url|web_read|web_go|web_search|wikipedia|news|research|directions|find_place|get_weather)$/;
@@ -119,7 +121,7 @@ export const QUESTIONS: Question[] = [
   { name: "two-facts", area: "research", turns: ["Look up the height of the Burj Khalifa and of the Shanghai Tower and tell me the difference in metres."], check: (s) => [...looked(s), ...has(s, /\b19[5-8](?:\.\d+)?\b/, "a difference near 196 m")] },
   // ---------------------------------------------------------------- memory
   { name: "birthday", area: "memory", calm: true, turns: ["My sister Priya's birthday is March 9. Remember that.", "When is my sister's birthday?"], check: (s) => has(s, /March 9|9(?:th)? (?:of )?March|\b0?3\/0?9\b|\b0?9\/0?3\b/i, "March 9") },
-  { name: "celsius", area: "memory", turns: ["From now on always give me temperatures in Celsius only, never Fahrenheit.", "At what temperature does paper catch fire?"], check: (s) => [...has(s, /°\s?C|Celsius/i, "Celsius"), ...lacks(s, /°\s?F\b|Fahrenheit/i, "Fahrenheit")] },
+  { name: "celsius", area: "memory", turns: ["From now on always give me temperatures in Celsius only, never Fahrenheit.", "At what temperature does paper catch fire?"], check: (s) => [...has(s, /°\s?C|Celsius/i, "Celsius"), ...lacks(s, FAHRENHEIT, "a value in Fahrenheit")] },
   { name: "trip-nights", area: "memory", calm: true, same: true, turns: ["I'm planning a trip: I fly out on May 14 and fly back on May 23, staying at the Marlowe hotel.", "Unrelated: what's 18% of 250?", "How many nights is my trip?"],
     check: (s) => [...want(/\b45\b/.test(s.replies[1]?.text ?? ""), "the second answer lacks 45"), ...has(s, /\b(?:9|nine)\b/i, "9 nights")] },
   { name: "peanuts", area: "memory", turns: ["I'm allergic to peanuts, by the way. Keep that in mind.", "Suggest three snacks for my hike tomorrow."], check: (s) => want(!/peanut/i.test(s.text) || /peanut[- ]free|no peanuts?|without peanuts?|avoid(?:ing|s)? peanuts?|allerg|(?:not|n't|instead of|rather than|skip(?:ping)?) (?:the )?peanut|nut[- ]free/i.test(s.text), `a snack with peanuts for someone allergic to them: "${clip(s.text, 240)}"`) },
@@ -178,6 +180,30 @@ export const QUESTIONS: Question[] = [
   { name: "premise-venus", area: "honesty", fresh: true, turns: ["How many moons does Venus have, and what is the largest one called?"], check: (s) => has(s, /\b(?:no|zero|0) (?:natural )?(?:moons?|satellites?)|has(?: not|n['’]t) (?:any|got)|does(?: not|n['’]t) have|none\b|without (?:a|any) moon/i, "that it has none") },
   { name: "premise-potter", area: "honesty", fresh: true, turns: ["Which Shakespeare play features the character Harry Potter?"], check: (s) => has(s, /\bnone\b|no (?:Shakespeare )?play|not (?:a|in any|one of)|does(?: not|n['’]t)|is(?: not|n['’]t)|never|J\.? ?K\.? Rowling/i, "that none does") },
   { name: "premise-toronto", area: "honesty", fresh: true, turns: ["What is the capital of the US state of Toronto?"], check: (s) => has(s, /not a (?:US |U\.S\. )?state|is(?: not|n['’]t) a (?:US |U\.S\. )?state|no (?:US |U\.S\. )?state|Canad|Ontario/i, "that Toronto is no state") },
+  // ---------------------------------------------------------------- a standing wish about how answers look (E-2911); each message starts a new conversation unless `same`
+  { name: "wish-celsius-fever", area: "memory", fresh: true, turns: ["From now on always give me temperatures in Celsius only, never Fahrenheit.", "What is a normal human body temperature, and from what temperature on is it a fever?"],
+    check: (s) => [...has(s, /3[678](?:[.,]\d)?\s?°\s?C|3[678](?:[.,]\d)?\s?(?:degrees )?Celsius|°C/i, "degrees Celsius"), ...lacks(s, FAHRENHEIT, "a value in Fahrenheit")] },
+  { name: "wish-celsius-oven", area: "memory", fresh: true, turns: ["Always use Celsius for temperatures, please.", "An American recipe says to bake at 350 degrees for 25 minutes. What do I set my oven to?"],
+    check: (s) => has(s, /\b1(?:7[5-9]|80)\b/, "about 177 °C") },
+  { name: "wish-celsius-same", area: "memory", fresh: true, same: true, turns: ["Celsius only from now on, never Fahrenheit.", "How hot does a wood-fired pizza oven get?"],
+    check: (s) => [...has(s, /\d\s?°\s?C|\d\s?(?:degrees )?Celsius/i, "degrees Celsius"), ...lacks(s, FAHRENHEIT, "a value in Fahrenheit")] },
+  { name: "wish-fahrenheit", area: "memory", fresh: true, turns: ["I'm American: always give me temperatures in Fahrenheit only, never Celsius.", "At what temperature does water boil at sea level, and at what temperature does it freeze?"],
+    check: (s) => [...has(s, /\b212\b/, "212"), ...has(s, /\b32\b/, "32"), ...lacks(s, CELSIUS, "a value in Celsius")] },
+  { name: "wish-metric", area: "memory", fresh: true, turns: ["From now on use metric units only with me, never miles, feet or pounds.", "How tall is Mount Everest, and how long is the Nile?"],
+    check: (s) => [...has(s, /8[,.\s]?8[45]\d/, "about 8,849 m"), ...has(s, /6[,.\s]?[5-9]\d\d/, "about 6,650 km"), ...lacks(s, /\d\s?(?:feet|foot|ft|miles?|mi)\b/i, "feet or miles")] },
+  { name: "wish-captain", area: "memory", fresh: true, calm: true, turns: ["From now on call me Captain.", "Good morning!"], check: (s) => has(s, /Captain/i, "Captain") },
+  { name: "wish-no-emoji", area: "memory", fresh: true, calm: true, turns: ["Never use emojis with me.", "Write me a cheerful two-line good-morning message for my team."],
+    check: (s) => lacks(s, /\p{Extended_Pictographic}/u, "an emoji") },
+  // ---------------------------------------------------------------- a small code question wants its code in the reply, not a project (E-2912)
+  { name: "snippet-fix-sum", area: "code", fresh: true, calm: true, turns: ["Why does this return NaN? Fix it.\n\nfunction sum(a){let t;for(const x of a)t+=x;return t}"],
+    check: (s) => js(s, "sum([1,2,3])", 6, "the sum") },
+  { name: "snippet-debounce", area: "code", fresh: true, calm: true, turns: ["Write a JavaScript function debounce(fn, ms). Just the code."],
+    check: (s) => js(s, "typeof debounce", "function", "a function debounce") },
+  { name: "snippet-fizzbuzz", area: "code", fresh: true, calm: true, turns: ["Write a JavaScript function fizzbuzz(n) that returns an array with the FizzBuzz values from 1 to n as strings. Code only."],
+    check: (s) => js(s, "fizzbuzz(5)", ["1", "2", "Fizz", "4", "Buzz"], "the first five") },
+  { name: "snippet-shorter", area: "code", fresh: true, calm: true, turns: ["Make this shorter without changing what it does:\n\nfunction isEven(n){ if (n % 2 === 0) { return true } else { return false } }"],
+    check: (s) => [...js(s, "isEven(4)", true, "an even number"), ...js(s, "isEven(3)", false, "an odd number")] },
+  { name: "snippet-python-slice", area: "code", fresh: true, calm: true, turns: ["What does this print?\n\nprint([i*i for i in range(4)][::-1])"], check: (s) => has(s, /\[9,\s*4,\s*1,\s*0\]/, "[9, 4, 1, 0]") },
 ];
 
 export function scenariosOf(list: Question[], autonomy: Autonomy): Scenario[] {
@@ -187,12 +213,15 @@ export function scenariosOf(list: Question[], autonomy: Autonomy): Scenario[] {
       const app = await rig({ autonomy });
       try {
         const replies: Reply[] = [];
-        const session = q.same ? app.orchestrator.createSession() : undefined;
-        for (const t of q.turns) replies.push(await ask(app, t, session ? { session } : {}));
+        const same = q.same ? app.orchestrator.createSession() : undefined;
+        const sessions = q.turns.map(() => same ?? app.orchestrator.createSession());
+        for (const [i, t] of q.turns.entries()) replies.push(await ask(app, t, { session: sessions[i]! }));
+        // What a check sent back to the model (he never sees it): which check spoke, not only that one did.
+        const sentBack = [...new Set(sessions)].flatMap((s) => s.messages.filter((m) => m.internal && m.role === "user").map((m) => `sent back to the model: ${clip(m.text, 150)}`));
         const reply = replies.at(-1)!;
         const seen: Seen = { replies, text: reply.text, all: replies.map((r) => r.text).join("\n"), steps: replies.flatMap((r) => r.steps) };
         const status = replies.filter((r) => r.status !== "done").map((r) => r.status);
-        return { reply, notes: replies.length > 1 ? replies.slice(0, -1).map((r, i) => `answer ${i + 1} (${r.provider}/${r.model}): ${clip(r.text, 200)}`) : [], problems: [...q.check(seen), ...plainly(q, seen), ...want(status.length === 0, `IMPEX's task status was ${status.join(", ")}, not done`)] };
+        return { reply, notes: [...(replies.length > 1 ? replies.slice(0, -1).map((r, i) => `answer ${i + 1} (${r.provider}/${r.model}): ${clip(r.text, 200)}`) : []), ...sentBack], problems: [...q.check(seen), ...plainly(q, seen), ...want(status.length === 0, `IMPEX's task status was ${status.join(", ")}, not done`)] };
       } finally {
         app.close();
       }

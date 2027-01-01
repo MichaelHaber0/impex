@@ -16,6 +16,22 @@ Format:
 - Not verified / assumed: <anything not checked>
 - Open: <what the next agent or the owner should do>
 ```
+## 2027-01-01: Dive's setting "Humanized text sounds like" is gone (Claude Code, branch claude/project-thread-gfcewf; E-2695)
+- Changed: taken out of `bar.html`, `src/dive/{store,human,session}.ts`, `src/humanize/humanize.ts` (the 10th grade style and its typos), `src/app.ts`, with their tests. "Only humanized text" stays and writes in the plain voice.
+- Verified: typecheck; Dive's store, human, session and window tests, humanizer and notes tests (pretend models). A choice saved earlier is dropped and costs no other setting.
+- Not verified: the settings page on the owner's PC.
+- Open: release, after PR #548.
+## 2027-01-01: A unit he asked for is kept, and a small code question is answered in the reply (Claude Code, branch claude/project-thread-04a0ss, PR #548; E-2911..E-2916)
+- Changed: `src/shared/unit-wish.ts` and `preference-reader.ts` (a unit is a preference IMPEX reads itself from his own words: Celsius, Fahrenheit, metric, US or both), `src/memory/learn.ts`
+  (`unitBreach`, `unitLine`), `src/brain/agent.ts` and `verifier.ts` (an answer with a value in the other unit goes back once, in a turn of its own; without a better answer the first goes out whole), `src/app.ts`,
+  `src/memory/store.ts` and `tools.ts` (his note keeps its reading while a model's rewording says the same wish; a note for another unit retires it), `src/public/conversation.ts` (the line reads the wish too), `src/shared/code-in-reply.ts` and `src/orchestrator.ts` (a message that brings its own code or asks for a small piece starts with the plain prompt and no project tools).
+- Verified: `smart-chat-e2911.test.ts` (25 tests) and `smart-chat-e2911-review.test.ts` (34), scripted models; on the final head the two files, 20 nearby test files (469 tests) and the typecheck ran here, 0 fail; the whole `npm test` (8,530 tests, 0 fail), typecheck and seven offline evals ran here on 222bc9c, two small reviewed patches earlier, and run on the final head in GitHub's `check` (the owner cut the local testing short). Live on keyless free models (`docs/evals/smart-live-2027-01-01.md`): the Celsius question right in 18 of 22 runs (before 0 of 2), 13 small code questions five times: 64 of 65 right and no project built.
+- Independent review (another Claude thread, `/mnt/project-files/qa/pr548-review/`), five patches, each applied unchanged: NO for the first version (a unit read where there is no wish, "never ..." beside a job, a code question
+  with a second job, a second turn that could spoil a good answer); a fifth fault found here with hostile sentences (somebody else's word read as his); a sixth found live (E-2916: a free model rewrote the saved wish and the next conversation checked nothing; my cure was refused, the review's third patch cured it) and a seventh found by my count of that patch with sentences the review had not seen (a complaint, "Stop ignoring the Celsius rule.", ended the rule: 155 of 441 sentences; its fourth patch still ended it in 18 of a fresh 110, so its fifth switches the take-back reader off: 0 of 441).
+- Not verified / assumed: the owner's own models and keys (every live run used keyless free models from a cloud container); the wish on a real phone.
+- Known limits: IMPEX asks once and rewrites nothing, so a model can keep the value (E-2915, 3 of 22 runs); any other standing wish rests on a model's own note (E-2913); the public line reads the unit and checks
+  no answer (E-2914); no take-back is read by rule (`READS_TAKE_BACKS` is off): a saved wish changes by a new wish, the model's correction of its note or the Memory page, on the public line by a new wish or its model; his own edit of the wish on the Memory page takes the check off; a wish that is not read is left to the model as before.
+- Open: E-2913, E-2914, E-2915.
 ## 2027-01-01: The public iMessage number: a text no longer waits behind a photo, and a forget says what stayed (Claude Code, branch claude/project-thread-2ugps6, PR #547; E-2976, E-2979, E-3021)
 - Changed: `src/public/imessage-inbox.ts` (a chat's pictures and its other messages wait apart: `held`, `due`, `wake` by kind), `imessage-os.ts` (a new text is never joined to a waiting picture; after a
   refusal for want of a model that sees only the pictures are kept; the late answer waits for a running turn and, five minutes in all, for an unanswered question), `conversation.ts` (two notes for the model),
@@ -159,18 +175,3 @@ Format:
 - Not verified / assumed: Dive's live model on a real screen keeping a lesson and IMPEX finding it; that needs the owner's window.
 - Open: E-2840 (YouTube gives no transcript). No search by meaning.
 
-## 2026-12-31: Dive looks which account is signed in when the user named one (Claude Code, branch claude/project-thread-93wz15; E-2803, for E-2854)
-- Changed: `src/dive/session.ts` (`beforeStep`: one hold for a wish, before the first step that sends, pays or deletes; `namedAccount`), `docs/dive.md`.
-- Verified: `dive-session.test.ts` "the user named an account ..." failed before, passes now; all Dive unit tests pass (mocked).
-- Not verified: any real model on this code, a real browser with two accounts. The count of 12 of 12 comes from the review of PR 465 (its own trial code), not from this code.
-- Open: nothing checks that Dive really read the account after the hold; the second press goes through. "send it with a@b.c" and "in the account of my school" are not noticed.
-
-## 2026-12-31: Dive is told what each step changed, knows the user from IMPEX's memory, slow and student writing (Claude Code, branch claude/project-thread-93wz15, PR #457; E-2694, E-2695, E-2800..E-2802, ADR-0506)
-- Changed: `src/dive/session.ts` (`whatChanged`: new, gone or "reads the same" after every step of the live model, numbers that stay), `policy.ts` (a bare
-  "Subscribe" is no payment only when the window's own words show a newsletter and no sign of money; `lacks: "words"`), `steps.ts` (a one-line field that still
-  holds its old text ends the act; keys on a typing step), `prompt.ts` (one paragraph), `about.ts` (`about_user`), `humanize.ts` (style "student", `slips`), typing "slow".
-- Verified: Dive unit tests (mocked) pass; `scripts/probe-dive-tasks.ts` on the owner's PC with Google's live model and simulated hands, eight made-up pages
-  (tests A to H): before the change 2 of 8 reached; while it was built 5, 6, 6, 7 and 7 (the search test G lost twice in about 110 s, a name saved behind the old one once); on the last four commits 8, 8, 8, 7, 8, 7 and 8 of 8 (lost: G once, since repaired; D once, when Google's model spoke about another subject and made no call for 120 s). One run each, about 15 to 40 s a test.
-- Not verified: the real mouse and real websites for A to H; the private model path; `about_user` with the real model; the slow pace on a real keyboard;
-  Hands.cs and Hands.swift changes compile only on GitHub. The student style is NOT under 10% on AI detectors (10 of 10 and 9 of 10 called AI).
-- Open: Dive does not yet hand what a job taught to the shared learning (`found()`, ADR-0509); "Choose Gold or Silver" beside Subscribe is not seen as money (E-2801).
