@@ -53,6 +53,11 @@ holds against the job.
   `sed`, `awk`, `xargs`, nested `node -e` quoting, timeouts and wrong paths (the other 280 failures, which are not syntax).
 - `grep` behind a pipe finds lines as `Select-String` does: with no match the step passes with no output, where bash ends with 1.
   `find` prints full paths, not relative ones.
+- A `grep` over several files prints text, "path from here:line number:line". As an object PowerShell would lay each hit out
+  for a window 120 wide and break a longer line in two.
+- A line that always failed in PowerShell 5.1 and runs now is judged as before: the guards and the governor read the line as the
+  model wrote it, as they do on Linux and the Mac. The translation gives no ability those platforms lack.
+- Timeouts were a cause of their own (59 on the PC, 38 at the default limit): E-2927, `src/shell/time-limit.ts`.
 
 ## Verification
 `test/unit/for-powershell.test.ts`: the rewrites as text on every platform (made-up lines; valid PowerShell, quoted text and

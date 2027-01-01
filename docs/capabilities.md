@@ -194,10 +194,11 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   PowerShell 5.1 on GitHub's Windows machine; not yet counted on the owner's PC, where a quarter of all commands had failed.
 - Time for a command (E-2927, `src/shell/time-limit.ts`): a test run, a build or an install that names no limit gets ten minutes in `run_command` and
   `shell` instead of one or two; a command stopped at its limit says which limit it was and how far `timeout_s` can go. Stand-in shell and real bash.
-- Work of several parts, live (`npm run eval:work:live`, E-2920..E-2926): eleven jobs on real free models, each on a fresh IMPEX: a report from
+- Work of several parts, live (`npm run eval:work:live`, E-2920..E-2926): ten jobs on real free models, each on a fresh IMPEX: a report from
   a sales file, an invoice, a dead link, three things at once, a business pack, a trip plan, a program, a correction, a decision from an
-  earlier conversation, a scheduled job that then runs; a website, a web app and a win-back mail run only by name. Results and what they
-  showed: `docs/evals/work-live-2026-12-31.md`. Not in `npm run check`.
+  earlier conversation, a scheduled job that then runs; a website, a web app and a win-back mail run only by name. Main c0be844: 7 of these
+  ten at best (invoice asked before writing its own file, the weekday job ended "incomplete"); with ADR-0525: 9 of 10, one run, in a
+  container (`docs/evals/work-live-2027-01-01.md`; the trip plan failed once and passed alone). Not in `npm run check`.
 - Execution engine (ADR-0095, `docs/decisions/0095-execution-engine-gaps.md`, matrix
   `docs/audit/2026-12-02-execution-engine-capability-matrix.md`): messages sent while a task runs join it (`POST /v1/steer`,
   `STEER_PREFIX`/`withoutSteer` in `src/brain/steer.ts`; late ones come back as `unanswered`); conversations can be renamed,

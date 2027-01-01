@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2027-01-01: IMPEX finishes more of its own work: what real jobs showed, four repairs (Claude Code, branch claude/project-thread-us7t58, PR #515; ADR-0525, E-2920..E-2927)
+- Measured first: the job records of the owner's PC (404 of 1,545 commands failed, about 125 only because a model wrote bash for Windows PowerShell 5.1; 38 of 59 timeouts at the default limit) and a new live battery, `npm run eval:work:live` (`evals/work-live.ts`).
+- Changed: new `src/shell/for-powershell.ts` and `src/shell/time-limit.ts`, used by `run_command` (`pc.ts`) and `shell` (`code.ts`); `src/brain/agent.ts` (`OWN_NOTE`: IMPEX's own tool notes are marked as its own); `library.ts` (`recall_past` leaves out the running request); `completion.ts` (`ownCheck`).
+- Verified: `for-powershell.test.ts`, `own-notes-e2921.test.ts`, `time-limit-e2927.test.ts`, `planning-engine.test.ts` "E-2923", two new `eval:planning` cases (scripted models, stand-in shells; each failed before its repair). Real Windows PowerShell 5.1 on GitHub's Windows machine: the two "real PowerShell" tests. Live, free models, a container: 7 of 11 on main c0be844, 9 of 10 after (`docs/evals/work-live-2027-01-01.md`), one run each.
+- Not verified / assumed: the owner's PC with a real model writing bash; a week of his jobs after the change; whether `Select-Object -First` leaves a stopped program's exit code behind in 5.1.
+- Open: E-2924 (small jobs take 1 to 2 million characters of prompt), E-2925 (calls nobody asked for at a job's end), E-2926 (customer data needs a private model). Not translated on purpose: `rm -rf`, heredocs, `sed`, `awk`, `xargs`. Count the PC's failed commands again after a week: `data/tasks.jsonl`, steps of `run_command` and `shell`.
 ## 2026-12-31: Dive is right more often at the quick pace (Claude Code, branch claude/project-thread-93wz15; E-2804..E-2806)
 - Changed: new `src/dive/second.ts`; `session.ts` (`checkSoon`, the wait before a scroll or a press that leaves the page), `actions.ts` and `prompt.ts` (`think` at the quick pace), `policy.ts` (an answer naming a price), probes `scripts/probe-dive-test.ts` (`--ask`, WRONG lines) and new `scripts/probe-dive-check.ts`.
 - Verified: all `dive-*.test.ts` (fake brain, no network). Real, owner's PC, Google's live model, simulated hands, https://www.tests.com/practice/math-test: 71 of 80 right before, 75 of 80 after, one run each. The check alone through the app's router: 9 of 9 wrong caught, 0 of 9 right doubted.
@@ -111,12 +117,3 @@ Format:
 - Not verified: any real phone, Photon itself, the server's egress fence with the new host, delivery receipts from Photon (stubbed), a long two-way talk on a free model.
 - Open: E-2881 (the owner links his phone and presses the test button). The sender is the IMPEX number; his own Apple account needs an always-on Mac (E-2882).
 
-## 2026-12-31: IMPEX for Linux, with Dive's hands (Claude Code, branch claude/project-thread-480yeq; E-2760..E-2765, ADR-0500, ADR-0501)
-- Changed: `src/desktop/mac/{main,updates}.cjs` know Linux (`kind`, `~/.local/share/IMPEX`, `/proc`, a menu entry); `electron/main.cjs` (the Linux app is its own
-  launcher, "Open when I sign in" as a file in `~/.config/autostart`), `installed.cjs`, `launch.ts`; new `scripts/{build,check}-linux-app.ts` (.deb and .tar.gz, x64 and Arm);
-  new `src/dive/linux/{hands.py,apps.ts}`, `hands.ts` (Linux branch, `linuxHandsEnv`), `app.ts`, `prompt.ts`; `scripts/dive-hands-check-linux.ts`, `scripts/linux/window.py`;
-  `pc-app.yml` (jobs `linux`, `linux-arm`, `try-linux`; `publish` needs `linux`), new `linux.yml`; the site's Linux button.
-- Verified in a Linux container: the app check 16 of 16 steps (real package, Electron, Node, IMPEX; as root, so Chromium's guard was off there), the hands check 22 of 22
-  (real X11 mouse and keyboard, GTK, a page in Chrome), `window-check "--only=Dive:"` 15 of 15, `linux-app.test.ts` and the Dive, pc-app and mac-app tests.
-- Not verified: a person's Linux computer or desktop, Wayland (no hands there by its design, ADR-0501), Google's real model on Linux, Firefox, Qt, the login in the Linux app.
-- Open: never name a commit from before this one in `deploy/live-pc.json` (nothing would be published). E-2765 (Wayland) only if the owner asks.
