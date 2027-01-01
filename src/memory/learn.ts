@@ -13,8 +13,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { jsonFile, objectOf } from "../shared/json-store.ts";
 import type { MemoryConfidence, MemoryItem, MemoryStore } from "./store.ts";
-import { preferenceNote, preferenceNotes, readPreferences, VALUES, type LearningMode, type PreferenceDim, type Reading, type Scope } from "../shared/preference-reader.ts";
-export { preferenceNote, preferenceNotes, readPreferences, type LearningMode, type PreferenceDim, type Reading, type Scope } from "../shared/preference-reader.ts";
+import { preferenceNote, preferenceNotes, readPreferences, unitBreach, unitNudge, VALUES, type LearningMode, type PreferenceDim, type Reading, type Scope } from "../shared/preference-reader.ts";
+export { preferenceNote, preferenceNotes, readPreferences, unitBreach, unitNudge, type LearningMode, type PreferenceDim, type Reading, type Scope } from "../shared/preference-reader.ts";
 
 
 interface Count { n: number; at: string; /** The conversation it was last counted in. */ last?: string }
@@ -27,6 +27,12 @@ export interface PreferenceLearner {
   styleBlock(sessionId?: string): string;
   /** The current saved preferences by dimension (for the eval and the status page). */
   current(): Map<PreferenceDim, MemoryItem>;
+  /**
+   * E-2911: what goes back to the model, once, when an answer gives a value in a unit he asked never to get
+   * ("451 °F" after "always Celsius"). Only a unit he stated outright is held against an answer, never a guess;
+   * `asked` is his message, whose own numbers and units are his.
+   */
+  breach(answer: string, asked: string): string | undefined;
 }
 
 const SESSION_MS = 12 * 3_600_000;
@@ -77,6 +83,12 @@ export function createPreferenceLearner(o: {
 
   return {
     current,
+    breach(answer, asked) {
+      const note = current().get("units");
+      if (!note?.value || (note.confidence ?? "confirmed") !== "confirmed") return undefined;
+      const found = unitBreach(note.value, answer, asked);
+      return found === undefined ? undefined : unitNudge(note.value, found, who);
+    },
     hear(sessionId, message) {
       if (mode() === "off") return undefined;
       const notes: string[] = [];

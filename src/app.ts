@@ -2120,7 +2120,14 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     grants, // IMPEX may edit its own memory without asking
     autonomy, chosenAutonomy: () => (guardrails.off() ? chosenLevel() : undefined),
     firstCall: ({ sessionId, ...m }) => songCall(songs, sessionId, m, now()) ?? (asksToBring(m.text) ? { name: "memory_request", input: {}, otherwise: "" } : undefined),
-    checkAnswer: ({ sessionId, ...m }) => songCheck(songs, sessionId, m, now()),
+    checkAnswer: ({ sessionId, ...m }) => {
+      const sung = songCheck(songs, sessionId, m, now());
+      // E-2911: an answer that gives a unit he asked never to get goes back once. The song check comes first: it may change the text.
+      if (sung.nudge || sung.look) return sung;
+      let unit: string | undefined;
+      try { unit = learner.breach(sung.text, m.asked); } catch (e) { logger.warn("unit_check_failed", { detail: logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) }); }
+      return unit ? { ...sung, nudge: unit } : sung;
+    },
     preload: (objective) => {
       // "dog" is an answer while a quiz waits for one (ADR-0437).
       const wanted = [...new Set([...groupsFor(objective, tools.groups()), ...(cards.asking(now()) ? [STUDY_GROUP] : [])])];

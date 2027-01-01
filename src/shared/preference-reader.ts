@@ -185,6 +185,9 @@ const RULES: Rule[] = [
 const TYPED: Array<[RegExp, string]> = [
   [/\btl;\s?dr\b/gi, "tldr"], [/[’‘´]/g, "'"], [/\b(do|does|is|was|are|did|ca|wo)nt\b/gi, "$1n't"], [/\bdo\s+not\b/gi, "don't"], [/\bim\b|\bI\s+am\b/gi, "I'm"], [/\byoure\b/gi, "you're"], [/\bthats\b/gi, "that's"], [/\bid\s+(?=like|love|prefer|rather|appreciate)/gi, "I'd "],
   [/\bits\s+(?=done|finished|ready|too\b|way\b|hard\b|easier\b|annoying\b)/gi, "it's "], [/\bu\b/gi, "you"], [/\bur\b/gi, "your"], [/\b(?:pls|plz)\b/gi, "please"], [/\b(?:ty|tysm|thx|thnx|kthx)\b/gi, "thanks"],
+  // E-2911: "never use emojis" is "from now on don't use emojis", the wording a standing wish most often has, and no rule
+  // read it. Only as an order of his: "my boss never uses emojis" and "I never use bullets" say nothing of his answers.
+  [new RegExp(String.raw`${FROM_HIM}(?:never(?:\s+ever)?|don't\s+ever)\s+(?=(?:use|send|put|ask|write|give|narrate|be|talk|bug|bother)\b)`, "gi"), "from now on don't "],
 ];
 const STANDING = /\b(?:always|from\s+now\s+on|going\s+forward|in\s+(?:the\s+)?future|every\s+time|each\s+time|by\s+default|as\s+a\s+rule|permanently|in\s+general|generally)\b/i;
 const ONCE = /\b(?:this\s+time|for\s+now|just\s+this\s+once|this\s+once|for\s+this\s+(?:one|answer|reply|task|question|chat|conversation)|right\s+now|in\s+a\s+(?:hurry|rush))\b/i;
