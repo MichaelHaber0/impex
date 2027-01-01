@@ -19,7 +19,7 @@ test("the second look reads which choice the slow model means, and only a clear 
     { asked: "17. 56 - 37 =", choices: ["a. 17", "b. 18", "c. 19", "d. 20"], chosen: "c. 19" },
     { asked: "36. 859 x 24 =", choices: ["a. 20,016", "b. 20,616", "c. 26,016", "d. 26,610"], chosen: "a. 20,016" },
   ];
-  assert.match(toAsk(asked[0]!), /^16\. 13 - 3 - 2 - 1 \+ 6 =\nChoices:\n\[1\] a\. 10\n\[2\] b\. 11\n\[3\] c\. 12\n\[4\] d\. 13\nAnswer with the number of the right choice in square brackets, then its text and, for a calculation, the check that proves it\.$/);
+  assert.match(toAsk(asked[0]!), /^16\. 13 - 3 - 2 - 1 \+ 6 =\nChoices:\n\[1\] a\. 10\n\[2\] b\. 11\n\[3\] c\. 12\n\[4\] d\. 13\nAnswer with the number of the right choice in square brackets, then its text and, for a calculation, the check that proves it\. If only the person who is asked can know the answer \(their name, their data, their opinion\), answer \[\?\]\.$/);
   assert.doesNotMatch(toAsk(asked[0]!), /chosen/i);
   const text = "Working:\n1. 13 - 3 = 10, 10 - 2 = 8\n\n1. [4] d. 13, because 13 - 3 - 2 - 1 + 6 = 13\n2. [3] c. 19 (56 - 37 = 19)\n**3.** unreadable\n3) [2] b. 20,616: 859 x 24 = 20,616\n7. [1] no such question";
   const d = doubtsOf(asked, text);
@@ -68,7 +68,7 @@ test("the second look reads written answers and ticked boxes, and doubts only wh
     { asked: "5. How many sides does a hexagon have?", choices: [], chosen: "six", written: true },
   ];
   assert.match(toAsk(asked[0]!), /^1\. Type the answer: 859 × 24\nThere are no choices\. Give the answer alone in square brackets/);
-  assert.match(toAsk(asked[1]!), /Choices:\n\[1\] 91\n\[2\] 97\n\[3\] 51\n\[4\] 89\nSeveral can be right\. Answer with the numbers of all right choices, each in square brackets\.$/);
+  assert.match(toAsk(asked[1]!), /Choices:\n\[1\] 91\n\[2\] 97\n\[3\] 51\n\[4\] 89\nSeveral can be right\. Answer with the numbers of all right choices, each in square brackets\. If only the person who is asked can know the answer \(their name, their data, their opinion\), answer \[\?\]\.$/);
   assert.doesNotMatch(asked.map(toAsk).join("\n"), /20016|Canberra|six/, "what was answered is not told");
   const d = doubtsOf(asked, "1. [20616] 859 × 24 = 20,616\n2. [2] [4]\n3. [Canberra]\n4. [3] [1] 161 = 7 × 23, 203 = 7 × 29\n5. [6]");
   assert.deepEqual(d.map((x) => [x.n, x.chosen, x.says, x.written ?? false, x.many ?? false]), [[0, "20016", "20616", true, false], [1, "91\n97", "97\n89", false, true]]);

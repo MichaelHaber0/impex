@@ -9,17 +9,21 @@
  * `written`: a field to write in, without choices; `chosen` is what was written (E-3001).
  */
 export interface Answered { asked: string; choices: readonly string[]; chosen: string; many?: boolean; written?: boolean }
+/** A question before it has an answer: the slow model can work it out ahead (E-3003). */
+export type Asked = Omit<Answered, "chosen">;
 /** The check picked another choice than the one that is chosen. */
 export interface Doubt { /** Which of the questions asked, counted from 0. */ n: number; asked: string; chosen: string; says: string; why: string; many?: boolean; written?: boolean }
 
 const ASKED = 600, CHOICE = 200, WHY = 200;
 const plain = (s: string): string => s.toLowerCase().replace(/\s+/g, " ").trim();
 
+/** A form asks for a name, a survey for an opinion: the slow model is not to make one up. Its "[?]" names no answer. */
+const OWN = " If only the person who is asked can know the answer (their name, their data, their opinion), answer [?].";
 /** The question as the slow model reads it: its choices numbered in square brackets, so that its answer can be told apart from its reasons. */
-export function toAsk(q: Answered): string {
-  if (q.written) return `${q.asked.slice(-ASKED)}\nThere are no choices. Give the answer alone in square brackets, as short as it can be: a number without unit and without thousands separator, or the word.`;
-  if (q.many) return `${q.asked.slice(-ASKED)}\nChoices:\n${q.choices.map((c, i) => `[${i + 1}] ${c.slice(0, CHOICE)}`).join("\n")}\nSeveral can be right. Answer with the numbers of all right choices, each in square brackets.`;
-  return `${q.asked.slice(-ASKED)}\nChoices:\n${q.choices.map((c, i) => `[${i + 1}] ${c.slice(0, CHOICE)}`).join("\n")}\nAnswer with the number of the right choice in square brackets, then its text and, for a calculation, the check that proves it.`;
+export function toAsk(q: Asked): string {
+  if (q.written) return `${q.asked.slice(-ASKED)}\nThere are no choices. Give the answer alone in square brackets, as short as it can be: a number without unit and without thousands separator, or the word.${OWN}`;
+  if (q.many) return `${q.asked.slice(-ASKED)}\nChoices:\n${q.choices.map((c, i) => `[${i + 1}] ${c.slice(0, CHOICE)}`).join("\n")}\nSeveral can be right. Answer with the numbers of all right choices, each in square brackets.${OWN}`;
+  return `${q.asked.slice(-ASKED)}\nChoices:\n${q.choices.map((c, i) => `[${i + 1}] ${c.slice(0, CHOICE)}`).join("\n")}\nAnswer with the number of the right choice in square brackets, then its text and, for a calculation, the check that proves it.${OWN}`;
 }
 
 /** Which choice a line of the answer names: its number in brackets, else the one choice whose text stands in it. Undefined: it cannot be told. */
@@ -61,15 +65,11 @@ export function sameWritten(a: string, b: string): boolean | undefined {
   return p === q || ` ${p} `.includes(` ${q} `) || ` ${q} `.includes(` ${p} `);
 }
 
-/**
- * The questions on which the slow model's answer differs from the chosen one. `text`: its answer, one line for each question beginning
- * with the question's number. A question it did not answer, or whose line names no single choice, gives no doubt: only a clear
- * other answer is worth the live model's time.
- */
-export function doubtsOf(asked: readonly Answered[], text: string): Doubt[] {
+/** The line of the answer that belongs to each question, by the question's number (from 1). */
+function linesOf(count: number, text: string): Map<number, string> {
   const lines = new Map<number, string>();
   // One question alone needs no number before its answer.
-  let now = asked.length === 1 ? 1 : 0;
+  let now = count === 1 ? 1 : 0;
   for (const raw of text.split(/\r?\n/)) {
     const m = /^\s*(?:\*\*|#+\s*)?(?:question\s*)?(\d{1,3})\s*[.):\-]\s*(.+)$/i.exec(raw);
     // The answer in its brackets can stand on a line of its own under the working of its question (a real run, 2026-12-31:
@@ -77,23 +77,45 @@ export function doubtsOf(asked: readonly Answered[], text: string): Doubt[] {
     if (!m) { if (now && /\[[^\[\]]{1,80}\]/.test(raw)) lines.set(now, raw.trim()); continue; }
     const n = Number(m[1]);
     // The last line with a question's number is its final answer: the working stands before it.
-    if (n >= 1 && n <= asked.length) { now = n; lines.set(n, m[2]!); } else now = 0;
+    if (n >= 1 && n <= count) { now = n; lines.set(n, m[2]!); } else now = 0;
   }
-  const out: Doubt[] = [];
-  for (const [n, line] of lines) {
-    const q = asked[n - 1]!;
+  return lines;
+}
+
+/** The slow model's answer to one question, in the form an answer has here (a choice's text; ticks, a line each; what to write). */
+export interface Said { says: string; why: string }
+/**
+ * What the slow model answers to each question, in their order. `text`: its answer, one line for each question beginning with the
+ * question's number. Undefined where it gave none or where its line names no single answer: only a clear answer counts.
+ */
+export function saidOf(asked: readonly Asked[], text: string): Array<Said | undefined> {
+  const lines = linesOf(asked.length, text);
+  return asked.map((q, i) => {
+    const line = lines.get(i + 1);
+    if (line === undefined) return undefined;
     if (q.written || q.many) {
       const says = q.written ? /\[([^\[\]]{1,80})\]/.exec(line)?.[1]?.trim() : ticksOf(line, q.choices);
-      if (!says || (q.written ? sameWritten(q.chosen, says) !== false : sameTicks(q.chosen, says))) continue;
-      out.push({ n: n - 1, asked: q.asked.slice(-ASKED), chosen: q.chosen, says, why: line.replace(/\[[^\[\]]{1,80}\]/g, "").replace(/\s+/g, " ").trim().slice(0, WHY), ...(q.many ? { many: true } : { written: true }) });
-      continue;
+      return says && !/^(?:\?+|unknown|n\/a|none)$/i.test(says) ? { says, why: line.replace(/\[[^\[\]]{1,80}\]/g, "").replace(/\s+/g, " ").trim().slice(0, WHY) } : undefined;
     }
     const pick = pickOf(line, q.choices);
-    if (pick === undefined) continue;
-    const says = q.choices[pick]!;
-    if (plain(says) === plain(q.chosen)) continue;
-    const why = line.replace(/\[\d{1,2}\]/, "").replace(/\s+/g, " ").trim();
-    out.push({ n: n - 1, asked: q.asked.slice(-ASKED), chosen: q.chosen, says, why: why.slice(0, WHY) });
+    return pick === undefined ? undefined : { says: q.choices[pick]!, why: line.replace(/\[\d{1,2}\]/, "").replace(/\s+/g, " ").trim().slice(0, WHY) };
+  });
+}
+/** Whether an answer is the one the slow model gave. Undefined: it cannot be told (a number against a word), and that is no doubt. */
+export function sameAnswer(q: Pick<Asked, "many" | "written">, mine: string, says: string): boolean | undefined {
+  return q.written ? sameWritten(mine, says) : q.many ? sameTicks(mine, says) : plain(says) === plain(mine);
+}
+
+/**
+ * The questions on which the slow model's answer differs from the chosen one. A question it did not answer, or whose line names no
+ * single choice, gives no doubt: only a clear other answer is worth the live model's time.
+ */
+export function doubtsOf(asked: readonly Answered[], text: string): Doubt[] {
+  const out: Doubt[] = [];
+  for (const [n, said] of saidOf(asked, text).entries()) {
+    const q = asked[n]!;
+    if (!said || sameAnswer(q, q.chosen, said.says) !== false) continue;
+    out.push({ n, asked: q.asked.slice(-ASKED), chosen: q.chosen, says: said.says, why: said.why, ...(q.many ? { many: true } : q.written ? { written: true } : {}) });
   }
   return out;
 }
