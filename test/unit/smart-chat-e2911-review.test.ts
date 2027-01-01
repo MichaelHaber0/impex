@@ -55,6 +55,39 @@ test("E-2911 his wishes are read in the words people use for them", () => {
   assert.equal(units("Use Celsius for this one"), "celsius/session");
 });
 
+test("E-2911 somebody else's word, or an order to be passed on, is no wish of his: not for a unit, not with never", () => {
+  for (const t of [
+    "He told me: always use metric units", "My boss says: use Fahrenheit only", "My teacher said, always use metric", "As the professor said, always use metric", "Dad always says, use Fahrenheit", "They told us: from now on metric",
+    "In Europe they say, use Celsius", "My doctor told me, always use Celsius", "I was told, always use metric", "He came by and said, always use metric", "Always use metric, my teacher told me", "According to my boss, always use metric",
+    "NASA's rule: always use metric", "Rule of the lab: metric only", "Company policy, always use metric", "The teacher's order was: always Celsius, never Fahrenheit", "Our style guide says:\n- always use metric units\n- never use feet", "Bob: from now on only Celsius please",
+    "Tell Bob: from now on use Celsius", "Text Sarah: use Celsius from now on", "Tell the team, always use metric", "Let the class know: always use metric units", "Can you message my dad, always use Fahrenheit", "Write on the board: metric only from now on",
+    "I told my brother, always use Celsius", "I keep telling my students: always use metric", "I said to her, always Fahrenheit", "Every scientist will tell you, always use metric", "Most doctors say, always use Celsius", "As per my contract, always use metric", "Rules of the gym, always use metric", "Let the class know, always use metric units", "Write on the board, metric only from now on", "Make a poster: From now on, metric!", "Put on the label: Celsius only from now on",
+  ]) assert.equal(units(t), "", t);
+  for (const t of ["Tell the team, never use emojis", "My editor's rule, never use bullet points", "Company policy, never use slang", "Remind Tom, never use emojis", "I told my son, never use slang", "At work, never use emojis", "When I write to clients, never use emojis"]) assert.deepEqual(readPreferences(t), [], t);
+});
+
+test("E-2911 a unit for one subject, place or time, or another unit beside it, is no wish for every answer", () => {
+  for (const t of [
+    "When I ask about cooking, always use Fahrenheit", "For recipes always use Fahrenheit", "Always use Celsius for the weather", "When I'm in Europe, always use Celsius", "For baking, always Fahrenheit", "Until Friday, always use metric", "At the gym, always use pounds and miles",
+    "Always use Celsius unless I ask about cooking", "Always use Celsius for the weather and Fahrenheit for cooking", "From now on Celsius, but Fahrenheit when I cook", "I'm British: always metric but miles for roads and pints for beer",
+    "From now on metric, only my height in feet", "Always Celsius, except for recipes", "Always use metric, except miles for driving", "Always use metric units, with miles in brackets", "Always use metric, and add miles too", "Always Celsius, but for cooking use Fahrenheit", "always metric but body weight in pounds", "This week, always use metric", "Always Celsius, only for cooking Fahrenheit",
+  ]) assert.equal(units(t), "", t);
+});
+
+test("E-2911 a reason, a complaint or a label of his own beside the wish leaves it his", () => {
+  for (const [t, value] of [
+    ["Listen: always use metric units", "metric"], ["One thing: Celsius only", "celsius"], ["Note: from now on use Celsius", "celsius"], ["New rule for all answers: always metric", "metric"], ["I said it twice: always Celsius", "celsius"], ["So, as I said, always use Celsius", "celsius"],
+    ["I told you, always use Celsius", "celsius"], ["I already asked for it: always metric", "metric"], ["You wrote miles again, from now on metric please", "metric"], ["I moved to the US: always use Fahrenheit now.", "fahrenheit"], ["For the last time, always use Celsius!", "celsius"],
+    ["If you can, always use metric", "metric"], ["In Canada we use metric, so from now on always metric", "metric"], ["Change of plans: always Fahrenheit", "fahrenheit"], ["Always use metric unless I say otherwise", "metric"], ["Always use metric unless I ask for miles", "metric"],
+    ["Whenever you give me temperatures, always use Celsius", "celsius"], ["Find me a flight to Rome, and from now on always use Celsius", "celsius"], ["Remind me at 10:30 to call Bob, and from now on always use Celsius", "celsius"], ["From now on always use Celsius. Tell Bob: I'm late", "celsius"], ["Hey :) from now on Celsius please", "celsius"], ["I want this in every answer: always Celsius", "celsius"], ["what I want: always Celsius", "celsius"], ["Always use Celsius, my old oven is in Fahrenheit", "celsius"],
+    ["I asked for metric yesterday, always use metric", "metric"], ["Every answer should follow this: always metric", "metric"], ["From now on always metric, so give me distances in kilometers", "metric"], ["Thanks for telling me, but from now on use Celsius", "celsius"],
+    ["Always use metric because my teacher said so", "metric"], ["New rule:\nalways metric", "metric"],
+    ["hey, from now on all your answers should use Celsius", "celsius"], ["new rule: all your answers from now on should use Fahrenheit", "fahrenheit"], ["complaint: your last answer used feet, so from now on all your answers should use metric", "metric"],
+    ["your last answer said 20 and I was lost, so from now on always Fahrenheit", "fahrenheit"], ["quick one: always use imperial, especially for weights", "imperial"],
+  ] as const) assert.equal(units(t), `${value}/always`, t);
+  for (const t of ["I told you, never use emojis", "Never use emojis, at my age"]) assert.deepEqual(readPreferences(t).map((r) => `${r.value}/${r.scope}`), ["none/always"], t);
+});
+
 function rig() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-units-review-")), memory = createMemoryStore(path.join(dir, "memory.json"));
   return { memory, learner: createPreferenceLearner({ memory: () => memory, file: path.join(dir, "learning.json") }) };

@@ -1,7 +1,7 @@
 // Reading how a person likes to be answered from their own words (ADR-0135): pure text rules, no file, no store, no
 // model. Shared by the owner's preference learner (src/memory/learn.ts, which re-exports all of it) and the public
 // platform (src/public/conversation.ts), which must not import the owner's memory modules (ADR-0170).
-import { aboutAThing, CELSIUS_WORD, FAHRENHEIT_WORD, saysLasting, unitWishIn } from "./unit-wish.ts";
+import { aboutAThing, CELSIUS_WORD, FAHRENHEIT_WORD, notHisOwn, saysLasting, unitWishIn } from "./unit-wish.ts";
 
 export type PreferenceDim = "length" | "technical" | "format" | "emoji" | "tone" | "questions" | "progress" | "units";
 export type LearningMode = "auto" | "explicit" | "off";
@@ -205,7 +205,7 @@ export function readPreferences(message: string): Reading[] {
   let text = message.replace(/```[\s\S]*?```|`[^`]*`|"[^"]*"|“[^”]*”|'[^'\n]{12,}'/g, " ");
   for (const [typed, meant] of TYPED) text = text.replace(typed, meant);
   const his = text.trim(); // the units have a reader of their own, which knows "never" itself
-  if (!aboutAThing(text) || saysLasting(text)) text = text.replace(NEVER, "from now on don't ");
+  if (!notHisOwn(text) && (!aboutAThing(text) || saysLasting(text))) text = text.replace(NEVER, "from now on don't ");
   text = text.replace(/(?<=\S\s)(short|brief|clear|simple|casual|relaxed|informal|chill|lowkey|formal|professional|proper)(?:,|\s+(?:and|&))\s+(?:sweet|simple|clear|concise|direct|to\s+the\s+point|casual|relaxed|chill|friendly|fun|serious|polite|respectful|professional|formal)\b/gi, "$1").replace(/\s+/g, " ").trim();
   if (!text) return [];
   const words = text.split(" ").length;
