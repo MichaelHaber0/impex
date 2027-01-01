@@ -7,6 +7,7 @@ import { ProviderFailure } from "../../src/models/errors.ts";
 import type { AdapterRequest } from "../../src/models/types.ts";
 import { Accounts } from "../../src/public/accounts.ts";
 import { sayWhen } from "../../src/public/clock.ts";
+import { addDays, dayAt, momentOn } from "../../src/shared/due.ts";
 import { inShort } from "../../src/public/closing.ts";
 import { KEPT_FILES, passages } from "../../src/public/kept-files.ts";
 import type { TurnAttachment } from "../../src/public/media.ts";
@@ -170,6 +171,58 @@ test("E-1447: a corrected time moves the reminder, a second one is added, and a 
   const two = chat(t, ({ req }) => req.messages.at(-1)!.role === "tool" ? { text: "ok" } : { tools: [["set_reminder", { text: "Drink water", in_minutes: 60 }], ["set_reminder", { text: "Drink water", in_minutes: 120 }]] });
   await two.say("remind me to drink water in 1 hour and in 2 hours");
   assert.equal(two.platform.jobs.waiting(two.account, "reminder").length, 2, "both were asked for in one message");
+});
+
+test("E-2977: \"no wait make it 6:30\" moves the reminder though the model words it anew; another thing stays another reminder", async (t) => {
+  let calls: [string, object][] = [];
+  const s = chat(t, ({ req }) => req.messages.at(-1)!.role === "tool" ? { text: "ok" } : { tools: calls });
+  const due = () => s.platform.jobs.waiting<{ text: string }>(s.account, "reminder").map((j) => `${j.payload.text} ${Math.round((j.runAt - Date.now()) / 60_000)}`);
+  const says = async (text: string, words: string, minutes: number) => { calls = [["set_reminder", { text: words, in_minutes: minutes }]]; await s.say(text); return due(); };
+  assert.deepEqual(await says("wake me up in 10 hours", "Wake up! It's 6 AM.", 600), ["Wake up! It's 6 AM. 600"]);
+  assert.deepEqual(await says("no wait make it 6:30", "Wake up — 6:30 AM", 630), ["Wake up — 6:30 AM 630"], "seen live: two reminders, 6:00 and 6:30");
+  assert.match(s.asked.at(-1)!.messages.findLast((m) => m.role === "tool")!.text, /^Reminder moved: “Wake up — 6:30 AM”.*\(before: “Wake up! It's 6 AM\.”, /, "the model is told what it replaced");
+  assert.deepEqual(await says("actually make it 7", "Wake up, sleepyhead", 660), ["Wake up, sleepyhead 660"], "a word more of the model's own");
+  assert.deepEqual(await says("no wait, i have to leave for the dentist 20 min after that, set one for that", "Leave for the dentist", 680), ["Wake up, sleepyhead 660", "Leave for the dentist 680"], "another thing, in the user's words");
+  assert.deepEqual(await says("oops make it 5 min later", "Get going", 690), ["Wake up, sleepyhead 660", "Leave for the dentist 680", "Get going 690"], "two wait near that time: which one is a guess, so none is lost");
+  const far = chat(t, ({ req }) => req.messages.at(-1)!.role === "tool" ? { text: "ok" } : { tools: calls });
+  calls = [["set_reminder", { text: "Water the plants", in_minutes: 60 }]]; await far.say("remind me in an hour to water the plants");
+  calls = [["set_reminder", { text: "Plants need water", in_minutes: 1_440 }]]; await far.say("sorry, make it this time tomorrow");
+  assert.deepEqual(far.platform.jobs.waiting<{ text: string }>(far.account, "reminder").map((j) => j.payload.text), ["Plants need water"], "the only one that waits, however far the new time");
+});
+
+test("E-2978: \"tmrw at 9am\" written for the day after is not set on that day, and a reminder of this very message can be taken back after the web was read", async (t) => {
+  const zone = "America/New_York", day = (n: number) => addDays(dayAt(Date.now(), zone), n), nine = (n: number) => new Date(momentOn(day(n), 9 * 60, zone)).toISOString();
+  const told: string[] = [];
+  const s = chat(t, ({ req, last }) => {
+    if (req.messages.at(-1)!.role !== "tool") return { tools: [["set_reminder", { text: "Call mom", at: nine(2) }]] };
+    told.push(last);
+    return /Not set: they said tomorrow/.test(last) ? { tools: [["set_reminder", { text: "Call mom", at: nine(1) }]] } : { text: "Set." };
+  });
+  s.platform.state.set(s.account, "zone", zone);
+  const due = (x: { platform: typeof s.platform; account: string }) => x.platform.jobs.waiting<{ text: string }>(x.account, "reminder").map((j) => dayAt(j.runAt, zone));
+  await s.say("remind me 2 call mom tmrw at 9am");
+  assert.deepEqual(due(s), [day(1)], "seen live: set for the day after, and the person was told \"tomorrow\"");
+  assert.match(told[0]!, new RegExp(`Not set: they said tomorrow, which is ${day(1)} where they are, and \`at\` falls on ${day(2)}`));
+  for (const fine of ["remind me tomorrow that the dentist is on friday at 9am", "my sister said see you tomorrow. remind me the day after tomorrow at 9am to call her", "remind me in 2 days at 9am to call mom"]) {
+    const o = chat(t, ({ req }) => req.messages.at(-1)!.role === "tool" ? { text: "Set." } : { tools: [["set_reminder", { text: "Call mom", at: nine(2) }]] });
+    o.platform.state.set(o.account, "zone", zone);
+    await o.say(fine);
+    assert.deepEqual(due(o), [day(2)], fine);
+  }
+  let step = 0;
+  const w = chat(t, ({ last }) => {
+    step++;
+    if (step === 1) return { tools: [["web_search", { query: "costco hours sunday" }]] };
+    if (step === 2) return { tools: [["set_reminder", { text: "Go to Costco", in_minutes: 2_000 }]] };
+    if (step === 3) return { tools: [["cancel_reminder", { id: /id (\w{8})/.exec(last)![1] }]] };
+    if (step === 4) return { tools: [["set_reminder", { text: "Go to Costco", in_minutes: 600 }]] };
+    return { text: "Set." };
+  });
+  await w.say("when does costco close on sunday? and remind me to go to costco in 10 hours");
+  assert.deepEqual(w.platform.jobs.waiting(w.account, "reminder").map((j) => Math.round((j.runAt - Date.now()) / 60_000)), [600], "seen live: the wrong one could not be taken back, so there were two");
+  step = 0;
+  await w.say("what are costco's hours on monday");
+  assert.equal(w.platform.jobs.waiting(w.account, "reminder").length >= 1, true, "one from an earlier message is not cancelled after the web was read, unless they ask");
 });
 
 test("E-2038: one request that the models set twice in other words is one reminder; two things for the same minute stay two", async (t) => {

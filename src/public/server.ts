@@ -34,6 +34,7 @@ const webFiles = [
   ["/contact-icon.png", ["contact-icon.png", "image/png"]],
   ["/contact-banner.jpg", ["contact-banner.jpg", "image/jpeg"]],
   ["/contact-poster.jpg", ["contact-poster.jpg", "image/jpeg"]],
+  ["/app-window.jpg", ["app-window.jpg", "image/jpeg"]], // the picture of the app on the download page (E-2950)
   ["/favicon.ico", ["favicon.ico", "image/vnd.microsoft.icon"]],
 ] as const;
 const staticFiles = new Map<string, { type: string; content: Buffer }>(webFiles.map(([route, [file, type]]) => [route, { type, content: readFileSync(new URL(`./web/${file}`, import.meta.url)) }]));

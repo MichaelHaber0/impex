@@ -11,7 +11,8 @@ import { Accounts } from "../../src/public/accounts.ts";
 import { PublicAssistant } from "../../src/public/assistant.ts";
 import type { ContactCardOptions } from "../../src/public/contact-card.ts";
 import { createIMessageLine } from "../../src/public/imessage-line.ts";
-import type { Candidate } from "../../src/public/model-gate.ts";
+import type { Speech } from "../../src/public/media.ts";
+import type { Candidate, ProviderPolicy } from "../../src/public/model-gate.ts";
 import { createPlatform } from "../../src/public/platform.ts";
 import { publicServer } from "../../src/public/server.ts";
 
@@ -28,7 +29,7 @@ export const until = async (ok: () => boolean, what: string, ms = 20_000) => { c
 /** Every test begins at noon in New York, whatever the hour it runs at: the made-up phones are from Washington, and IMPEX texts nobody at night. */
 const toNoon = (17 * 3_600_000 - Date.now() % 86_400_000 + 86_400_000) % 86_400_000;
 
-export async function setup(t: TestContext, script: Script, o: { dir?: string; key?: Buffer; phoneWaitMs?: number; progressMs?: number; speak?: boolean; calls?: boolean; web?: typeof fetch; workEveryMs?: number; card?: ContactCardOptions; candidates?: Candidate[]; signer?: string; feedback?: boolean } = {}) {
+export async function setup(t: TestContext, script: Script, o: { dir?: string; key?: Buffer; phoneWaitMs?: number; progressMs?: number; speak?: boolean; calls?: boolean; web?: typeof fetch; workEveryMs?: number; card?: ContactCardOptions; candidates?: Candidate[]; signer?: string; feedback?: boolean; /** The owner's provider file, when a test is about it. */ policies?: ProviderPolicy[]; /** Parts of the speech engine that differ from the stub. */ speech?: Partial<Speech> } = {}) {
   const dir = o.dir ?? mkdtempSync(join(tmpdir(), "impex-parity-"));
   const key = o.key ?? randomBytes(32);
   const clock = { ahead: toNoon };
@@ -36,14 +37,14 @@ export async function setup(t: TestContext, script: Script, o: { dir?: string; k
   const accounts = new Accounts(join(dir, "accounts.sqlite"), key);
   const asked: AdapterRequest[] = [];
   const speech = { broken: false, heard: 0 };
-  const spokenTexts: string[] = [], log: string[] = [];
+  const spokenTexts: string[] = [], log: string[] = [], logged: Record<string, unknown>[] = [];
   const platform = createPlatform({
     accounts, dataDir: dir, memoryLimit: 1e12, now,
     ...(o.web ? { webFetch: o.web } : {}), ...(o.signer ? { shortcutSigner: o.signer } : {}), ...(o.feedback ? { feedback: { mailer: { async send() { return true; } } as never } } : {}),
-    policies: [{ provider: "groq", endUsers: "allowed", trainsOnPrompts: false, pool: { requestsPerDay: 1000, tokensPerDay: 10_000_000 } }, { provider: "cloudflare", endUsers: "allowed", trainsOnPrompts: false, pool: { requestsPerDay: 1000, tokensPerDay: 10_000_000 } }],
+    policies: o.policies ?? [{ provider: "groq", endUsers: "allowed", trainsOnPrompts: false, pool: { requestsPerDay: 1000, tokensPerDay: 10_000_000 } }, { provider: "cloudflare", endUsers: "allowed", trainsOnPrompts: false, pool: { requestsPerDay: 1000, tokensPerDay: 10_000_000 } }],
     candidates: o.candidates ?? [{ provider: "groq", model: "m", price: { input: 0, output: 0 }, tier: "efficient", context: 128_000, tools: true }],
     speech: { provider: "groq", speakProvider: "cloudflare", transcribe: async (audio) => (speech.heard++, audio.subarray(44, 60)).toString("utf8").replace(/\0+$/, "") === "stop" ? "Stop." : "what is my dog called",
-      ...(o.speak === false ? {} : { synthesize: async (text: string) => { spokenTexts.push(text); if (speech.broken) throw new Error("no voice"); return { audio: Buffer.from("mp3:" + text), mime: "audio/mpeg" }; } }) },
+      ...(o.speak === false ? {} : { synthesize: async (text: string) => { spokenTexts.push(text); if (speech.broken) throw new Error("no voice"); return { audio: Buffer.from("mp3:" + text), mime: "audio/mpeg" }; } }), ...o.speech },
     providers: () => ({ async complete(req: AdapterRequest) {
       await new Promise((r) => setTimeout(r, 0)); // a real model answers over the network: meanwhile the others are served (E-1751 measures that)
       asked.push(structuredClone({ ...req, signal: undefined }) as unknown as AdapterRequest);
@@ -81,7 +82,7 @@ export async function setup(t: TestContext, script: Script, o: { dir?: string; k
   const line = createIMessageLine({
     mode: "operator", projectId, apiKey: "test-key-0123456789abcdef", webhookSecret: `whsec_${secret.toString("base64")}`, testHandles: [alice, bob], now,
     accounts, platform, dbFile: join(dir, "imessage-os.sqlite"), cardUrl: origin, request, ...(o.calls === false ? {} : { callOrigin: origin }),
-    log: (e) => { log.push(e); },
+    log: (e, d) => { log.push(e); if (d) logged.push({ event: e, ...d }); },
     layer: { quietMs: 60, ...(o.progressMs ? { progressMs: o.progressMs } : {}), contactCard: o.card ?? { name: "IMPEX", url: origin, intro: "Tap the card." }, phoneWaitMs: o.phoneWaitMs ?? 30_000, workEveryMs: o.workEveryMs ?? 15, encodeVoice: async (b) => Buffer.concat([Buffer.from("m4a:"), b]) },
   });
   const { server } = publicServer({ accounts, assistant: new PublicAssistant(accounts), origin, platform: platform.api, trustProxy: true, imessage: line.imessage, imessageOs: line.imessageOs, ...(line.callRoutes ? { calls: line.callRoutes } : {}), now });
@@ -115,6 +116,6 @@ export async function setup(t: TestContext, script: Script, o: { dir?: string; k
     return String(accounts.attach((db) => db.prepare("SELECT account FROM imessage_lines WHERE state = 'active' ORDER BY updated DESC, rowid DESC LIMIT 1").get()!.account));
   };
   const say = async (phone: string, words: string) => { const before = texts(phone).length; await text(phone, words); await until(() => { void line.imessageOs.kick(); return texts(phone).length > before; }, `an answer to: ${words}`); await settle(); return texts(phone).slice(before); };
-  return { dir, key, line, platform, accounts, asked, sent, log, uploads, files, downloads, spokenTexts, speech, send, text, texts, first, settle, pair, say, base, port, close, clock, now };
+  return { dir, key, line, platform, accounts, asked, sent, log, logged, uploads, files, downloads, spokenTexts, speech, send, text, texts, first, settle, pair, say, base, port, close, clock, now };
 }
 export type S = Awaited<ReturnType<typeof setup>>;

@@ -374,6 +374,9 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
     const keepTyping = setInterval(() => { if (!spoken) void typing(chat); }, 4500);
     keepTyping.unref?.();
     const note = (event: EventInput) => { try { o.session?.(account, event); } catch { /* a review must never stop a chat */ } };
+    // How long an answer took and which model wrote it: the only record of speed on the live line (E-2963). No word of the
+    // chat, no account, no phone.
+    const turnLog = (status: "done" | "waiting" | "error", r?: { model?: string; limited?: string }) => log("public_imessage_turn", { status, ms: Math.round(now() - began), ...(r?.model ? { model: r.model.slice(0, 60) } : {}), ...(r?.limited ? { limited: r.limited.slice(0, 20) } : {}) });
     const began = now();
     note({ t: "in", len: text.length, ...(attachments.length ? { files: attachments.length } : {}), outcome: "task" });
     // The reply is written to the ledger and the messages it answers leave the inbox in one step (E-1164). It is a native
@@ -431,6 +434,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
         run.kept = { until: result.again, failed: result.limited === "no-answer", ...(result.vision ? { vision: true } : {}) };
         answered = true;
         note({ t: "task", status: "waiting", ms: Math.round(now() - began) });
+        turnLog("waiting", result);
         // Said when there is something new to say it about, not at every try.
         if (result.urgent || (joined && now() - (keptNoted.get(chat) ?? -Infinity) >= KEPT_NOTE_MS)) { keptNoted.set(chat, now()); await say(result.reply); }
         return;
@@ -449,12 +453,14 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
         if (reply || (!files.length && !voiced)) await say(reply || NO_ANSWER);
       } catch (e) { answered = true; note({ t: "send_failed", detail: e instanceof Error ? e.name : "Error" }); throw e; }
       note({ t: "task", status: "done", len: reply.length, ms: turnMs });
+      turnLog("done", result);
       if (!reply && !voiced) note({ t: "reply_empty" });
       answered = true;
       await sendFiles(chat, files, signal);
       if (!welcomeFirst) await sendCard(chat, signal);
     } catch (e) {
       log("public_imessage_turn_failed");
+      turnLog("error");
       if (!answered && !stop.signal.aborted) {
         note(control.signal.aborted ? { t: "stopped" } : { t: "error", ms: Math.round(now() - began), detail: e instanceof Error ? e.name : "Error" });
         // Silence would look like a lost message (E-1165).

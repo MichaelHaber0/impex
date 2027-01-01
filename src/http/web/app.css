@@ -178,7 +178,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .msgs, .hello, .page { width: min(760px, 100%); margin: 0 auto; }
 .hello { text-align: center; padding: 11vh 0 0; transition: opacity .3s var(--ease), transform .3s var(--ease); }
 .hello.is-gone { display: none; }
-.hello h1 { font: 500 clamp(28px, 4.4vw, 40px)/1.2 var(--serif); margin: 22px 0 6px; letter-spacing: -.01em; }
+.hello :is(h1, h2) { font: 500 clamp(28px, 4.4vw, 40px)/1.2 var(--serif); margin: 22px 0 6px; letter-spacing: -.01em; }
 .sub { color: var(--dim); margin: 0 0 26px; }
 .chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .chip { border: 1px solid var(--line-2); border-radius: 999px; padding: 7px 14px; font-size: 14px; color: var(--dim); background: var(--panel); transition: border-color .15s, color .15s, transform .15s var(--ease), box-shadow .2s; animation: rise .5s var(--ease) backwards; }
