@@ -130,7 +130,7 @@ export function createIMessageLine(o: IMessageLineOptions) {
       // E-450: an inline reply's quoted message goes as `quoted`, never inside the person's own words.
       return abilities.answer(account, text, signal, input, (voice) => platform.chat.turn(account, conversation, text, { signal, ...(voice ? { voice } : {}), ...(input?.onStep ? { onStep: input.onStep } : {}), ...(input ? { attachments: input.attachments } : {}), ...(input?.quoted ? { quoted: input.quoted } : {}), ...(input?.patienceMs ? { patienceMs: input.patienceMs } : {}), ...(input?.read ? { read: input.read } : {}),
         // A text nobody can answer now is kept and asked again (E-1443); on a call the person hears it at once instead.
-        ...(input?.spoken ? {} : { keep: true }), ...(input?.waited ? { waited: input.waited } : {}) }));
+        ...(input?.spoken ? {} : { keep: true }), ...(input?.waited ? { waited: input.waited } : {}), ...(input?.unseen ? { unseen: true } : {}) }));
     },
     ready: (account, since, vision) => platform.chat.notBefore(account, since, vision),
     intercept: async (account, text, _signal, on) => {

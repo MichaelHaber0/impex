@@ -32,15 +32,18 @@ const SAYS: Record<Refusal, { why: string; kept: string; again: string }> = {
 export function limitText(reason: Refusal, o: { now: number; retryAt?: number | undefined; zone?: string | undefined; kept?: boolean; part?: boolean | undefined; vision?: boolean }): string {
   const s = SAYS[reason], daily = reason === "user-limit" || reason === "pool-limit";
   const told = o.part ? "You've had your part of today's free AI; what is left is kept for the others."
-    : o.vision && reason === "no-free-model" ? "The free AI models that can see pictures are busy right now." : s.why;
+    : o.vision && reason === "no-free-model" ? "The free AI models that can see pictures are busy right now."
+    : o.vision && reason === "no-answer" ? "The free AI models that can see pictures didn't answer just now." : s.why;
   const why = daily && o.retryAt !== undefined ? `${told} It resets ${sayWhen(o.retryAt, o.now, o.zone)}.` : told;
   return o.kept ? `${why} I've kept your message and ${s.kept}.` : `${why} Please try again ${s.again}.`;
 }
 
-/** The end of a message that was kept for nothing. */
-export function gaveUp(text: string): string {
+/** The end of a message that was kept for nothing. `vision`: it was a picture that no model could look at (E-2976). */
+export function gaveUp(text: string, vision = false): string {
   const line = [...text.replace(/^\[Voice note\] /, "").trim().split("\n")[0]!]; // whole characters: an emoji is not cut in two
-  return `I couldn't get an answer to ${line.length ? `“${line.length > 80 ? `${line.slice(0, 79).join("").trimEnd()}…` : line.join("")}”` : "your last message"}, sorry. Send it again if you still need it.`;
+  const said = line.length ? `“${line.length > 80 ? `${line.slice(0, 79).join("").trimEnd()}…` : line.join("")}”` : "";
+  if (vision) return `I couldn't get a look at the picture you sent${said ? ` with ${said}` : ""}, sorry. Send it again if you still need it.`;
+  return `I couldn't get an answer to ${said || "your last message"}, sorry. Send it again if you still need it.`;
 }
 
 /** When to ask again, or undefined: the message is given up. */
