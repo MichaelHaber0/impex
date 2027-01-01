@@ -435,6 +435,17 @@ const THINGS = new RegExp(`(?:\\b${MAKE}(?:\\s+(?:me|us))?|,|\\b(?:and|plus)\\b|
 const NOT_WANTED = new RegExp(`(?:\\b(?:do not|does not|not|never|no need|without|instead of|rather than)|n['’]t)\\s+(?:(?:to|for|really|even|also|actually|have to|need to|want to|want you to|need you to)\\s+)*` +
   `(?:(?:need|want|like|make|making|create|creating|write|writing|build|prepare|generate|produce|draft|design|give|send|use|using|put|save|turn|export|convert)\\b(?:\\s+(?!and\\b|but\\b)[\\w'’-]+){0,4}?|(?:as|in)(?:\\s+an?)?|an?|the|any|it)\\s+(?:${KINDS.map((k) => k.noun).join("|")}|${FORMAT})\\b|\\bnot?\\s+${FORMAT}\\b`, "gi");
 
+/**
+ * The message ends in a question that opens with a question word, behind a scene it describes: "If 5 machines take 5 minutes to
+ * make 5 widgets, how long do 100 machines take?", "My friend wants to build an app, how much would that cost?" (E-2900). The verb
+ * of making stands in the scene. "Can you build me one?" asks for the thing itself and is none of these.
+ */
+const ENDS_ASKING = /(?:^|[.!?;:,\n]\s*|\b(?:then|so|and|but)\s+)(?:how|what|why|which|when|where|who|whose|is|are|was|were|does|do|did|should|(?:would|will|can|could)(?!\s+(?:you|u)\b))\b(?:[^.!?\n]|(?<=\d)\.(?=\d))*\?[\s"'”’)\]]*$/i;
+/** In front of an order to IMPEX stands nothing, or only what leads up to one: "please", "can you", "I need you to". */
+const ORDER_LEAD = /(?:^|[.!?;:\n]\s*|,\s*(?:(?:and|then|so)\s+)?)(?:(?:please|pls|plz|ok(?:ay)?|hey|hi|hello|impex|now|then|also|and|so|just|go ahead and|(?:can|could|would|will) (?:you|u)|(?:i|we) (?:want|need|would like|['’]d like) (?:you|u) to|you (?:should|must|need to|have to))[\s,]+)*$/i;
+/** The verb of making at `at` is said to IMPEX, not about somebody in a scene. */
+const ordersIt = (text: string, at: number): boolean => ORDER_LEAD.test(text.slice(0, at));
+
 /** What the objective asks to be made. Empty for a question, a lookup, an action on something that exists, or a simple chat. */
 export function requestedDeliverables(objective: string): Deliverable[] {
   if (asksForShortcut(objective.slice(0, 4000))) return [SHORTCUT];
@@ -442,6 +453,8 @@ export function requestedDeliverables(objective: string): Deliverable[] {
   if (QUESTION_LEAD.test(said) && !/\b(?:please|can you|could you)\b/i.test(said.slice(0, 40))) return [];
   const text = MAKE_ONE.test(said) ? said : said.replace(ASKS_HOW, " "), asked = text.replace(ITS_JOB, "$1 $2 ");
   const out: Deliverable[] = [];
+  // Asked about a scene (E-2900): only a verb said to IMPEX itself orders something.
+  const scene = ENDS_ASKING.test(said);
   for (const k of KINDS) {
     // "make the website faster" changes a thing that exists: only the other verbs take "the".
     const maker = new RegExp(`\\b${NO_VERB}${MAKE}\\b(?:\\s+(?:a|an|some|me|us|my|our|the))?${NAME}\\s+${k.noun}\\b${AFTER}`, "i");
@@ -450,7 +463,7 @@ export function requestedDeliverables(objective: string): Deliverable[] {
     let making = asked.replace(NOT_MAKE, " ").replace(/\bmake\s+the\b/gi, " ");
     // "Set up my bank app": it exists. "Make cleaning a game for the kids": no program.
     if (k.kind === "app") making = making.replace(/\bset up\s+(?:the|my|our|this|that)\b/gi, " ").replace(/\bmake\s+(?!(?:me|us)\b)[\w'’-]+\s+a\s+(?:[\w'’-]+\s+)?game\b/gi, " ");
-    const loosely = () => k.weak !== undefined && new RegExp(`\\b${NO_VERB}${k.kind === "app" ? MAKE : BUILD}\\b(?:\\s+(?:a|an|some|me|us|my|our))*${NAME}\\s+${k.weak}${AFTER}`, "i").test(making) && !(k.kind === "app" ? SPOKEN : k.kind === "website" ? THEIR_PAGE : /(?!x)x/).test(text);
+    const loosely = () => { const m = k.weak === undefined ? null : new RegExp(`\\b${NO_VERB}${k.kind === "app" ? MAKE : BUILD}\\b(?:\\s+(?:a|an|some|me|us|my|our))*${NAME}\\s+${k.weak}${AFTER}`, "i").exec(making); return m !== null && !(scene && !ordersIt(making, m.index)) && !(k.kind === "app" ? SPOKEN : k.kind === "website" ? THEIR_PAGE : /(?!x)x/).test(text); };
     const needed = () => LACKS.some(([kind, re]) => kind === k.kind && re.test(text)) && !(k.kind === "app" ? SPOKEN : k.kind === "website" ? THEIR_PAGE : /(?!x)x/).test(text);
     const verbless = () => VERBLESS.some(([kind, re]) => kind === k.kind && re.test(text)) && !SAYS_OF_IT.test(text);
     const heading = () => { const name = HEADING[k.kind].exec(text); return name !== null && listsParts(text.slice(name[0].length)) && !A_FAULT.test(text.replace(POLITE, " ")) && !BEST_ONE.test(text); };
@@ -459,7 +472,7 @@ export function requestedDeliverables(objective: string): Deliverable[] {
     const program = opens !== undefined && OPENS_IN.some(([kind, re]) => kind === k.kind && re.test(opens));
     if ((k.kind === "document" || k.kind === "spreadsheet") && IN_THEIR_APP.test(text)) continue;
     // Ordered, or said in words that may as well only be about one: then `maybe`.
-    const made = maker.exec(making), asks = ASKS.test(text);
+    const found = maker.exec(making), made = found && scene && !ordersIt(making, found.index) ? null : found, asks = ASKS.test(text);
     const sure = (made !== null && !(asks && /^\S+\s+(?:my|our)\b/i.test(made[0]))) || into() || program || (k.kind === "document" && TO_PRINT.test(text)) ||
       (!asks && ((wants && !THEY_WANT.test(asked) && (!(k.kind === "app" || k.kind === "website") || FOR_HIM.test(text))) || needed() || (verbless() && (!(k.kind === "app" || k.kind === "website") || FOR_HIM.test(text)))));
     const loose = !sure && loosely();

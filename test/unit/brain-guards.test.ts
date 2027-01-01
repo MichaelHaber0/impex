@@ -210,7 +210,7 @@ test("continuations stop after two; then one pass without tools finishes the ans
 test("an answer claiming a change no tool made gets one verifier nudge", async () => {
   const { opts, anthropic } = setup([{ reply: "Got it. I've saved your preference." }, { reply: "Correction: nothing is saved yet." }]);
   const r = await runTask(opts, [], "auto-continue from now on");
-  assert.equal(r.text, "Correction: nothing is saved yet.");
+  assert.equal(r.text, "Nothing is saved yet."); // E-2902: he never read the first answer, so nothing is "corrected" for him
   assert.equal(anthropic.calls[1]!.messages.at(-1)!.text, CLAIM_NUDGE);
   assert.equal(r.record.nudged, true);
 });

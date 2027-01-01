@@ -6,7 +6,7 @@
 // QUOTED lines of the song it is about.
 import { z } from "zod";
 import type { Tool, ToolContext, ToolOutput } from "../registry.ts";
-import { hasItsOwnSong, saysWhichSong, songSaid, speaksOfSong, takesForSong } from "../../shared/song-named.ts";
+import { hasItsOwnSong, saidItThemselves, saysWhichSong, songSaid, speaksOfSong, takesForSong } from "../../shared/song-named.ts";
 import { checkLines } from "../../shared/song-quotes.ts";
 import { comesNext, couldBeSung, enough, fits, hear, letters, ownWords, singerSaid, songAsk, songFollowUp, songLines, surely, wordsOf, type Heard, type SongAsk } from "../../shared/song-words.ts";
 import { mended, slips } from "../../shared/typos.ts";
@@ -692,7 +692,7 @@ function checkAnswer(desk: SongDesk, conversation: string, m: Parameters<typeof 
   const rows = m.asked.trim().split("\n"), row = rows.at(-1)!, then = songFollowUp(row), goesOn = then !== undefined && takesForSong(answered), wasLine = goesOn && saysWhichSong(answered);
   if (!m.answer.trim()) return { text: found?.answer && (then || couldBeSung(m.asked, 3, true) || songAsk(row, m.said)) ? found.answer : "" };
   const mine = then === undefined ? m.asked : rows.slice(0, -1).join("\n"), names = songSaid(m.answer), claims = saysWhichSong(m.answer);
-  const typed = enough(mine) && (couldBeSung(mine, 3) ? claims || names !== undefined : claims && couldBeSung(mine, 3, true));
+  const typed = enough(mine) && !(names && saidItThemselves(mine, names)) && (couldBeSung(mine, 3) ? claims || names !== undefined : claims && couldBeSung(mine, 3, true));
   const line = goesOn ? (then === "next_line" ? songAsk("next lyrics", m.said, wasLine)?.words : undefined) : typed ? mine : undefined;
   const says = line === undefined ? undefined : names ?? (goesOn ? songSaid(answered) : undefined);
   if (line !== undefined && desk.kept(conversation, now)?.words !== line) desk.keep(conversation, now, line, "typed");
