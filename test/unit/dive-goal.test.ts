@@ -1,7 +1,7 @@
 // Which words ask Dive to keep going by itself (ADR-0442).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createGoal, endOf, lasts, manyAnswers, pursues } from "../../src/dive/goal.ts";
+import { createGoal, endOf, lasts, manyAnswers, onlyTheWork, pursues, severalPieces } from "../../src/dive/goal.ts";
 import { keepsForThemselves, takesBack } from "../../src/dive/words.ts";
 
 test("words that ask for more than one round of steps, and words that do not", () => {
@@ -169,4 +169,92 @@ test("a test or its questions in his everyday words are schoolwork to finish (ow
   // Questions can stand in an application form: all are answered, nothing orders to send them (review of PR 426).
   for (const w of ["answer these questions", "do all the questions", "answer every question on this page", "answer the questions on the job application", "answer the questions in this survey"]) { assert.equal(pursues(w), true, w); assert.equal(endOf(w).kind, "other", w); assert.match(endOf(w).say, /is not sent by you/, w); }
   for (const w of ["answer my question", "answer the question Tom sent me by mail", "start the test server", "solve the problem with my printer", "solve this problem", "what is this test about", "work on the tests in my repo", "start the test on the staging server", "pass the test on to Ben", "solve the problems on my pc", "answer every question in the live chat"]) assert.equal(pursues(w), false, w);
+});
+
+test("work that IMPEX's own record and its own look show as handed in is believed at the first 'reached'; everything else keeps the second look (E-3004)", () => {
+  const make = (words: string, o: { sent?: number; over?: boolean; passed?: string; later?: string } = {}) => {
+    const ended: string[] = [];
+    const g = createGoal({ now: () => 0, free: () => true, sent: () => o.sent ?? 1, over: () => o.over ?? true, ...(o.passed ? { passed: () => o.passed } : {}), nudge() {}, ended: (how) => ended.push(how) });
+    g.set(words);
+    if (o.later) g.heard(o.later);
+    g.did(80);
+    return { g, ended };
+  };
+  // A real test, three times: handed in, "reached" said at once, and "done" 61 to 66 s later because the model talked before it said it again.
+  const a = make("take this math test");
+  const first = a.g.claim("reached", "the page shows the score");
+  assert.deepEqual([first.ends, first.say, a.ended], [true, "Good. Tell the user in one short sentence what was reached.", ["reached"]]);
+  // The window still shows something of the test, or IMPEX could not look: the model looks again, as ever.
+  const b = make("take this math test", { over: false });
+  assert.match(b.g.claim("reached", "handed in").say, /^Not the end yet: it counts when you have looked once more\./);
+  assert.equal(b.g.claim("reached", "the page shows the score").ends, true);
+  // Nothing on the record went out: its look alone is no end.
+  const c = make("take this math test", { sent: 0 });
+  assert.match(c.g.claim("reached", "done").say, /^IMPEX has no record of a step that handed anything in/);
+  assert.deepEqual(c.ended, []);
+  // They hand it in themselves: nothing of this applies, whatever went out.
+  const d = make("do my quiz but don't submit it, I'll hand it in myself");
+  assert.equal(endOf(d.g.words).handIn, "no");
+  assert.equal(d.g.claim("reached", "all answered").ends, false);
+  const e = make("take this math test", { later: "don't submit it" });
+  assert.equal(e.g.claim("reached", "all answered").ends, false);
+  // Questions that are no schoolwork, and any other goal: nothing orders to send them, so a send proves no end.
+  for (const words of ["answer the questions on the job application", "book me a table for two and send Sam the time"]) assert.equal(make(words).g.claim("reached", "sent").ends, false, words);
+  // Several pieces of work in the words (review): the page of the first one says "submitted" too, so its end is not the end of the job.
+  for (const words of ["do both quizzes", "do all my assignments", "take this quiz and the next one too", "finish the 3 worksheets", "take these tests"]) {
+    assert.equal(severalPieces(words), true, words);
+    assert.equal(make(words).g.claim("reached", "the page says submitted").ends, false, words);
+  }
+  for (const words of ["take this math test", "do my quiz and hand it in", "finish this assignment"]) assert.equal(severalPieces(words), false, words);
+  assert.equal(make("take this math test", { later: "then do the other one as well" }).g.claim("reached", "submitted").ends, false, "said later, it counts as well");
+  // Questions that went by without an answer are named first, as before.
+  const f = make("take this math test", { passed: "Not yet: of 80 questions found, 2 had no answer when they were last seen: 4, 9, counted from the top." });
+  assert.deepEqual([f.g.claim("reached", "handed in").ends, f.ended], [false, []]);
+});
+
+test("one piece of work and nothing else: IMPEX's own record and its own looks end it without a word from the model; anything more in the words leaves the end to the model (E-3004)", () => {
+  // A real run, 2027-01-01: the test was handed in, the model said "The test has been submitted." and never called goal; "done" came 144 s later.
+  for (const words of ["take this test", "take this math test", "do my quiz and hand it in", "finish this assignment", "please do this quiz for me", "complete the practice test, then submit it", "do my worksheet and turn it in when you're done", "Take this test now.", "do this worksheet and submit",
+    "can you take this test", "Hey IMPEX, take this math test", "finish the chapter review worksheet please", "do my make-up quiz", "take the final exam"]) assert.equal(onlyTheWork(words), true, words);
+  // Something beside or after the work, a condition, a second sentence, several pieces: then only the model can say when all of it is done.
+  for (const words of ["take this test and tell me my score", "take this test, then close the tab", "do my quiz and email the result to my teacher", "take this test. Read me the questions I got wrong", "take this test but skip the essay", "do the quiz if it is still open", "take this test and show me the answers after", "do both quizzes", "do all my assignments", "take this quiz and the next one too",
+    "take this test and check my answers", "take this test so I can see how it goes", "take this test: it is timed", "what is on this test", "hand it in", "",
+    // What is allowed is a short list (review): any other verb, any word after the work, and work that can be any number of pieces leave it to the model.
+    // "ace this math test" and "take this math test without mistakes" ended on a page that said 50 %; "do my homework" ended after its first piece.
+    "ace this math test", "ace my quiz", "pass this math test", "take this test without mistakes", "take this test perfectly", "take this test with a perfect score", "retake this test to get a better grade", "take the test again",
+    "take this test twice", "take this test slowly to the end of the hour", "take this quiz in the second tab too", "take the unit 3 test", "take this really long and very hard math test",
+    "do my homework", "do my math homework", "finish my schoolwork", "do my classwork", "do my coursework", "do my missing work", "finish my overdue homework", "do the homework on google classroom", "do my homework and turn it in when you're done"]) assert.equal(onlyTheWork(words), false, words);
+  // Homework is any number of pieces, for the model's single "reached" as well.
+  for (const words of ["do my homework", "finish my schoolwork", "do my classwork", "do my coursework", "do my missing work", "take this test twice", "do it three times"]) assert.equal(severalPieces(words), true, words);
+  for (const words of ["take this math test", "do my quiz", "finish this worksheet", "complete the assignment"]) assert.equal(severalPieces(words), false, words);
+  const make = (words: string, o: { sent?: number; over?: boolean; later?: string } = {}) => {
+    const ended: Array<[string, string]> = [];
+    const g = createGoal({ now: () => 0, free: () => true, sent: () => o.sent ?? 1, over: () => o.over ?? true, nudge() {}, ended: (how, why) => ended.push([how, why]) });
+    g.set(words);
+    if (o.later) g.heard(o.later);
+    g.did(80);
+    return { g, ended };
+  };
+  const a = make("take this math test");
+  assert.equal(a.g.plain, true);
+  assert.equal(a.g.seen("the page says that it was handed in"), true);
+  assert.deepEqual([a.g.on, a.ended], [false, [["reached", "the page says that it was handed in"]]]);
+  assert.equal(a.g.seen("again"), false, "it ended once");
+  assert.equal(a.ended.length, 1);
+  // Not without its own record of a hand-in, and not without its own look.
+  for (const o of [{ sent: 0 }, { over: false }]) { const x = make("take this math test", o); assert.deepEqual([x.g.seen("x"), x.g.on, x.ended], [false, true, []], JSON.stringify(o)); }
+  // Not where the words ask for more, where something was said since, where a time was set, where they hand it in themselves, in a game or in any other job.
+  for (const [words, later] of [["take this test and tell me my score"], ["do both quizzes"], ["take this math test", "faster"], ["take this math test", "don't submit it"], ["work on this practice test for 30 minutes"],
+    ["do my quiz but don't submit it, I'll hand it in myself"], ["play the whole game to the end"], ["answer the questions on the job application"], ["book me a table for two"]] as Array<[string, string?]>) {
+    const x = make(words, later ? { later } : {});
+    assert.deepEqual([x.g.plain, x.g.seen("x"), x.g.on, x.ended], [false, false, true, []], `${words} / ${later ?? ""}`);
+  }
+  // What it did not end, the model still can: said once with the look, as before.
+  const b = make("take this test and tell me my score");
+  assert.equal(b.g.claim("reached", "the page shows the score, and I said it").ends, true);
+  // A first "reached" from the model does not make IMPEX's own end count as the second.
+  const c = make("take this math test", { over: false });
+  assert.equal(c.g.claim("reached", "handed in").ends, false);
+  assert.equal(c.g.seen("x"), false);
+  assert.equal(c.g.on, true);
 });

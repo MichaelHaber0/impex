@@ -29,6 +29,19 @@ Format:
   IMPEX that repeats a deleted fact only in other words can stay (after a bare "yes", or elsewhere under 60% of the note's words).
 - Release (PR 549, branch claude/project-thread-cyu8p1): joined at fa2bc8f2 with main 586aa79e (PR 545); two conflicts, both in these notes, and the eight code and test files are those of c479bba9 byte for byte. `check` green on fa2bc8f2: it is the only long check that runs for a change in `src/public` (the Windows, Mac and Linux workflows have path filters). Here on fa2bc8f2: typecheck, the public line's test files (777 tests) and the tests of the notes. `deploy/live.json` names fa2bc8f2 for `line` only: owner, updater and web stay, and the PC and the download stay at 9a39a94c.
 
+## 2027-01-01: Dive says "done" when the page itself says the work went in (Claude Code, branch claude/project-thread-93wz15; E-3004)
+- Changed: new `src/dive/over.ts` (`readOver`: what a page says after a hand-in, read from the window's own list with its plain words: said, said plainly, against,
+  fields, buttons that ask); `src/dive/session.ts` (`pageOver`, `lookOver`: IMPEX's own look into the window a hand-in went into; the act's answer and the
+  watcher's reminder say what it saw; two plain looks five seconds apart end a plain job without the model); `src/dive/goal.ts` (`severalPieces` counts homework,
+  `onlyTheWork` is a short list of what is allowed, `plain`, `seen`, and `over` for the model's single "reached").
+- Verified: typecheck, all 388 Dive tests, 15 of 15 Dive steps of the window check, and the review's four scripts (7 of 7, 12 of 12, 24 of 24 wordings, 21 of 21 pages): pretend models,
+  pretend hands, a made-up clock. The whole `npm run check` ran on the head afterwards: its numbers are on the pull request. Real, owner's PC, Google's live
+  model, simulated hands, tests.com's 80 questions: "done" 6.5 s after the hand-in by IMPEX's own two looks (run 76b, before the review's four cures) and about 1 s after it by the model's single "reached", believed on IMPEX's look (runs 76c and 76d, this code before the review's last word lists); no reminder in any; 133 and 144 s in the two runs before. A real run of the final word lists: on the pull request.
+- Not verified: IMPEX's own end with the review's cures in, in a real run (in 76c and 76d the model's call came first; the real page alone was read with the final rules: nothing holds it back);
+  a real school's site; the real mouse; a page that asks in a box before it hands in (the quick end does not come there). What speaks against on a page is a list of words: a page that tells of more work in other words is not caught.
+- Open: words that ask for more than the work ("... and tell me my score"), homework and pages that say nothing still wait for the model's own "reached", which is
+  late when it talks instead. E-3008 (the window check's own flake) as before.
+
 ## 2027-01-01: Dive calculates questions in words itself and waits for a resting second look (Claude Code, branch claude/project-thread-93wz15; E-3009, E-3010, E-3011)
 - Changed: `src/dive/sums.ts` (`exactPick`: units, sums in words, percentages, a fraction to reduce, two numbers to compare, rounding, true/false statements, all in exact
   fractions; headings as for plain sums), `src/dive/session.ts` (`sums` uses it for questions with choices; `rests` and `restWaited` in `onPage`: before a hand-in or
@@ -159,10 +172,3 @@ Format:
 - Not verified: the real mouse and real websites for A to H; the private model path; `about_user` with the real model; the slow pace on a real keyboard;
   Hands.cs and Hands.swift changes compile only on GitHub. The student style is NOT under 10% on AI detectors (10 of 10 and 9 of 10 called AI).
 - Open: Dive does not yet hand what a job taught to the shared learning (`found()`, ADR-0509); "Choose Gold or Silver" beside Subscribe is not seen as money (E-2801).
-
-## 2026-12-31: The learning system tried on the owner's PC (Claude Code, branch claude/project-thread-0jrop3; E-2840, E-2841)
-- Changed: `learn_video` names why a YouTube transcript is missing; `knowledge_keep` reads a string of programs as a list; ADR-0510, capabilities and issues say what was seen.
-- Verified: on the PC (main db0db571) `learn_video` against two real videos and one that does not exist: data and sections read, transcript empty, the missing one "Unavailable". `knowledge.test.ts` 16, `knowledge-video.test.ts` 3 (mocked).
-- Not verified / assumed: `npm run eval:learning:live` on the PC ended 0 of 3 because the free keyless models were used up at that hour; the three jobs pass from the cloud container only. `POST /v1/messages` from a script is refused on the PC by design (only the window and the phone give orders), so no real conversation was driven there.
-- Later the same day (E-2842, E-2843): `learn_video` reads video pages that publish their captions or transcript (live: MIT OpenCourseWare, TED, Wikimedia Commons); versions are kept as numbers and linked; `remember` points to `knowledge_keep` for technical how-to. Live from the cloud container: learns-from-a-lecture PASS, newer-version PASS on the fourth run, contradiction PASS on the third (`docs/evals/learning-live-2026-12-31.md`).
-- Open: E-2840 (no YouTube transcript without going around the site's protection); Dive's own session and the store (waits for PR 457 on main); a contradiction's doubt and history never taken with a live model.
