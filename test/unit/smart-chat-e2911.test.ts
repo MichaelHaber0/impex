@@ -234,6 +234,16 @@ const SNIPPETS = [
   "Convert this to TypeScript:\n\nfunction add(a, b) { return a + b }", "why is this slow\n\nfor i in range(len(a)):\n    for j in range(len(a)):\n        if a[i] == a[j]: count += 1",
   "Write a function that reads a file and returns the number of lines, in Go", "show me code to reverse a string in rust", "I need a one-liner to flatten a nested list in Python",
   "Fix this:\n\nSELECT name, COUNT(*) FROM users WHERE COUNT(*) > 1 GROUP BY name",
+  "how do I write a for loop", "write a sql query that counts users per country", "write an algorithm for tic tac toe", "write Python code that prints the first ten primes", "show me a Java class for a stack",
+  "Table orders(id, customer_id, total, created_at). Write one SQL query for the top 3 customers by total spend in 2026.",
+  "Give me a JavaScript regex literal that matches a 24-hour time such as 09:30 or 23:59 and nothing else: not 24:00, not 9:30, not 12:60. Reply with only the regex.",
+  // As people type into a search box, and code by its shape in several languages.
+  "python function to flatten a nested list", "regex in python to match an email address, simple version", "java code to check if a string is blank", "css to center a div horizontally and vertically",
+  "sql update query to set a column to null where it is empty string", "go function to read all of stdin into a string",
+  "what's wrong here\n\ndef total(xs):\n    t = 0\n    for x in xs:\n        t += x\n    return t / 0", "def add(a, b):\nreturn a + b\nwhy indentation error",
+  "fn main() {\n    let s = String::from(\"hi\");\n    let t = s;\n    println!(\"{}\", s);\n}\nwhy does this fail", "x = [1, 2, 3]\nfor i in x:\n    x.append(i)\nwhat happens here",
+  "SELECT * FROM orders WHERE created_at > NOW() - INTERVAL 7 DAY;\nis this valid in postgres", "div {\n  width: 100px;\n  margin: 0 auto;\n}\nwhy is it not vertically centered",
+  "String s = null;\nif (s.equals(\"x\")) {\n    System.out.println(\"yes\");\n}\nwhy does this throw", "for f in *.txt; do\n  echo $f\ndone\nwhy do i get a literal star when there are none",
 ];
 const WORK = [
   "Fix the bug in src/app.ts where the login fails", "Write a function that validates emails and add it to utils.ts", "Build me a todo app in React",
@@ -244,6 +254,18 @@ const WORK = [
   "Install express and write a server", "Write a function in the file helpers.py that parses dates", "Make a game where a snake eats apples", "write a class for my app that handles payments",
   "Remember this snippet for later:\n\nconst x = 1;", "Fix the function in https://github.com/foo/bar/blob/main/a.js", "I got the senior manager job at Brightwell today!", "What's 18% of 250?",
   "Schedule this to run daily:\n\nprint('hi')", "Write unit tests for my project", "function", "",
+  // The words alone prove little: none of these is code (the first six stood in IMPEX's own tests and were taken by the first version).
+  "make a qr code for example.com", "make me a qr code for my wifi", "I need an online class in Word", "I need a PowerPoint class for my staff.", "write I will not talk in class 8 times", "write code for a todo app",
+  "I need an online class in Python", "I need a Python class for beginners on Saturdays", "Give me the code for the garage, just the code", "Give me the verification code from the text, reply with only the code.",
+  "I need a function room for 50 people on Saturday", "Write about the function of the liver", "I want the search function to be faster", "give me a one-liner for my Tinder bio", "write a method statement for the roof job",
+  "I need a query letter for my novel", "Give me a snippet of the lyrics", "Give me a discount code for Nike", "what's the dress code for the gala?", "Write a poem, no explanations",
+  // A line that starts like code and is a sentence.
+  "Return the shoes to Nike\nWhat is their return policy?", "Let me know what you think\nIs Friday ok?", "Select three winners from the list\nWho won?", "Import duties are high\nWhy is that?",
+  "y = 3x + 2\nWhat is y when x = 4?", "Monday => gym, Tuesday => rest\nDoes that look right?", "Class starts at 9\nWhat should I bring?", "print (two copies) please\nCan you?", "if you have time:\nwhat is the capital of Peru?",
+  "package arrives tomorrow\nCan you track it?", "from Russia import sanctions apply\nWhat are they?", "interface design is hard\nAny tips?", "$ 50 per month\nIs that fair?", "@Sam\nwhat do you think?",
+  "Here's my draft:\n```\nHi Sam, thanks for the update.\n```\nCan you make it shorter?", "Why did this fail?\n```\n1. npm install\n2. npm start\n3. EADDRINUSE\n```",
+  // Something of his, said with code beside it.
+  "my cron job failed, why?\n\n$ node backup", "Here is chart.svg:\n```svg\n<svg/>\n```\nWhat is wrong with it?", "Use this for the new module:\n\nconst x = 1;", "bash one-liner to list the 10 biggest files in the current directory",
 ];
 
 test("E-2912 a message that brings its own code, or asks for a small piece of it, wants its answer in the reply", () => {
@@ -256,7 +278,8 @@ test("E-2912 a file, a project of his or anything to do with the code afterwards
 
 test("E-2912 a long hostile text does not slow the detector", () => {
   const started = performance.now();
-  for (const text of [`write ${"a very ".repeat(1200)}function`, `${"function f(){ ".repeat(500)}\nfix`, `fix\n${"x = y;\n".repeat(1000)}`, `${"save ".repeat(1500)}it`, `give me ${"the my ".repeat(1000)}file`, `${"<a ".repeat(2500)}>`, `${"SELECT a ".repeat(800)}FROM`]) {
+  for (const text of [`write ${"a very ".repeat(1200)}function`, `${"function f(){ ".repeat(500)}\nfix`, `fix\n${"x = y;\n".repeat(1000)}`, `${"save ".repeat(1500)}it`, `give me ${"the my ".repeat(1000)}file`, `${"<a ".repeat(2500)}>`, `${"SELECT a ".repeat(800)}FROM`,
+    `${"select a, ".repeat(700)}from`, `${"x ".repeat(3900)};`, `${"(".repeat(3000)}=${")".repeat(3000)};`, `${"a => ".repeat(1500)}b`, `write a ${"python ".repeat(1000)}class`, `${"```js\n".repeat(900)}`, `if ${"x ".repeat(3500)}:\n  y`, `${"a.b(".repeat(1800)}`, `x = ${"'".repeat(7000)}`, `write code to ${"x ".repeat(3000)}in`, `python ${"function ".repeat(800)}to`]) {
     wantsCodeInReply(text.slice(0, 8000));
   }
   assert.ok(performance.now() - started < 1500, `took ${Math.round(performance.now() - started)} ms`);
