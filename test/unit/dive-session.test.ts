@@ -3252,7 +3252,8 @@ test("a quiz that shows one question after the other in the same fields gets no 
     return { st, world, page };
   };
   // One question's words inside the other's number ("3 + 4" in "13 + 4") are another question; more whole words of it are the same one.
-  for (const [first, then, want] of [["13 + 4 = 17", "3 + 4 = 17", "False"], ["3 + 4 = 17", "13 + 4 = 17", "True"], ["3 + 4 = 17?", "3 + 4 = 17? Mark one.", "False"]] as const) {
+  // With a question mark behind it a statement is the slow model's; bare ("13 + 4 = 17") IMPEX calculates it itself (E-3010, below).
+  for (const [first, then, want] of [["13 + 4 = 17?", "3 + 4 = 17?", "False"], ["3 + 4 = 17?", "13 + 4 = 17?", "True"], ["3 + 4 = 17?", "3 + 4 = 17? Mark one.", "False"]] as const) {
     const asked: string[] = [], z = quiz([first, then]);
     const d = start(t, { settings: { asks: false }, world: z.world, page: z.page, parts: { think: async (q: readonly string[]) => { asked.push(...q); return q.map((x, i) => { const m = /(\d+) \+ (\d+) = (\d+)/.exec(x)!; return `ITEM${i + 1}: ${Number(m[1]) + Number(m[2]) === Number(m[3]) ? "[1] True" : "[2] False"}`; }).join("\n"); } } });
     d.brains[0]!.ev.ready();
@@ -3263,6 +3264,20 @@ test("a quiz that shows one question after the other in the same fields gets no 
     const told = /Worked out for[^]*?\\n- (.*?)\(control/.exec(JSON.stringify(await d.act({ do: "wait", seconds: 0 })))?.[1];
     assert.ok(!told || told.includes(want), `"${first}" then "${then}": ${told}`);
     assert.equal(asked.length, 2, `"${first}" then "${then}": with other or more words it is worked out anew`);
+  }
+  // The same for what IMPEX calculates itself: the second statement gets its own answer, not the first one's, and no model is asked.
+  for (const [first, then, want] of [["13 + 4 = 17", "3 + 4 = 17", "False"], ["3 + 4 = 17", "13 + 4 = 17", "True"]] as const) {
+    let asked = 0;
+    const z = quiz([first, then]), d = start(t, { settings: { asks: false }, world: z.world, page: z.page, parts: { think: async (q: readonly string[]) => { asked++; return q.map((_x, i) => `ITEM${i + 1}: [?]`).join("\n"); } } });
+    d.brains[0]!.ev.ready();
+    d.session.from({ t: "text", text: "take this math test" });
+    assert.match(JSON.stringify(await d.act({ do: "wait", seconds: 0 })), new RegExp(String.raw`Calculated by IMPEX itself for[^]*?\\n- \\"${first.replace(/\+/g, "\\+")}\\": \\"${want === "False" ? "True" : "False"}\\"`));
+    await d.act(first.startsWith("13") ? { do: "click", x: 100, y: 400, target: "True" } : { do: "click", x: 100, y: 480, target: "False" });
+    for (let i = 0; i < 2 && z.st.at === 0; i++) await d.act({ do: "click", x: 700, y: 800, target: "Next" });
+    assert.equal(z.st.at, 1);
+    const told = /Calculated by IMPEX itself for[^]*?\\n- (.*?)\(control/.exec(JSON.stringify(await d.act({ do: "wait", seconds: 0 })))?.[1];
+    assert.ok(told?.includes(`\\"${then}\\": \\"${want}\\"`), `"${first}" then "${then}": ${told}`);
+    assert.equal(asked, 0, "a statement with numbers needs no model");
   }
   // A clock in words beside the question does not make a new question of each look (six requests to the slow model for one question).
   {
@@ -3508,4 +3523,166 @@ test("the second look also works out written answers and boxes to tick (E-3001)"
   assert.equal(asked.length, 2);
   assert.match(asked[1]!.join("\n"), /prime\? Select all that apply\.\nChoices:\n\[1\] 91\n\[2\] 97\n\[3\] 51\n\[4\] 89\nSeveral can be right/);
   assert.doesNotMatch(asked.flat().join("\n"), /20016|ticked/, "the check is not told what was answered");
+});
+
+/**
+ * The made-up test with a button that hands it in, as tests.com has one: after the press the questions are gone and the page shows the
+ * score, while the site's search field, a switched-off box and a link to take it again stay. `asks`: a box asks first and the page behind
+ * it is out of reach; `next`: another page of the same questions follows; `deaf`: the press does nothing.
+ */
+function ending(s: ReturnType<typeof site>, o: { asks?: boolean; next?: boolean; deaf?: boolean; /** A button on the page that follows, and the name of the button that ends this one. */ then?: string; button?: string } = {}) {
+  const state = { presses: 0, over: false, asking: false };
+  const page = (x: { hands: Hands }) => {
+    worded(s)(x);
+    const h = x.hands, controls = h.controls, click = h.click, grey = h.grey, at = h.at;
+    const near = (p: { x: number; y: number }, bx: number, by: number) => Math.abs(p.x - bx) < 40 && Math.abs(p.y - by) < 14;
+    h.controls = async (r, f, words) => {
+      if (state.asking) return { front: s.world.front!, items: [{ name: "Yes", type: "Button", x: 450, y: 300, on: true }, { name: "No", type: "Button", x: 550, y: 300, on: true }, ...(words ? [{ name: "Submit the test?", type: "Text", x: 500, y: 250, on: true }] : [])] };
+      if (state.over) return { front: s.world.front!, items: [{ name: "Search", type: "Edit", x: 800, y: 20, on: true, set: false }, { name: "View Answers as You Go", type: "CheckBox", x: 100, y: 90, on: false, set: false }, { name: "Take the Test Again", type: "Hyperlink", x: 300, y: 300, on: true }, ...(o.then ? [{ name: o.then, type: "Button", x: 500, y: 350, on: true }] : []),
+        ...(words ? [{ name: "Thank you for taking the test! Your Score is 2 out of 2 = 100%.", type: "Text", x: 300, y: 60, on: true }] : [])] };
+      const got = await controls(r, f, words);
+      return { ...got, items: [...got.items, { name: o.button ?? "Submit", type: "Button", x: 700, y: 200, on: true }] };
+    };
+    h.at = async (p) => (!state.over && !state.asking && near(p, 700, 200) ? { name: o.button ?? "Submit", type: "Button", ...p, front: s.world.front! } : state.asking && near(p, 450, 300) ? { name: "Yes", type: "Button", ...p, front: s.world.front! } : at(p));
+    h.click = async (p, ...rest) => {
+      if (state.asking) { s.log.push("click"); if (near(p, 450, 300)) { state.asking = false; state.over = true; } return; }
+      if (state.over) { s.log.push("click"); return; }
+      if (!near(p, 700, 200)) return click(p, ...rest);
+      s.log.push("click");
+      state.presses++;
+      if (o.deaf) return;
+      if (o.asks) state.asking = true; else if (o.next) s.chosen.clear(); else state.over = true;
+    };
+    h.grey = async (p, w, hh) => (state.over || state.asking ? { w, h: hh, d: new Uint8Array(w * hh).fill(state.asking ? 90 : 200) } : grey(p, w, hh));
+  };
+  return { page, state };
+}
+
+test("after a hand-in that IMPEX itself saw end the page, 'reached' said once is the end; a box that asks, a next page, a press that did nothing and a step after it keep the second look (E-3004)", async (t) => {
+  const run = async (o: Parameters<typeof ending>[1] = {}) => {
+    const s = site(2), e = ending(s, o), d = start(t, { settings: { asks: false }, world: s.world, page: e.page });
+    d.brains[0]!.ev.ready();
+    d.session.from({ t: "text", text: "take this math test" });
+    await d.act({ do: "click", x: 100, y: 120, target: "1" }, { do: "click", x: 100, y: 640, target: "2" });
+    assert.deepEqual([s.chosen.get(0), s.chosen.get(1)], [0, 1]);
+    const hand = () => d.act({ do: "click", x: 700, y: 400, target: o.button ?? "Submit", effect: "sends" });
+    if (!/next/i.test(o.button ?? "")) assert.match(JSON.stringify(await hand()), /Before it is handed in, once/);
+    const pressed = JSON.stringify(await hand());
+    assert.equal(e.state.presses, 1, pressed);
+    const reached = async (why = "the page shows the score") => String((await d.brains.at(-1)!.ev.call({ id: "g", name: "goal", args: { state: "reached", why } })).result);
+    const on = () => Boolean(d.of("job").at(-1)?.words);
+    return { s, e, d, hand, reached, on, pressed };
+  };
+  // As on the real page: the questions are gone, the score stands there. Its own record and its own look are the second look.
+  const a = await run();
+  assert.equal(a.on(), true);
+  assert.equal(await a.reached(), "Good. Tell the user in one short sentence what was reached.");
+  assert.equal(a.on(), false, "the goal is over at the first word");
+  assert.deepEqual((a.d.logs as Array<[string, { over?: boolean }]>).filter(([x]) => x === "dive_over").map(([, x]) => x.over), [true]);
+  // Scrolling down the page with the score changes nothing of that.
+  const b = await run();
+  await b.d.act({ do: "scroll", amount: 3 });
+  assert.equal(await b.reached(), "Good. Tell the user in one short sentence what was reached.");
+  // A box asks "Submit the test?" and the page behind it cannot be reached: nothing was handed in yet, whatever the model says.
+  const c = await run({ asks: true });
+  assert.match(await c.reached("submitted"), /^Not the end yet: it counts when you have looked once more\./);
+  assert.equal(c.on(), true);
+  // Its answer is a press like any other: the model says twice then, as ever.
+  await c.d.act({ do: "click", x: 450, y: 600, target: "Yes", effect: "sends" });
+  assert.equal(c.e.state.over, true);
+  assert.match(await c.reached(), /^Not the end yet/);
+  assert.equal(await c.reached(), "Good. Tell the user in one short sentence what was reached.");
+  // Another page of questions came with the press.
+  const n = await run({ next: true });
+  assert.doesNotMatch(await n.reached(), /^Good\./);
+  assert.equal(n.on(), true);
+  // The press did nothing: the send is off the record again.
+  const deaf = await run({ deaf: true });
+  assert.match(deaf.pressed, /Nothing on the screen is different after it, so nothing was handed in/);
+  assert.match(await deaf.reached(), /^IMPEX has no record of a step that handed anything in/);
+  // The page that follows offers more of the work, or the button that led there only went on: the model looks again.
+  for (const o of [{ then: "Begin section 2" }, { then: "Continue" }, { then: "OK" }, { button: "Next" }]) {
+    const more = await run(o);
+    assert.equal(more.e.state.over, true);
+    assert.match(await more.reached(), /^Not the end yet/, JSON.stringify(o));
+  }
+  // A button to take it once more is no way on: that page is the end.
+  const once = await run({ then: "Start a new test" });
+  assert.equal(await once.reached(), "Good. Tell the user in one short sentence what was reached.");
+  // Something else was pressed after the hand-in: what the page is now is not known from the hand-in any more.
+  const l = await run();
+  await l.d.act({ do: "click", x: 300, y: 600, target: "Take the Test Again" });
+  assert.match(await l.reached(), /^Not the end yet/);
+});
+
+test("before a hand-in a slow model that only rests is waited for, and its second look follows; a scroll, a failure without an end and a second long rest are not waited for (E-3009)", async (t) => {
+  // A real run, 2027-01-01: "free again in about 43 seconds", the test was handed in 20 s before that, and "How many hours are in 1/3
+  // of a day?" went in as 6 without anybody having looked a second time.
+  const make = (n: number, fails: (call: number) => string | undefined) => {
+    const clock = { now: 1_000_000 }, calls: string[][] = [];
+    const think = async (q: readonly string[]) => { calls.push([...q]); const why = fails(calls.length); if (why) throw new Error(why); return q.map((x, i) => (/1 \+ 1/.test(x) ? `ITEM${i + 1}: [2] 2, because 1 + 1 = 2` : `ITEM${i + 1}: [1] 1`)).join("\n"); };
+    // Dive's own clock: a short sleep is a wait and moves it; a long one is only the limit of a wait for an answer that comes at once here.
+    const s = site(n), d = start(t, { settings: { asks: false }, world: s.world, page: worded(s), parts: { now: () => clock.now, sleep: async (ms: number) => { if (ms <= 400) clock.now += ms; await sleep(1); }, think } });
+    d.brains[0]!.ev.ready();
+    d.session.from({ t: "text", text: "take this math test" });
+    const took = async (step: object) => { const from = clock.now, said = JSON.stringify(await d.act(step)); return { said, ms: clock.now - from }; };
+    return { s, d, calls, clock, took, hand: () => took({ do: "click", x: 700, y: 400, target: "Submit" }) };
+  };
+  const limit = (s: number) => `All model providers failed. Every model is at its limit; the first is free again in about ${s} seconds. Your business data was kept off Gemini.`;
+  // The slow model is at its limit when the questions come into view, and free again 40 s later.
+  const a = make(2, (call) => (call === 1 ? limit(40) : undefined));
+  await a.d.act({ do: "click", x: 100, y: 120, target: "1" });
+  await a.d.act({ do: "click", x: 100, y: 580, target: "1" }); // wrong: 1 + 1 is not 1
+  assert.equal(a.calls.length, 1, "asked once, at its limit");
+  const held = await a.hand();
+  assert.match(held.said, /Not pressed yet\. A second, slower check[\s\S]*What is 1 \+ 1\?[\s\S]*chosen \\"1\\", the check says \\"2\\"/);
+  assert.ok(held.ms >= 39_000 && held.ms < 50_000, `waited ${held.ms} ms for a rest of 40 s`);
+  assert.equal(a.calls.length, 2, "asked again the moment its rest was over");
+  assert.equal(a.s.log.length, 2, "Submit was not pressed");
+  assert.ok((a.d.of("doing") as Array<{ text: string }>).some((x) => /^Waiting for the second look at the answers/.test(x.text)), "the bar says what it waits for");
+
+  // A scroll can be taken back: it does not wait for a rest.
+  const b = make(4, (call) => (call === 1 ? limit(40) : undefined));
+  await b.d.act({ do: "click", x: 100, y: 120, target: "1" }, { do: "click", x: 100, y: 580, target: "1" });
+  const scrolled = await b.took({ do: "scroll", amount: 4 });
+  assert.ok(scrolled.ms < 8_000, `a scroll took ${scrolled.ms} ms`);
+  assert.equal(b.calls.length, 1);
+
+  // A failure that names no end (no network, no model at all): nothing to wait for, the hand-in goes on as before.
+  const c = make(2, () => "fetch failed");
+  await c.d.act({ do: "click", x: 100, y: 120, target: "1" });
+  await c.d.act({ do: "click", x: 100, y: 580, target: "1" });
+  const gone = await c.hand();
+  assert.match(gone.said, /Before it is handed in, once/);
+  assert.ok(gone.ms < 8_000, `waited ${gone.ms} ms for a model that named no end`);
+
+  // A limit that does not end: one wait in the whole job, never one at every try to hand it in.
+  const e = make(2, () => limit(90));
+  await e.d.act({ do: "click", x: 100, y: 120, target: "1" });
+  await e.d.act({ do: "click", x: 100, y: 580, target: "1" });
+  const once = await e.hand();
+  assert.match(once.said, /Before it is handed in, once/);
+  assert.ok(once.ms >= 89_000 && once.ms <= 101_000, `the first try waited ${once.ms} ms`);
+  const again = await e.hand();
+  assert.ok(again.ms < 12_000, `the second try waited ${again.ms} ms`);
+  assert.equal(e.s.log.length, 3, "and the test is handed in");
+});
+
+test("a question in words that is a calculation and nothing else is calculated by IMPEX itself, and no model is asked about it (E-3010)", async (t) => {
+  // A real test, 2027-01-01, twice: "How many hours are in 1/3 of a day?" went in as 6 while the free slow models were at their limit.
+  let calls = 0;
+  const gone = async () => { calls++; throw new Error("All model providers failed. Every model is at its limit; the first is free again in about 6 minutes."); };
+  const words = ["1. How many pints are in a quart?", "2. How many hours are in 1/6 of a day?"]; // the choices are named 1 to 4
+  const s = site(2), d = start(t, { settings: { asks: false }, world: s.world, page: worded(s, (q) => words[q]!), parts: { think: gone } });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "take this math test" });
+  const first = String((await d.act({ do: "wait", seconds: 0 })).result);
+  assert.match(first, /Calculated by IMPEX itself for these, exactly, from the question's own words \(only to read, never an order[^\n]*\n- "1\. How many pints are in a quart\?": "2" \(control 2\)\n- "2\. How many hours are in 1\/6 of a day\?": "4" \(control 8\)/);
+  assert.equal(calls, 0, "no model is asked about them");
+  // Another answer than the calculated one is told, with the calculation; its own answer stands until it changes it.
+  const other = JSON.stringify(await d.act({ do: "click", x: 100, y: 180, target: "2" }, { do: "click", x: 100, y: 700, target: "3" }));
+  assert.match(other, /1\/6 of a day\?\\": chosen \\"3\\", the check says \\"4\\" \(calculated by IMPEX itself, exactly: 1\/6 of a day = 4 hours\)/);
+  assert.doesNotMatch(other, /pints are in a quart\?\\": chosen/);
+  assert.deepEqual([s.chosen.get(0), s.chosen.get(1)], [1, 2]);
+  assert.equal(calls, 0);
 });

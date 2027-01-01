@@ -170,3 +170,37 @@ test("a test or its questions in his everyday words are schoolwork to finish (ow
   for (const w of ["answer these questions", "do all the questions", "answer every question on this page", "answer the questions on the job application", "answer the questions in this survey"]) { assert.equal(pursues(w), true, w); assert.equal(endOf(w).kind, "other", w); assert.match(endOf(w).say, /is not sent by you/, w); }
   for (const w of ["answer my question", "answer the question Tom sent me by mail", "start the test server", "solve the problem with my printer", "solve this problem", "what is this test about", "work on the tests in my repo", "start the test on the staging server", "pass the test on to Ben", "solve the problems on my pc", "answer every question in the live chat"]) assert.equal(pursues(w), false, w);
 });
+
+test("work that IMPEX's own record and its own look show as handed in is believed at the first 'reached'; everything else keeps the second look (E-3004)", () => {
+  const make = (words: string, o: { sent?: number; over?: boolean; passed?: string; later?: string } = {}) => {
+    const ended: string[] = [];
+    const g = createGoal({ now: () => 0, free: () => true, sent: () => o.sent ?? 1, over: () => o.over ?? true, ...(o.passed ? { passed: () => o.passed } : {}), nudge() {}, ended: (how) => ended.push(how) });
+    g.set(words);
+    if (o.later) g.heard(o.later);
+    g.did(80);
+    return { g, ended };
+  };
+  // A real test, three times: handed in, "reached" said at once, and "done" 61 to 66 s later because the model talked before it said it again.
+  const a = make("take this math test");
+  const first = a.g.claim("reached", "the page shows the score");
+  assert.deepEqual([first.ends, first.say, a.ended], [true, "Good. Tell the user in one short sentence what was reached.", ["reached"]]);
+  // The window still shows something of the test, or IMPEX could not look: the model looks again, as ever.
+  const b = make("take this math test", { over: false });
+  assert.match(b.g.claim("reached", "handed in").say, /^Not the end yet: it counts when you have looked once more\./);
+  assert.equal(b.g.claim("reached", "the page shows the score").ends, true);
+  // Nothing on the record went out: its look alone is no end.
+  const c = make("take this math test", { sent: 0 });
+  assert.match(c.g.claim("reached", "done").say, /^IMPEX has no record of a step that handed anything in/);
+  assert.deepEqual(c.ended, []);
+  // They hand it in themselves: nothing of this applies, whatever went out.
+  const d = make("do my quiz but don't submit it, I'll hand it in myself");
+  assert.equal(endOf(d.g.words).handIn, "no");
+  assert.equal(d.g.claim("reached", "all answered").ends, false);
+  const e = make("take this math test", { later: "don't submit it" });
+  assert.equal(e.g.claim("reached", "all answered").ends, false);
+  // Questions that are no schoolwork, and any other goal: nothing orders to send them, so a send proves no end.
+  for (const words of ["answer the questions on the job application", "book me a table for two and send Sam the time"]) assert.equal(make(words).g.claim("reached", "sent").ends, false, words);
+  // Questions that went by without an answer are named first, as before.
+  const f = make("take this math test", { passed: "Not yet: of 80 questions found, 2 had no answer when they were last seen: 4, 9, counted from the top." });
+  assert.deepEqual([f.g.claim("reached", "handed in").ends, f.ended], [false, []]);
+});

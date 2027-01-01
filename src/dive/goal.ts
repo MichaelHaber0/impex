@@ -105,6 +105,11 @@ export interface GoalParts {
   seenAll?(): string | undefined;
   /** How many things were sent or handed in for this, by IMPEX's own record. */
   sent?(): number;
+  /**
+   * IMPEX's own look at the window, just now (E-3004): the last thing done was a press that handed in and changed the page, and the
+   * window shows no field to answer, no button that hands in or goes on, and no box that asks. Then the page the work stood on is over.
+   */
+  over?(): boolean;
   ended(how: "reached" | "stuck" | "given up", why: string, o: { minutes: number; steps: number; nudges: number; /** Nobody asked for a goal, and it was a small job. */ small: boolean }): void;
 }
 export interface So { began: number; ends: number; steps: number }
@@ -210,7 +215,10 @@ export function createGoal(p: GoalParts): Goal {
           return { ends: false, say: "IMPEX has no record of a step that handed anything in, so this is probably not the end. Go back to the top of the page and down again in small steps (scroll, amount 4): in each part answer every question that has no answer yet before you scroll on. Do the same on each further page. Then press its button (Submit, Finish, Next) with act. Only if everything is answered and there is no such button, call goal with reached again." };
         }
         // Once can be a hope: it has to say it again after a look, with nothing done in between. A few steps nobody called a goal, or a send on the record, are believed at once.
-        if ((byItself && (steps < BELIEVED || p.sent?.())) || (claimed?.state === "reached" && claimed.steps === steps)) { const told = small(); end("reached", why); return { ends: true, say: told ? "Good. If you have not told the user yet, say in a few words that it is done; otherwise say nothing." : "Good. Tell the user in one short sentence what was reached." }; }
+        // So is work that IMPEX's own record and its own look at the window show as handed in (E-3004): the second look was IMPEX's
+        // then, and the model is not sent around once more (real tests: "done" up to 66 s after the test was handed in).
+        const over = end_.kind === "work" && end_.handIn !== "no" && Boolean(p.sent?.()) && Boolean(p.over?.());
+        if ((byItself && (steps < BELIEVED || p.sent?.())) || over || (claimed?.state === "reached" && claimed.steps === steps)) { const told = small(); end("reached", why); return { ends: true, say: told ? "Good. If you have not told the user yet, say in a few words that it is done; otherwise say nothing." : "Good. Tell the user in one short sentence what was reached." }; }
         claimed = { state, steps };
         // Said to be done at once and without a word: a model that talks here ends its turn, and the next word to it waits until the
         // minute's allowance is free (real tests, 2026-12-31 and 2027-01-01: "done" 61 to 66 s after the test was handed in, three times).
