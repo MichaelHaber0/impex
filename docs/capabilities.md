@@ -113,7 +113,10 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   music, behind a typed line it is one (E-2901, E-2909); an answer that follows a check does not open with words about the try nobody saw, and loses no fact with them
   (E-2902, E-2908); news or a plan that asks for nothing comes with a sentence saying that it is no job (E-2903, E-2907). Measured live with `npm run eval:smart:live`
   (80 questions, free models): what a free model does with that sentence is its own doing (told messages without a look-up: 16 of 18 in three runs).
-  Open: E-2904, E-2905, E-2910, E-2911, E-2912.
+  A message that brings its own code, or asks for a small piece of it, names no file or project of his and wants nothing else beside it is answered in the reply
+  (E-2912, `src/shared/code-in-reply.ts`): the plain prompt, one sentence for it, no saved skill, and a project tool group only at the second asking; a second job
+  beside the code ("... and remind me at 5") makes it an ordinary message. Live, five runs of 13 such questions: no workspace step, 64 of 65 right, the median
+  fix in 12 to 65 s where it took 75 to 93 (`docs/evals/smart-live-2027-01-01.md`). Open: E-2904, E-2905, E-2910.
 - Plans are read in the forms small models send them (E-1462): JSON text, other names for the list, "completed", steps inside steps, a
   title with its number left out. What a step claims is held to the task's record as before.
 - What backs a plan step (ADR-0125): the results are dealt out, one to a step (E-1871); one may back several whose notes repeat it (E-1474), if what was made (the tool, its
@@ -392,7 +395,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   last text came and how IMPEX's replies fared (E-357); the git-heavy executive tests ignore the machine's git settings and
   `node scripts/measure-git.ts` times git with and without them (E-132, cause on the PC unmeasured).
 - Adaptive user memory (ADR-0135, `src/memory/learn.ts`): how Michael likes answers (length, technical level, format, emoji,
-  tone, questions, progress) is read from his own messages with no model call ("for now": that conversation; "always" or
+  tone, questions, progress, units) is read from his own messages with no model call ("for now": that conversation; "always" or
   "I'm a developer": a confirmed note; a repeated "too long": tentative, then strong) and sent to every model as a short
   style block that never grants anything (`IMPEX_MEMORY_LEARNING` auto | explicit | off). Notes carry source, confidence and
   confirmation date; the Memory page edits, confirms and deletes them; notes claiming a permission are refused from every
@@ -401,6 +404,15 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   A phrase counts only where the words around it are about IMPEX's answers ("she told me to be more professional at work" does
   not; E-211: 271 messages by another author, 0 misread, 63 of 95 wishes understood, a ceiling of the eval).
   `npm run eval:adaptive` measures it against the old behaviour (mocked; live adherence not measured, E-212).
+  A unit he asks for (E-2911, `src/shared/unit-wish.ts`: Celsius, Fahrenheit, metric, US or both; each clause that names a unit
+  has to be a wish from its first word to its last, so "I want metric bolts" reads nothing) also stands in the small-window prompt, as one line, and an
+  answer with a value in the other unit goes back to the model once, in a turn of its own (`unitBreach`): IMPEX asks once and rewrites nothing (E-2915),
+  and without a better answer the first one goes out whole. A note read from his own words keeps its reading while a model's rewording still says the same wish, and a text that says something else is his
+  correction (E-2916). A new wish replaces the old one; a wish he takes back is not read by rule (`READS_TAKE_BACKS` is off: a complaint about the rule
+  must never end it) and is left to the model's correction of its note. Live on free models the Celsius question was right in
+  18 of 22 runs, before in 0 of 2; of 157 wishes free models wrote 114 are kept for good and none with the wrong unit
+  (`docs/evals/smart-live-2027-01-01.md`). Any other standing wish rests on a model's own note (E-2913); the public line reads the unit and checks no
+  answer (E-2914).
 - Earlier talk comes up by itself (ADR-0387, `src/shared/recall.ts`, `src/memory/talk.ts`): what Michael said and what IMPEX answered, weeks ago and
   in any of his chats, is put right before the message it belongs to: by word forms, near words, a slip of the finger, a day ("yesterday"),
   what IMPEX has just named ("how much was it last time"), or because it matters (an allergy for a dinner). No model call, at most four
