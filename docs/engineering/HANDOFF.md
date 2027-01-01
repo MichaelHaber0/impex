@@ -16,6 +16,19 @@ Format:
 - Not verified / assumed: <anything not checked>
 - Open: <what the next agent or the owner should do>
 ```
+## 2027-01-01: The public iMessage number: a text no longer waits behind a photo, and a forget says what stayed (Claude Code, branch claude/project-thread-2ugps6, PR #547; E-2976, E-2979, E-3021)
+- Changed: `src/public/imessage-inbox.ts` (a chat's pictures and its other messages wait apart: `held`, `due`, `wake` by kind), `imessage-os.ts` (a new text is never joined to a waiting picture; after a
+  refusal for want of a model that sees only the pictures are kept; the late answer waits for a running turn and, five minutes in all, for an unanswered question), `conversation.ts` (two notes for the model),
+  `limits.ts`, `forget.ts` (after "forget all of that" the notes that stayed are named and asked about once; "remember that" right after an exchange that goes, goes with it and its answer).
+- Verified: `public-line-e2976.test.ts` (12 tests, 10 fail on 3780dda) and `public-line-e2979.test.ts` (30 tests; of the 24 "E-2979" 14 fail on 3780dda, of the 6 "E-3021" 3 do), scripted models and a stub
+  Photon; the whole `npm test` and the typecheck on the head, numbers on PR 547. Live with made-up people on keyless free models: `docs/evals/public-talk-2026-12-31.md`, last section.
+- Independent review (another Claude thread, `/mnt/project-files/qa/pr547-review/`): two faults in the first cures, both seen again here (5 of its tests failed) and fixed with its diff unchanged: the E-3021 rule
+  took unrelated chat along (a game of yes and no, a summary that was offered, small talk), and a photo's answer was put off again after every answer that ends in a question.
+- Not verified / assumed: a picture read late by a real model that sees (no keyless model read one; on the server two Gemini models do); the new question on a real phone or with a live model.
+- Known limits: a second photo within ten minutes of the note "kept" gets no second note; videos and scanned PDFs are not pictures for the split; a bare "ok" is no yes to the new question; an answer of
+  IMPEX that repeats a deleted fact only in other words can stay (after a bare "yes", or elsewhere under 60% of the note's words).
+- Release (PR 549, branch claude/project-thread-cyu8p1): joined at fa2bc8f2 with main 586aa79e (PR 545); two conflicts, both in these notes, and the eight code and test files are those of c479bba9 byte for byte. `check` green on fa2bc8f2: it is the only long check that runs for a change in `src/public` (the Windows, Mac and Linux workflows have path filters). Here on fa2bc8f2: typecheck, the public line's test files (777 tests) and the tests of the notes. `deploy/live.json` names fa2bc8f2 for `line` only: owner, updater and web stay, and the PC and the download stay at 9a39a94c.
+
 ## 2027-01-01: Dive calculates questions in words itself and waits for a resting second look (Claude Code, branch claude/project-thread-93wz15; E-3009, E-3010, E-3011)
 - Changed: `src/dive/sums.ts` (`exactPick`: units, sums in words, percentages, a fraction to reduce, two numbers to compare, rounding, true/false statements, all in exact
   fractions; headings as for plain sums), `src/dive/session.ts` (`sums` uses it for questions with choices; `rests` and `restWaited` in `onPage`: before a hand-in or
@@ -29,6 +42,8 @@ Format:
 - Open: E-3004 ("done" at the first "reached" after a hand-in IMPEX saw): built, 0.4 s in run 74a, refused by the review (a false "done" on six made-up pages),
   not in this change; being rebuilt so that the page itself must say it is over. E-3008 (the window check's own flake) as before.
 - Release (PR 545, branch claude/project-thread-cyu8p1): joined at 9a39a94c with main 3780dda9 and the notes after PR 530 (one conflict, the rows added to `ISSUES.md`; the four code and test files are those of 153d01dc byte for byte). Every GitHub check green on 9a39a94c. For the PC and the download only: `deploy/live-pc.json` names 9a39a94c, `deploy/live.json` is unchanged, so the server keeps 0199ddaa and nothing restarts there.
+- Seen after the merge (586aa79e, 10:19 UTC): the owner's PC was moved to 586aa79e at 13:54 UTC, three and a half hours after the merge because every thread stood still from 10:38 to 13:51 UTC (a usage limit): `impex-pc-update.ps1` (kept on the PC) stopped IMPEX by process id, copied `.env` and `data/` to `pc-predeploy-20270101T135550Z`, fast-forwarded, left `node_modules` alone because `package.json` and the lock file are the same, typecheck exit 0; started through Explorer, health 200 after 19 s, IMPEX away 49 s, no error line. The download: pc-v1.0.292, published at 14:08 UTC by the second attempt of `pc-app` run 53124780555. The first attempt had built Windows and Linux and stopped in the Mac check's unmount step (E-3022); on the one re-run both Mac jobs were green. Install tries green on Windows, the Intel Mac, Linux x64 and Arm; the one on an Apple chip was still waiting for a machine.
+
 ## 2027-01-01: One joined release instead of four: PRs 527, 514, 528, 529 and 513 go live together (Claude Code, branch claude/project-thread-cyu8p1; PR 530)
 - Changed: no code by this thread. The release commit 0199ddaa is main e35b4d86 with 5602e632 (PR 527), f2088ecc (PR 514 with PR 528's 16907f26 inside) and
   eb505e39 (PR 529 with its reviewer's patch). Two files were changed by more than one part: `package.json` (one script line beside the others) and
@@ -151,10 +166,3 @@ Format:
 - Not verified / assumed: `npm run eval:learning:live` on the PC ended 0 of 3 because the free keyless models were used up at that hour; the three jobs pass from the cloud container only. `POST /v1/messages` from a script is refused on the PC by design (only the window and the phone give orders), so no real conversation was driven there.
 - Later the same day (E-2842, E-2843): `learn_video` reads video pages that publish their captions or transcript (live: MIT OpenCourseWare, TED, Wikimedia Commons); versions are kept as numbers and linked; `remember` points to `knowledge_keep` for technical how-to. Live from the cloud container: learns-from-a-lecture PASS, newer-version PASS on the fourth run, contradiction PASS on the third (`docs/evals/learning-live-2026-12-31.md`).
 - Open: E-2840 (no YouTube transcript without going around the site's protection); Dive's own session and the store (waits for PR 457 on main); a contradiction's doubt and history never taken with a live model.
-
-## 2026-12-31: Connected accounts, part 2: the account list in the window, and Dive knows about accounts (Claude Code, branch claude/project-thread-9du7qx; ADR-0514, E-2854, E-2855)
-- Changed: `src/http/web/app.js` ("Your accounts" at the head of the Connectors page), `src/accounts/registry.ts` (`forDive`), `src/app.ts` (one line about accounts after his own rules in Dive's `rules`).
-- Verified: `accounts-page.test.ts` in a headless Chrome on the real HTTP server (pretend Google), `accounts-youtube.test.ts` 13 pass, the Dive tests that touch its instructions 209 pass. On the owner's PC part 1's list showed his real Google account and seven connections (2026-12-31 07:12Z).
-- Independent review of 70d1c8e1: "Sign in again" did nothing, the rows spoke to the model, Dive's lines sent his account list to Google's live model, pushed out two of his rules and took back what ADR-0443 allows (E-2867..E-2869, fixed with its patch).
-- Tried with three free text models and made-up windows: 8 of 12 tries used the account he named, 3 of 9 without the line. Not verified: Google's live model, his PC, YouTube with a real account (the owner was asked for three steps at Google).
-- Open: a one-time hold in Dive's code before it acts for good when he named an account (E-2854), who is signed in on a website, a default account chosen in the window, going on after a new sign-in, more providers by their own APIs.

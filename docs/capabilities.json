@@ -1440,6 +1440,8 @@
      "test/unit/public-line-load.test.ts",
      "test/unit/public-line-abilities.test.ts",
      "test/unit/public-line-e2961.test.ts",
+     "test/unit/public-line-e2976.test.ts",
+     "test/unit/public-line-e2979.test.ts",
      "test/unit/public-line-review-514.test.ts",
      "test/unit/public-reminder-guesses.test.ts",
      "test/unit/public-line-conversations.test.ts",
