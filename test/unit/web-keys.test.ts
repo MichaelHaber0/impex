@@ -119,3 +119,16 @@ test("E-2947: what was unreadable can be read: the chosen kind of a new reminder
   assert.ok(time >= 4.5, `the time in your own message has a contrast of ${time.toFixed(2)} to 1`);
   assert.equal(await page.until(`String(document.querySelectorAll("h1").length)`, "the page's main heading"), "1");
 });
+
+test("the sign-in card that comes while the palette is open gets its own Tab and Enter", { skip, timeout: 120_000 }, async (t) => {
+  const ta = testApp({});
+  const srv = await startHttpServer(ta.app, { token: TOKEN, port: 0 });
+  t.after(() => srv.close());
+  const page = await openApp(t, `http://127.0.0.1:${srv.port}/#token=${TOKEN}`);
+  await page.until(`document.documentElement.dataset.appReady === "1"`, "the app");
+  // The key stopped being valid: the window's next look at IMPEX brings the card, over the open palette.
+  await page.until(`(() => { window.fetch = () => Promise.resolve(new Response("{}", { status: 401 })); document.querySelector("#box").${KEY("k")}; return true; })()`, "the palette");
+  await page.until(`document.querySelector(".login") !== null`, "the sign-in card");
+  for (const key of ["Tab", "Enter"]) assert.equal(await page.until(`String(document.querySelector("#login-email").dispatchEvent(new KeyboardEvent("keydown", { key: ${JSON.stringify(key)}, bubbles: true, cancelable: true })))`, key), "true", `${key} is the card's`);
+  assert.equal(await page.until(`String(document.querySelector("#palette").hidden)`, "the palette"), "true");
+});

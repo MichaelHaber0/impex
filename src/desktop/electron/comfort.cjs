@@ -22,9 +22,9 @@ function fitPlace(saved, screens) {
   if (!saved || typeof saved !== "object" || !n(saved.width) || !n(saved.height)) return { ...DEFAULT };
   const width = Math.max(MIN_WIDTH, Math.round(saved.width)), height = Math.max(MIN_HEIGHT, Math.round(saved.height));
   const maximized = saved.maximized === true;
-  if (!n(saved.x) || !n(saved.y) || !Array.isArray(screens)) return { width, height, maximized };
+  if (!Array.isArray(screens)) return { width, height, maximized };
   const x = Math.round(saved.x), y = Math.round(saved.y);
-  for (const s of screens) {
+  if (n(saved.x) && n(saved.y)) for (const s of screens) {
     if (!s || !n(s.x) || !n(s.y) || !n(s.width) || !n(s.height)) continue;
     // Enough of the title bar on this screen to take hold of: 120 px of its width, and its top edge.
     const shownWidth = Math.min(x + width, s.x + s.width) - Math.max(x, s.x);
@@ -32,7 +32,9 @@ function fitPlace(saved, screens) {
       return { x, y, width: Math.min(width, Math.max(MIN_WIDTH, s.width)), height: Math.min(height, Math.max(MIN_HEIGHT, s.height)), maximized };
     }
   }
-  return { width, height, maximized };
+  // Size only. It may come from a larger screen than there is now, and the title bar must stay within reach.
+  const s = screens.find((s) => s && n(s.width) && n(s.height));
+  return s ? { width: Math.min(width, Math.max(MIN_WIDTH, s.width)), height: Math.min(height, Math.max(MIN_HEIGHT, s.height)), maximized } : { width, height, maximized };
 }
 
 /** The next text size. */
@@ -99,9 +101,12 @@ function createComfort({ electron, file, own, mac = process.platform === "darwin
 
   /** Writes the window's place when it moved, at most once a second, and at its close. */
   function remember(win) {
+    // Started hidden at sign-in and never opened: it is not large yet, and what was saved still holds.
+    let seen = win.isVisible();
+    if (!seen) win.once("show", () => { seen = true; });
     const write = () => {
       timer = null;
-      if (win.isDestroyed() || win.isMinimized() || win.isFullScreen()) return;
+      if (!seen || win.isDestroyed() || win.isMinimized() || win.isFullScreen()) return;
       // Maximized: the place it goes back to when taken out of it, so the next start can do the same.
       const b = win.isMaximized() ? win.getNormalBounds() : win.getBounds();
       try { fs.writeFileSync(file, JSON.stringify({ x: b.x, y: b.y, width: b.width, height: b.height, maximized: win.isMaximized() })); } catch { /* a full disk: the next move */ }

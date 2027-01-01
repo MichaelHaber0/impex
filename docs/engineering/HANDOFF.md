@@ -17,9 +17,9 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-31: The app people see: answers drawn in full, the window's place, right click and text size, the keyboard, a first start, the download page (Claude Code, branch claude/project-thread-68t93t; ADR-0528..0530, E-2940..E-2950)
+## 2026-12-31: The app people see: answers drawn in full, the window's place, right click and text size, the keyboard, a first start, the download page (Claude Code, branch claude/project-thread-68t93t; ADR-0528..0530, E-2940..E-2953)
 - Changed: `src/http/web/` (`app.js`: the markdown part, the palette, shortcuts, tabs, the welcome; `index.html`, `mono.css`, `app.css`), new `src/desktop/electron/comfort.cjs` called from `main.cjs`, `scripts/window-check.ts` (one new step), `src/public/web/messages-landing.*` with the new `/app-window.jpg` (one route in `src/public/server.ts`).
-- Verified: `web-markdown.test.ts` 8, `window-comfort.test.ts` 9, `web-keys.test.ts` 4 and `public-landing.test.ts` 3 pass (the first and third fail on c0be8441); axe-core 4.14: 19 failures before, 0 after on 11 screens and 4 site pages; a real Electron window under xvfb: place kept, menus as written, zoom by key and from the page.
+- Verified: `web-markdown.test.ts` 8, `window-comfort.test.ts` 9, `web-keys.test.ts` 4 and `public-landing.test.ts` 3 pass (the first and third fail on c0be8441); axe-core 4.14: 19 failures before, 0 after on 11 screens and 4 site pages; a real Electron window under xvfb: place kept, menus as written, zoom by key and from the page. Independent review (`/mnt/project-files/qa/pr528-review/`): yes with six repairs, all in (E-2951..E-2953).
 - Not verified / assumed: Windows and a Mac by hand, a real screen reader, spelling suggestions, a maximized window coming back, Safari, Firefox and a phone on the download page (headless Chrome with their names).
 - Open: the download page is served by the public line's unit, so it shows only after that unit is moved. `mono.css` is a layer of `!important` rules: an override belongs in a later `@layer mono` block. The picture on the page is retaken with the practice model when the window's look changes.
 ## 2026-12-31: Dive is right more often at the quick pace (Claude Code, branch claude/project-thread-93wz15; E-2804..E-2806)

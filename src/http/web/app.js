@@ -332,7 +332,9 @@ function inline(raw) {
     links.push(html);
     return "\u0002" + (links.length - 1) + "\u0002";
   };
-  const anchor = (url, label) => keep('<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + label + "</a>");
+  // A picture inside a link's words (the badges of a README) is already a link there: only its words stay.
+  const words = (label) => label.replace(/\u0002(\d+)\u0002/g, (_, i) => (links[i] ?? "").replace(/^<a [^>]*>|<\/a>$/g, ""));
+  const anchor = (url, label) => keep('<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + words(label) + "</a>");
   s = s.replace(/\[([^\]\n]+)\]\((\/v1\/artifacts\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\)/g,
     (_, label, url) => keep('<a href="' + url + '" data-artifact>' + label + "</a>"));
   // A picture from the web is a link, not loaded: opening an answer must not call a stranger's server.
@@ -343,7 +345,14 @@ function inline(raw) {
 }
 
 const LIST = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
-const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
+const HEADING = /^\s{0,3}(#{1,6})\s+(.*)$/;
+/** A heading's words. Hashes that close it stand after a space ("## Plan ##"); those of "Learn C#" are its own. */
+const headingText = (t) => {
+  const s = t.trimEnd(); // by hand: one pattern for all of it took seconds on a line of thousands of spaces
+  let end = s.length;
+  while (end > 0 && s[end - 1] === "#") end--;
+  return end === s.length || (end > 0 && !/\s/.test(s[end - 1])) ? s : s.slice(0, end).trimEnd();
+};
 const TABLE_ROW = /^\s*\|.*\|\s*$/;
 // The line under a table's head: |---|---| with one dash or more per column (E-2940: `|-|-|` was shown as text).
 const TABLE_RULE = /^\s*\|\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
@@ -403,7 +412,7 @@ function md(src) {
     }
     if (!line.trim()) { i++; continue; }
     const h = HEADING.exec(line);
-    if (h) { out.push("<h" + h[1].length + ">" + inline(h[2]) + "</h" + h[1].length + ">"); i++; continue; }
+    if (h) { out.push("<h" + h[1].length + ">" + inline(headingText(h[2])) + "</h" + h[1].length + ">"); i++; continue; }
     if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) { out.push("<hr>"); i++; continue; }
     if (/^\s*>/.test(line)) {
       const buf = [];
@@ -4371,6 +4380,9 @@ function comfortRows() {
   addEventListener("keydown", (e) => {
     const mod = MAC_KEYS ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
     const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    // IMPEX asked for the sign-in while a dialog was open (the window looks at IMPEX every few seconds): the card lies over it
+    // and its Tab and Enter are the card's.
+    if (document.querySelector(".login")) { pal.hidden = keys.hidden = true; return; }
     const dialog = !pal.hidden ? pal : !keys.hidden ? keys : null;
     if (dialog) {
       if (key === "Escape" || (mod && key === "k")) { e.preventDefault(); e.stopImmediatePropagation(); close(dialog); return; }

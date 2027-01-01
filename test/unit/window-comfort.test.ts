@@ -1,10 +1,15 @@
 // The desktop window's comforts (ADR-0528, E-2943..E-2945): the parts that decide, without Electron.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import fs from "node:fs";
 import { createRequire } from "node:module";
+import os from "node:os";
+import path from "node:path";
 
 type Line = { label?: string; act?: string; role?: string; enabled?: boolean; separator?: boolean; word?: string; url?: string; text?: string };
-const { fitPlace, zoomAfter, zoomKey, menuLines, ZOOM_LINK, DEFAULT } = createRequire(import.meta.url)("../../src/desktop/electron/comfort.cjs") as {
+const { createComfort, fitPlace, zoomAfter, zoomKey, menuLines, ZOOM_LINK, DEFAULT } = createRequire(import.meta.url)("../../src/desktop/electron/comfort.cjs") as {
+  createComfort: (o: Record<string, unknown>) => { remember: (win: unknown) => void };
   fitPlace: (saved: unknown, screens: unknown) => { x?: number; y?: number; width: number; height: number; maximized?: boolean };
   zoomAfter: (level: number, way: string) => number;
   zoomKey: (input: Record<string, unknown>, mac: boolean) => string | undefined;
@@ -90,4 +95,22 @@ test("E-2945: a link offers its address and the browser, and only for a web addr
   assert.deepEqual(menuLines({ linkURL: "file:///C:/Windows/System32/calc.exe" }), []);
   assert.deepEqual(menuLines({ linkURL: "javascript:alert(1)" }), []);
   assert.deepEqual(menuLines({ mediaType: "image", hasImageContents: true }), [{ label: "Copy picture", act: "picture" }]);
+});
+
+test("a large window whose screen is gone opens no larger than the screen there is", () => {
+  const laptop = [{ x: 0, y: 0, width: 1366, height: 728 }];
+  assert.deepEqual(fitPlace({ x: 2300, y: 100, width: 2400, height: 1400 }, laptop), { width: 1366, height: 728, maximized: false });
+  assert.deepEqual(fitPlace({ width: 99_000, height: 99_000 }, laptop), { width: 1366, height: 728, maximized: false });
+});
+
+test("started hidden and never opened, the saved place stays as it was", () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "impex-place-")), "window-place.json"), saved = JSON.stringify({ x: 5, y: 5, width: 900, height: 700, maximized: true });
+  fs.writeFileSync(file, saved);
+  const win = Object.assign(new EventEmitter(), { isVisible: () => false, isDestroyed: () => false, isMinimized: () => false, isFullScreen: () => false, isMaximized: () => false, getBounds: () => ({ x: 9, y: 9, width: 900, height: 700 }) });
+  createComfort({ electron: {}, file, own: () => true }).remember(win);
+  win.emit("close");
+  assert.equal(fs.readFileSync(file, "utf8"), saved);
+  win.emit("show");
+  win.emit("close");
+  assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).x, 9);
 });

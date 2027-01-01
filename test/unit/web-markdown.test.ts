@@ -65,3 +65,15 @@ test("E-2940: nothing an answer says becomes a tag of the page", () => {
   assert.doesNotMatch(html, /<(img|script|b)[\s>]/);
   assert.match(html, /&lt;script&gt;/);
 });
+
+test("a heading keeps a hash that is its own, loses the closing ones, and a line of spaces is drawn at once", () => {
+  assert.equal(md("# Learn C#"), "<h1>Learn C#</h1>");
+  assert.equal(md("## Plan ##"), "<h2>Plan</h2>");
+  const began = performance.now();
+  md(`# a${" ".repeat(3000)}x`);
+  assert.ok(performance.now() - began < 500);
+});
+
+test("a picture inside a link shows its words (a README's badge)", () => {
+  assert.equal(md("[![build](https://x.io/b.svg)](https://x.io/ci)"), '<p><a href="https://x.io/ci" target="_blank" rel="noopener noreferrer">build</a></p>');
+});
