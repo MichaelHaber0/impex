@@ -51,6 +51,9 @@ test("E-2911 a unit he asks for from now on is read from his own words", () => {
     ["Use imperial units from now on", "imperial"],
     ["I prefer US units", "imperial"],
     ["never use metric with me", "imperial"],
+    // Forms a free model wrote for such wishes, and the spellings people use.
+    ["always metric.", "metric"], ["Always Fahrenheit, please", "fahrenheit"], ["from now on Celsius", "celsius"], ["By default Fahrenheit, thanks", "fahrenheit"], ["use celcius please", "celsius"],
+    ["farenheit only from now on", "fahrenheit"], ["use celsius, my unit is celsius.", "celsius"], ["stop with the farenheit, I only know celcius", "celsius"],
   ];
   for (const [message, value] of always) assert.deepEqual(units(message), [`${value}/always`], message);
 });
@@ -74,6 +77,14 @@ test("E-2911 a message that is about units, and is no wish of his, reads nothing
     "Why do Americans never use metric?", "Does the UK use metric or imperial?", "how many miles is a marathon", "They use Fahrenheit in the US, right?",
     "We don't use Fahrenheit in Europe. Why does the US?", "Write a function that converts Fahrenheit to Celsius", "Remind me to set the oven to 180 Celsius at 6",
     "What units does NASA use, metric only?", "what is the temperature in Celsius of the sun's surface",
+    "We always use metric in Europe. Is the UK different?", "Scientists always use Celsius, right?", "Is it always metric in Canada?", "In the future Celsius may be replaced by Kelvin, they say",
+    "Always Celsius is used in science, why?", "From now on Celsius or Fahrenheit on the new thermostats?", "By default metric is set on the scale, how do I change it?", "My units are metric on the watch, can it show miles?",
+    "Celsius.", "celsius please", "metric?",
+    // Somebody or something else does it: no order of his.
+    "Most countries use metric. Do you know why?", "Weather apps show temperatures in Celsius.", "The forecast gives temperatures in Fahrenheit, can you convert?", "People in Europe use Celsius",
+    "Americans always hate the metric system, don't they?", "My car shows distances in miles only, how do I switch?", "Doctors in the US use Fahrenheit for fevers, what is 38 C?", "The recipe gives all measurements in imperial",
+    "NASA reports temperatures in Celsius and Kelvin", "Why did Canada stop using Fahrenheit?", "Did the UK ever stop using imperial?", "My oven only shows Fahrenheit",
+    "Do you use Celsius?", "Why do you never use metric?", "Did you use Fahrenheit there?", "Which do you use, Celsius or Kelvin?",
   ]) assert.deepEqual(units(message), [], message);
 });
 
@@ -139,10 +150,16 @@ test("E-2911 an answer is held against the unit: a value needs its number or its
     ["metric", "A marathon is 42.195 km, that is 26.2 miles.", "How long is a marathon in miles?"],
     ["imperial", "Bolt ran the 100 meters in 9.58 seconds.", "How fast is Usain Bolt?"], // the name of the race
     ["imperial", "It is 72 °F and sunny.", "Weather?"],
+    // He asks for the other unit himself, in his own spelling or without its name.
+    ["celsius", "That is 98.6 °F.", "and in farenheit?"], ["celsius", "37 °C, that is 98.6 °F.", "What is the US equivalent?"], ["celsius", "37 °C (98.6 °F).", "Give me both."], ["celsius", "37 °C = 98.6 °F.", "Convert it for my aunt."],
+    ["celsius", "98.6 deg F.", "What is that in F?"], ["fahrenheit", "98.6 °F is 37 °C.", "what's that in celcius"], ["imperial", "26.2 miles, 42.195 km in metric.", "And in metric?"], ["metric", "42.195 km, or 26.2 miles.", "What is that in American units?"],
     ["short", "451 °F", paper], // not a unit at all
   ] as const) assert.equal(unitBreach(value, answer, asked), undefined, answer);
   // "350°F = 177°C" may repeat his number, a second value of the other kind may not stand beside it.
   assert.equal(unitBreach("celsius", "350°F = 177°C; broil at 500 °F afterwards.", "An American recipe says to bake at 350 degrees. What do I set my oven to?"), "500 °F");
+  // A country in his question asks for no unit.
+  assert.equal(unitBreach("celsius", "It is 75 °F in New York.", "What's the weather in the US today?"), "75 °F");
+  assert.equal(unitBreach("metric", "About 2,800 miles.", "How far is it across the American continent?"), "2,800 miles");
 });
 
 test("E-2911 a long hostile text does not slow the reader or the check", () => {
@@ -167,7 +184,7 @@ test("E-2911 only what he said outright is held against an answer", () => {
   const nudge = learner.breach(answer, asked);
   assert.equal(nudge, unitNudge("celsius", "451 °F"));
   assert.match(nudge ?? "", /^\[IMPEX verifier - automatic check, not a message from Michael\] He asked for temperatures in Celsius only, and your answer gives "451 °F"\./);
-  assert.match(nudge ?? "", /The name of a book, a film, a song or a product stays as it is\./);
+  assert.match(nudge ?? "", /The name of a book, a film, a song or a product stays as it is, and so does a value his message itself asks for in that unit\./);
   assert.equal(learner.breach("About 233 °C.", asked), undefined);
   // A value somebody else put into the memory as a guess is shown as one, and is no ground to send an answer back.
   memory.update(memory.current()[0]!.id, "Michael wants temperatures in Celsius only, never Fahrenheit.");

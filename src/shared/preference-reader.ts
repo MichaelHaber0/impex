@@ -70,23 +70,32 @@ const ASK = String.raw`ask(?!\s+(?!(?:me|first|back|for|so|about|any|every|each|
 const CASUAL = String.raw`(?:casual|relaxed|informal|chill|lowkey)`;
 // Units (E-2911). The words name what they are about (temperatures, units), so the rest of the message may be about
 // anything else: `named`. A verb counts only as an order: "use Celsius", not "should I use Celsius or Fahrenheit".
-const CELSIUS = String.raw`(?:degrees\s+)?(?:celsius|centigrade)`;
-const FAHRENHEIT = String.raw`(?:degrees\s+)?fahrenheit`;
+const CELSIUS_WORD = String.raw`(?:cel[cs]ius|centigrade)`, FAHRENHEIT_WORD = String.raw`f(?:ah|a)rh?en?h(?:ei|ie|e)(?:gh)?t`; // as people spell them: celcius, farenheit
+const CELSIUS = String.raw`(?:degrees\s+)?${CELSIUS_WORD}`;
+const FAHRENHEIT = String.raw`(?:degrees\s+)?${FAHRENHEIT_WORD}`;
 const METRIC = String.raw`(?:the\s+)?metric(?:\s+(?:units|system|measurements?))?`;
 const US_UNITS = String.raw`(?:(?:the\s+)?(?:imperial|US(?:\s+customary)?|american)\s+(?:units|system|measurements?)|imperial)`;
 const TEMPS = String.raw`(?:(?:all\s+|the\s+|my\s+|any\s+)?(?:temperatures?|temps?|weather|forecasts?))`;
 const MEASURES = String.raw`(?:(?:all\s+|the\s+|my\s+|any\s+)?(?:units|measurements?|distances|weights|heights|lengths|everything))`;
-const ORDERED = String.raw`(?<!\b(?:I|we|they|he|she|it|people|to|should|shall|would|could|can|can't|cannot|do|does|did|don't|doesn't|didn't|not|never|will|won't|might|may|must|who|which|that|or)\s+)`;
+/** Where an order of his can start: at the beginning, behind a mark, or behind a word that leads one in ("so use metric", "can you use
+ *  Celsius", "from now on ..."). "Scientists always use Celsius", "most countries use metric" and "weather apps show temperatures in
+ *  Celsius" have somebody else in that place, "why do Americans never use metric" has too, and "do you use Celsius?" asks. */
+const FROM_HIM = String.raw`(?<=^|[,.;:!?(]\s*|\b(?:please|kindly|and|so|but|also|just|now|ok|okay|hey|then|plus|IMPEX|on|forward|onwards?|today|future|general|default|rule)[\s,]+|\b(?:can|could|would|will)\s+you\s+(?:please\s+)?|\byou\s+to\s+)`;
+const ORDERED = String.raw`${FROM_HIM}(?:(?:always|only|just|please|kindly)\s+)*`;
 const GIVE = String.raw`${ORDERED}(?:give|tell|show|send|report|write|quote)\s+(?:me\s+|us\s+)?`;
-/** Where an order of his can start: "never Fahrenheit", not "why do Americans never use metric". */
-const FROM_HIM = String.raw`(?<=^|[,.;:!?(]\s*|\b(?:please|kindly|and|so|but|also|just|now|ok|okay|hey|then|plus|IMPEX|always|on|forward|future|general|default|rule)[\s,]+)`;
+/** "temperatures in Celsius" as a wish of its own: it leads, or follows his "I want". "The forecast gives temperatures in Fahrenheit" tells what a forecast does. */
+const WANTED = String.raw`(?:${FROM_HIM}|(?<=\b(?:want|need|prefer|like|keep|with)\s+))`;
 const NO_MORE = String.raw`(?:${FROM_HIM}(?:never(?:\s+(?:use|give\s+me|show\s+me|send\s+me))?|no(?:\s+more)?|stop\s+(?:using|with|giving\s+me|sending\s+me|showing\s+me)|don't\s+(?:use|give\s+me|send\s+me|show\s+me)|${HATE})|without)`;
 const I_USE = String.raw`I\s+(?:only\s+|just\s+)?(?:prefer|want|like|need|use|think\s+in|understand|know|read|work\s+in)`;
 const NOT_THE = String.raw`,?\s+(?:not|never|no|instead\s+of|rather\s+than)\s+(?:in\s+)?`;
+/** "from now on Celsius" is a wish; "in the future Celsius may be replaced" and "always metric or imperial?" are none. */
+const NO_VERB = String.raw`(?!\s+(?:or|is|are|was|were|will|would|may|might|can|could|should|must|has|have|had|does|do|did|won't|isn't|aren't|gets?|became|becomes?|remains?|stays?)\b)`;
 const unitRules = (mine: string, theirs: string, what: string): string[] => [
-  String.raw`${GIVE}${what}\s+(?:only\s+)?in\s+${mine}(?:\s+only)?`, String.raw`(?:(?<=\byou\s+to\s+)|${ORDERED})use\s+${mine}(?!\s+or\b)(?:\s+only)?(?:\s+(?:for|with)\s+${what})?`,
-  String.raw`${what}\s+(?:(?:should|must)\s+be\s+)?(?:only\s+|always\s+)?in\s+${mine}(?:\s+only)?`, String.raw`(?:${mine}\s+only|only\s+(?:in\s+)?${mine})(?!\s*\?)`,
+  String.raw`${GIVE}${what}\s+(?:only\s+)?in\s+${mine}(?:\s+only)?`, String.raw`${ORDERED}use\s+${mine}(?!\s+or\b)(?:\s+only)?(?:\s+(?:for|with)\s+${what})?`,
+  String.raw`${WANTED}${what}\s+(?:(?:should|must)\s+be\s+)?(?:only\s+|always\s+)?in\s+${mine}(?:\s+only)?`, String.raw`(?:${mine}\s+only|only\s+(?:in\s+)?${mine})(?!\s*\?)`,
   String.raw`(?:in\s+)?${mine}${NOT_THE}${theirs}`, String.raw`${NO_MORE}\s+${theirs}`, String.raw`${I_USE}\s+${mine}(?!\s+or\b)`,
+  String.raw`${FROM_HIM}always\s+(?:in\s+)?${mine}${NO_VERB}`, String.raw`(?:from\s+now\s+on|going\s+forward|in\s+(?:the\s+)?future|by\s+default|as\s+a\s+rule)[,:]?\s+(?:in\s+|only\s+|just\s+)?${mine}${NO_VERB}`,
+  String.raw`my\s+units?\s+(?:is|are)\s+${mine}`,
 ];
 const rule = (dim: PreferenceDim, value: string, parts: string[], kind: { named?: true; fact?: true } = {}): Rule => ({ dim, value, re: new RegExp(String.raw`(?<![\w'])(?:${parts.join("|")})(?![\w'])`, "i"), ...kind });
 const RULES: Rule[] = [
@@ -233,7 +242,7 @@ export function readPreferences(message: string): Reading[] {
     // ("Use Celsius.") it is his from now on; beside something else ("... of ethanol? Celsius only.") it is this
     // conversation's and is never counted towards a preference.
     const units = r.dim === "units";
-    const outright = STANDING.test(text) || (units ? /^(?:never|I)\b/i.test(said) || (words <= 5 && !text.includes("?")) : GENERAL.test(text) || general) || (SHORT_STANDING.test(text) && words <= 8);
+    const outright = STANDING.test(text) || (units ? /^(?:never|I|my)\b/i.test(said) || /\bmy\s+units?\s+(?:is|are)\b/i.test(text) || (words <= 5 && !text.includes("?")) : GENERAL.test(text) || general) || (SHORT_STANDING.test(text) && words <= 8);
     const scope: Scope = ONCE.test(text) ? "session" : outright ? "always" : units ? "session" : "correction";
     out.set(r.dim, { dim: r.dim, value: r.value, scope });
   };
@@ -273,16 +282,19 @@ export function preferenceNotes(dim: PreferenceDim, who: string): string[] {
 const NUMBER = String.raw`(?<![\w.,])-?\d[\d.,]*`;
 const IN_FAHRENHEIT = String.raw`(?:${NUMBER}\s?)?(?:°\s?F\b|℉)|${NUMBER}\s?(?:degrees?|deg\.?)\s+(?:F\b|[Ff]ahrenheit)|${NUMBER}\s+[Ff]ahrenheit`;
 const IN_CELSIUS = String.raw`(?:${NUMBER}\s?)?(?:°\s?C\b|℃)|${NUMBER}\s?(?:degrees?|deg\.?)\s+(?:C\b|[Cc]elsius|[Cc]entigrade)|${NUMBER}\s+(?:[Cc]elsius|[Cc]entigrade)`;
+/** His message asks for the other side itself: "the US equivalent", "in both units", "convert it". "An American recipe" asks for nothing. */
+const THEIRS_US = String.raw`\b(?:imperial|(?:US|U\.S\.|american)\s+(?:customary\s+)?(?:units?|system|measurements?|equivalent|scale)|both|either|convert\w*|conversion|equivalent)\b`;
+const THEIRS_METRIC = String.raw`\b(?:metric|SI\s+units?|european\s+(?:units?|system|equivalent|scale)|both|either|convert\w*|conversion|equivalent)\b`;
 const GIVEN: Record<string, { value: RegExp; named: RegExp; want: string; other: string }> = {
-  celsius: { value: new RegExp(IN_FAHRENHEIT, "g"), named: /fahrenheit|°\s?F\b|℉/i, want: "temperatures in Celsius only", other: "Fahrenheit" },
-  fahrenheit: { value: new RegExp(IN_CELSIUS, "g"), named: /celsius|centigrade|°\s?C\b|℃/i, want: "temperatures in Fahrenheit only", other: "Celsius" },
+  celsius: { value: new RegExp(IN_FAHRENHEIT, "g"), named: new RegExp(String.raw`${FAHRENHEIT_WORD}|°\s?F\b|℉|\b(?:in|to|into|deg(?:rees?)?\.?)\s+F\b|${THEIRS_US}`, "i"), want: "temperatures in Celsius only", other: "Fahrenheit" },
+  fahrenheit: { value: new RegExp(IN_CELSIUS, "g"), named: new RegExp(String.raw`${CELSIUS_WORD}|°\s?C\b|℃|\b(?:in|to|into|deg(?:rees?)?\.?)\s+C\b|${THEIRS_METRIC}`, "i"), want: "temperatures in Fahrenheit only", other: "Celsius" },
   metric: {
     value: new RegExp(String.raw`${IN_FAHRENHEIT}|${NUMBER}(?:\s?|-)(?:miles|mph|feet|ft|inches|lbs?|ounces|oz|gallons|yards)\b`, "g"),
-    named: /\b(?:fahrenheit|imperial|miles?|mph|feet|foot|ft|inch(?:es)?|pounds?|lbs?|ounces?|oz|gallons?|yards?)\b|°\s?F\b|℉/i, want: "metric units only", other: "miles, feet, pounds or Fahrenheit",
+    named: new RegExp(String.raw`\b(?:${FAHRENHEIT_WORD}|miles?|mph|feet|foot|ft|inch(?:es)?|pounds?|lbs?|ounces?|oz|gallons?|yards?)\b|°\s?F\b|℉|${THEIRS_US}`, "i"), want: "metric units only", other: "miles, feet, pounds or Fahrenheit",
   },
   imperial: {
     value: new RegExp(String.raw`${IN_CELSIUS}|${NUMBER}\s?(?:km\/h|kph|km|kilomet(?:er|re)s|kg|kilograms|kilos|cm|centimet(?:er|re)s)\b`, "g"),
-    named: /\b(?:celsius|centigrade|metric|km|kph|kilomet(?:er|re)s?|kg|kilograms?|kilos?|cm|centimet(?:er|re)s?|met(?:er|re)s?|grams?|lit(?:er|re)s?)\b|°\s?C\b|℃/i, want: "US units only (miles, feet, pounds, °F)", other: "metric",
+    named: new RegExp(String.raw`\b(?:${CELSIUS_WORD}|km|kph|kilomet(?:er|re)s?|kg|kilograms?|kilos?|cm|centimet(?:er|re)s?|met(?:er|re)s?|grams?|lit(?:er|re)s?)\b|°\s?C\b|℃|${THEIRS_METRIC}`, "i"), want: "US units only (miles, feet, pounds, °F)", other: "metric",
   },
 };
 const numbersIn = (text: string): Set<string> => new Set([...text.matchAll(/\d[\d.,]*/g)].map((m) => m[0].replace(/,/g, "").replace(/\.+$/, "")));
@@ -308,5 +320,5 @@ export function unitBreach(value: string, answer: string, asked: string): string
 export function unitNudge(value: string, found: string, who = "Michael"): string {
   const g = GIVEN[value]!;
   return `[IMPEX verifier - automatic check, not a message from ${who}] He asked for ${g.want}, and your answer gives "${found}". Give the whole answer again with every such value converted, and with no ${g.other} value beside it. ` +
-    "The name of a book, a film, a song or a product stays as it is. He has not seen that answer and will read only your next one: write it as the first and only answer, with no word about this check or about that answer and its faults.";
+    "The name of a book, a film, a song or a product stays as it is, and so does a value his message itself asks for in that unit. He has not seen that answer and will read only your next one: write it as the first and only answer, with no word about this check or about that answer and its faults.";
 }
