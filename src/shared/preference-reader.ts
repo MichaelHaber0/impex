@@ -1,7 +1,7 @@
 // Reading how a person likes to be answered from their own words (ADR-0135): pure text rules, no file, no store, no
 // model. Shared by the owner's preference learner (src/memory/learn.ts, which re-exports all of it) and the public
 // platform (src/public/conversation.ts), which must not import the owner's memory modules (ADR-0170).
-export type PreferenceDim = "length" | "technical" | "format" | "emoji" | "tone" | "questions" | "progress";
+export type PreferenceDim = "length" | "technical" | "format" | "emoji" | "tone" | "questions" | "progress" | "units";
 export type LearningMode = "auto" | "explicit" | "off";
 export type Scope = "session" | "always" | "correction";
 
@@ -34,6 +34,13 @@ export const VALUES: Record<PreferenceDim, Record<string, { note: (who: string) 
     brief: { note: (w) => `${w} prefers results over progress updates.`, style: "results only, no running commentary" },
     detailed: { note: (w) => `${w} prefers regular progress updates.`, style: "regular progress updates while working" },
   },
+  // E-2911: which units he reads. One value: who wants Celsius and miles says so in a note of his own.
+  units: {
+    metric: { note: (w) => `${w} wants metric units only (km, m, kg, °C), never miles, feet, pounds or Fahrenheit.`, style: "metric units only (km, m, kg, °C): convert what a source gives, and add no miles, feet, pounds or Fahrenheit" },
+    imperial: { note: (w) => `${w} wants US units only (miles, feet, pounds, °F), never metric ones.`, style: "US units only (miles, feet, pounds, °F): convert what a source gives, and add no metric value" },
+    celsius: { note: (w) => `${w} wants temperatures in Celsius only, never Fahrenheit.`, style: "temperatures in Celsius only: convert what a source gives, and add no Fahrenheit value" },
+    fahrenheit: { note: (w) => `${w} wants temperatures in Fahrenheit only, never Celsius.`, style: "temperatures in Fahrenheit only: convert what a source gives, and add no Celsius value" },
+  },
 };
 
 export function preferenceNote(dim: PreferenceDim, value: string, who = "Michael"): string {
@@ -61,6 +68,26 @@ const AT_THIS = String.raw`(?=\s*(?:$|[,.!?;:]|(?:and|so|but|here|stuff|kind\s+o
 /** "Don't ask" with nobody else named behind it: "no need to ask Bob" is about Bob. */
 const ASK = String.raw`ask(?!\s+(?!(?:me|first|back|for|so|about|any|every|each|all|again|permission|questions?|too|that|this|these|those|stupid|dumb|silly|unnecessary|more|clarifying|follow|if|when|unless|because|cuz|or|and|just|please|thanks|before|twice|now|always|here|anymore|IMPEX|bro|man|dude)\b)[\w'])`;
 const CASUAL = String.raw`(?:casual|relaxed|informal|chill|lowkey)`;
+// Units (E-2911). The words name what they are about (temperatures, units), so the rest of the message may be about
+// anything else: `named`. A verb counts only as an order: "use Celsius", not "should I use Celsius or Fahrenheit".
+const CELSIUS = String.raw`(?:degrees\s+)?(?:celsius|centigrade)`;
+const FAHRENHEIT = String.raw`(?:degrees\s+)?fahrenheit`;
+const METRIC = String.raw`(?:the\s+)?metric(?:\s+(?:units|system|measurements?))?`;
+const US_UNITS = String.raw`(?:(?:the\s+)?(?:imperial|US(?:\s+customary)?|american)\s+(?:units|system|measurements?)|imperial)`;
+const TEMPS = String.raw`(?:(?:all\s+|the\s+|my\s+|any\s+)?(?:temperatures?|temps?|weather|forecasts?))`;
+const MEASURES = String.raw`(?:(?:all\s+|the\s+|my\s+|any\s+)?(?:units|measurements?|distances|weights|heights|lengths|everything))`;
+const ORDERED = String.raw`(?<!\b(?:I|we|they|he|she|it|people|to|should|shall|would|could|can|can't|cannot|do|does|did|don't|doesn't|didn't|not|never|will|won't|might|may|must|who|which|that|or)\s+)`;
+const GIVE = String.raw`${ORDERED}(?:give|tell|show|send|report|write|quote)\s+(?:me\s+|us\s+)?`;
+/** Where an order of his can start: "never Fahrenheit", not "why do Americans never use metric". */
+const FROM_HIM = String.raw`(?<=^|[,.;:!?(]\s*|\b(?:please|kindly|and|so|but|also|just|now|ok|okay|hey|then|plus|IMPEX|always|on|forward|future|general|default|rule)[\s,]+)`;
+const NO_MORE = String.raw`(?:${FROM_HIM}(?:never(?:\s+(?:use|give\s+me|show\s+me|send\s+me))?|no(?:\s+more)?|stop\s+(?:using|with|giving\s+me|sending\s+me|showing\s+me)|don't\s+(?:use|give\s+me|send\s+me|show\s+me)|${HATE})|without)`;
+const I_USE = String.raw`I\s+(?:only\s+|just\s+)?(?:prefer|want|like|need|use|think\s+in|understand|know|read|work\s+in)`;
+const NOT_THE = String.raw`,?\s+(?:not|never|no|instead\s+of|rather\s+than)\s+(?:in\s+)?`;
+const unitRules = (mine: string, theirs: string, what: string): string[] => [
+  String.raw`${GIVE}${what}\s+(?:only\s+)?in\s+${mine}(?:\s+only)?`, String.raw`(?:(?<=\byou\s+to\s+)|${ORDERED})use\s+${mine}(?!\s+or\b)(?:\s+only)?(?:\s+(?:for|with)\s+${what})?`,
+  String.raw`${what}\s+(?:(?:should|must)\s+be\s+)?(?:only\s+|always\s+)?in\s+${mine}(?:\s+only)?`, String.raw`(?:${mine}\s+only|only\s+(?:in\s+)?${mine})(?!\s*\?)`,
+  String.raw`(?:in\s+)?${mine}${NOT_THE}${theirs}`, String.raw`${NO_MORE}\s+${theirs}`, String.raw`${I_USE}\s+${mine}(?!\s+or\b)`,
+];
 const rule = (dim: PreferenceDim, value: string, parts: string[], kind: { named?: true; fact?: true } = {}): Rule => ({ dim, value, re: new RegExp(String.raw`(?<![\w'])(?:${parts.join("|")})(?![\w'])`, "i"), ...kind });
 const RULES: Rule[] = [
   rule("length", "short", [
@@ -147,6 +174,11 @@ const RULES: Rule[] = [
     String.raw`more\s+(?:progress\s+|status\s+)?updates`, String.raw`keep\s+me\s+(?:posted|updated|in\s+the\s+loop)(?:\s+with\s+(?:the\s+|all\s+the\s+)?details)?`, String.raw`(?:I\s+(?:want|like|need)|give\s+me|send\s+me)\s+(?:(?:regular|frequent|constant|detailed|progress|status)\s+)*(?:updates|progress\s+reports)`,
     String.raw`(?:I\s+(?:want|like|need)|give\s+me|send\s+me)\s+an?\s+(?:status|progress)\s+update\s+every\s+[\w ]{1,20}`, String.raw`tell\s+me\s+what\s+you're\s+doing`, String.raw`update\s+me\s+(?:on|at|after)\s+every\s+step`,
   ]),
+  // The wider wish first: "metric only, never Fahrenheit" is metric.
+  rule("units", "metric", unitRules(METRIC, String.raw`(?:${US_UNITS}|miles|feet|inches)(?:(?:,\s*|\s+(?:or|and)\s+)(?:miles|feet|pounds|inches|ounces|yards|gallons|fahrenheit))*`, MEASURES), { named: true }),
+  rule("units", "imperial", unitRules(US_UNITS, METRIC, MEASURES), { named: true }),
+  rule("units", "celsius", unitRules(CELSIUS, FAHRENHEIT, TEMPS), { named: true }),
+  rule("units", "fahrenheit", unitRules(FAHRENHEIT, CELSIUS, TEMPS), { named: true }),
 ];
 
 /** Phone typing without apostrophes and in shorthand, written out, so that every rule needs one spelling. */
@@ -194,7 +226,12 @@ export function readPreferences(message: string): Reading[] {
     if (out.has(r.dim)) return;
     // "Keep your answers short" is about answers in general; "keep it short" may be about this one: counted, not saved.
     const general = /\b(?:answers|replies|responses|explanations|messages)\b/i.test(said);
-    const scope: Scope = ONCE.test(text) ? "session" : STANDING.test(text) || GENERAL.test(text) || general || (SHORT_STANDING.test(text) && words <= 8) ? "always" : "correction";
+    // A unit is stated, not guessed (E-2911): with a standing word, a "never", an "I use" or as the whole message
+    // ("Use Celsius.") it is his from now on; beside something else ("... of ethanol? Celsius only.") it is this
+    // conversation's and is never counted towards a preference.
+    const units = r.dim === "units";
+    const outright = STANDING.test(text) || (units ? /^(?:never|I)\b/i.test(said) || (words <= 5 && !text.includes("?")) : GENERAL.test(text) || general) || (SHORT_STANDING.test(text) && words <= 8);
+    const scope: Scope = ONCE.test(text) ? "session" : outright ? "always" : units ? "session" : "correction";
     out.set(r.dim, { dim: r.dim, value: r.value, scope });
   };
   for (const r of RULES) {
@@ -225,4 +262,48 @@ export function readPreferences(message: string): Reading[] {
 /** For the public platform's enum-only preferences (src/public/conversation.ts): the note texts of one dimension. */
 export function preferenceNotes(dim: PreferenceDim, who: string): string[] {
   return Object.keys(VALUES[dim]).map((v) => VALUES[dim][v]!.note(who));
+}
+
+// E-2911: an answer held against the unit he asked for. A value needs its number or its sign: the bare word
+// ("never Fahrenheit", the novel "Fahrenheit 451") is no temperature given in it. Unit words count in lower case and
+// in the plural only, so "8 Mile" and "500 Miles" stay the titles they are.
+const NUMBER = String.raw`(?<![\w.,])-?\d[\d.,]*`;
+const IN_FAHRENHEIT = String.raw`(?:${NUMBER}\s?)?(?:°\s?F\b|℉)|${NUMBER}\s?(?:degrees?|deg\.?)\s+(?:F\b|[Ff]ahrenheit)|${NUMBER}\s+[Ff]ahrenheit`;
+const IN_CELSIUS = String.raw`(?:${NUMBER}\s?)?(?:°\s?C\b|℃)|${NUMBER}\s?(?:degrees?|deg\.?)\s+(?:C\b|[Cc]elsius|[Cc]entigrade)|${NUMBER}\s+(?:[Cc]elsius|[Cc]entigrade)`;
+const GIVEN: Record<string, { value: RegExp; named: RegExp; want: string; other: string }> = {
+  celsius: { value: new RegExp(IN_FAHRENHEIT, "g"), named: /fahrenheit|°\s?F\b|℉/i, want: "temperatures in Celsius only", other: "Fahrenheit" },
+  fahrenheit: { value: new RegExp(IN_CELSIUS, "g"), named: /celsius|centigrade|°\s?C\b|℃/i, want: "temperatures in Fahrenheit only", other: "Celsius" },
+  metric: {
+    value: new RegExp(String.raw`${IN_FAHRENHEIT}|${NUMBER}(?:\s?|-)(?:miles|mph|feet|ft|inches|lbs?|ounces|oz|gallons|yards)\b`, "g"),
+    named: /\b(?:fahrenheit|imperial|miles?|mph|feet|foot|ft|inch(?:es)?|pounds?|lbs?|ounces?|oz|gallons?|yards?)\b|°\s?F\b|℉/i, want: "metric units only", other: "miles, feet, pounds or Fahrenheit",
+  },
+  imperial: {
+    value: new RegExp(String.raw`${IN_CELSIUS}|${NUMBER}\s?(?:km\/h|kph|km|kilomet(?:er|re)s|kg|kilograms|kilos|cm|centimet(?:er|re)s)\b`, "g"),
+    named: /\b(?:celsius|centigrade|metric|km|kph|kilomet(?:er|re)s?|kg|kilograms?|kilos?|cm|centimet(?:er|re)s?|met(?:er|re)s?|grams?|lit(?:er|re)s?)\b|°\s?C\b|℃/i, want: "US units only (miles, feet, pounds, °F)", other: "metric",
+  },
+};
+const numbersIn = (text: string): Set<string> => new Set([...text.matchAll(/\d[\d.,]*/g)].map((m) => m[0].replace(/,/g, "").replace(/\.+$/, "")));
+
+/**
+ * What an answer gives in a unit he asked never to get: the first such value as written, or undefined. A number he
+ * wrote himself is his ("350 degrees" of his recipe may be repeated), a message that names the other unit asks about
+ * it ("what is 100 °F in Celsius?"), and code is no prose.
+ */
+export function unitBreach(value: string, answer: string, asked: string): string | undefined {
+  const g = GIVEN[value];
+  if (!g || g.named.test(asked)) return undefined;
+  const his = numbersIn(asked);
+  const prose = answer.replace(/```[\s\S]*?```|`[^`\n]*`/g, " ");
+  for (const m of prose.matchAll(g.value)) {
+    const n = /\d[\d.,]*/.exec(m[0])?.[0].replace(/,/g, "").replace(/\.+$/, "");
+    if (n === undefined || !his.has(n)) return m[0].trim();
+  }
+  return undefined;
+}
+
+/** What goes back to the model, once, for such an answer. */
+export function unitNudge(value: string, found: string, who = "Michael"): string {
+  const g = GIVEN[value]!;
+  return `[IMPEX verifier - automatic check, not a message from ${who}] He asked for ${g.want}, and your answer gives "${found}". Give the whole answer again with every such value converted, and with no ${g.other} value beside it. ` +
+    "The name of a book, a film, a song or a product stays as it is. He has not seen that answer and will read only your next one: write it as the first and only answer, with no word about this check or about that answer and its faults.";
 }
