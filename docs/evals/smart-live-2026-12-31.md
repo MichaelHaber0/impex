@@ -24,10 +24,31 @@ research 6 and 6 of 6, memory 2 and 2 of 5, code 5 and 8 of 8 (one of the three 
 | Seen before | Cause | Now |
 |-|-|-|
 | The widgets riddle: 102 s, 23 model calls, a project with tests and a README, the answer led by IMPEX's own step record | the question read as an order for an app (E-2900) | 4 s, 2 calls, the answer |
-| "Reply with only the code": two answers built a project first (75 and 90 s, 14 calls each) | the same | 3 and 6 s |
+| "Reply with only the code": two answers built a project first (75 and 90 s, 14 calls each) | none in code: for these two questions no decision of the code differs from main; a model chose the skill "fix-a-bug" and a workspace (E-2912, open) | 3 and 6 s in this run; in the run after the review one of them built a project again (93 s) |
 | The Moon's distance: 123 s, 20 calls, "Correction: my earlier answer cited two addresses I had not actually opened." | the check said "Correct the answer" about an answer nobody saw (E-2902) | 3 s, 1 call |
 | "it's **5:00 PM in London**" and "**Aconcagua: ~22,858 feet**" looked up at the music services | bold text read as a song's name (E-2901) | no such step |
 | A told trip: two web searches, a "trip brief", directions; then no model left | a message that only tells something started a job (E-2903) | see "Memory" |
+
+## After the independent review (2027-01-01)
+The review of this branch found five faults in the four repairs, each with a test that failed (E-2906 to E-2909): orders with a
+question behind them were lost, orders, wishes and trouble were taken for "only told", an opening was cut away together with
+the fact in it, and song answers in bold were no longer held against the song. The reviewer's patch cures them and is on the
+branch unchanged. None of the faults was ever live. The numbers above were measured BEFORE that patch. What the patch changes
+for these 80 questions, decided without a model: one message ("I got new plates today: 8QRS915.") is no longer "only told".
+
+Thirteen of the questions were run once more on the patched head (04:00Z, free keyless models, many of them refusing for
+capacity, so other models answered than before): **10 of 13 right and clean**. The three misses are a model's doing and show
+what the repairs do not reach:
+- `trip-nights` and `tells-flight`: the message came with its sentence ("tells you something and asks for nothing ... look
+  nothing up"), and a model still searched the web for the hotel, and looked up Lisbon's weather and set a task. Told messages
+  without a look-up so far: 5 of 5 (run before the patch), 8 of 8 (the reviewer's run), 3 of 5 (this run). The sentence helps;
+  it does not hold every free model.
+- `median-fix`: a model took the skill "fix-a-bug" and built a project before answering "only the code" (93 s). For this question
+  and `merge-intervals` no decision of the code differs from main, so their pass in the "after" run was that run's models, not a
+  repair (E-2912, open). Of the seven questions that became clean between the two runs of 55, four rest on a repair (the riddle, the Moon, the two
+  answers in bold), one was the first check's own fault (`closure`) and two were these.
+Right in this run as before: the riddle (5 s), the Moon (6 s), the correction, the two answers with a result in bold, the licence
+plate, the told job and the told move. Log: `cure-live-1.log` beside the other logs.
 
 ## Still wrong
 - **Memory, 2 of 5.** Two of the three misses are the container's, not the code's: `birthday` answers "March 9" and is marked

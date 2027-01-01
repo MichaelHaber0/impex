@@ -109,9 +109,11 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 
 ## Agent loop, planning and evidence
 - A chat question stays a question (2027-01-01, `docs/evals/smart-live-2026-12-31.md`): one that ends asking about a scene in which something is made orders nothing
-  (E-2900); bold text in an answer is a song's name only with a singer or a word of music (E-2901); an answer that follows a check does not open with a word about the
-  try nobody saw (E-2902); a message that only tells something comes with a sentence saying that it is no job (E-2903). Measured live with `npm run eval:smart:live`
-  (80 questions, free models); open: E-2904, E-2905.
+  (E-2900), and an order with a question behind it stays an order (E-2906); behind a question, bold text in an answer is a song's name only with a singer or a word of
+  music, behind a typed line it is one (E-2901, E-2909); an answer that follows a check does not open with words about the try nobody saw, and loses no fact with them
+  (E-2902, E-2908); news or a plan that asks for nothing comes with a sentence saying that it is no job (E-2903, E-2907). Measured live with `npm run eval:smart:live`
+  (80 questions, free models): what a free model does with that sentence is its own doing (told messages without a look-up: 16 of 18 in three runs).
+  Open: E-2904, E-2905, E-2910, E-2911, E-2912.
 - Plans are read in the forms small models send them (E-1462): JSON text, other names for the list, "completed", steps inside steps, a
   title with its number left out. What a step claims is held to the task's record as before.
 - What backs a plan step (ADR-0125): the results are dealt out, one to a step (E-1871); one may back several whose notes repeat it (E-1474), if what was made (the tool, its
