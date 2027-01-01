@@ -1213,7 +1213,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         if (may === "secret") { kept = "One text stands as I first wrote it, because it seems to hold a password or a code."; return undefined; }
         if (humanized?.from === text) { written = true; return humanized.to; } // the step came again
         doing("Making the text sound human");
-        const to = await rewrite(text, { keep: may.keep, secret: brain?.kind === "private", signal: mine.signal, humanize: parts.humanize!, student: settings.humanStyle === "student" });
+        const to = await rewrite(text, { keep: may.keep, secret: brain?.kind === "private", signal: mine.signal, humanize: parts.humanize! });
         doing(DOING.type ?? "");
         if (to === undefined) kept = "I could not humanize a text just now, so it stands as I first wrote it."; else { humanized = { from: text, to }; written = true; }
         return to ?? text;

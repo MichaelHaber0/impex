@@ -51,7 +51,7 @@ export const MEMORY_SOURCES = ["owner", "learned", "model"] as const;
 export type MemorySource = (typeof MEMORY_SOURCES)[number];
 export const MEMORY_CONFIDENCE = ["confirmed", "strong", "tentative"] as const;
 export type MemoryConfidence = (typeof MEMORY_CONFIDENCE)[number];
-export interface MemoryMeta { source?: MemorySource; confidence?: MemoryConfidence; dim?: string; value?: string; private?: boolean; expiresAt?: string; topic?: MemoryTopic }
+export interface MemoryMeta { source?: MemorySource; confidence?: MemoryConfidence; dim?: string; value?: string; private?: boolean; expiresAt?: string; topic?: MemoryTopic; /** Ids of current notes that this one makes outdated, whatever their kind. */ retires?: readonly string[] }
 /** Which notes a prompt may show: the private ones only where the conversation already holds private data (E-93). */
 export interface ShowOptions { includePrivate?: boolean }
 const RANK: Record<MemoryConfidence, number> = { tentative: 0, strong: 1, confirmed: 2 };
@@ -87,7 +87,7 @@ export interface MemoryStore {
    * (a guess never overrides what Michael said): then nothing changes and `created` is false.
    */
   add(text: string, kind: MemoryKind, meta?: MemoryMeta): { item: MemoryItem; created: boolean; replaced: MemoryItem[] };
-  update(id: string, text: string, kind?: MemoryKind, priv?: boolean, extra?: { expiresAt?: string; topic?: MemoryTopic }): MemoryItem | undefined;
+  update(id: string, text: string, kind?: MemoryKind, priv?: boolean, extra?: { expiresAt?: string; topic?: MemoryTopic; retires?: readonly string[] }): MemoryItem | undefined;
   /** Michael confirms a note (the Memory page): it becomes certain. */
   confirm(id: string): MemoryItem | undefined;
   remove(id: string): boolean;
@@ -253,7 +253,7 @@ export function createMemoryStore(file: string, now: () => number = Date.now, wa
       // A correction told as a new fact ("my office moved to Austin" saved without `replaces`) retires the older note
       // about the same thing, so a later conversation never sees both as current. Standing instructions are only
       // ever replaced on purpose. Saying an older note again brings it back (it is the restated one that is current).
-      const replaced = kind === "instruction" ? [] : items.filter((m) => m.kind === kind && !m.supersededBy && (m === existing || sameDim.includes(m) || supersedes(text, m.text)));
+      const replaced = items.filter((m) => !m.supersededBy && (meta.retires?.includes(m.id) || (kind !== "instruction" && m.kind === kind && (m === existing || sameDim.includes(m) || supersedes(text, m.text)))));
       const retired = new Set(replaced);
       // The restated older note is removed with a tombstone, so a sync does not bring it back.
       save([...items.map((m) => (retired.has(m) ? { ...m, supersededBy: id, updatedAt: stamp() } : m)).filter((m) => m !== existing), item], existing ? new Set([...deleted, existing.id]) : deleted);
@@ -268,7 +268,7 @@ export function createMemoryStore(file: string, now: () => number = Date.now, wa
       // A corrected note is no longer the structured preference it was read as: its text is what counts now.
       const { supersededBy: _old, dim: _dim, value: _value, ...rest } = item;
       const updated = { ...rest, text: text.trim(), kind: kind ?? item.kind, updatedAt: stamp(), ...(priv ? { private: true } : {}), ...(extra?.expiresAt ? { expiresAt: extra.expiresAt } : {}), ...(extra?.topic ? { topic: extra.topic } : {}) };
-      save(items.map((m) => m === item ? updated : m));
+      save(items.map((m) => m === item ? updated : extra?.retires?.includes(m.id) && !m.supersededBy ? { ...m, supersededBy: id, updatedAt: stamp() } : m));
       return updated;
     },
 

@@ -44,6 +44,21 @@ export function acknowledged(draft: string, ack: string): string {
   return now && now !== lines(draft).at(-1) ? `${draft.trimEnd()}\n${now}` : draft;
 }
 
+const FIGURE = /\d+(?:[.,]\d+)*/g;
+/** Words a reply to such a note has of its own: they say nothing about the answer. */
+const OF_THE_NOTE = /^(?:celsius|centigrade|fahrenheit|metric|imperial|units?|degrees?|temperatures?|answers?|understood|always|never|which|going|forward|earlier|above|again)$/;
+/**
+ * The answer came again after it was sent back for its form alone (a unit, E-2911). "Understood, Celsius only from now on" and "Which answer
+ * do you mean?" keep neither a figure nor a longer word of it: they are words about the check, and he would read them in place of his answer.
+ */
+export function saysItAgain(first: string, second: string): boolean {
+  if (isAck(second)) return true;
+  const figures = (t: string) => t.match(FIGURE) ?? [], words = (t: string) => (t.toLowerCase().match(/\p{L}{5,}/gu) ?? []).filter((w) => !OF_THE_NOTE.test(w));
+  const before = new Set([...figures(first), ...words(first)]);
+  if (figures(first).length && !figures(second).length) return false;
+  return [...figures(second), ...words(second)].some((x) => before.has(x)) || /\d\s?(?:[°℃℉]|degrees?\b|(?:k?m|[cm]m|k?g|m?l|lbs?|oz|ft|yd|mi|mph|kph|km\/h|[CF])\b|kilo|met(?:er|re)|lit(?:er|re)|gram|mile|feet|inch|pound|ounce|yard|gallon)/i.test(second);
+}
+
 /** Tools that send something to someone; his own iPhone sends texts, and its setup is a message to him (ADR-0316). */
 const SENT = /^(?:email_send|send_email|iphone_(?:send_text|setup)|(?:.+__)?send_(?:mail|message))$/;
 const actionPatterns: Array<{ claim: RegExp; tool: RegExp }> = [

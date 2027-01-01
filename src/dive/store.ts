@@ -36,8 +36,6 @@ const FIELDS = {
   asks: z.boolean(),
   /** What Dive writes goes through the humanizer first (ADR-0487). */
   human: z.boolean(),
-  /** How the humanizer writes for Dive: "student" = a tenth grader's grammar and rare typos (owner, 2026-12-31). */
-  humanStyle: z.enum(["plain", "student"]),
 };
 /** "live": Google's free live model sees and hears. "private": no Google; words, typed or spoken, and the names of controls. */
 const Mode = z.enum(["live", "private"]);
@@ -57,7 +55,6 @@ export const DiveSettings = z.object({
   preview: FIELDS.preview.default(false),
   hideKeys: FIELDS.hideKeys.default(DEFAULT_HIDE),
   human: FIELDS.human.default(false),
-  humanStyle: FIELDS.humanStyle.default("plain"), // typos in somebody's cover letter are nothing to begin by itself
   asks: FIELDS.asks.optional(), // not chosen: as free as IMPEX itself (IMPEX_AUTONOMY)
 }).strip();
 export type DiveSettings = z.infer<typeof DiveSettings>;
