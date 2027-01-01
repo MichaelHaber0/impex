@@ -8,6 +8,7 @@ import type { ApprovalRequest } from "../orchestrator.ts";
 import { startHttpServer, type HttpServer } from "../http/server.ts";
 import type { Who } from "../http/who.ts";
 import { runGoals } from "../goals/worker.ts";
+import { goalsAtOnce } from "../goals/side-by-side.ts";
 import { runScheduler } from "../scheduler/runner.ts";
 import { runTelegramBot, telegramRole, type TelegramApi } from "../telegram/bot.ts";
 
@@ -100,9 +101,10 @@ export async function startAgent(app: App, parts: AgentParts): Promise<{ running
     app.logger.warn("schedule_not_running", { detail: "no Telegram, email or IMPEX window to deliver results to" });
     running.push("scheduled tasks are NOT running (they need Telegram, email or the IMPEX window to deliver results)");
   }
-  // Background goals (ADR-0020): one work session at a time, whichever interfaces are running.
+  // Background goals (ADR-0020), whichever interfaces are running: as many side by side as this computer carries (ADR-0543).
   watch("goals", runGoals(app, {
     signal: parts.signal,
+    atOnce: goalsAtOnce(),
     ...(parts.goalsEveryMs ? { everyMs: parts.goalsEveryMs } : {}),
     approve: (goal, req) => app.askMichael(req, "the background goal \"" + short(goal.title) + "\""),
   }));

@@ -536,6 +536,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   survives a temporary model failure (up to 5 tries, E-26 to E-34).
 - Whose words count (ADR-0377, `src/execution/handover.ts`; mocked only): what a watch saw, and a job, goal, workflow, helper or job for the
   other machine set up after reading outside text, runs marked: only what Michael wrote himself counts as his words there.
+- Coding jobs (ADR-0543; mocked only): any number may be given; 1 to 3 work side by side by the computer's memory, two on the same folder, repository or project take turns, and each goes on until it is done. Goals IMPEX thinks of itself stay at five.
 - Background goals (`src/goals/`). Durable goals (ADR-0104, `docs/decisions/0104-durable-goals.md`): a goal's work session is
   marked `running` in goals.json; one cut off by a crash, shutdown, watchdog or failure is carried on as a
   continuation of the same task (`HandleOptions.resume`), so the replay guard sees what it did; three deaths in a row stop the

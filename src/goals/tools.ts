@@ -7,7 +7,7 @@ import { OWN_LINE } from "../governor-recipients.ts";
 import { marksFrom } from "../execution/handover.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import { notInBrief, piecesOf } from "./asked.ts";
-import { wantsFull } from "./full.ts";
+import { isCodingJob, wantsFull } from "./full.ts";
 import { missionState, STATE_WORDS } from "../missions/state.ts";
 import { showsKept } from "../models/private-data.ts";
 import { own } from "../shared/owner.ts";
@@ -47,15 +47,17 @@ export const withoutPaid = (objective: string, most = MOST_CHARS): string => (de
  * Adds a goal unless the same one is already open; the one place both start_goal and the cloud server's owner API
  * (a goal handed over from the PC, ADR-0100) create goals, so both keep the same rules.
  */
-export function addGoal(store: GoalStore, g: { title: string; objective: string; ask?: string; outside?: boolean; maxRounds: number; maxHours?: number; parentSession?: string; dueAt?: string; full?: boolean }): string {
+export function addGoal(store: GoalStore, g: { title: string; objective: string; ask?: string; outside?: boolean; maxRounds: number; maxHours?: number; parentSession?: string; dueAt?: string; full?: boolean }, notHis = false): string {
   // The same goal again (ADR-0086): the one already running or waiting is enough.
   const twin = store.list().find((x) => (x.status === "active" || x.status === "blocked") && (nearlySame(x.title, g.title) || nearlySame(x.objective, g.objective)));
   if (twin) {
     showsKept(twin);
     return `Already a goal: [${twin.id}] "${twin.title}" (${twin.status}). Nothing was added; use resume_goal or list_goals.`;
   }
-  const open = store.list().filter((x) => x.status === "active").length;
-  if (open >= 5) throw new Error("Five goals are already running. Finish or cancel one first (list_goals).");
+  // He may give as many as he likes: they wait for their turn (ADR-0543). Goals that are IMPEX's own idea, or begun after outside text, stay few.
+  if ((notHis || g.outside || whoseIdea("goal").by === "impex") && store.list().filter((x) => x.status === "active").length >= 5) {
+    throw new Error("Five goals are already running, and only a job he gives himself to be carried on until it is done may be added to them. Finish or cancel one first (list_goals).");
+  }
   const goal = store.add(g);
   return `Started goal [${goal.id}] "${goal.title}". ${own(ALONE)}`;
 }
@@ -97,8 +99,10 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number; maxHour
     input: startInput,
     async run({ title, objective: asked, max_sessions, max_hours, due, where }, ctx) {
       const objective = brief(asked);
-      const maxRounds = max_sessions ?? limits.maxRounds, full = wantsFull(ctx?.said) ? { full: true as const } : {};
-      const marks = marksFrom(ctx); // after outside text, its text is not his: what he wrote goes with it (E-1696)
+      const maxRounds = max_sessions ?? limits.maxRounds, marks = marksFrom(ctx); // after outside text, its text is not his: what he wrote goes with it (E-1696)
+      // A coding job he gave goes on until it is done, unless an end was set for it (ADR-0543).
+      const coding = !marks.outside && !max_sessions && !max_hours && isCodingJob(ctx?.said) && isCodingJob(`${title}\n${objective}`) && whoseIdea("goal").by === "michael";
+      const full = wantsFull(ctx?.said) || coding ? { full: true as const } : {};
       // The brief is all the goal and its final check ever see of the request. What it leaves out of his message is named, once: the model knows what belongs to the goal (E-1998).
       const his = marks.outside ? "" : ctx?.said ?? "", key = `${ctx?.sessionId ?? ""} ${his}`;
       const missing = named !== key && his.length > LONG_ASK ? notInBrief(piecesOf(his), `${title}\n${objective}`) : [];
