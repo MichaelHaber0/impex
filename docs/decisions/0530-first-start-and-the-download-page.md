@@ -39,3 +39,5 @@ in bold, and told a visitor on a phone nothing about the fact that there is no p
 - Not seen: Safari, Firefox and a real phone (headless Chrome with their names was used); the page on the live address.
 - Tests: `test/unit/web-keys.test.ts` (welcome shown, dismissed, absent with a conversation), `test/unit/public-landing.test.ts`
   (3: the detection table, the page without script, the real site in a real browser with the picture loading).
+
+Added 2027-01-01 (E-2954): the site's front door (Caddy on the server) names every address it lets through, so the picture needs one line there, placed by hand. The page does not depend on it: a picture that cannot be loaded takes its frame with it.

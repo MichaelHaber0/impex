@@ -109,3 +109,12 @@
   }).catch(() => {});
 })();
 
+// The picture of the app: where it cannot be had (the site's front door names every address it lets through, and may
+// not know this one yet), its frame goes and the page reads on. No broken picture (E-2954).
+(() => {
+  const img = document.querySelector(".window img");
+  if (!img) return;
+  const gone = () => { img.closest(".window").hidden = true; };
+  img.addEventListener("error", gone);
+  if (img.complete && img.currentSrc && !img.naturalWidth) gone();
+})();

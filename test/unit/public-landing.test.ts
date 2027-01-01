@@ -45,6 +45,18 @@ test("E-2950: without its script the page still offers every download, each with
   assert.match(fs.readFileSync(path.join(WEB, "../../config/registry.ts"), "utf8"), /name: "IMPEX_AUTONOMY"[^\n]*default: "ask"/);
 });
 
+test("E-2954: the server's front door lets through every file the download page asks for", () => {
+  // theimpex.duckdns.org answers only the addresses this list names (anything else: an empty 404 from Caddy, seen 2027-01-01).
+  const caddy = fs.readFileSync(path.join(WEB, "../../../deploy/impex-messages-landing.caddy"), "utf8");
+  const open = caddy.match(/@impex_landing_assets \{[^}]*?\n\s*path ([^\n]+)/)?.[1]?.trim().split(/\s+/);
+  assert.ok(open, "the list of the page's files");
+  const asked = [...page.matchAll(/<(?:link|script|img)\b[^>]*?\s(?:src|href)="(\/[^"?#]+)/g)].map((m) => m[1]!);
+  asked.push(...[...script.matchAll(/fetch\("(\/[^"]+)"\)/g)].map((m) => m[1]!), "/privacy");
+  assert.ok(asked.includes("/app-window.jpg") && asked.includes("/messages-landing.js") && asked.includes("/api/imessage/status"), "the page's files were found");
+  assert.deepEqual([...new Set(asked)].filter((a) => !open.includes(a)), []);
+  assert.match(caddy, /reverse_proxy 127\.0\.0\.1:7723/, "the page is served by the public line's process");
+});
+
 const os = { win32: "windows", darwin: "mac", linux: "linux" }[process.platform as string];
 test("E-2950: the visitor's own system stands first and filled, the others fold away below it, and the picture loads", { skip: !findChrome() ? "no Chrome or Edge here" : !os ? "no download for this system" : false, timeout: 120_000 }, async (t) => {
   const site = await world(t);
@@ -71,6 +83,9 @@ test("E-2950: the visitor's own system stands first and filled, the others fold 
   // The picture is fetched only when it comes near (loading="lazy"); the site's own content rules must let it through.
   const width = await tab.until<number>(`(() => { const img = document.querySelector(".window img"); img.scrollIntoView(); return img.complete && img.naturalWidth; })()`, "the picture of the app");
   assert.equal(width, 1680);
+  // Where the picture cannot be had (a front door that does not know its address yet), its frame goes: no broken picture (E-2954).
+  assert.equal(await tab.until<boolean>(`document.querySelector(".window").hidden === false`, "the frame of a picture that loaded"), true);
+  assert.equal(await tab.until<boolean>(`(() => { const img = document.querySelector(".window img"); if (!img.dataset.tried) { img.dataset.tried = "1"; img.src = "/not-there.jpg"; } return document.querySelector(".window").hidden; })()`, "the frame of a picture that failed is gone"), true);
   // The folded part opens by the keyboard's own means (a details element), and the other downloads are then on show.
   const shown = await tab.until<number>(`(() => { const d = document.querySelector("#download details.others"); d.open = true; return d.querySelector(".download-button").getBoundingClientRect().height; })()`, "the other systems");
   assert.ok(shown > 20);

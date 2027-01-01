@@ -1,20 +1,24 @@
-# Import inside the public theimpex.duckdns.org site block after moving the
-# existing authenticated owner site to its own hostname. Keep the Photon webhook
-# import in this site and remove the old owner catch-all from this public host.
+# The public site theimpex.duckdns.org: the download page and its files. Import inside that site block (the authenticated
+# owner site has its own hostname). 7723 is the public line's process (impex-imessage-pilot), which serves the page.
+#
+# This list is exact: the site answers an address it does not name with an empty 404. A file the page newly asks for
+# must be added here AND in /etc/caddy/Caddyfile on the server by hand (the updater places no Caddy file, ADR-0409):
+# copy the file aside, add the address, `caddy validate --config /etc/caddy/Caddyfile`, then `systemctl reload caddy`.
+# test/unit/public-landing.test.ts compares this list with what the page asks for (E-2954).
 @impex_landing {
     method GET
     path /
 }
 handle @impex_landing {
     rewrite * /messages-landing
-    reverse_proxy 127.0.0.1:7710
+    reverse_proxy 127.0.0.1:7723
 }
 @impex_landing_assets {
     method GET
-    path /messages-landing.css /icon.png /favicon.ico /apple-touch-icon.png
+    path /messages-landing.css /messages-landing.js /app-window.jpg /icon.png /favicon.ico /apple-touch-icon.png /contact-icon.png /contact-banner.jpg /contact-poster.jpg /privacy /api/imessage/status
 }
 handle @impex_landing_assets {
-    reverse_proxy 127.0.0.1:7710
+    reverse_proxy 127.0.0.1:7723
 }
 handle {
     respond 404
