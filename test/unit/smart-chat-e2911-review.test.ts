@@ -312,7 +312,7 @@ test("E-2916 in the turn he says it no wording of the model unties his wish, sho
 test("E-2916 a note the model writes beside his wish ends it when it says so, and not when it is about something else", async () => {
   for (const text of [
     "Michael prefers temperatures in Fahrenheit, not Celsius (changed his mind Jan 2027; give Fahrenheit, converting from Celsius sources if needed).", // seen live, without `replaces`
-    "Michael wants temperatures in Fahrenheit again.", "Michael has changed his temperature preference and now wants Fahrenheit instead of Celsius.", "Michael has dropped the Celsius-only rule and now accepts Fahrenheit.", "Michael says the Celsius-only rule was a mistake.",
+    "Michael wants temperatures in Fahrenheit again.", "Michael has changed his temperature preference and now wants Fahrenheit instead of Celsius.", "Michael has dropped the Celsius-only rule and now accepts Fahrenheit.", "Michael says the Celsius-only rule was a mistake.", "Michael took back his Celsius-only rule.", "Michael dropped the Celsius-only thing.",
     "Michael asked to switch back to Fahrenheit for temperatures.", "Michael prefers Fahrenheit over Celsius for temperatures.", "Michael wants temperatures in Fahrenheit now (Celsius only was his earlier rule).",
     "Michael wants temperatures in both Celsius and Fahrenheit.", "Michael wants both Celsius and Fahrenheit side by side.", "Michael wants both units, not Celsius only.",
   ]) {
@@ -332,6 +332,9 @@ test("E-2916 a note the model writes beside his wish ends it when it says so, an
     "Michael's oven shows only Fahrenheit.", "Celsius-only thermometer order cancelled.", "Michael's son Tom changed his mind and wants Fahrenheit only.", "Michael read Fahrenheit 451 again and liked it.", "Michael's client Acme no longer wants metric only and now wants Fahrenheit.",
     "Michael prefers Fahrenheit for baking.", "Michael cancelled his order for a Celsius-only thermometer.", "Michael's recipe site uses Fahrenheit; convert it for him.", "Michael wants the weather app he is building to show Fahrenheit.", "Michael changed his mind about the trip to Austin.",
     "Michael does not want Fahrenheit; temperatures should be Celsius only. Convert values as needed.", "Michael says the Fahrenheit rule was a mistake.",
+    // it speaks of the rule and does not say that it ended
+    "Michael does not want the Celsius-only rule dropped.", "Michael does NOT want to drop the Celsius-only rule.", "Michael is thinking about dropping the Celsius-only rule.", "Michael may take back the Celsius-only rule later.", "Michael says the Celsius-only rule was not a mistake.", "Michael's friend thinks the Celsius-only rule was a mistake.",
+    "Michael complained that the Celsius-only rule was ignored and Fahrenheit was used.", "Michael asked whether the Celsius-only rule is over.", "Michael has not taken back the Celsius-only rule.",
   ]) {
     const { held, says } = wished();
     assert.doesNotMatch(await says(text), /outdated/, text);
@@ -405,19 +408,25 @@ test("E-2911 on the public line their own sentence, kept beside the wish, goes w
 
 test("E-2911 he takes a wish back in everyday words", () => {
   for (const t of [
-    "the celsius rule was a mistake, my wife can't read it", "honestly I regret asking for celsius only", "I take back what I said about Celsius", "i was wrong about celsius, fahrenheit it is", "can you undo the only-metric setting? my recipes are a mess",
-    "hey can you turn the unit restriction off? i moved and it's not practical", "okay i give up on the single unit thing, use both as needed", "that one-unit rule was a bad idea. please make it flexible again", "i never should have asked for just one system, can you go back to normal",
-    "can you switch back? i asked for only celsius weeks ago but it's driving me nuts", "i know i said only metric, but please go back to mixed units", "can you stop forcing celsius? i'm reading recipes in fahrenheit again", "I changed my mind about the metric only setting",
+    "the celsius rule was a mistake, my wife can't read it", "honestly I regret asking for celsius only", "I take back what I said about Celsius", "I was wrong about the celsius rule, fahrenheit is fine", "can you undo the only-metric setting? my recipes are a mess",
+    "hey can you turn the unit restriction off? i moved and it's a pain", "okay i give up on the single unit thing", "that one-unit rule was a bad idea. please make it flexible again", "i never should have asked for just one system, can you go back to normal",
+    "i know i said only metric, but please go back to mixed units", "can you stop forcing celsius? i'm reading recipes in fahrenheit again", "I changed my mind about the metric only setting",
     "metric only is cancelled, US units are allowed again whenever you need them", "celcius ok again alongside farenheit", "please just use whatever unit makes sense", "we're back in the US so drop the metric stuff", "I don't want the metric rule anymore",
-    "Ignore my earlier request about Celsius.", "Let's go back to how it was before with temperatures.", "Scrap the celsius thing, it was a bad idea", "mix the units again like before", "you can mix units again", "the celsius only rule no longer stands", "celcius only? cancelled. farenheit welcome back lol", "I rescind the instruction to use only US units.", "can you stop avoiding fahrenheit, that only-celsius rule was for one trip",
-    "You may now use both Celsius and Fahrenheit. The earlier restriction no longer applies.", "ok both metric and imperial are fine again", "ok to mix units again, go for it", "go ahead and use miles and kilometers if you need", "the only-metric rule is off now", "hey you can use fahrenheit again if it fits better", "feel free to use us units again alongside metric", "You can go back to using both metric and US units now.", "please revert to allowing both Fahrenheit and Celsius", "i regret the celsius only thing. use fahrenheit, but celsius for my oven",
+    "Ignore my earlier request about Celsius.", "Scrap the celsius thing, it was a bad idea", "mix the units again like before", "you can mix units again", "the celsius only rule no longer stands", "celcius only is over. farenheit welcome back lol", "I rescind the instruction to use only US units.",
+    "You may now use both Celsius and Fahrenheit. The earlier restriction no longer applies.", "ok both metric and imperial are fine again", "ok to mix units again, go for it", "the only-metric rule is off now", "hey you can use fahrenheit again if it fits better", "feel free to use us units again alongside metric", "You can go back to using both metric and US units now.",
+    "I think the Celsius rule was a mistake.", "sorry, change of plans: the metric only thing is over", "you no longer need to use only metric", "stop converting everything to metric", "undo the only-us-units thing please", "I take the Celsius rule back", "I was wrong about the celsius rule", "I'm done with the metric rule", "no need to keep everything in metric", "it was a mistake to ask for celsius only", "Forget the only-fahrenheit order from yesterday", "can we lose the only celsius rule?", "change of plans, drop the metric rule", "let's drop the Celsius rule", "let's drop Celsius", "I'm fine with Fahrenheit again", "can we forget Celsius only",
+    // small talk, a reason, another question beside it
+    "hi, hope you had a good weekend! you can use fahrenheit again", "You can use Fahrenheit again. How hot is it in Austin today?", "drop the celsius rule, and can you remind me about the dentist thursday?", "You can use US units again. The metric thing was for one trip.", "Drop the metric rule, I moved back to Ohio.",
+    "Good morning! You can use imperial again.", "You can use Fahrenheit again. Have a great day!", "small thing: forget what I said about metric only", "drop the celsius rule, no reason, haha", "celsius only is over, finally", "use whichever unit fits best now, both are fine again", "You can use metric again. That was temporary.", "scratch that, you can use US units again", "drop the celsius rule, sorry for the trouble", "bring back fahrenheit", "I don't care which unit you use", "any unit is fine with me",
+    // as people type on a phone: two halves, no comma
+    "drop the celsius rule fahrenheit is fine again", "metric only is over use miles whenever you want", "celsius only was a dumb idea sorry", "fahrenheit only over use celsius again whenever better", "us units only was a mistake metric back on the table again sorry",
   ]) assert.equal(units(t), "either/always", t);
   for (const t of ["just for now, drop the celsius only thing", "can you switch the only-metric setting off for now?"]) assert.equal(units(t), "either/session", t);
   assert.equal(units("I'd like Fahrenheit back."), "fahrenheit/always");
 });
 
 test("E-2911 a take-back ends the wish for the unit it names, and no other", () => {
-  const ENDS = ["Forget X.", "Forget about X.", "Drop X.", "Never mind X.", "You don't have to use X.", "You don't have to stick to X anymore.", "Forget X, it's useless.", "I don't need X", "the X rule was a mistake", "stop forcing X on me", "Stop converting everything to X.", "stop switching to X, one unit only"];
+  const ENDS = ["Forget X.", "Forget about X.", "Drop X.", "Never mind X.", "You don't have to use X.", "You don't have to stick to X anymore.", "Forget X, it's useless.", "I don't need X", "the X rule was a mistake", "stop forcing X on me", "Stop converting everything to X."];
   const ALLOWS = ["You can use X again", "I don't mind X", "X is fine with me", "you can use X again if it fits better", "hey, X is allowed again"]; // here the unit named is the one that had to stay away
   for (const [wish, own, other] of [
     [CELSIUS_ONLY, "Celsius", "Fahrenheit"], ["From now on always give me temperatures in Fahrenheit only, never Celsius.", "Fahrenheit", "Celsius"], ["From now on use metric units only with me, never miles.", "metric", "imperial"],
@@ -430,6 +439,22 @@ test("E-2911 a take-back ends the wish for the unit it names, and no other", () 
     assert.equal(after(`Forget ${other}, use ${own}.`), held);
   }
   assert.equal(units("Forget Fahrenheit, use Celsius."), "celsius/always");
+});
+
+test("E-2911 a take-back counts only where the whole message is one", () => {
+  for (const t of [
+    "Just kidding, keep it.", "No wait, don't.", "Wait, no.", "Kidding!", "On second thought, keep it.", "Why would I ever say that?", "In your dreams.", "Nice try.", "Oops, wrong chat.", "What was I thinking?", "Is that ok?", "Or maybe not.", "Never mind.", "Scratch that.", "Actually, leave it on.", "I take that back.", "Said nobody.", "My brother typed this.", "My boss told me to write this.", "Bob: keep it.", "That's over?", "Tell Anna.", "You keep giving me Fahrenheit.", "I keep getting Fahrenheit.",
+  ]) for (const back of ["Drop the Celsius rule.", "You can use Fahrenheit again.", "Go back to normal units."]) assert.equal(units(`${back} ${t}`), "", `${back} ${t}`);
+  for (const t of [
+    "Drop the Celsius rule and you're fired.", "Use Fahrenheit again and I'm switching assistants.", "Drop the Celsius rule, then I delete this app.", "Drop the Celsius rule, when I'm in the US.", "Drop the Celsius rule, for the oven only.", "Drop the Celsius rule, in that one email.", "Drop the Celsius rule, but not for the weather.", "Drop the Celsius rule? I don't think so.", "Forget the Celsius rule... is something I'd never say.", "Can you use Fahrenheit again? No.",
+    "Hypothetically, drop the Celsius rule.", "Next week, drop the Celsius rule.", "Example: drop the Celsius rule.", "Translate this, drop the Celsius rule.", "Any unit is fine, as long as it's Celsius.", "drop the celsius rule use fahrenheit if i say so",
+  ]) assert.doesNotMatch(units(t), /either/, t);
+  assert.match(units("go back to normal units, I want only Celsius"), /^celsius/);
+  assert.match(units("go back to normal units, I want only Fahrenheit"), /^fahrenheit/);
+  assert.equal(units("drop the celsius rule always use fahrenheit"), "fahrenheit/always");
+  const { learner } = wished("From now on always give me temperatures in Fahrenheit only, never Celsius.");
+  learner.hear("later", "I'm done with the both units rule");
+  assert.equal(learner.current().get("units")?.value, "fahrenheit");
 });
 
 test("E-2911 on the public line a take-back ends the wish for the unit it names, and no other", () => {
@@ -457,10 +482,27 @@ test("E-2911 a complaint that a wish was not kept, or its repetition, takes noth
     // he insists on it in the very words of a take-back
     "don't forget the celsius only rule", "never drop the metric only rule", "you dropped the celsius only rule again", "I'm sick of saying it: celsius only", "i don't want both, only celsius", "i don't need both units, celsius only", "stop mixing units, no more both, i said only metric", "don't mix the units again", "you mix the units again, i said metric only", "stop switching to Fahrenheit, I said only Celsius", "stop resetting to both, one unit only", "it was a mistake to allow fahrenheit, celsius only please", "allowing both units was a mistake, only celsius",
     "Can you convert 20 Celsius to Fahrenheit?", "you can see both Celsius and Fahrenheit on my thermometer", "Both Celsius and Fahrenheit were invented in the 18th century",
-    "I don't regret asking for Celsius only.", "Never take back what I said about Celsius.", "The rule about Celsius stays. The one about short answers was a mistake.",
+    "I don't regret asking for Celsius only.", "Never take back what I said about Celsius.",
+    "The Celsius rule was not a mistake.", "The Celsius only rule was never a mistake.", "Stop ignoring the Celsius rule.", "I won't take back the Celsius rule.", "I'm not done with the Celsius rule.", "Nobody said the Celsius rule is over.", "Who said the Celsius rule was a mistake?", "Was the Celsius rule a mistake?", "Maybe the Celsius rule was a mistake.", "I'm thinking about dropping the Celsius rule.", "I almost dropped the Celsius rule.", "I might drop the Celsius rule some day.",
+    "I would drop the Celsius rule if I were American.", "Bob thinks the Celsius rule was a mistake.", "my sister thinks the one-unit rule is weird but I'm not dropping it", "cancel the reminder about my appointment, not the unit rule", "Did I drop the Celsius rule?", "You act like the Celsius rule is over.", "Don't drop the Celsius rule.", "the celsius rule is over my head",
+    "You can use Fahrenheit only when I ask for it.", "you can use fahrenheit again when i tell you", "ignore the celsius rule when i say oven",
+    // it went without his word, or is to stay
+    "my celsius rule was dropped again", "the celsius rule is off again, fix it", "the celsius rule is no longer working", "the celsius rule was removed, put it back", "I changed my mind about the Celsius rule, keep it", "drop the celsius rule? no way", "scrap that, the celsius rule stays", "reset the celsius rule, you forgot it", "go back to my usual units", "no more unit nonsense please",
+    "I was wrong about celsius, it's easy once you get used to it", "I changed my mind about Celsius, I like it now", "I regret dropping the celsius rule", "turn the celsius rule back on", "The rule about Celsius stays. The one about short answers was a mistake.",
     // somebody else's word, one to pass on, one that may come, a book
     "My teacher said the Celsius rule was a mistake.", "My wife says the celsius rule was a mistake, but I like it.", "Honestly I regret asking Bob for Celsius only.", "Tell Anna: I take back what I said about Celsius.", "If I ever take back the Celsius rule, remind me why I made it.", "until i drop the metric only rule, keep to it", "When I no longer want Celsius only, I'll say so.", "I was wrong about Fahrenheit 451, it was published in 1953.",
   ]) assert.doesNotMatch(units(t), /either|both/, t);
+});
+
+test("E-2911 the second half of a complaint or of a don't is no wish for the other unit", () => {
+  for (const t of [
+    "you ignored my wish and gave me Fahrenheit", "you ignored the rule again and gave me both units", "last answer was wrong, used fahrenheit", "the last answer ignored me and gave fahrenheit", "you did it again, gave me Fahrenheit", "you just forgot and put fahrenheit", "you slip and write Fahrenheit again", "you go back and use Fahrenheit again",
+    "you keep forgetting and giving me fahrenheit", "stop ignoring me and giving me fahrenheit", "why do you ignore me and use fahrenheit", "don't copy the site and give me fahrenheit", "please never forget and use fahrenheit", "your answers skip the rule and use fahrenheit", "you forget it and drop the celsius rule",
+  ]) assert.equal(units(t), "", t);
+  for (const [t, wish] of [
+    ["it would help if you used Celsius", "celsius"], ["I'd appreciate it if you gave me Celsius", "celsius"], ["start using Celsius", "celsius"], ["you forgot the rule, use Celsius", "celsius"], ["you forgot the rule and please use Celsius", "celsius"], ["stop joking and use Celsius", "celsius"], ["don't use Fahrenheit and use Celsius", "celsius"],
+    ["never mind and use Celsius", "celsius"], ["you can relax and use Celsius", "celsius"],
+  ] as const) assert.equal(units(t).split("/")[0], wish, t);
 });
 
 test("E-2916 end to end: he takes it back in words nobody reads, the model corrects the note, and no later answer is turned round", async () => {

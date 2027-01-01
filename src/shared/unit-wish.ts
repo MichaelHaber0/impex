@@ -83,7 +83,7 @@ const THEIRS = "([ⒸⒻⓂⓊⓝⓟⓚ])";
 const INSTEAD = String.raw`(?:not|never|no|instead\s+of|rather\s+than|over|without)\s+(?:in\s+|use\s+|any\s+)*${THEIRS}`;
 const NOT = String.raw`(?:(?:never(?:\s+ever)?|don't(?:\s+ever)?|do\s+not|stop|quit|avoid|no\s+more|no|not|without|I\s+never\s+want|I\s+(?:really\s+|honestly\s+|absolutely\s+)?(?:hate|can't\s+stand|don't\s+(?:want|need|understand|know|get|use))|I\s+can't\s+(?:read|stand|use))\s+(?:(?:use|using|give|giving|show|showing|send|sending|tell|telling|me|us|answer|answering|reply|replying|with|in|to\s+see|see|any|the|${WHATS})\s+)*?)${THEIRS}(?:\s+(?:values?|units?|numbers?|stuff|temperatures?))?`;
 /** An earlier wish goes, where another unit is allowed ("you can use Fahrenheit again") or the one he had asked for is to end ("no longer Celsius only", "forget the metric rule"). */
-const SIGN = "[ⒸⒻⓂⓊⓚⓝⒷ]", AGAIN = String.raw`(?:\s+(?:again|too|also|as\s+well|now|after\s+all|if\s+you\s+(?:like|want)|whenever(?:\s+you\s+(?:need|like|want))?))*`;
+const SIGN = "[ⒸⒻⓂⓊⓚⓝⒷ]", AGAIN = String.raw`(?:\s+(?:again|too|also|as\s+well|now|after\s+all|if\s+you\s+(?:like|want)|whenever(?:\s+you\s+(?:need|like|want)(?:\s+(?:it|them|to))?)?|(?:if|when(?:ever)?|where(?:ver)?)\s+(?:it|that)(?:'s|\s+is)?\s+(?:fits?|makes?\s+(?:more\s+)?sense|helps?|works?|easier|better|useful|needed|clearer)(?:\s+(?:better|best))?|alongside\s+${SIGN}))*`;
 const ALLOWS = [
   String.raw`(?:(?:you|u)(?:\s+(?:can|may|could)|(?:'re|\s+are)\s+allowed\s+to)(?:\s+also)?|(?:it's|it\s+is|its)\s+(?:ok(?:ay)?|fine|alright)(?:\s+for\s+you)?\s+to|feel\s+free\s+to|I\s+don't\s+mind\s+if\s+you)\s+(?:use|give\s+me|show\s+me|go\s+back\s+to)\s+(?:the\s+)?${SIGN}${AGAIN}`,
   String.raw`(?:use|go\s+back\s+to)\s+${SIGN}\s+(?:again|too|as\s+well)${AGAIN}`,
@@ -94,9 +94,55 @@ const ENDS = [
   String.raw`(?:no\s+longer|not|no\s+more|no\s+need\s+(?:for|to\s+stick\s+to)|stop\s+(?:using|with|giving\s+me)|don't\s+(?:use|give\s+me|do|worry\s+about)|I\s+(?:no\s+longer|don't)\s+(?:want|need))\s+(?:only\s+${SIGN}|just\s+${SIGN}|${SIGN}[\s-]+only)`,
   String.raw`(?:you|u)\s+don't\s+(?:have|need)\s+to\s+(?:use|stick\s+to|give\s+me)\s+(?:only\s+)?${SIGN}(?:[\s-]+only)?`, String.raw`I\s+don't\s+(?:care\s+about|need)\s+${SIGN}`,
 ];
+/** What he had asked for, spoken of as a thing: "the Celsius only rule", "my request for metric", "what I said about Celsius", "the one unit thing". */
+const KIND = String.raw`(?:units?|measurements?|scales?|systems?)`, UNITS = String.raw`(?:(?:units?|measurements?)(?:\s+systems?)?)`, ONE_UNIT = String.raw`(?:one|a\s+single|single|the\s+same)[\s-]+${KIND}(?:\s+systems?)?`;
+const SETTING = String.raw`(?:rules?|settings?|preferences?|restrictions?|limitations?|polic(?:y|ies)|lock(?:down)?|thing)`, ORDER = String.raw`(?:${SETTING}|things|stuff|mode|requests?|orders?|instructions?|messages?|wish(?:es)?|limits?|experiment|phase|part|bit|business)`;
+const ITS = String.raw`(?:(?:the|my|that|this|your|whole|entire|earlier|old|previous|last|silly|stupid|dumb)\s+)*`, ONLY_X = String.raw`(?:(?:only|just)[\s-]+(?:using\s+)?${SIGN}|${SIGN}[\s-]+only)`;
+const WHEN_SAID = String.raw`(?:\s+(?:from|I\s+(?:gave|sent|said|texted|set|asked\s+for|told\s+you))(?:\s+(?:you|earlier|before|yesterday|last\s+\w+|the\s+other\s+day|(?:a|some)\s+(?:few\s+)?\w+\s+ago))+)?`;
+const RULE = new RegExp(String.raw`(?<![\w'])(?:${ITS}(?:${ONLY_X}|(?:no[\s-]+)?${SIGN})(?:[\s-]+${ORDER})+|${ITS}${ONLY_X}|${ITS}(?:(?:(?:only|just)[\s-]+)?${ONE_UNIT}(?:[\s-]+only)?(?:\s+for\s+good)?[\s-]+${ORDER}|${UNITS}[\s-]+${SETTING})`
+  + String.raw`|${ITS}${ORDER}\s+(?:for|about|on|of|to\s+(?:(?:only|just|always)\s+)?(?:use|stick\s+to|go\s+with|answer\s+in))\s+(?:(?:only|just|using|always)\s+)*(?:${SIGN}|${ONE_UNIT})(?:[\s-]+only)?`
+  + String.raw`|(?:what|everything|all)\s+I\s+(?:said|told\s+you|asked\s+for)\s+(?:(?:before|b4|earlier|yesterday|last\s+\w+)\s+)?(?:(?:about|on)\s+)?(?:(?:only|just|using|wanting|the)\s+)*${SIGN}(?:[\s-]+only)?(?:[\s-]+${ORDER})?)${WHEN_SAID}(?![\w'])`, "gi");
+/** That thing as one sign for the side it was for: Ⓖ metric, Ⓗ US, Ⓡ not said ("the unit rule", "the Fahrenheit restriction"). "The no Fahrenheit rule" was for Celsius. */
+const ruled = (clause: string): string => clause.replace(RULE, (words) => {
+  const sign = new RegExp(SIGN).exec(words)?.[0];
+  if (sign === "Ⓑ") return words;
+  return !sign || /\b(?:restrictions?|said|told)\b/i.test(words) ? "Ⓡ" : METRIC_SIDE.includes(sign) !== new RegExp(String.raw`\bno[\s-]+${SIGN}`, "i").test(words) ? "Ⓖ" : "Ⓗ";
+});
+const THE_RULE = "[ⒼⒽⓇ]", IT = String.raw`(?:${THE_RULE}|${ITS}${SIGN})`, WANTING = String.raw`(?:ask|want|insist|set|tell|choos|pick|request|demand|go|stick|switch|limit|say|us)\w*`, FOR_IT = String.raw`(?:(?:for|on|to|you|it|about|use|in|with|us|me|everything|myself|only|just)\s+)*`;
+const BAD = String.raw`(?:(?:just|really|clearly|honestly|probably|obviously|actually|such|an?|my|total|big|huge|complete|very|so|too|pretty|kind\s+of|kinda)\s+)*(?:mistake|(?:bad|dumb|stupid|silly|terrible|awful|horrible)(?:\s+(?:idea|call|choice|move))?)`;
+/**
+ * He takes it back, in everyday words. Like a wish, the clause has to say so from its first word to its last: a word of it somewhere is no
+ * word against the wish ("the Celsius rule was not a mistake"). What is missed here is left to the model, whose note ends the wish too (noteOnWish).
+ */
+const TAKEN_BACK = [
+  // "drop the Celsius rule", "turn the unit restriction off", "stop forcing Celsius on me"
+  String.raw`(?:(?:forget|ignore|never\s?mind|nvm)(?:\s+(?:about|on))?|drop|cancel|undo|remove|lift|scrap|scratch|ditch|lose|revert|reverse|end|withdraw|revoke|disable|disregard|delete|get\s+rid\s+of|do\s+away\s+with|give\s+up(?:\s+on)?|take\s+(?:back|off)|(?:turn|switch)\s+off|(?:stop|quit)(?:\s+(?:with|using|doing|it\s+with|giving\s+me|sticking\s+to|insisting\s+on))?|enough\s+(?:of|with)|no\s+(?:more|need\s+for)|(?:done|finished)\s+with)\s+${THE_RULE}`,
+  String.raw`(?:turn|switch|take)\s+${THE_RULE}\s+(?:off|back)`, String.raw`(?:stop|quit)\s+(?:(?:forcing|pushing)\s+${IT}(?:\s+on\s+(?:me|us))?|(?:forcing|limiting|converting|changing|putting|switching|turning)\s+(?:(?:me|us|it|things|everything|all)\s+)?(?:in|into|to)\s+${IT}|insisting\s+on\s+${IT}|(?:using|sticking\s+to)\s+(?:only|just)\s+${ONE_UNIT})`,
+  // "I take it back", "I regret asking for it", "I was wrong about it", "I'm done with it", "I no longer want it"
+  String.raw`I(?:'m|'ve)?\s+(?:(?:am|have|hereby|now|officially|just)\s+)*(?:(?:tak(?:e|ing|en)|took)\s+back|withdr(?:aw|ew|awn|awing)|rescind(?:ed|ing)?|retract(?:ed|ing)?|revok(?:e|ed|ing)|cancel(?:l?ed|l?ing)?|drop(?:ped|ping)?|lift(?:ed|ing)|scrap(?:ped|ping)?|revers(?:e|ed|ing)|giv(?:e|ing|en)\s+up(?:\s+on)?|remov(?:ed|ing)|end(?:ed|ing))\s+${IT}`, String.raw`I(?:'m)?\s+(?:take|taking)\s+${IT}\s+back`,
+  String.raw`I\s+(?:(?:really|honestly|now|kinda|kind\s+of|deeply|totally)\s+)*regret\s+(?:(?:ever\s+)?${WANTING}\s+${FOR_IT})?(?:${IT}|${ONE_UNIT})`, String.raw`I\s+(?:should(?:n't|\s+not|\s+never)\s+have|never\s+should\s+have|wish\s+I\s+(?:hadn't|had\s+never))\s+(?:${WANTING}|told|said|gone|chosen|stuck)\s+${FOR_IT}(?:${IT}|${ONE_UNIT})`,
+  String.raw`I(?:'m|\s+am|\s+was)\s+(?:(?:so|totally|completely)\s+)*wrong\s+(?:(?:about|on|with)\s+${THE_RULE}|(?:(?:about|on)\s+|to\s+)${WANTING}\s+${FOR_IT}${IT})`, String.raw`I(?:'ve|\s+have)?\s+(?:just\s+)?changed\s+my\s+mind\s+(?:about|on)\s+(?:${THE_RULE}|${WANTING}\s+${FOR_IT}${IT})`,
+  String.raw`I(?:'m|\s+am)\s+(?:(?:so|really|just|all|totally|officially|kinda)\s+)*(?:(?:done|finished|through)\s+with|(?:sick|tired)(?:\s+and\s+tired)?\s+of|over)\s+(?:(?:using|having|getting|seeing)\s+(?:everything\s+in\s+)?)?${IT}`, String.raw`I\s+(?:no\s+longer|don't|never)\s+(?:(?:really|even|actually)\s+)?(?:want(?:ed)?|need|asked\s+for)\s+(?:${THE_RULE}|everything\s+in\s+${IT})`,
+  String.raw`(?:you|u)\s+(?:no\s+longer|don't)\s+(?:have|need)\s+to\s+(?:use|stick\s+to|give\s+me|answer\s+in|(?:keep|put|convert)\s+everything\s+(?:in|to|into))\s+${IT}`, String.raw`no\s+need\s+to\s+(?:keep|put|convert|have)\s+everything\s+(?:in|to|into)\s+${IT}`,
+  // "the Celsius rule was a mistake", "the metric thing is over"
+  String.raw`(?:I\s+(?:think|guess|admit)\s+(?:that\s+)?)?(?:${WANTING}\s+${FOR_IT})?${IT}\s+(?:was|were|is|has\s+been)\s+${BAD}`, String.raw`it\s+was\s+${BAD}\s+to\s+${WANTING}\s+${FOR_IT}${IT}`,
+  String.raw`${THE_RULE}\s+(?:(?:is\s+)?(?:(?:now|officially)\s+)?(?:over|off|void|dead|history|cancell?ed|rescinded|revoked|lifted|withdrawn)(?!\s+again)|is\s+(?:(?:now|officially)\s+)?(?:done|finished|outdated|obsolete|no\s+longer\s+(?:needed|necessary|valid|helpful|useful|practical))|has\s+been\s+(?:cancell?ed|rescinded|revoked|lifted|withdrawn)|(?:was|is)\s+(?:only\s+|just\s+)?temporary|no\s+longer\s+(?:appl(?:y|ies)|holds?|stands?|counts?|matters?)|doesn't\s+(?:apply|hold|stand|count|matter)\s+any\s?more|(?:can|should|must|has\s+to|needs\s+to)\s+(?:go|end|stop))`,
+  // no unit named: "go back to normal units", "you can mix units again", "use whatever unit fits", "any unit is fine"
+  String.raw`(?:(?:go|switch|change|revert|turn|put|move)\s+(?:(?:it|things|everything)\s+)?(?:back\s+)?|back\s+)to\s+(?:(?:the|using)\s+)*(?:normal|regular|mixed|default)\s+${UNITS}`, String.raw`(?:(?:(?:you|u)\s+(?:can|may)|feel\s+free\s+to|(?:it's\s+)?(?:ok(?:ay)?|fine)\s+to|I\s+don't\s+mind\s+if\s+you)\s+mix\s+(?:up\s+)?(?:the\s+|your\s+)?${UNITS}|mix\s+(?:up\s+)?(?:the\s+|your\s+)?${UNITS}\s+again)(?:\s+(?:like|as)\s+before)?`,
+  String.raw`(?:go\s+back\s+to\s+)?(?:use|using|give\s+me|show\s+me|go\s+with|pick|choose)\s+(?:whatever|whichever|any|mixed|(?:normal|regular)(?=.*\bagain\b)(?:\s+mixed)?)\s+${UNITS}(?:\s+(?:(?:that|you)\s+)?(?:fits?|works?|makes?\s+(?:the\s+most\s+)?sense|like|want|prefer|is\s+(?:easiest|best|common|normal))(?:\s+best)?(?:\s+for\s+(?:each\s+thing|the\s+(?:context|situation|task|question)))?)?`, String.raw`(?:any|either|mixed|all|whatever)\s+${UNITS}\s+(?:is|are|works?)(?:\s+(?:ok(?:ay)?|fine|good|allowed|alright))?(?:\s+(?:with|for|by)\s+me)?${AGAIN}`, String.raw`I\s+don't\s+(?:care|mind)\s+(?:about\s+(?:the\s+)?${UNITS}|(?:which|what)\s+${UNITS}(?:\s+you\s+use)?)`,
+];
+/** The other unit may come again, in more words than above. */
+const WELCOME = [
+  String.raw`(?:(?:you|u)(?:\s+(?:can|may|could)|(?:'re|\s+are)\s+(?:allowed|free|welcome)\s+to)(?:\s+(?:also|now|just|totally|start))*|(?:it's\s+|it\s+is\s+)?(?:now\s+)?(?:ok(?:ay)?|fine|alright)(?:\s+(?:now|again|for\s+you))*\s+to|feel\s+free\s+to|I\s+don't\s+mind\s+if\s+you)\s+(?:use|using|go\s+(?:back\s+to(?:\s+using)?|with)|give\s+me|show\s+me|say|write|include|add|answer\s+in|mix\s+in|throw\s+in|switch\s+(?:back\s+)?to)\s+(?:the\s+)?${SIGN}${AGAIN}`,
+  String.raw`${SIGN}(?:'s|\s+is|\s+are)?\s+(?:(?:now|also|totally|perfectly|all)\s+)*(?:ok(?:ay)?|fine|alright|good|allowed|welcome|acceptable|back\s+(?:on\s+the\s+(?:table|menu)|in\s+play))(?:\s+(?:with|for|by)\s+me)?${AGAIN}`, String.raw`bring\s+(?:back\s+${SIGN}|${SIGN}\s+back)`,
+  String.raw`(?:I(?:'m|\s+am)?\s+)?(?:now\s+)?(?:accepts?|(?:fine|ok(?:ay)?|good|happy)\s+with)\s+${SIGN}${AGAIN}`,
+];
 const oneOf = (parts: readonly string[]) => new RegExp(String.raw`(?:${parts.join("|")})(?![\w'])`, "i");
 const WISH = new RegExp(String.raw`(?<![\w'])(?:${WISHES.join("|")})(?:\s+(?:and\s+|but\s+)?${INSTEAD})?(?![\w'])`, "i"), SELF = new RegExp(String.raw`(?<![\w'])(?:${HIMSELF.join("|")})(?:\s+(?:and\s+|but\s+)?${INSTEAD})?(?![\w'])`, "i");
 const BARE = new RegExp(String.raw`(?<![\w'])(?:in\s+)?${MINE}(?:\s+${INSTEAD})?(?![\w'])`, "i"), NO = new RegExp(String.raw`(?<![\w'])${NOT}(?![\w'])`, "i"), ALLOW = new RegExp(String.raw`(?<![\w'])${oneOf(ALLOWS).source}`, "i"), END = new RegExp(String.raw`(?<![\w'])${oneOf(ENDS).source}`, "i");
+const BACK = new RegExp(String.raw`(?<![\w'])${oneOf(TAKEN_BACK).source}`, "i"), COMES = new RegExp(String.raw`(?<![\w'])${oneOf(WELCOME).source}`, "i");
+/** In front of a take-back more may stand than in front of a wish: "can we ...", "you can now ...", "let's ...". */
+const MAY_LEAD = new RegExp(String.raw`${LEAD.source.slice(0, -1)}(?:(?:(?:can|could)\s+we|(?:you|u|we)\s+(?:can|may|should)|let's|sorry|alright|ye(?:ah|h|s|p)|nah|k|change\s+of\s+plans?|new\s+plan|correction|update|good\s+news|heads[\s-]?up|(?:just\s+)?so\s+you\s+know|quick\s+(?:one|note|update)|apologies|my\s+bad|turns\s+out|on\s+second\s+thought)(?![\w'])[\s,]*(?:(?:please|pls|now|just|also)\s+)*)?$`, "i");
 
 const VALUE: Record<string, UnitWish> = { "Ⓒ": "celsius", "Ⓕ": "fahrenheit", "Ⓜ": "metric", "Ⓤ": "imperial", "Ⓑ": "both" };
 /** What a "no" to one side asks for. Miles alone are no temperature, kilometres neither: they say nothing by themselves. */
@@ -135,11 +181,12 @@ const SELF_SAID = String.raw`(?:it|this|that|these|you|to|one|two|things?|only|i
 const HIS_LABEL = new RegExp(String.raw`${POLITE}(?:(?:${LABEL_WORD}\s+)*(?:rules?|things?|one|requests?|complaints?|feedback|preferences?|prefs?|reminders?|asks?|updates?|corrections?|changes?(?:\s+of\s+plans?)?|wish(?:es)?|favou?rs?|p\.?s|psa|typo|edit|important|attention|note|look|warning|heads[\s-]?up|units?|temperatures?|temps?|measurements?|formats?|formatting|defaults?|settings?|answers?|style|system|scale|(?<=(?:my|new|one|another|last|more|quick|standing|general)\s)(?:notes|instructions?))(?:\s+(?:for\s+(?:you|me|us|${ALL})|from\s+(?:me|now\s+on)|again|is|are|here))*`
   + String.raw`|I(?:'\w+)?\s+(?:(?:already|just|only|really|always|keep|will|have|had|did)\s+)*(?:want|need|prefer|like|mean|meant|repeat|ask|say|saying|said|told|telling|tell|asked|expect|decided)(?:\s+${SELF_SAID})*|I(?:'ve|\s+have)?\s+(?:(?:just|now|only|really)\s+)?(?:moved?|lived?|grew|c[ao]me|was\s+born|work|study|studied|hate|love|switched|think|can't|don't|never)\b.*|(?:(?:here's|here\s+is)\s+)?(?:what|all)\s+I\b.*|let\s+me\s+(?:be\s+clear|repeat|say|tell\s+you|ask)\b.*|(?:so\s+)?you\s+know|to\s+be\s+(?:clear|precise|honest)|for\s+the\s+record|(?:once|one)\s+(?:more|again)(?:\s+time)?|(?:remember|save|keep|note|write|do|listen|look|learn|memorize|don't\s+forget)(?:\s+(?:this|that|it|down|in\s+mind|well|carefully|closely|up|one\s+thing))*|${LASTING}\b.*|(?:it|that)'s\s+(?:simple|easy|clear|final|important|decided))$`, "i");
 
-interface Clause { text: string; label: boolean }
+interface Clause { text: string; label: boolean; /** The word that joins it to what stands in front. */ by: string }
 /** The sentences of a message in clauses. "10:30" and ":)" hold no colon that parts anything. */
-const clausesIn = (text: string): Clause[][] => text.replace(/[:;]-?[()DPp](?!\w)/g, ",").split(/(?<=[.!?])\s+|\n/).map((sentence) =>
-  sentence.split(/(?<=:)(?![\d/])\s*|\s*[,;()]\s*|\s+[-–—]+\s+|\s*—\s*|\s+(?:and|but|then|plus|so|though|although|cause)\s+(?!that\b)/i)
-    .map((c) => ({ text: c.trim().replace(/[\s.!:]+$/, ""), label: /:\s*$/.test(c) })).filter((c) => c.text));
+const clausesIn = (text: string): Clause[][] => text.replace(/[:;]-?[()DPp](?!\w)/g, ",").split(/(?<=[.!?])\s+|\n/).map((sentence) => {
+  const cut = sentence.split(/(?<=:)(?![\d/])\s*|\s*[,;()]\s*|\s+[-–—]+\s+|\s*—\s*|\s+(and|but|then|plus|so|though|although|cause)\s+(?!that\b)/i);
+  return cut.flatMap((c, i) => i % 2 ? [] : [{ text: c.trim().replace(/[\s.!:]+$/, ""), label: /:\s*$/.test(c), by: cut[i - 1] ?? "" }]).filter((c) => c.text);
+});
 const filler = (c: string) => LEAD.test(c) || TAIL.test(c);
 const foreignLabel = (c: Clause) => c.label && !HIS_LABEL.test(c.text) && !filler(c.text) && !BESIDE.test(c.text) && !partOf(c.text);
 const theirWord = (c: Clause) => THEIR_WORD.test(c.text) && !/^(?:thanks?|thank\s+you|because|since|cuz)\b/i.test(c.text) && !partOf(c.text); // "thanks for telling me", "... because my doctor said so"
@@ -150,6 +197,8 @@ export const notHisOwn = (text: string): boolean => clausesIn(text).some((clause
 const ONE_QUANTITY = /\b(for\s+(?:(?:all|my|the|any|your)\s+)*)?(temp|distance|height|weight|length|speed|size|volume)(?:erature)?s?\b/gi;
 
 interface Part { value?: UnitWish; standing: boolean; says: "wish" | "self" | "no" | "bare" | "lift"; /** The unit a lift names, and the side whose wish it ends. */ of?: string; from?: Side }
+/** Are take-backs read at all, in his messages and in the model's notes? With false a wish ends only by a new one, by the model's correction of its note, or on the Memory page. */
+const READS_TAKE_BACKS = true;
 /** The wish that holds now, asked only where a message takes one back. */
 type Held = () => string | undefined;
 type Side = "metric" | "us" | "both";
@@ -162,75 +211,74 @@ function endsIt(from: Side | undefined, held: Held | undefined): boolean {
   return !wish || wish === "both" || wish === "either" || from === (inMetric(wish) ? "metric" : "us");
 }
 
+/**
+ * A lift switches a protection off without a word, so the whole message has to be one: beside it only filler, a wish, small talk, another
+ * question, and a plain reason about people or things ("my wife can't read it", "I moved"). A no, a joke, a limit, an answer to himself or a
+ * loose word leaves it to the model.
+ */
+const OPENS = String.raw`^\W*(?:(?:and|but|so|cause|cuz|as|also|now|oh|ok|hey|hi|honestly|ugh|well|anyway|btw|lol|sorry)[\s,]+)*`;
+const REASON = new RegExp(String.raw`${OPENS}(?:(?:I|we|it|they|he|she)(?:'\w+)?|my|our|his|her|the|its|everyone|everybody|nobody|people)\b`, "i");
+const SMALL_TALK = new RegExp(String.raw`${OPENS}(?:good\s+(?:morning|afternoon|evening|night|day)|(?:I\s+)?hope\s+(?:you|u|your|work|all|things?|everything)\b(?!.*(?:n't|\b(?:not|never|know|joke|joking|kidding)\b)).*|have\s+a\s+(?:good|great|nice)\b.*|finally|done|whatever|anyway|you\s+know|(?:for\s+)?no\s+reason|thx|ha(?:ha)+|phew|yay|go\s+for\s+it|small\s+(?:thing|change|correction)`
+  + String.raw`|both\s+(?:are\s+)?(?:fine|ok(?:ay)?|good|allowed)(?:\s+(?:again|now))*|(?:(?:can|could)\s+(?:you|we)\s+|please\s+)*(?:(?:go|switch|change|put\s+it|turn\s+it)\s+back|make\s+it\s+flexible)(?:\s+(?:again|please|before|to\s+(?:normal|before|how\s+it\s+was|the\s+way\s+it\s+was)))*)\W*$`, "i");
+const ASKS_ELSE = new RegExp(String.raw`${OPENS}(?:question|(?:what|whats|what's|how|(?:when|where|which|is|are|does|do|did)\b(?=.*\?)|convert|translate|calculate|tell\s+me)\b(?!.*\b(?:you|u|that|this|was\s+I|am\s+I|about|idea|wrong|better|rule|no|not|never|would|if)\b).*|(?:can|could|would|will)\s+(?:you|u)\s+(?:remind|draft|write|book|send|check|find|call|add|set|help|look|tell\s+me|show\s+me)\b(?!.*\b(?:that|this|not|if)\b).*)$`, "i");
+const TURNS_ROUND = /\?|\b(?:u|your?|yours|no|nope|nah|not|never|won't|wouldn't|didn't|don't\s+(?:want|think|say|mean)|I'll|we'll|I'd|stays?|kidding|joking|jokes?|jk|wait|would|could|might|may|mean|meant|unless|until|till|if|when(?:ever)?|only|pretend|imagine|suppose|wish|test(?:ing)?|typed|right|(?<!\b(?:I|we)\s)keep|keep\s+(?:it|that|the|my|using)|(?:like|love|take|scratch|forget|ignore|undo|cancel)\s+(?:it|that|this)|just\s+(?:for|in|on|say(?:ing)?|said))\b|\b(?:keep|get|got|getting|see|saw|seeing)\s+(?:\w+\s+)?[ⒸⒻⓂⓊⓚⓝ]/i;
+const RECALLS = /^\W*(?:(?:and|but|so|hey|ok|yeah|sorry)[\s,]+)*I\s+know\s+I\s+(?:said|asked|told|wanted)\b(?!.*\?)/i;
+/** "The earlier restriction no longer applies", "that's over", "Celsius only was overkill". */
+const WHAT_IT_WAS = new RegExp(String.raw`${OPENS}(?:${THE_RULE}|it|that|this|${ITS}${ORDER})(?:(?:'s|\s+(?:is|was))\s+(?:(?:only|just|now)\s+)?(?:temporary|overkill|a\s+phase|over|lifted|cancell?ed|rescinded|void|gone|done)|\s+no\s+longer\s+(?:applies|holds|stands|counts))\b(?!.*\?)`, "i");
+/** What he tells of IMPEX or forbids it goes on behind "and": "you ignored me and use Fahrenheit", "don't copy the site and give me Fahrenheit", "why do you forget it and use both". */
+const TOLD_OR_FORBIDDEN = new RegExp(String.raw`${POLITE}(?:don't|do\s+not|never(?!\s?mind)|not|why|how\s+come|(?:(?:the|your|this|that|last|previous|first|other)\s+)+(?:answers?|repl(?:y|ies)|responses?|messages?)|(?:you|u)(?:'re|'ve|\s+are|\s+have)?(?!\s+(?:can|could|may|should|must|need|have\s+to|better|ought|'d)\b))(?![\w'])`, "i");
+const OF_ITS_OWN = /^\W*(?:(?:please|pls|plz|from\s+now\s+on|always|can|could|would|will|I|you|u|we|let's|it|the|my|your|this|that|any|all|either|whatever|everything)(?![\w])|[ⒸⒻⓂⓊⒷ])/i;
+const besideLift = (c: Clause, behind: boolean): boolean => filler(c.text) || (!behind && (MAY_LEAD.test(c.text) || /^\W*(?:scratch|forget)\s+(?:that|it)$/i.test(c.text)))
+  || [RECALLS, SMALL_TALK, ASKS_ELSE].some((re) => re.test(c.text)) || WHAT_IT_WAS.test(ruled(c.text))
+  || (!(behind && /^(?:and|then)$/i.test(c.by)) && (BESIDE.test(c.text) || REASON.test(c.text)) && !TURNS_ROUND.test(c.text) && !theirWord(c));
+const goesWithFront = (c: Clause, front: Clause | undefined): boolean => /^(?:and|then)$/i.test(c.by) && front !== undefined && TOLD_OR_FORBIDDEN.test(front.text) && !OF_ITS_OWN.test(c.text) && !partOf(front.text);
+
 /** The clause as a wish from its first word to its last, or undefined. */
 function partOf(clause: string): Part | undefined {
   const standing = STANDING.test(clause);
-  const whole = (re: RegExp): RegExpExecArray | undefined => {
-    const m = re.exec(clause);
-    return m && LEAD.test(clause.slice(0, m.index)) && TAIL.test(clause.slice(m.index + m[0].length)) ? m : undefined;
+  const whole = (re: RegExp, text = clause, lead = LEAD): RegExpExecArray | undefined => {
+    const m = re.exec(text);
+    return m && lead.test(text.slice(0, m.index)) && TAIL.test(text.slice(m.index + m[0].length)) ? m : undefined;
   };
-  for (const re of [ALLOW, END]) {
-    const lift = whole(re)?.[0];
-    if (!lift) continue;
-    const of = new RegExp(SIGN).exec(lift)![0], side = sideOf(of); // "the Fahrenheit restriction" and "what I said about Fahrenheit" may be a wish for either
-    const from = re === ALLOW ? otherSide(side) : /\b(?:restriction|said)\b/i.test(lift) ? undefined : side;
-    return { value: "either", standing, says: "lift", of, ...(from ? { from } : {}) };
-  }
+  const lift = (re: RegExp, text = clause, lead = LEAD): Part | undefined => {
+    const m = whole(re, text, lead), words = m?.[0] ?? "", sign = new RegExp(`${THE_RULE}|${SIGN}`).exec(words)?.[0];
+    if (!m || /\b(?:when(?:ever)?|if|time)\s+I\b/i.test(text.slice(m.index + words.length))) return undefined; // "you can use Fahrenheit only when I ask" leaves his wish as it is
+    const of = sign === "Ⓖ" ? "Ⓜ" : sign === "Ⓗ" ? "Ⓤ" : sign === "Ⓡ" ? undefined : sign, side = of && sideOf(of);
+    const from = !side || /\b(?:restriction|said)\b/i.test(words) ? undefined : re === ALLOW || re === COMES ? otherSide(side) : side; // "what I said about Fahrenheit" may be a wish for either
+    return { value: "either", standing, says: "lift", ...(of ? { of } : {}), ...(from ? { from } : {}) };
+  };
+  const known = lift(ALLOW) ?? lift(END);
+  if (known) return known;
   for (const [re, says] of [[WISH, "wish"], [SELF, "self"]] as const) {
-    const m = whole(re);
-    if (!m) continue;
+    const m = whole(re), told = m && /^(?:(?:only|just|always|exclusively)\s+)*(?:(used|gave|included)|using|giving|including)\b/i.exec(m[0]);
+    if (!m || (told && !(told[1] ? /\bif\s+you\b/i : /\b(?:start|you)\b/i).test(clause.slice(0, m.index)))) continue; // "gave me Fahrenheit" tells what was; "it would help if you gave me Celsius" asks for it
     const [mine, theirs] = m.slice(1).filter((g) => g !== undefined) as [string, string?]; // "farenheit instead of Fahrenheit" is about the spelling
     return theirs && mine !== "Ⓑ" && sameSide(mine, theirs) ? undefined : { value: VALUE[mine]!, standing, says };
   }
   const no = whole(NO);
   if (no) { const value = OTHER[no[1]!]; return { ...(value ? { value } : {}), standing, says: "no" }; }
+  const back = /\b(?:maybe|perhaps)\b/i.test(clause) ? undefined : lift(COMES, clause, MAY_LEAD) ?? lift(END, clause, MAY_LEAD) ?? lift(BACK, ruled(clause), MAY_LEAD);
+  if (back) return back;
   const bare = whole(BARE);
   if (bare?.[2] && bare[1] !== "Ⓑ" && sameSide(bare[1]!, bare[2])) return undefined;
   return bare ? { value: VALUE[bare[1]!]!, standing, says: bare[2] ? "wish" : "bare" } : undefined;
 }
 
-// He takes the wish back, in whatever words: "can you undo the only-metric setting?", "that one unit thing was a bad idea", "please go back
-// to normal units". Read as generously as a wish is read strictly: it counts only where a wish is in force (learn.ts), and one that is
-// missed holds every later answer against his newer word, while one too many lets a value through. It has to speak of the wish and to end it.
-const KIND = String.raw`(?:units?|measurements?|scales?|systems?)`, ORDER = String.raw`(?:only|things?|rule|setting|preference|request|order|instruction|wish|restrictions?|lock\w*|limit\w*|stuff|mode|experiment|phase|idea|choice)`;
-const AGAIN_FINE = String.raw`[ⒸⒻⓂⓊ]\s+(?:(?:is|are)\s+)?(?:allowed|ok(?:ay)?|fine|alright|welcome|back)\s+(?:again|back|now)\b|(?<!\b(?:don't|not|never|stop|quit|keep|to|no|I|you|u|we|they|that)\s+)\bmix\s+(?:up\s+)?(?:the\s+|my\s+)?units\b|\b(?:ok(?:ay)?|fine|alright|free)\s+to\s+mix\s+(?:the\s+|my\s+)?units\b|\b(?:you|u)\s+(?:can|may|could)\s+(?:[\w']+\s+){0,3}?[ⒸⒻⓂⓊ]\s+again\b`;
-const OF_THE_WISH = new RegExp([
-  AGAIN_FINE,
-  String.raw`\b(?:only|just|single|one|exclusively)\s+(?:(?:use|using|doing|want|wanted|in|for|a|the)\s+){0,2}(?:[ⒸⒻⓂⓊ]|${KIND}(?=\s+(?:${ORDER}|systems?|for\s+good)\b))`, String.raw`(?:[ⒸⒻⓂⓊ]|\b(?:${KIND}|temperatures?|temps?|degrees?))\s+${ORDER}\b`,
-  String.raw`\b(?:ask(?:ed|ing)|want(?:ed|ing)|told\s+you|said|set(?:ting)?)\b[^.?!]{0,40}(?:[ⒸⒻⓂⓊ]|\b${KIND}\b)`, String.raw`\b(?:wrong|mind|${ORDER})\s+(?:about|on|for|of)\s+(?:(?:the|my|using|wanting|only|just)\s+){0,3}(?:[ⒸⒻⓂⓊ]|${KIND}\b)`, String.raw`\b(?:how|the\s+way)\s+(?:it|things|you)\s+(?:was|were|did)\b[^.?!]{0,40}\b(?:${KIND}|temperatures?|temps?)\b`, String.raw`\b(?:everything\s+(?:in|to|into)|forc(?:e|ing)|insist(?:ing)?\s+on)\s+(?:me\s+(?:in)?to\s+)?[ⒸⒻⓂⓊ]`, String.raw`\b(?:stick\w*\s+to|us(?:e|ing)|in|with)\s+(?:only|just)\s+(?:one|a\s+single)\s+${KIND}\b`, String.raw`\b(?:(?:whatever|whichever|sensible|appropriate)\s+${KIND}|(?:mixed|normal|usual|regular|old)\s+(?:units|measurements|scales|systems))\b`,
-].join("|"), "i");
-const ENDS_IT = new RegExp(String.raw`\b(?:undo|revert(?:ed)?|revers(?:e|ed|ing)|cancel(?:l?ed)?|drop(?:s|ped|ping)?|scrap(?:ped)?|remov(?:e|ed|ing)|lift(?:ed|ing)?|withdr(?:aws?|awn|ew)|rescind(?:ed)?|revok(?:e|ed)|ditch|lose|forget(?:\s+about)?|disable|reset|(?:turn|take|switch)\s+(?:[^\s.?!]+\s+){0,6}?off|get\s+rid\s+of|give\s+up|(?:takes?|took|taken)\s+(?:[^\s.?!]+\s+){0,4}?back|stop|quit|no\s+more|enough\s+(?:of|with)|regret|switch\s+back|(?:go|going|change|put|get|move)\s+(?:[\w']+\s+){0,2}?back|never\s+(?:\w+\s+)?(?:should\s+have|wanted)|should(?:n't|\s+not|\s+never)\s+have|didn't\s+(?:mean|think)|not\s+sure\s+why|changed\s+(?:my|his|her|their)\s+(?:mind|(?:\w+\s+)?preference)|used\s+to\s+want|was\s+wrong|(?:was|were|my|by)\s+(?:[\w']+\s+){0,3}?mistake|(?:bad|dumb|stupid|silly)\s+idea|no\s+longer|any\s?more|any\s+longer|(?:done|finished)\s+with|(?:sick|tired)\s+of(?!\s+(?:say|repeat|ask|tell|remind|hav)ing\b)|hate|end(?:ed)?(?:\s+(?:the|this|that|my|our)\b(?!\s+(?:day|story))|$)|ignore|no\s+need|loosen|relax|flexible|(?<!\bno\s+)exceptions|(?:whatever|whichever)\s+(?:${KIND}|fits?|works?|makes?\s+sense|is\s+(?:best|easie\w+|clearest|natural|normal))|(?:need|want|use|have|give\s+me)\s+(?:\w+\s+)?both|mixed|(?:old|normal|usual)\s+(?:behaviou?r|way|${KIND}))\b`
-  + String.raw`|(?:[ⒸⒻⓂⓊ]|${KIND}|${ORDER})(?:\s+(?:for\s+good|only))*\s+(?:(?:thing|rule|setting|idea)\s+)?(?:is|was|isn't|has\s+been|'s)\s+(?:[\w']+\s+){0,3}?(?:bad|mistake|dumb|stupid|silly|annoying|confus\w+|driving|killing|working|practical|helpful|rigid|strict|much|hard|over|off|exhausting|weird|mess|gone|void|temporary|done)\b|${AGAIN_FINE}`, "i");
-/** What is not to end: "don't forget Celsius only", "never drop the metric rule", "Celsius only isn't that hard". */
-const NOT_ENDED = /\b(?:(?:don't|never|not)\s+(?:(?:ever|you|just)\s+)?(?:forget|drop|stop|quit|change|undo|remove|lift|cancel|lose|ignore|ends?|regret|revert|reverse|scrap|(?:take|go|switch|change)\s+(?:(?:it|that|this)\s+)?back|give\s+up)|(?:isn't|not)\s+(?:(?:that|too|so)\s+)?(?:hard|much))\b/gi;
-/** He complains that it was not kept, which is no word against it: "you gave me miles again", "why is there an F in this". */
-const NOT_KEPT = new RegExp(String.raw`(?<!\b(?:can|could|would|will|did|if|where|until)\s+)\b(?:you|u)(?:'re|\s+are)?\s+(?:(?:just|still|keep|kept|always|literally|already|again|even)\s+)*(?:gave|give|giving|used|using|use|wrote|writing|put|putting|did|doing|went|going|switch(?:ed|ing)?|said|sent|sending|show(?:ed|ing)?|slipp\w+|answer(?:ed|ing)|convert(?:ed|ing)|forg[eo]t|ignor\w+|drop(?:ped)?|stop(?:ped)?|lost|changed|mess\w+|broke|mix(?:ed|ing))\b|\bwhy\s+(?:did|do|are|is|am|would|tf)\b|\bwhat\s+happened\b|\bsupposed\s+to\b|\bremember\b|(?<!\blonger\s+)\b(?:stays|stands)\b|\bi\s+(?:literally|already|clearly|specifically|explicitly)\b`, "i");
-/** The unit he asked for, the one that is to go, and the one to go back to: "no more Fahrenheit, I asked for Celsius" and "back to Celsius only" insist on the wish. */
-const ALLOWED_BOTH = new RegExp(String.raw`\b(?:(?:never|who|not)\s+allow(?:ing|ed)?|hate|don't\s+(?:want|need)|stop\s+(?:\w+ing\s+)?(?:(?:me|back|to|with|in)\s+)*|no\s+more)\s*(?:\bthe\s+)?(?:Ⓑ|\b(?:both|mixed)\b)`, "i");
-const ASKED_FOR = /\b(?:only|just|asked\s+for|asking\s+for|told\s+you|said|want(?:ed)?)\s+(?:(?:only|just|in|for|use|to)\s+){0,2}([ⒸⒻⓂⓊ])|([ⒸⒻⓂⓊ])\s+only\b/i;
-const TO_GO = new RegExp(String.raw`\b(?:(?:stop|quit)\s+(?!(?:avoid|hid|leav|omit|remov|skip|exclud|refus|bann|block|convert)\w*\s)(?:[\w']+\s+){0,4}?([ⒸⒻⓂⓊⓚⓝⓟ])|(?:no\s+more|(?:get\s+)?rid\s+of|(?:done|finished)\s+with|(?:sick|tired)\s+of|hate|ignore|no\s+need\s+for|don't\s+(?:want|need|use|give\s+me|show\s+me)|stop|quit|drop|remove|cancel|forget|undo|lift|lose|ditch|scrap|enough|without|no)\s+(?:(?:it|with|of|about|the|that|all|any|using|giving|forcing|me|these|this|your|only|just)\s+){0,3}([ⒸⒻⓂⓊⓚⓝⓟ]))`, "i"), TO_RETURN = new RegExp(String.raw`\b(?:back|revert|change|switch)\s+(?:(?:it|that|this|them|everything)\s+)?(?:to|in|into)\s+(?:(?:the|using|only|just|my)\s+){0,2}([ⒸⒻⓂⓊⓚⓝⓟ])`, "i");
-/** "You can use both metric and US units now", "both Celsius and Fahrenheit are fine": allowed side by side, whatever he had asked for. */
-const BOTH_MAY = new RegExp(String.raw`\b(?:(?:you|u)\s+(?:can|may|could|are\s+allowed\s+to)|feel\s+free\s+to|go\s+ahead(?:\s+and\b|,)|(?:ok(?:ay)?|fine|alright)\s+to)\s+(?:(?:now|also|again|just|go|back|to)\s+)*(?:us(?:e|ing)|giv(?:e|ing)|show(?:ing)?|mix|say|write|allow(?:ing)?)\b|\bboth\b[^.?!]*?\b(?:is|are)\s+(?:[\w']+\s+){0,2}?(?:allowed|fine|ok(?:ay)?|acceptable|welcome|back)\b|\bback\s+to\s+(?:allow|us)ing\s+(?:both|Ⓑ)|\brevert\s+to\s+(?:allow|us)ing\s+(?:both|Ⓑ)`, "i");
-const NAMED = new RegExp(String.raw`[ⒸⒻⓂⓊ]\s+(?!restriction|limit|lock)${ORDER}\b|\b(?:stop|quit|hate|enough)\b[^.?!]{0,30}\b(?:everything\s+(?:in|to|into)|forcing|insisting\s+on)\s+[ⒸⒻⓂⓊ]`, "i");
-/** He had said "never Fahrenheit": "the no Fahrenheit rule" and "what I said about Fahrenheit" are his wish for Celsius. */
-const NOT_THE_RULE = new RegExp(String.raw`\b(?:no|never|not|without|anti)\s+[ⒸⒻⓂⓊ]\s+${ORDER}\b|\b(?:said|told|wrong|mind)\b[^.,?!]{0,30}[ⒸⒻⓂⓊ]`, "i");
-function takesBack(said: string, held?: Held): boolean {
-  const told = said.replace(/[’‘]/g, "'").split(/(?<=[.!?])\s+|\n/).filter((s) => !(/\?\s*$/.test(s) && ASKS_HIM.test(s))).join(" "); // "is it a bad idea to use only metric in school?"
-  const clauses = clausesIn(signed(told.replace(/\bdo\s+not\b/gi, "don't").replace(/(?<=\p{L})-(?=\p{L})/gu, " ")).replace(/Ⓕ\s*451\b/g, " ")).flat(), passed = clauses.findIndex((c) => foreignLabel(c) || TO_PASS_ON.test(c.text));
-  // "My teacher said the Celsius rule was a mistake", "tell Anna: I take it back" and "if I ever drop the Celsius rule" are no word of his against it.
-  const own = (passed < 0 ? clauses : clauses.slice(0, passed)).filter((c) => !theirWord(c) && !/^(?:if\s+(?!(?:you|u|we)\s+(?:can|could|don't\s+mind)\b)|when(?:ever)?\b|unless\b|until\b)/i.test(c.text));
-  const text = own.map((c) => c.text).join(", ").replace(NOT_ENDED, " ");
-  const sides = new Set([...text].filter((c) => new RegExp(ANY).test(c)).map(sideOf)), both = sides.size > 1 || (sides.size === 1 && /\bboth\b/i.test(text)) || sides.has("both");
-  if (!(OF_THE_WISH.test(text) && ENDS_IT.test(text)) && !(both && BOTH_MAY.test(text))) return false;
-  if (NOT_KEPT.test(text) || ALLOWED_BOTH.test(text) || aboutAThing(said)) return false;
-  const [, before, behind] = ASKED_FOR.exec(text) ?? [], asked = before ?? behind, gone = TO_GO.exec(text)?.slice(1).find(Boolean), back = TO_RETURN.exec(text)?.[1];
-  // "The Fahrenheit rule was a mistake" and "stop forcing Fahrenheit on me" name what is to end, "Celsius is fine again" what was away: no word against a wish for Celsius.
-  const one = sides.size === 1 && !both ? [...sides][0]! : undefined, again = /[ⒸⒻⓂⓊ]/.test(new RegExp(AGAIN_FINE, "i").exec(text)?.[0] ?? "");
-  const ends = !one ? undefined : again ? otherSide(one) : !back && (gone || NAMED.test(text)) && !NOT_THE_RULE.test(text) ? one : undefined;
-  if (!endsIt(ends, held)) return false;
-  // "I don't want both, only Celsius", "undo the change, Celsius only": a clause that is the wish itself, or another unit that is to go.
-  const wishes = (c: Clause): boolean => { const p = partOf(c.text); return p !== undefined && !/\?$/.test(c.text) && p.says !== "lift" && p.says !== "no" && p.value !== undefined && VALUE[asked!] !== undefined && (p.value === "celsius" || p.value === "metric") === METRIC_SIDE.includes(asked!); };
-  return !asked || !((gone && !sameSide(gone, asked)) || (back && sameSide(back, asked)) || own.some(wishes));
+const ON = String.raw`(?:\s+(?:again|now|too|also|as\s+well|when(?:ever)?|if|where(?:ver)?|etc|instead|sorry|lol|haha|thx|thanks|ty|idc|typo|please|pls|ok|then)(?![\w']).*)?$`, EACH = String.raw`(?:${SIGN}|both|either|any|all|whatever|whichever)`;
+/** What goes on behind a take-back in the same breath and is no wish by itself: "... use fahrenheit whenever you want", "... celsius is back", "... sorry". */
+const GOES_ON = new RegExp(String.raw`^\W*(?:(?:now|so|then|ok|also|just|lol)\s+)*(?:(?:(?:you|u)\s+(?:can|may)\s+)?(?:use|go\s+back\s+to|go\s+with|do|give\s+me)\s+${EACH}(?:\s+(?:units?|ones?))?(?:\s+or\s+both)?${ON}|${EACH}(?:'s|\s+(?:is|are|can|works?))?\s+(?:(?:come|all|now|also)\s+)*(?:back(?:\s+on\s+the\s+table)?|ok(?:ay)?|fine|allowed|alright|again|now|good|too|welcome|works?)${ON}`
+  + String.raw`|(?:sorry|thx|thanks|ty|lol|haha|idc|my\s+bad|oops|please|pls)(?![\w']).*$)`, "i");
+/** A clause as wishes: two where he takes one back and goes on without a comma, as people type on a phone ("drop the celsius rule fahrenheit is fine again"). */
+function partsOf(clause: string): Part[] {
+  const one = partOf(clause);
+  if (one) return [one];
+  const text = ruled(clause);
+  for (const re of [BACK, COMES, ALLOW, END]) {
+    const m = re.exec(text), at = m ? m.index + m[0].length : 0, first = m && partOf(text.slice(0, at)), behind = text.slice(at).trim();
+    const then = first?.says === "lift" ? partOf(behind) : undefined;
+    if (first?.says === "lift" && (then || (GOES_ON.test(behind) && !TURNS_ROUND.test(behind.replace(new RegExp(`${AGAIN.slice(0, -1)}+`, "gi"), " "))))) return then ? [first, then] : [first];
+  }
+  return [];
 }
 
 /**
@@ -238,31 +286,33 @@ function takesBack(said: string, held?: Held): boolean {
  * holds now, so that a message that takes one back ends no other.
  */
 export function unitWishIn(said: string, held?: Held): { value: UnitWish; scope: Scope } | undefined {
-  let text = signed(said);
-  const lifted = takesBack(said, held) ? { value: "either" as const, scope: ONCE.test(said) ? "session" as const : "always" as const } : undefined;
-  if (!new RegExp(ANY).test(text)) return lifted;
+  let text = signed(said.replace(/\bus-(?=units?\b)/gi, "us "));
+  if (!new RegExp(`${ANY}|\\b${KIND}\\b`, "i").test(text)) return undefined;
   if (/[ⒸⒻ]/.test(text)) text = text.replace(/\b(not|never|no|in|or|and|gave\s+me|instead\s+of)\s+([cf])\b(?!['’]|\s*[+#])/gi, (_m, before: string, letter: string) => `${before} ${/c/i.test(letter) ? "Ⓒ" : "Ⓕ"}`);
   text = text.replace(/\bboth\b(?=\s*(?:$|[.,!?;]|please|from|again|always|going|in\s+(?:your|all|future)))/gi, "Ⓑ")
     .replace(new RegExp(String.raw`(?:\bboth\s+(?:in\s+)?)?${ANY}(?:${JOINT}${ANY})+(?:\s+(?:both|side\s+by\s+side|in\s+(?:brackets|parentheses)))?`, "gi"), joined)
     .replace(new RegExp(String.raw`\bboth\s+(?=${ANY})`, "gi"), "")
     .replace(new RegExp(String.raw`\b${WHAT}(?:${JOINT}(?:the\s+|all\s+)?(?=${WHAT}\b))`, "gi"), "");
-  const aThing = aboutAThing(said), parts: Part[] = [];
-  let foreign = false, more = false, apart = false; // a clause names a unit and is no wish; a clause is about something else; one thing is to be otherwise
+  const aThing = aboutAThing(said.replace(/\bback\s+on\s+the\s+(?:table|menu)\b/gi, " ")), parts: Part[] = [];
+  let foreign = false, more = false, apart = false, mixed = false, behind = false; // a clause names a unit and is no wish; a clause is about something else; one thing is to be otherwise; something stands there that may turn a take-back round; the last clause was one
   reading: for (const clauses of clausesIn(text)) {
     const sentence = clauses.map((c) => c.text).join(", "), question = /\?$/.test(sentence), last = clauses.length - 1;
     const lasts = clauses.some((c) => filler(c.text) && STANDING.test(c.text)) || OPENS_LASTING.test(sentence); // "Starting now, answer in Celsius"
     let theirs = clauses.some(theirWord);
     for (const [i, c] of clauses.entries()) {
       const clause = c.text;
-      if (foreignLabel(c)) { foreign = more = true; break reading; } // what follows is theirs to the end
+      if (foreignLabel(c)) { foreign = more = mixed = true; break reading; } // what follows is theirs to the end
       const asks = i === last && question && !/\b(?:ok(?:ay)?|alright|please|pls|plz|thanks)\s*\?$/i.test(sentence);
-      const part = partOf(clause);
-      if (part && !(asks && !ORDERS_POLITELY.test(clause))) {
+      const found = goesWithFront(c, clauses[i - 1]) ? [] : partsOf(clause), lifts = found[0]?.says === "lift";
+      if (found.length && !(asks && !ORDERS_POLITELY.test(clause) && !(lifts && /^\W*(?:[a-z]+\s+){0,2}(?:can|could)\s+we\b/i.test(clause)))) {
         if (theirs) foreign = more = true;
-        else if (part.says !== "lift" || endsIt(part.from, held)) parts.push(lasts ? { ...part, standing: true } : part);
+        else parts.push(...found.filter((p) => p.says !== "lift" || (READS_TAKE_BACKS && endsIt(p.from, held))).map((p) => lasts ? { ...p, standing: true } : p));
+        behind = lifts;
         continue;
       }
       if (heldBack(c)) theirs = true;
+      if (!besideLift(c, behind)) mixed = true;
+      behind = false;
       const there = ELSEWHERE.exec(clause)?.[1], before = parts.at(-1)?.value;
       if (APART.test(clause) || (there && before && METRIC_SIDE.includes(there) !== (before === "metric" || before === "celsius"))) apart = true;
       if (new RegExp(ANY).test(clause)) { if (!BESIDE.test(clause) && !asks && !ASKS_HIM.test(clause)) foreign = true; more = true; continue; }
@@ -270,7 +320,7 @@ export function unitWishIn(said: string, held?: Held): { value: UnitWish; scope:
     }
   }
   // "Forget Fahrenheit, only Celsius" insists on the wish for Celsius: it lifts none.
-  const insists = (p: Part): boolean => p.says === "lift" && parts.some((q) => (q.says === "wish" || q.says === "self") && q.value !== "both" && (q.value === "celsius" || q.value === "metric") !== METRIC_SIDE.includes(p.of!));
+  const insists = (p: Part): boolean => p.says === "lift" && (mixed || parts.some((q) => (q.says === "wish" || q.says === "self") && q.value !== "both" && (!p.of || (q.value === "celsius" || q.value === "metric") !== METRIC_SIDE.includes(p.of))));
   // A thing is made or spoken of: only "from now on" in the wish itself still means his answers.
   const his = parts.filter((p) => !insists(p) && (!aThing || (p.standing && SAYS_LASTING.test(said))));
   const standing = his.some((p) => p.standing) || (!more && STANDING.test(text));
@@ -283,8 +333,8 @@ export function unitWishIn(said: string, held?: Held): { value: UnitWish; scope:
     const named = [...said.replace(/\b(?:even|especially|particularly|including)\s+(?:for\s+)?[^,.;!?]*/gi, "").matchAll(ONE_QUANTITY)], quantities = new Set(named.map((m) => m[2]!.toLowerCase()));
     if (quantities.size === 1) value = quantities.has("temp") ? (value === "metric" ? "celsius" : "fahrenheit") : named.some((m) => m[1]) ? undefined : value;
   }
-  if (apart && value !== "both" && value !== "either") return lifted;
-  if (!value || (foreign && !standing && !his.some((p) => p.says === "lift"))) return lifted;
+  if (apart && value !== "both" && value !== "either") return undefined;
+  if (!value || (foreign && !standing && !his.some((p) => p.says === "lift"))) return undefined;
   const words = said.split(/\s+/).length;
   const outright = standing || his.some((p) => p.says === "self" || p.says === "lift") || (!more && words <= 5) || (his.some((p) => p.says === "no") && (words <= 8 || (!more && /\bnever\b/i.test(said))));
   return { value, scope: ONCE.test(said) ? "session" : outright ? "always" : "session" };
@@ -325,6 +375,11 @@ function stillWishes(note: string, value: string, names: readonly string[]): boo
   return wanted;
 }
 
+/** The note in his own voice: "Michael no longer wants Celsius only" is "I no longer want Celsius only", "Michael says the Celsius rule was a mistake" is "the Celsius rule was a mistake". */
+const asHim = (note: string, names: readonly string[]): string => note.replace(/[’‘]/g, "'").replace(hisName(names), (name) => /'s$/i.test(name) ? "my" : "I").replace(/\b(?:he|she|they)\b/gi, "I").replace(/\b(?:his|her|their)\b/gi, "my")
+  .replace(/\bI\s+((?:(?:no\s+longer|now|also|really|just)\s+)*)(\w+)/g, (_all, between: string, verb: string) => `I ${between}${({ is: "am", has: "have", doesn: "don" } as Record<string, string>)[verb.toLowerCase()] ?? (/[^s]s$/.test(verb) && verb.length > 3 ? verb.slice(0, -1) : verb)}`)
+  .replace(/\bI\s+(?:(?:now|also|have)\s+)?(?:say|said|think|thought|feel|felt|decided?|confirm(?:ed)?|admit(?:ted)?|announced?|stated?|mention(?:ed)?|realized?)\s+(?:that\s+)?(?=\S)/gi, "");
+
 const SINGLE = ["celsius", "fahrenheit", "metric", "imperial"] as const;
 const WISHED: readonly string[] = [...SINGLE, "both"];
 /** Two values that cannot both hold: each on a side of its own, or one of them for both sides. */
@@ -342,7 +397,7 @@ export function noteOnWish(note: string, value: string, names: readonly string[]
   const now = note.replace(/\([^)]*\)/g, " ").replace(/\b(?:(?:asked|wants|has)\s+(?:to\s+)?)?(?:switch(?:ed|es)?|went|go(?:es|ne)?|change[ds]?|revert(?:ed|s)?|moved)\s+(?:back\s+)?to\b|\b(?:is|are)\s+back\s+to\b/gi, "wants").replace(/\bno\s+longer\b/gi, "not")
     .replace(/\b(?:after\s+all|again|now|instead(?!\s+of)|once\s+more|these\s+days|(?:as\s+of|since)\s+[^.,;]*)/gi, " ").replace(/\b(?:has\s+)?changed\s+(?:his|her|their)\s+(?:mind|(?:\w+\s+)?preference)\b(?:(?!\band\b)[^.,;:])*/gi, " ");
   const his = HIS_WISH.test(note) && !NOT_HIS.test(note);
-  if ((his && takesBack(note.replace(hisName(names), "I").replace(/\b(?:he|she|they)\b/gi, "I"), () => value)) || WISHED.some((other) => against(other, value) && stillWishes(now, other, names))) return "over";
+  if ((unitWishIn(asHim(note, names), () => value)?.value === "either") || WISHED.some((other) => against(other, value) && stillWishes(now, other, names))) return "over";
   return his && new RegExp(`[ⒸⒻⓂⓊⒷ]|\\b${KIND}\\b`, "i").test(signed(note)) ? "unclear" : undefined;
 }
 /** A note that says one unit wish and nothing else, and not the one that holds now (`value`): his own words or a model's copy of a wish he has since changed. */
