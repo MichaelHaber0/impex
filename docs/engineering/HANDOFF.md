@@ -16,6 +16,18 @@ Format:
 - Not verified / assumed: <anything not checked>
 - Open: <what the next agent or the owner should do>
 ```
+## 2027-01-01: Dive calculates questions in words itself and waits for a resting second look (Claude Code, branch claude/project-thread-93wz15; E-3009, E-3010, E-3011)
+- Changed: `src/dive/sums.ts` (`exactPick`: units, sums in words, percentages, a fraction to reduce, two numbers to compare, rounding, true/false statements, all in exact
+  fractions; headings as for plain sums), `src/dive/session.ts` (`sums` uses it for questions with choices; `rests` and `restWaited` in `onPage`: before a hand-in or
+  "Next" a slow model whose rest has a named end is waited for, 100 s per job at most). `test/unit/dive-session.test.ts`: the E-2804 test decides itself when the
+  pretend slow model answers (red once on main's Windows check under load, E-3011).
+- Verified here before the hand-over: typecheck, every Dive test and the docs tests; the cured test 16 of 16 green beside 16 busy loops (the old one red in 9 of 16).
+  The whole `npm run check` and the window check's 15 Dive steps ran on this head afterwards: their numbers are on the pull request. Pretend models and a made-up clock.
+  Real, owner's PC, Google's live model, simulated hands, one run (74a, commit 99c55de9, before the review's heading rule): 72 questions calculated by IMPEX itself
+  (58 before), question 77 right, 80 of 80 right counted from the chosen answers, all answered after 262 s (72 s of it a silence of Google's model), handed in after 276 s.
+- Not verified: the wait for a resting slow model in a real run (none rested in 74a); more than one run; the real mouse; a real school's site.
+- Open: E-3004 ("done" at the first "reached" after a hand-in IMPEX saw): built, 0.4 s in run 74a, refused by the review (a false "done" on six made-up pages),
+  not in this change; being rebuilt so that the page itself must say it is over. E-3008 (the window check's own flake) as before.
 ## 2027-01-01: One joined release instead of four: PRs 527, 514, 528, 529 and 513 go live together (Claude Code, branch claude/project-thread-cyu8p1; PR 530)
 - Changed: no code by this thread. The release commit 0199ddaa is main e35b4d86 with 5602e632 (PR 527), f2088ecc (PR 514 with PR 528's 16907f26 inside) and
   eb505e39 (PR 529 with its reviewer's patch). Two files were changed by more than one part: `package.json` (one script line beside the others) and
@@ -145,11 +157,3 @@ Format:
 - Independent review of 70d1c8e1: "Sign in again" did nothing, the rows spoke to the model, Dive's lines sent his account list to Google's live model, pushed out two of his rules and took back what ADR-0443 allows (E-2867..E-2869, fixed with its patch).
 - Tried with three free text models and made-up windows: 8 of 12 tries used the account he named, 3 of 9 without the line. Not verified: Google's live model, his PC, YouTube with a real account (the owner was asked for three steps at Google).
 - Open: a one-time hold in Dive's code before it acts for good when he named an account (E-2854), who is signed in on a website, a default account chosen in the window, going on after a new sign-in, more providers by their own APIs.
-
-## 2026-12-31: Connected accounts, part 1: account list, Google permissions one by one, YouTube (Claude Code, branch claude/project-thread-9du7qx; ADR-0514, E-2850..E-2856)
-- Changed: new `src/accounts/registry.ts` (one list over the Google sign-in, further Gmail accounts and every connection; tool `my_accounts`; `accounts` in `GET /v1/overview`),
-  `src/connections/google-services.ts`, `src/tools/builtin/youtube.ts` (group `youtube`), `setup.ts` (a permission asked by itself with Google's incremental authorization; the signed-in
-  address kept with the sign-in and compared on every later one; renewal of an ended sign-in), `gmail.ts` (`onSignIn`), `connect_service` (`permissions`), intent words.
-- Verified: `accounts-youtube.test.ts` and the security review's `accounts-review-e2857.test.ts` (E-2857..E-2866, its patch applied unchanged) pass; about 700 more tests around connections, mail accounts, prompts, sizes, intent pass; typecheck clean. All against a stub `fetch`.
-- Not verified: anything with a real Google account or YouTube channel; the whole suite and the evals here (left to GitHub).
-- Open: security review before it goes live; the owner signs in once at Google (YouTube Data API v3 on in his Google project, project not in "Testing"); E-2854, E-2855.

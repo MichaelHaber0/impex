@@ -2,7 +2,7 @@
 // everything), the brain (live or private) and the hands. What the user does always wins: Stop, Esc twice, their own mouse, new words.
 // Nothing that is seen, heard or said is written to the disk or a log; the log gets how long it was and how many steps it took.
 import { doubtsOf, saidOf, sameAnswer, sayDoubts, toAsk, type Answered, type Asked as AskedAhead, type Doubt, type Said as SaidAhead } from "./second.ts";
-import { sumPick, sumWritten } from "./sums.ts";
+import { exactPick, sumWritten } from "./sums.ts";
 import { z } from "zod";
 import type { Autonomy } from "../governor.ts";
 import type { ToolSpec } from "../models/types.ts";
@@ -1167,7 +1167,12 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   let doubts: Doubt[] = [], checking: Promise<void> | undefined, checkStop: AbortController | undefined;
   const CHECK_AT_ONCE = 16, CHECK_FROM = 4, CHECKS_EACH = 2, CHECK_REST_MS = 15_000, CHECK_REST_MOST_MS = 10 * 60_000;
   let checkRests = 0; // a check failed (no model, a limit): not asked again before this
+  /** The slow model named the end of its rest itself ("free again in about 43 seconds"): such a rest can be waited for (E-3009). */
+  let restSaid = false;
+  /** How long this job has waited for resting slow models already; together never more than one wait before a hand-in. */
+  let restWaited = 0;
   /** How long to leave the slow model alone after this failure: as long as its own words say ("free again in about 7 minutes"), else a moment. */
+  const restsAfter = (e: unknown): void => { checkRests = now() + restOf(e); restSaid = /free again in about \d+ (?:second|minute|hour)/i.test(e instanceof Error ? e.message : String(e)); };
   const restOf = (e: unknown): number => { const m = /free again in about (\d+) (second|minute|hour)/i.exec(e instanceof Error ? e.message : String(e)); return m ? Math.min(CHECK_REST_MOST_MS, Math.max(CHECK_REST_MS, Number(m[1]) * ({ second: 1000, minute: 60_000, hour: 3_600_000 }[m[2]!.toLowerCase()] ?? 1000))) : CHECK_REST_MS; };
   // Not beside careful thinking: there the same slow model gave the answer before it was clicked.
   const seconds_ = () => brain?.kind === "live" && Boolean(parts.think) && !thinks() && asksForAnswers() && !passwords;
@@ -1215,7 +1220,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       try { const text = await parts.think!(sent.map(toAsk), mine.signal); ok = true; found = doubtsOf(sent, text); }
       catch (e) { failed = e; if (!mine.signal.aborted) parts.logger.warn("dive_check_failed", { detail: parts.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) }); }
       // Not checked after all: these answers are asked about again, after a rest.
-      if (!ok) { checkRests = now() + restOf(failed); for (const [n, q] of due.entries()) checkedAs.get(q)?.delete(sent[n]!.chosen); }
+      if (!ok) { restsAfter(failed); for (const [n, q] of due.entries()) checkedAs.get(q)?.delete(sent[n]!.chosen); }
       // What changed meanwhile is not doubted: another job, or an answer that is no longer the one that was checked.
       if (!mine.signal.aborted && goal.on && goal.words === job) {
         const still = found.filter((d) => due[d.n] && answerOf(due[d.n]!) === d.chosen);
@@ -1226,7 +1231,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   }
   /** The doubts nobody was told yet, once. */
   function doubtsNow(): string { if (!doubts.length) return ""; const say = sayDoubts(doubts.splice(0)); return say; }
-  function forgetChecks(): void { checkStop?.abort(); checkStop = undefined; checking = undefined; doubts = []; checkedAs.clear(); checkRests = 0; aheadStop?.abort(); aheadStop = undefined; ahead.clear(); aheadRuns.clear(); }
+  function forgetChecks(): void { checkStop?.abort(); checkStop = undefined; checking = undefined; doubts = []; checkedAs.clear(); checkRests = 0; restSaid = false; restWaited = 0; aheadStop?.abort(); aheadStop = undefined; ahead.clear(); aheadRuns.clear(); }
   // Worked out ahead (E-3003; owner, 2026-12-31: "improve every aspect"): at the quick pace the live model answered at a glance, was
   // checked afterwards, and mostly called think for each screen as well: the slow model worked every question out twice, the page waited
   // for both, and the free models ran into their limits (a real run: 7.6 s a question). Now IMPEX gives the questions to the slow model
@@ -1240,13 +1245,16 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   /**
    * A question that is nothing but a sum is calculated here, exactly and at once (E-3007): no model is asked about it, so it costs
    * nothing and is there when every free slow model is at its limit. It is given to the live model like a worked-out answer, only to read.
+   * So are the questions in words that are a calculation and nothing else: a unit in another, a sum in words, a percentage, a fraction
+   * to reduce, two numbers to compare, a number to round (E-3010). Only where one answer is chosen out of several: what a field wants
+   * written for them is not known.
    */
   function sums(qs: readonly So_[]): void {
     let n = 0;
     for (const q of qs) {
       const key = keyNow(q);
       if (q.many || !askable(q) || ahead.get(q)?.key === key) continue;
-      const got = q.one ? sumPick(q.asked, [...q.choices.values()]) : sumWritten(q.asked);
+      const got = q.one ? exactPick(q.asked, [...q.choices.values()]) : sumWritten(q.asked);
       if (got) { ahead.set(q, { key, said: got, exact: true }); n++; }
     }
     if (n) parts.logger.info("dive_sums", { questions: n });
@@ -1262,7 +1270,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     mine.run = (async () => {
       let said: Array<SaidAhead | undefined> | undefined;
       try { said = saidOf(sent, await parts.think!(sent.map(toAsk), stop.signal)); }
-      catch (e) { if (!stop.signal.aborted) { checkRests = now() + restOf(e); parts.logger.warn("dive_ahead_failed", { detail: parts.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) }); } }
+      catch (e) { if (!stop.signal.aborted) { restsAfter(e); parts.logger.warn("dive_ahead_failed", { detail: parts.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) }); } }
       if (stop.signal.aborted) return; // another job by now
       for (const [n, q] of due.entries()) { if (aheadRuns.get(q)?.run === mine.run) aheadRuns.delete(q); if (said) ahead.set(q, { key: keys[n]!, said: said[n] }); }
       parts.logger.info("dive_ahead", { questions: sent.length, answered: said?.filter(Boolean).length ?? 0, seconds: Math.round((now() - from_) / 1000), ok: Boolean(said) });
@@ -1735,13 +1743,21 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       let frontWas: string | undefined; // read only when there is something to wait for
       // An answer the slow model is still working out ahead is waited for as a check is: it is compared the moment it is there.
       const going = (): Promise<unknown> | undefined => { if (checking) return checking; const runs = unchecked(true).flatMap((q) => { const r = aheadRuns.get(q); return r && r.key === keyNow(q) ? [r.run] : []; }); return runs.length ? Promise.all(runs) : undefined; };
+      // The slow model only rests (it said until when), and answers still wait for their second look: before a step that cannot be
+      // taken back the rest is waited for too, inside the same wait, and the check follows it (E-3009; a real run, 2027-01-01: "free
+      // again in about 43 seconds", the test was handed in 20 s before that, and a wrong answer nobody had looked at twice went in).
+      // Only a rest whose end the model named, only what fits into this step's own wait, and over the whole job never more than one
+      // such wait: a slow model that is gone for good must not hold a test back at every try to hand it in.
+      const rests = (): Promise<unknown> | undefined => (step.do !== "scroll" && restSaid && now() < checkRests && checkRests <= until && restWaited + (checkRests - now()) <= CHECK_WAIT_END && unchecked(true).length ? sleep(Math.min(400, Math.max(0, checkRests - now()))) : undefined);
       for (;;) {
         checkSoon(true, true);
-        const busy = going();
+        const check = going(), rest = check ? undefined : rests(), busy = check ?? rest;
         if (!busy || now() >= until || off()) break;
         if (frontWas === undefined) frontWas = await frontNow();
-        doing("Checking the answers");
+        doing(rest ? "Waiting for the second look at the answers" : "Checking the answers");
+        const from_ = now();
         await Promise.race([busy, ended, sleep(Math.min(400, Math.max(0, until - now())))]);
+        if (rest) restWaited += now() - from_;
         if (frontWas) { const is = await frontNow(); if (is && is !== frontWas) break; }
       }
       if (off()) return { why: "Not done: the user spoke or stopped while the answers were checked." };
