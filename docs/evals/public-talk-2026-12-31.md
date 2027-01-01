@@ -16,7 +16,8 @@ one address, so a run of everybody is spread over several commands.
 | 6965644 and the review's diff | the six who had failed a check: maya, sofia, derek, tasha, gus, zoe | 124 of 124 | 23 by a model, half within 11.5 s, slowest 336.5 s; 64 model calls, 5 failed |
 | 6965644 | new people: pia, theo, ana, rob, eve, then the run stopped at sam (a fault of the cast, repaired) | 6 checks failed | |
 | 6965644 and the review's diff | new people: sam, dan, mia, kai, ines | 86 of 90 | 16 by a model, half within 7.2 s, slowest 46.0 s; 36 model calls, 3 failed |
-| the same and E-2977, E-2978 | mia alone, then dan again | 17 of 17, dan every check | |
+| the review's diff | mia alone | 17 of 17 | the model took the right day this time |
+| 5bb2c0d (with E-2977, E-2978 as first written) | dan, mia, eve | 49 of 53 | the four are eve's photo (E-2976); 10 by a model, half within 21.1 s; 20 model calls, 3 failed |
 
 The times are those of four keyless models from one address, not the server's: there Groq and Gemini answer first.
 

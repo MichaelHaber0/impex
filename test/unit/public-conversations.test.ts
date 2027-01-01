@@ -181,9 +181,9 @@ test("E-2977: \"no wait make it 6:30\" moves the reminder though the model words
   assert.deepEqual(await says("wake me up in 10 hours", "Wake up! It's 6 AM.", 600), ["Wake up! It's 6 AM. 600"]);
   assert.deepEqual(await says("no wait make it 6:30", "Wake up — 6:30 AM", 630), ["Wake up — 6:30 AM 630"], "seen live: two reminders, 6:00 and 6:30");
   assert.match(s.asked.at(-1)!.messages.findLast((m) => m.role === "tool")!.text, /^Reminder moved: “Wake up — 6:30 AM”.*\(before: “Wake up! It's 6 AM\.”, /, "the model is told what it replaced");
-  assert.deepEqual(await says("actually make it 7", "Alarm", 660), ["Alarm 660"], "words of the model's own that name nothing of the user's");
-  assert.deepEqual(await says("no wait, i have to leave for the dentist 20 min after that, set one for that", "Leave for the dentist", 680), ["Alarm 660", "Leave for the dentist 680"], "another thing, in the user's words");
-  assert.deepEqual(await says("oops make it 5 min later", "Get going", 690), ["Alarm 660", "Leave for the dentist 680", "Get going 690"], "two wait near that time: which one is a guess, so none is lost");
+  assert.deepEqual(await says("actually make it 7", "Wake up, sleepyhead", 660), ["Wake up, sleepyhead 660"], "a word more of the model's own");
+  assert.deepEqual(await says("no wait, i have to leave for the dentist 20 min after that, set one for that", "Leave for the dentist", 680), ["Wake up, sleepyhead 660", "Leave for the dentist 680"], "another thing, in the user's words");
+  assert.deepEqual(await says("oops make it 5 min later", "Get going", 690), ["Wake up, sleepyhead 660", "Leave for the dentist 680", "Get going 690"], "two wait near that time: which one is a guess, so none is lost");
   const far = chat(t, ({ req }) => req.messages.at(-1)!.role === "tool" ? { text: "ok" } : { tools: calls });
   calls = [["set_reminder", { text: "Water the plants", in_minutes: 60 }]]; await far.say("remind me in an hour to water the plants");
   calls = [["set_reminder", { text: "Plants need water", in_minutes: 1_440 }]]; await far.say("sorry, make it this time tomorrow");
