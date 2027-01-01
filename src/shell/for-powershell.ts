@@ -316,8 +316,10 @@ function first(part: string, has: (p: string) => boolean, changed: Set<string>):
     const from = g.flags.has("r")
       ? `Get-ChildItem -Path ${g.paths.join(", ") || "."} -Recurse -File -Force${g.include ? ` -Include ${g.include}` : ""} -ErrorAction SilentlyContinue | ${selects(g)}`
       : `${selects(g)} -Path ${g.paths.join(", ")}`;
-    // One file: its lines, as grep prints them. Several: "file:line:text", which is what Select-String prints by itself.
-    return `${lead}${from}${tail}${g.paths.length === 1 && !g.flags.has("r") && !g.flags.has("n") && !/[*?]/.test(g.paths[0]!) ? " | ForEach-Object { $_.Line }" : ""}`;
+    // One file: its lines, as grep prints them. Several: "file:line:text" with the path from here. As text, not as the
+    // object: PowerShell lays an object out for a window 120 wide and breaks a longer line in two.
+    const lines = g.paths.length === 1 && !g.flags.has("r") && !g.flags.has("n") && !/[*?]/.test(g.paths[0]!);
+    return `${lead}${from}${tail} | ForEach-Object { ${lines ? "$_.Line" : "$_.ToString($PWD.Path)"} }`;
   }
   if (name === "find") { const made = find(args, changed); return made === undefined ? part : lead + made.replace("\u0000", tail); }
   return part;

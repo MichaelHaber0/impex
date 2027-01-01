@@ -132,8 +132,8 @@ test("ls, which, curl, mkdir -p, head, tail, grep, wc and find as commands", () 
   assert.equal(made("head -n 5 notes.txt"), "Get-Content -Path notes.txt -TotalCount 5");
   assert.equal(made("wc -l notes.txt"), "Get-Content -Path notes.txt | Measure-Object | ForEach-Object { $_.Count }");
   assert.equal(made("grep needle notes.txt"), "Select-String -Pattern 'needle' -CaseSensitive -Path notes.txt | ForEach-Object { $_.Line }");
-  assert.equal(made("grep -n needle notes.txt"), "Select-String -Pattern 'needle' -CaseSensitive -Path notes.txt");
-  assert.equal(made("grep -rin \"to do\" src --include=\"*.ts\""), "Get-ChildItem -Path src -Recurse -File -Force -Include '*.ts' -ErrorAction SilentlyContinue | Select-String -Pattern 'to do'");
+  assert.equal(made("grep -n needle notes.txt"), "Select-String -Pattern 'needle' -CaseSensitive -Path notes.txt | ForEach-Object { $_.ToString($PWD.Path) }");
+  assert.equal(made("grep -rin \"to do\" src --include=\"*.ts\""), "Get-ChildItem -Path src -Recurse -File -Force -Include '*.ts' -ErrorAction SilentlyContinue | Select-String -Pattern 'to do' | ForEach-Object { $_.ToString($PWD.Path) }");
   kept("grep needle"); // reads what is typed
   kept("grep -l needle notes.txt");
   assert.equal(made("find . -type f -name \"*.ts\" 2>/dev/null | head -20"),
@@ -249,13 +249,19 @@ test("real PowerShell: pipes, listings and searches", windows, async () => {
   assert.deepEqual(await lines("wc -l notes.txt"), ["5"]);
   assert.match((await real("ls -la", dir)).out, /\.hidden[\s\S]*notes\.txt|notes\.txt[\s\S]*\.hidden/);
   assert.match((await real("ls -la src 2>/dev/null | head -20", dir)).out, /a\.ts/);
-  const names = async (command: string) => (await lines(command)).map((f) => path.relative(fs.realpathSync(dir), fs.realpathSync(f)).replaceAll("\\", "/")).sort();
+  const names = async (command: string) => (await lines(command)).map((f) => path.relative(fs.realpathSync.native(dir), fs.realpathSync.native(f)).replaceAll("\\", "/")).sort();
   assert.deepEqual(await names("find . -type f -name \"*.ts\" -not -path \"*/node_modules/*\" 2>/dev/null"), ["src/a.ts", "src/deep/b.ts"]);
   assert.deepEqual(await names("find src -maxdepth 1 -name '*.ts' -o -name '*.js'"), ["src/a.ts", "src/c.js"]);
   assert.deepEqual(await names("find src -type d"), ["src/deep"]);
   const hits = await lines("grep -rn \"to do\" src --include=\"*.ts\"");
   assert.equal(hits.length, 1);
   assert.match(hits[0]!, /a\.ts:1:\/\/ to do: one$/);
+  // A long line stays one line: as an object PowerShell would break it at the width of a window nobody has.
+  fs.mkdirSync(path.join(dir, "wide"));
+  fs.writeFileSync(path.join(dir, "wide", "long.txt"), `short\nWIDE ${"x".repeat(400)} end\n`);
+  const wide = await lines("grep -rn WIDE wide");
+  assert.equal(wide.length, 1);
+  assert.match(wide[0]!, /long\.txt:2:WIDE x{400} end$/);
   assert.deepEqual(await real("mkdir -p out/reports && mkdir -p out/reports && echo made", dir), { out: "made", code: 0 });
   assert.ok(fs.statSync(path.join(dir, "out", "reports")).isDirectory());
   assert.match((await real("which node", dir)).out, /node\.exe$/im);
