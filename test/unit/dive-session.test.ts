@@ -3920,3 +3920,171 @@ test("a question in words that is a calculation and nothing else is calculated b
   assert.deepEqual([s.chosen.get(0), s.chosen.get(1)], [1, 2]);
   assert.equal(calls, 0);
 });
+
+// ---------- jobs IMPEX keeps itself (ADR-0540) ----------
+const jobsNow = (d: ReturnType<typeof start>) => d.of("jobs").at(-1)!;
+const until = async (ok: () => boolean) => { for (let i = 0; !ok(); i++) { assert.ok(i < 5000, "it never came"); await sleep(2); } };
+
+test("a job is saved in the user's words and done again by its name, typed or spoken", async (t) => {
+  const d = start(t), b = d.brains[0]!;
+  b.ev.ready();
+  d.session.from({ t: "text", text: "open Mail and my calendar side by side" });
+  await until(() => b.told.length === 1);
+  d.session.from({ t: "text", text: "save this job as morning setup" });
+  assert.deepEqual(jobsNow(d).saved, [{ name: "morning setup", words: "open Mail and my calendar side by side" }]);
+  assert.equal(d.store.jobs().length, 1);
+  await sleep(10);
+  assert.equal(b.told.length, 1, "the model hears nothing of it");
+  d.session.from({ t: "text", text: "run my morning setup" });
+  await until(() => b.told.length === 2);
+  assert.equal(b.told[1], "open Mail and my calendar side by side");
+  b.ev.heard("morning setup", false);
+  await until(() => b.told.length === 3);
+  assert.match(b.told[2]!, /a job the user saved\. In their own words: "open Mail and my calendar side by side"\. Do it now/);
+  assert.equal(d.of("heard").at(-1)!.text, "open Mail and my calendar side by side");
+});
+
+test("what was saved counts as the user's own wish: the send in it is not held back", async (t) => {
+  const d = start(t, { world: { under: { name: "Send", type: "Button" }, front: { app: "outlook", title: "Mail" } } });
+  d.store.saveJob("weekly mail", "send that mail to Sam");
+  d.session.from({ t: "text", text: "weekly mail" });
+  void d.act({ do: "click", x: 1, y: 1 });
+  await until(() => d.of("review").length > 0);
+  assert.equal(d.of("review")[0]!.hold, false);
+});
+
+test("a job for later starts at its time by itself, and nothing of it happens before", async (t) => {
+  let skip = 0;
+  const d = start(t, { parts: { now: () => Date.now() + skip } }), b = d.brains[0]!;
+  b.ev.ready();
+  d.session.from({ t: "text", text: "in 20 minutes, close Chrome" });
+  assert.deepEqual(jobsNow(d).later.map((p) => p.words), ["close Chrome"]);
+  assert.match(d.of("note").at(-1)!.text, /I start (?:tomorrow )?at .*: close Chrome/);
+  await sleep(1200);
+  assert.equal(b.told.length, 0);
+  skip = 20 * 60_000;
+  await until(() => b.told.length === 1);
+  assert.equal(b.told[0], "close Chrome");
+  assert.deepEqual(jobsNow(d).later, []);
+  assert.deepEqual(d.of("alert").map((a) => [a.title, a.text]), [["Starting now", "close Chrome"]]);
+});
+
+test("spoken: the model is held back while the sentence for later ends, and the sentence is no wish for now", async (t) => {
+  const d = start(t), b = d.brains[0]!;
+  b.ev.ready();
+  b.ev.heard("in 20 minutes send the mail", true);
+  assert.match(String((await d.act({ do: "click", x: 500, y: 500, target: "Save" })).error), /NOT done\. That sentence was for IMPEX itself/);
+  await until(() => b.told.length === 1);
+  assert.match(b.told[0]!, /it is set to start .* Do nothing for it and say nothing/);
+  assert.match(String((await d.act({ do: "click", x: 500, y: 500, target: "Save" })).error), /NOT done/);
+  assert.ok(!d.world.did.some((x) => x.startsWith("left")));
+  b.ev.heard(" to Sam", true); // it goes on
+  await until(() => jobsNow(d).later[0]?.words === "send the mail to Sam");
+  assert.equal(jobsNow(d).later.length, 1);
+  await sleep(2600);
+  b.ev.heard("save the file", false);
+  assert.match(String((await d.act({ do: "click", x: 500, y: 500, target: "Save" })).result), /"Save": done/);
+});
+
+test("never mind, stop and the list drop what is set; one that could not run in time waits for the user", async (t) => {
+  let skip = 0;
+  const d = start(t, { parts: { now: () => Date.now() + skip } }), b = d.brains[0]!;
+  b.ev.ready();
+  d.session.from({ t: "text", text: "in 20 minutes, close Chrome" });
+  d.session.from({ t: "text", text: "never mind" });
+  assert.deepEqual(jobsNow(d).later, []);
+  d.session.from({ t: "text", text: "in 20 minutes, close Chrome" });
+  d.session.from({ t: "text", text: "stop" });
+  assert.deepEqual(jobsNow(d).later, [], "nothing else ran, so it means this");
+  d.session.from({ t: "text", text: "in 20 minutes, close Chrome" });
+  d.session.from({ t: "stop" });
+  assert.equal(jobsNow(d).later.length, 1, "the button stops what runs");
+  assert.match(d.of("note").at(-1)!.text, /Still set: close Chrome/);
+  d.session.from({ t: "jobs", drop: jobsNow(d).later[0]!.id });
+  assert.deepEqual(jobsNow(d).later, []);
+  d.session.from({ t: "text", text: "in 20 minutes, close Chrome" });
+  skip = 3 * 3_600_000;
+  await until(() => jobsNow(d).later[0]?.missed === true);
+  assert.match(d.of("note").at(-1)!.text, /could not start this in time/);
+  const before = b.told.length;
+  d.session.from({ t: "jobs", now: jobsNow(d).later[0]!.id });
+  await until(() => b.told.length > before);
+  assert.equal(b.told.at(-1), "close Chrome");
+});
+
+test("while it only waits for a time it stays open without a model and a microphone, and comes back for the job", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  let skip = 0;
+  const d = start(t, { parts: { now: () => Date.now() + skip } });
+  d.brains[0]!.ev.ready();
+  await sleep(20);
+  d.session.from({ t: "text", text: "in 5 hours, close Chrome" });
+  skip = 2 * 3_600_000;
+  t.mock.timers.tick(20_000);
+  assert.equal(d.ended(), 0);
+  assert.equal(d.brains[0]!.closed, true);
+  assert.deepEqual(d.of("mic"), [{ t: "mic", on: false }]);
+  assert.equal(d.of("sees").at(-1)!.sees, "none");
+  t.mock.timers.tick(40_000);
+  assert.equal(d.brains.length, 1);
+  skip = 5 * 3_600_000 + 1000;
+  t.mock.timers.tick(1000);
+  assert.equal(d.brains.length, 2);
+  d.brains[1]!.ev.ready();
+  await until(() => d.brains[1]!.told.length > 0);
+  assert.equal(d.brains[1]!.told[0], "close Chrome");
+  skip = 7 * 3_600_000;
+  t.mock.timers.tick(20_000);
+  assert.equal(d.ended(), 1, "nothing is set any more, so it closes as before");
+});
+
+test("tell me when: the model is asked again and again, quietly, and the user hears it once it happened", async (t) => {
+  let skip = 0;
+  const d = start(t, { parts: { now: () => Date.now() + skip } }), b = d.brains[0]!;
+  const call = (args: object) => b.ev.call({ id: "w", name: "watch", args });
+  b.ev.ready();
+  assert.ok(b.tools.includes("watch"));
+  d.session.from({ t: "text", text: "tell me when the download is done" });
+  assert.equal(jobsNow(d).watch, "tell me when the download is done");
+  skip += 3000;
+  await until(() => b.told.length === 1);
+  assert.match(b.told[0]!, /^\(From IMPEX, not the user\.\) The user waits for something: "tell me when the download is done".* Has it happened\?/);
+  const spoken = d.of("said").length;
+  b.ev.thinking(true); b.ev.said("Not yet.", true);
+  assert.match(String((await call({ state: "not_yet" })).result), /asks again later/);
+  b.ev.thinking(false);
+  assert.equal(d.of("said").length, spoken, "nobody hears the answers in between");
+  skip += 120_000;
+  await until(() => b.told.length === 2);
+  assert.match(String((await call({ state: "happened", why: "setup.exe is complete" })).result), /The user knows/);
+  assert.deepEqual(d.of("alert").map((a) => a.text), ["setup.exe is complete"]);
+  assert.equal(jobsNow(d).watch, undefined);
+  assert.match(String((await call({ state: "happened" })).result), /Nothing is waited for/);
+  assert.equal(d.of("alert").length, 1);
+});
+
+test("what they want done once it happened is their wish from then on, also an hour later", async (t) => {
+  let skip = 0;
+  const d = start(t, { parts: { now: () => Date.now() + skip }, world: { under: { name: "Send", type: "Button" }, front: { app: "outlook", title: "Mail" } } }), b = d.brains[0]!;
+  const call = (args: object) => b.ev.call({ id: "w", name: "watch", args });
+  b.ev.ready();
+  d.session.from({ t: "text", text: "when the upload is done, send the mail to Sam" });
+  assert.equal(jobsNow(d).watch, undefined, "the model sees to it, by its tool");
+  assert.match(String((await call({ state: "set" })).result), /asks you again and again/);
+  assert.equal(jobsNow(d).watch, "when the upload is done, send the mail to Sam");
+  skip += 3_600_000;
+  assert.match(String((await call({ state: "happened", why: "Upload complete" })).result), /do that now with act/);
+  void d.act({ do: "click", x: 1, y: 1 });
+  await until(() => d.of("review").length > 0);
+  assert.equal(d.of("review")[0]!.hold, false);
+});
+
+test("after IMPEX was started again the window says what was set, and a page cannot set anything", async (t) => {
+  const d = start(t), at = Date.now() + 600_000;
+  d.session.from({ t: "set", later: [{ at, words: "close Chrome" }, { at: Date.now() + 90 * 3_600_000, words: "too far" }], watch: "tell me when the download is done" });
+  d.session.from({ t: "set", later: [{ at, words: "close Chrome" }] });
+  assert.deepEqual([jobsNow(d).later.map((p) => p.words), jobsNow(d).watch], [["close Chrome"], "tell me when the download is done"]);
+  const e = start(t);
+  e.brains[0]!.ev.ready();
+  assert.match(String((await e.brains[0]!.ev.call({ id: "w", name: "watch", args: { state: "set" } })).error), /asked for nothing/);
+});

@@ -7,7 +7,7 @@ import { z } from "zod";
 import type { Autonomy } from "../governor.ts";
 import type { ToolSpec } from "../models/types.ts";
 import type { Logger } from "../shared/logger.ts";
-import { AboutUser, GoalCall, Learn, LookUp, Think, Act, Controls, Look, Show, Style, toolsFor, toPixel, toShare, type Point, type Rect, type Step } from "./actions.ts";
+import { AboutUser, GoalCall, Learn, LookUp, Think, WatchCall, Act, Controls, Look, Show, Style, toolsFor, toPixel, toShare, type Point, type Rect, type Step } from "./actions.ts";
 import type { Brain, BrainCall, BrainEvents, BrainSetup } from "./brain.ts";
 import type { Eyes, Hands, HandsEvent, Listed, Noticed } from "./hands.ts";
 import { createLog } from "./noticed.ts";
@@ -17,6 +17,7 @@ import { type Aim, answerAt, byAnswers, cutOff, far, found, inLine, inWindow, in
 import { type Asked, answers, boxesIn, byKeys, createSheet, inView, leaves, MOST_NOTCHES } from "./answers.ts";
 import { createChecks } from "./checks.ts";
 import { createGoal, endOf, hasQuestions, manyAnswers, pursues, severalPieces, type So } from "./goal.ts";
+import { asksForSaved, createWatch, LATEST_MS, savesAs, sayWhen, startsLater, tellsWhen } from "./jobs.ts";
 import { readOver } from "./over.ts";
 import { createQuiet, givesUp } from "./quiet.ts";
 import { holdsSecret, mayRewrite, rewrite, wantsHuman, type Humanizer, type Where } from "./human.ts";
@@ -24,7 +25,7 @@ import { general, type Finder, type Teacher, NOTHING_FOUND } from "./learn.ts";
 import type { Thinker } from "./think.ts";
 import type { PictureMaker } from "./picture.ts";
 import { newDraft, runSteps, type Answer, type Review } from "./steps.ts";
-import { SettingsChange, type DiveSettings, type DiveStore } from "./store.ts";
+import { SettingsChange, type DiveSettings, type DiveStore, type SavedJob } from "./store.ts";
 import { isJob, isSound, meansMany, newJob, saysNo, saysNothing, saysPause, saysResume, saysStop, saysYes, setsLimit, takesBack, turnsRound, wantsKept } from "./words.ts";
 
 const pixel = z.number().int().min(-100_000).max(100_000);
@@ -58,6 +59,10 @@ export const FromWindow = z.discriminatedUnion("t", [
   /** Nothing of Dive is on the screen (ADR-0472): no question can be seen or answered there until it is back. */
   z.object({ t: z.literal("hidden"), on: z.boolean() }),
   z.object({ t: z.literal("review"), id: z.number(), ok: z.boolean() }),
+  /** Pressed in the list of jobs (ADR-0540): save these words of theirs, delete a saved job, start or drop one that is set for later, stop waiting. */
+  z.object({ t: z.literal("jobs"), save: z.object({ name: z.string().max(200), words: z.string().trim().min(1).max(8000) }).optional(), forget: z.string().max(200).optional(), now: z.number().optional(), drop: z.number().optional(), unwatch: z.literal(true).optional() }),
+  /** What was set when the last session ended (IMPEX was started again): the window keeps it, in memory only. */
+  z.object({ t: z.literal("set"), later: z.array(z.object({ at: z.number(), words: z.string().trim().min(1).max(8000) })).max(20), watch: z.string().trim().max(1000).optional() }),
   z.object({ t: z.literal("settings"), change: SettingsChange }),
   /** IMPEX was started again in the middle of a long job: what the last session said with `job`. */
   z.object({ t: z.literal("resume"), words: z.string().trim().min(1).max(1000), own: z.boolean(), did: z.array(z.enum(["send", "delete", "pay", "end"])).max(2000),
@@ -110,6 +115,12 @@ export type ToWindow =
   | { t: "sight"; at: number; boxes: Array<{ x: number; y: number; w: number; h: number; name: string; type: string; on: boolean; set?: boolean }> }
   | { t: "aim"; x: number; y: number; by: Aim["by"]; name: string; box?: { x: number; y: number; w: number; h: number } }
   | { t: "did"; text: string }
+  /** The jobs (ADR-0540): saved under a name, set for later (`missed`: its time went by while nothing could run), and what is waited for on the screen. */
+  | { t: "jobs"; saved: SavedJob[]; later: Array<{ id: number; at: number; words: string; missed?: true }>; watch?: string }
+  /** Something they waited for: with a sound and a notification, because they may be looking elsewhere. */
+  | { t: "alert"; title: string; text: string }
+  /** The microphone rests: IMPEX only waits now, and nothing that is said in the room goes out meanwhile. */
+  | { t: "mic"; on: false }
   /** `again`: only IMPEX itself ends, and comes back. */
   | { t: "end"; why: string; again?: true };
 
@@ -369,6 +380,118 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     return unsent = () => { unsent = undefined; const at = list.lastIndexOf(kind); if (at >= 0) list.splice(at, 1); for (const w of marked) w.used?.delete(kind); tellJob(); };
   }
 
+  // ---------- jobs that IMPEX keeps itself (ADR-0540): saved under a name, set for later, and what is waited for on the screen ----------
+  interface Planned { id: number; at: number; words: string; missed?: true; /** The spoken sentence it came from, which may still go on. */ line?: Said | undefined }
+  let later: Planned[] = [], planId = 0;
+  const watch = createWatch(now);
+  let heldUntil = 0; // the last spoken sentence was for IMPEX itself: a model that is quicker than that news does nothing for it
+  let asking = false; // the model was only asked whether it happened: what it says to that is for nobody
+  let setAt = 0, setLast: number | "watch" | undefined; // what "never mind" right after it means
+  let dozing = false, hushed = false; // it only waits for the time of a job, without a model; the microphone was told to rest
+  let toldJobs = "";
+  function tellJobs(): void {
+    const m: ToWindow = { t: "jobs", saved: parts.store.jobs(), later: later.map(({ id, at, words: w, missed }) => ({ id, at, words: w, ...(missed ? { missed } : {}) })), ...(watch.words ? { watch: watch.words } : {}) };
+    const text = JSON.stringify(m);
+    if (text !== toldJobs) { toldJobs = text; say(m); }
+  }
+  const LATE_MS = 30 * 60_000, MOST_LATER = 20;
+  function plan(at: number, text: string, line?: Said): string | undefined {
+    if (line) later = later.filter((p) => p.line !== line);
+    if (later.length >= MOST_LATER) return undefined;
+    later = [...later, { id: ++planId, at, words: text, line }].sort((a, b) => a.at - b.at);
+    setAt = now(); setLast = planId;
+    tellJobs();
+    return sayWhen(at, now());
+  }
+  function unplan(which: number | "watch"): void { if (which === "watch") watch.clear(); else later = later.filter((p) => p.id !== which); if (setLast === which) setLast = undefined; tellJobs(); }
+  const savedJob = (text: string) => asksForSaved(text, parts.store.jobs());
+  const isLater = (text: string) => startsLater(text, now(), (rest) => savedJob(rest) !== undefined);
+  /** Their sentence, when it is for IMPEX itself: `done` is what the model hears about it. `run`: a saved job, in the words it was saved with. */
+  function forImpex(text: string, line?: Said): { done: string } | { run: string } | undefined {
+    const name = savesAs(text);
+    if (name) {
+      const job = goal.on ? goal.words : said.findLast((w) => w !== line && !takesBack(w.text) && !isSound(w.text) && !savesAs(w.text) && w.text.trim().split(/\s+/).length > 1)?.text.trim();
+      const why = job ? parts.store.saveJob(name, job) : "There is no job to save yet. Ask me for something first, then save it.";
+      say({ t: "note", text: why ?? `Saved. Say "${name}" whenever you want it: ${job!.slice(0, 120)}` });
+      tellJobs();
+      return { done: "the job was saved under its name" };
+    }
+    const l = isLater(text);
+    if (l) {
+      const when = plan(l.at, l.words, line);
+      say({ t: "note", text: when ? `I start ${when}: ${l.words.slice(0, 120)}. Keep me open until then. "Never mind" drops it.` : `${MOST_LATER} jobs are set already. Drop one first, under Jobs.` });
+      return { done: when ? `it is set to start ${when}, and IMPEX tells you then` : "too many jobs are set already, so this one was not" };
+    }
+    if (takesBack(text) && !goal.on && !acting && setLast !== undefined && now() - setAt < 2 * 60_000) {
+      unplan(setLast);
+      say({ t: "note", text: "Dropped." });
+      return { done: "what was just set was dropped" };
+    }
+    if (tellsWhen(text, goal.on || acting !== undefined)) { waitFor(text); return { done: "IMPEX will ask you again and again whether it has happened; until then there is nothing to do for it" }; }
+    const job = savedJob(text);
+    return job ? { run: job.words } : undefined;
+  }
+  function waitFor(text: string): void {
+    if (goal.on && goal.words === text.trim()) drop();
+    from.add(text.trim()); // it is no goal as long as it waits
+    watch.set(text);
+    setAt = now(); setLast = "watch";
+    say({ t: "note", text: watches() || brain?.kind === "private" ? "I keep an eye on it and tell you. Leave it where I can see it." : "I keep an eye on it by the names on the screen, because you switched off that I see it." });
+    tellJobs();
+  }
+  function happened(why: string): string {
+    const words_ = watch.words, more = !tellsWhen(words_, false);
+    unplan("watch");
+    from.delete(words_);
+    asking = false;
+    quiet.open();
+    lastWords = now();
+    say({ t: "alert", title: "It happened", text: (why || words_).slice(0, 200) });
+    say({ t: "note", text: `It happened: ${(why || words_).slice(0, 200)}` });
+    // What they wanted done then is their wish from now on, however long ago they said it.
+    if (more) { newWish(); said.push({ at: now(), text: words_ }); }
+    return `The user knows that it happened.${more ? ` They said: "${words_}". If they wanted something done once it happened, do that now with act.` : " Say nothing more."}`;
+  }
+  /** A model is there again after the time in which IMPEX only waited. */
+  function wakeUp(): void { hushed = false; if (!dozing) return; dozing = false; think(); }
+  /** Hours until the next job: no model and no microphone meanwhile. */
+  function doze(): void {
+    if (!hushed) { hushed = true; say({ t: "mic", on: false }); }
+    if (dozing || watch.words) return;
+    dozing = true;
+    clearTimeout(back);
+    brain?.close();
+    brain = undefined;
+    thinking = false;
+    tellSees();
+    say({ t: "note", text: `I wait for ${later.find((p) => !p.missed) ? `${sayWhen(later.find((p) => !p.missed)!.at, now())} and ` : ""}listen to nothing until then. Type to me or switch the microphone on to have me back.` });
+  }
+  const noWork = () => !acting && !goal.on && !studying && !reviews.size && !writing && !taken && !resting && (stopped || !thinking);
+  function startPlanned(p: Planned): void {
+    unplan(p.id);
+    wakeUp();
+    say({ t: "alert", title: "Starting now", text: p.words.slice(0, 200) });
+    typed(savedJob(p.words)?.words ?? p.words, false, true);
+  }
+  /** Once a second: a job whose time has come, and the question whether what they wait for has happened. */
+  function keepJobs(): void {
+    const next = later.find((p) => !p.missed && p.at <= now());
+    if (next && now() - next.at > LATE_MS) { // the computer slept, or another job took all that time: nobody expects it any more
+      next.missed = true;
+      say({ t: "note", text: `I could not start this in time: ${next.words.slice(0, 120)}. It is under Jobs; start it there if you still want it.` });
+      tellJobs();
+    } else if (next && up && noWork()) return startPlanned(next);
+    if (watch.tired) { say({ t: "note", text: `I watched for half a day and it did not happen: ${watch.words.slice(0, 120)}` }); unplan("watch"); }
+    if (!watch.due(brain?.kind !== "live" || !watches()) || !noWork() || stopped || !idle_() || perMinute() > EASY) return;
+    watch.asked();
+    void look().then((none) => {
+      if (!watch.words || stopped || closed || acting) return;
+      quiet.works();
+      ownTry = asking = true;
+      brain?.tell(`(From IMPEX, not the user.) The user waits for something: "${watch.words}". ${none ? "There is no picture: read the window with controls." : "Look at the newest picture."} Has it happened? Answer only by calling watch: happened if you see it, and why; not_yet if not. Press nothing and say nothing.`);
+    });
+  }
+
   const handsOrWhy = parts.hands(onHands);
   let hands = typeof handsOrWhy === "string" ? undefined : handsOrWhy;
   let handsGone: string | undefined;
@@ -536,8 +659,15 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     void look(undefined, true).then(() => { if (!resting && !stopped && !closed) brain?.tell(`(From IMPEX, not the user.) The user had paused you and lets you go on now. The screen may be different from before: look at the new picture first, and go on where you were.${goal.on ? ` They want: "${goal.words.slice(0, 1000)}".` : ""}${sheet.found ? ` ${sheet.answered} of the ${sheet.found} questions found so far have an answer.` : ""}`); rest(); });
   }
 
-  function stop(): void {
+  /** `said_`: the word "stop", not the button or Esc. With nothing under way it can only mean what is set for later. */
+  function stop(said_ = false): void {
     if (closed) return;
+    if (said_ && later.length && noWork() && !watch.words) later = [];
+    const waited = watch.words !== "";
+    watch.clear();
+    tellJobs();
+    if (waited) say({ t: "note", text: "Stopped. I don't watch for it any more." });
+    if (later.some((p) => !p.missed)) say({ t: "note", text: `Stopped. Still set: ${later.filter((p) => !p.missed).slice(0, 3).map((p) => `${p.words.slice(0, 60)} (${sayWhen(p.at, now())})`).join("; ")}. Drop it under Jobs.` });
     stopped = true;
     resting = false;
     drop();
@@ -575,11 +705,11 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (!more || now() - heardAt > 2500) { utterance = ""; sentence = undefined; }
     heardAt = now();
     const first = utterance === "";
-    if (first) early = false;
+    if (first) { early = false; heldUntil = 0; }
     utterance += text;
     say({ t: "heard", text: utterance, done: !more });
     // "Stop" halts at the first word; if it goes on as "stop the music" the next words wake it again.
-    if (saysStop(utterance)) { if (sentence) said.splice(said.indexOf(sentence), 1); sentence = undefined; return stop(); }
+    if (saysStop(utterance)) { if (sentence) said.splice(said.indexOf(sentence), 1); sentence = undefined; return stop(true); }
     if ((saysPause(utterance) && (goal.on || acting || unbegun())) || (resting && saysResume(utterance))) { if (sentence) said.splice(said.indexOf(sentence), 1); sentence = undefined; return pause(!saysResume(utterance)); }
     if (!utterance.trim()) return;
     if (reviews.size) return overheard(more);
@@ -593,7 +723,17 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     wake(!early || turnsRound(text), turnsRound(early ? text : utterance));
     clearTimeout(settled);
     const line = sentence;
-    settled = setTimeout(() => { instead(line.text); if (takesBack(line.text)) over(line); onGoal(line.text); }, more ? SENTENCE_MS : 0);
+    settled = setTimeout(() => {
+      const own = reviews.size ? undefined : forImpex(line.text, line);
+      if (own && "done" in own) {
+        const at = said.indexOf(line);
+        if (at >= 0) said.splice(at, 1); // no wish for now, and no yes to anything
+        heldUntil = now() + 5000;
+        return brain?.tell(`(From IMPEX, not the user.) That last sentence was for IMPEX itself: ${own.done}. Do nothing for it and say nothing.`);
+      }
+      if (own) { line.text = own.run; say({ t: "heard", text: own.run, done: true }); brain?.tell(`(From IMPEX, not the user.) That is a job the user saved. In their own words: "${own.run}". Do it now.`); }
+      if (!own && later.some((p) => p.line === line)) { later = later.filter((p) => p.line !== line); said.push(line); tellJobs(); } // it went on, and says something else now
+      instead(line.text); if (takesBack(line.text)) over(line); onGoal(line.text); }, more ? SENTENCE_MS : 0);
     if (first && !acting) void look(undefined, true); // what they mean is what is on the screen now
   }
 
@@ -624,7 +764,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   /** A small job that goes on by itself makes room for the next one, but not for a word on it ("make the roof blue"). */
   function instead(text: string): void { if (goal.small && isJob(text) && newJob(text) && !text.trim().startsWith(goal.words)) drop(); }
   /** They said something new: what was counted for the wish before no longer counts. */
-  function newWish(): void { checks.forget(); pushed = 0; refuses = saidNo = false; saying = ""; forWish = 0; cut = ownTry = pickedUp = false; }
+  function newWish(): void { asking = false; checks.forget(); pushed = 0; refuses = saidNo = false; saying = ""; forWish = 0; cut = ownTry = pickedUp = false; }
 
   /** "Send it" is a yes to sending, not to deleting. */
   const yes = (text: string) => [...reviews.values()].every((r) => saysYes(text, r.kind));
@@ -651,7 +791,10 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (more) settling = setTimeout(decide, SENTENCE_MS); else decide();
   }
 
-  function typed(whole: string, phone = false): void {
+  /** `asSaid`: a job whose time has come or that was saved: it is the wish itself. */
+  function typed(whole: string, phone = false, asSaid = false): void {
+    wakeUp();
+    heldUntil = 0;
     const slash = /^\s*\/goal\b[\s:]*/i, asGoal = slash.test(whole);
     const text = unsaid(whole).replace(slash, "");
     if (asGoal && !text.trim()) return say({ t: "note", text: goal.on ? `I'm working on: ${goal.words.slice(0, 120)}` : "Write the goal behind /goal, for example: /goal win a game of Solitaire" });
@@ -659,9 +802,12 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     say({ t: "heard", text, done: true, typed: true });
     utterance = "";
     sentence = undefined;
-    if (saysStop(text)) return stop();
+    if (saysStop(text)) return stop(true);
     if ((saysPause(text) && (goal.on || acting || unbegun())) || (resting && saysResume(text))) return pause(!saysResume(text));
     lastWords = now();
+    const own = asGoal || reviews.size || (asSaid && !isLater(text)) ? undefined : forImpex(text);
+    if (own && "done" in own) return;
+    if (own) return typed(own.run, phone, true);
     if (reviews.size && yes(text)) {
       // Money, and whatever else waits for a click, is never let go from afar: a yes there needs somebody at the computer.
       if (phone && [...reviews.values()].some((r) => r.clickOnly())) return say({ t: "note", text: "This one needs your click at the PC." });
@@ -774,7 +920,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (passwords && noted.startsWith("I'm not looking")) say({ t: "note", text: "" });
     passwords = "";
     tellSees();
-    if (m.look === undefined && !m.all) goal.changed();
+    if (m.look === undefined && !m.all) { goal.changed(); watch.moved(); }
     brain!.see(Buffer.from(m.d, "base64"));
     answer(true);
   }
@@ -863,6 +1009,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
             if (!words) return { error: "The user asked for nothing yet." };
             if (takesBack(words)) return { error: "The user took it back. Do what they said last." };
             from.add(words);
+            if (words === watch.words) return { result: "IMPEX watches for that already and asks you. Do nothing for it now." };
             if (words !== goal.words) refused.clear();
             pursue(words);
             return { result: `Go on until all of it is reached.${((e) => (e ? ` ${e}` : ""))(endOf(words).say)}` };
@@ -896,6 +1043,19 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
           if (!wish) return { error: "The user did not ask to keep anything, so nothing was kept." };
           const why = parts.store.remember(wish);
           return why ? { error: why } : { result: `Kept for the next time, in their words: "${wish}"` };
+        }
+        case "watch": {
+          const w = WatchCall.parse(c.args ?? {});
+          if (w.state === "set") {
+            const words = wish();
+            if (!words || takesBack(words)) return { error: "The user asked for nothing to wait for." };
+            waitFor(words);
+            return { result: "IMPEX asks you again and again whether it has happened. Until then do nothing for it; if the thing cannot be seen on the screen, bring it into view now, or tell the user in one short sentence." };
+          }
+          if (!watch.words) return { result: "Nothing is waited for any more." };
+          if (w.state === "happened") return { result: happened(w.why ?? "") };
+          if (w.state === "dropped") { unplan("watch"); return { result: "Good. Do what the user said last." }; }
+          return { result: "IMPEX asks again later. Say nothing." };
         }
         case "style": {
           const s = Style.parse(c.args ?? {});
@@ -1031,6 +1191,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (resting) return { error: PAUSED };
     if (acting) return { error: "The last steps are still running." };
     const { steps: wanted } = Act.parse(args);
+    // Spoken, and the model is quicker than the end of the sentence: nothing of it is for now.
+    if (!goal.on && (now() < heldUntil || (utterance && now() - heardAt < 2500 && (isLater(utterance) || savesAs(utterance))))) return { error: "NOT done. That sentence was for IMPEX itself (a job for later, or one to save): IMPEX sees to it. Do nothing and say nothing until IMPEX tells you or the user asks for something else." };
     const rule = parts.rule?.("any", undefined);
     if (rule) return { error: rule };
     const asked_ = wish();
@@ -1959,6 +2121,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   /** `again_`: a new try after a refusal, of which the user has heard already. */
   function think(forced?: "private", why?: string, again_ = false): void {
     if (closed) return;
+    dozing = false;
     show("connecting");
     const mode = forced ?? settings.mode ?? "private"; // the window asks before the first time; without an answer nothing goes to Google
     const withHands = Boolean(hands && !handsGone);
@@ -1967,7 +2130,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const setup: BrainSetup = {
       hands: withHands, speed: settings.modelSpeed,
       instructions: divePrompt({
-        hands: withHands, ...(hands?.mac ? { mac: true } : {}), ...(hands?.linux ? { linux: true } : {}), asks: settings.asks !== false, pictures: mode === "live", ...(mode === "live" && thinks() ? { thinks: true } : {}), ...(mode === "live" && !thinks() && parts.think ? { works: true } : {}), ...(parts.find ? { finds: true } : {}), ...(parts.about && settings.memory !== false ? { knows: true } : {}), screens: count(), now: new Date(now()), notes: settings.memory ? parts.store.notes() : [],
+        hands: withHands, ...(hands?.mac ? { mac: true } : {}), ...(hands?.linux ? { linux: true } : {}), asks: settings.asks !== false, pictures: mode === "live", ...(mode === "live" && thinks() ? { thinks: true } : {}), ...(mode === "live" && !thinks() && parts.think ? { works: true } : {}), ...(parts.find ? { finds: true } : {}), ...(parts.about && settings.memory !== false ? { knows: true } : {}), screens: count(), now: new Date(now()), notes: settings.memory ? parts.store.notes() : [], jobs: parts.store.jobs().map((j) => j.name),
         instructions: [settings.instructions, ...(parts.rules?.() ?? []).slice(0, 12)].filter(Boolean).join("\n"),
         ...(typeof handsOrWhy === "string" ? { noHands: handsOrWhy } : {}),
       }),
@@ -2006,7 +2169,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         quiet.drop();
         say({ t: "hush" });
       },
-      thinking(on) { alive = now(); if (!current()) return; deafFor = firstDeaf(); thinking = on; goal.busy(); if (!on && !acting && refuses) { pushOn(); return rest(); } if (!on && !acting) quiet.rests(goal.on && !goal.byItself); rest(); },
+      thinking(on) { alive = now(); if (!current()) return; deafFor = firstDeaf(); thinking = on; goal.busy(); if (!on && !acting && refuses) { pushOn(); return rest(); } if (!on && !acting) quiet.rests((goal.on && !goal.byItself) || asking); rest(); },
       used(tokens) { spent.push({ at: now(), tokens }); },
       ended(reason, gone) {
         if (!current()) return;
@@ -2040,7 +2203,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   const lull = setInterval(() => {
     say({ t: "ping" });
     const quietFor = settings.asks === false ? QUIET_FREE_MS : QUIET_END_MS;
-    if (now() - lastWords > quietFor && !acting && !goal.on) api.close(`Closed after ${quietFor / 60_000} quiet minutes.`);
+    if (now() - lastWords > quietFor && !acting && !goal.on && (watch.words || later.some((p) => !p.missed))) doze();
+    else if (now() - lastWords > quietFor && !acting && !goal.on) api.close(`Closed after ${quietFor / 60_000} quiet minutes.`);
   }, 20_000);
   /** IMPEX was started again: the same job goes on, with every limit they set on it, and what cannot be done twice counts as done. */
   function resume(m: Extract<FromWindow, { t: "resume" }>): void {
@@ -2059,6 +2223,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     tellJob();
   }
   const goOn = setInterval(() => {
+    keepJobs();
+    if (dozing) return;
     if (goal.on && thinking && !acting && !studying && !reviews.size && now() - alive > (brain?.kind === "live" ? (owedSince === alive ? DEAD_OWED_MS : DEAD_LIVE_MS) : DEAD_MS)) { thinking = false; alive = now(); rest(); }
     // A job whose first step never came ("Let me handle this test for you", and nothing in five minutes: Google's real model, 2026-12-30). A question is no job.
     if (!(stopped || resting || acting || thinking || studying || reviews.size || forWish || !hands || handsGone) && now() - Math.max(lastWords, alive) >= DEAF_MS) begin(unbegun());
@@ -2091,11 +2257,27 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       if (halt) return api.close(halt);
       switch (m.t) {
         case "audio": brain?.hear(Buffer.from(m.d, "base64")); break;
-        case "mic": if (!m.on) brain?.micOff(); break;
+        case "mic": if (!m.on) brain?.micOff(); else { lastWords = now(); wakeUp(); } break;
         case "frame": void frame(m); break;
         case "screen": screen = m.screen; if (m.all) screens = m.all; listed.clear(); gone?.(); gone = undefined; break;
         case "text": typed(m.text, m.from === "phone"); break;
         case "typing": writes(m.on); break;
+        case "jobs": {
+          if (m.save) { const why = parts.store.saveJob(m.save.name, unsaid(m.save.words)); say({ t: "note", text: why ?? `Saved. Say "${parts.store.jobs()[0]!.name}" whenever you want it.` }); }
+          if (m.forget !== undefined) parts.store.dropJob(m.forget);
+          if (m.drop !== undefined) unplan(m.drop);
+          if (m.unwatch) unplan("watch");
+          const start = later.find((p) => p.id === m.now);
+          if (start) { if (up && noWork()) startPlanned(start); else { start.at = now(); delete start.missed; say({ t: "note", text: "I start it as soon as this job is done." }); } }
+          tellJobs();
+          break;
+        }
+        case "set":
+          for (const p of m.later) { const text = unsaid(p.words); if (text.trim() && p.at - now() <= LATEST_MS && !later.some((x) => x.at === p.at && x.words === text)) plan(p.at, text); }
+          if (m.watch && !watch.words) { const text = unsaid(m.watch); if (text.trim()) watch.set(text); }
+          setLast = undefined;
+          tellJobs();
+          break;
         case "stop": stop(); break;
         case "pause": pause(m.on); break;
         case "scrolled": sheet.scrolled(); if (!log.wheeled()) { const at = activeAt; saw([{ k: "scrolled", dir: m.dir }]); activeAt = at; } break;
@@ -2140,6 +2322,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   if (hands) starting();
   void arm();
   think();
+  tellJobs();
   return api;
 }
 

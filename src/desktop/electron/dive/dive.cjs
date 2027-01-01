@@ -37,6 +37,7 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
   let silentSince = 0, talkingSince = 0; // no answer from IMPEX, or a session with it
   let ready = false; // the bar's page listens
   let job = null; // the long job that runs, for an IMPEX that is started again in the middle of it
+  let set = null; // jobs for later and what is waited for, for the same IMPEX (ADR-0540)
   let awake = -1; // while it runs, Windows neither sleeps nor locks by itself
   let phone = null; // tells the owner's phone what goes on, while it shows this screen (ADR-0457)
   const code = randomBytes(32).toString("hex");
@@ -158,6 +159,10 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
 
   function works(on) {
     job = on;
+    stayAwake();
+  }
+  function stayAwake() {
+    const on = Boolean(job || (link && set));
     if (on && awake < 0) awake = powerSaveBlocker.start("prevent-display-sleep");
     if (!on && awake >= 0) { powerSaveBlocker.stop(awake); awake = -1; }
   }
@@ -236,8 +241,15 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
     switch (m.t) {
       case "cover": return;
       case "happened": if (m.click) follow(); break;
-      case "open": talkingSince = Date.now(); use(m.settings); if (phone) link.send({ t: "phone", on: true }); if (hidden) link.send({ t: "hidden", on: true }); if (job) link.send({ ...job, t: "resume" }); break;
+      case "open": talkingSince = Date.now(); use(m.settings); if (phone) link.send({ t: "phone", on: true }); if (hidden) link.send({ t: "hidden", on: true }); if (job) link.send({ ...job, t: "resume" }); if (set) link.send({ ...set, t: "set" }); break;
       case "job": return works(m.words ? m : null);
+      case "jobs": {
+        const later = m.later.filter((p) => !p.missed).map((p) => ({ at: p.at, words: p.words }));
+        set = later.length || m.watch ? { later, ...(m.watch ? { watch: m.watch } : {}) } : null;
+        stayAwake();
+        break;
+      }
+      case "alert": tell(m.title, m.text); break;
       case "settings": use(m.settings); break;
       case "mode": live = m.mode === "live"; void watchScreen(); break;
       case "allowed": // macOS tells a program that runs already only sometimes
@@ -254,6 +266,7 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
       case "acted": if (!m.taken) acted(); break; // they have the keyboard: the rest of what they type must not land here
       case "hush": toGlass({ t: "clear" }); break;
     }
+    if (phone && m.t === "alert") m = { ...m, quiet: true };
     toBar(phone && m.settings ? { ...m, settings: { ...m.settings, mic: false } } : m);
   }
 
@@ -340,6 +353,7 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
     b.webContents.on("render-process-gone", close);
   }
   function close() {
+    set = null;
     works(null);
     clearInterval(mouseTimer);
     if (hideHeld) globalShortcut.unregister(hideKeys);
@@ -404,7 +418,7 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
       case "busy": busy = Boolean(m.on); break;
       case "mic": if (phone) { if (m.on) toBar({ t: "mic", on: false }); } else link?.send(m); break;
       case "stop": works(null); link?.send(m); break;
-      case "review": case "typing": case "pause": link?.send(m); break;
+      case "review": case "typing": case "pause": case "jobs": link?.send(m); break;
       case "settings": change(m.change); break;
       case "forget": void ask("/v1/dive/forget", {}); break;
       case "key-page": void keyStep.page(); break;
