@@ -16,6 +16,13 @@ Format:
 - Not verified / assumed: <anything not checked>
 - Open: <what the next agent or the owner should do>
 ```
+## 2027-01-01: Coding jobs without a limit on how many, side by side, each until it is done (Claude Code, branch claude/project-thread-1nb9te; ADR-0543, E-3050..E-3053)
+- Changed: `src/goals/` (`tools.ts` no cap on his own goals, `full.ts` `isCodingJob`, new `side-by-side.ts`, `worker.ts`), `src/manage.ts`, `src/cli/agent-runner.ts`, `IMPEX_GOAL_CONCURRENCY` 0 = by memory, one line in `CODING_PROMPT`.
+- Verified: `coding-jobs-adr0543.test.ts` (its E-3050 and E-3051 tests fail without the change), the goal, mission, settings and prompt tests, typecheck; scripted models only. Independent review by a second Claude: its findings on turns, places and coding words are fixed.
+- Not verified: a real model, his PC, how much time the fuller rounds save; the whole `npm run check` ran on GitHub only.
+- Open: asking a second free model when the first is slow (ADR-0543, "Not done"); `edit_code`'s description still says one edit at a time.
+- Release (PR 557, branch claude/project-thread-cyu8p1): joined with main f4cb529d without a conflict; outside `docs/` and `deploy/` the join equals 2a1cd5b1 byte for byte, typecheck clean here. On the PC's checkout with this merge, on GitHub's green `check` of 2a1cd5b1 and the review's yes; the server's owner agent and the download follow with a release that names a commit of main once main's own `check` and Windows runs are green on it. Seen before: PR 556 merged 20:09 UTC (f4cb529d), the PC moved 20:11 UTC (health 200 after 19 s); PR 553's line move live 19:58 UTC, the owner's agent 19:51 UTC, no restart, no error line.
+
 ## 2027-01-01: Dive's setting "Humanized text sounds like" is gone (Claude Code, branch claude/project-thread-gfcewf; E-2695)
 - Changed: taken out of `bar.html`, `src/dive/{store,human,session}.ts`, `src/humanize/humanize.ts` (the 10th grade style and its typos), `src/app.ts`, with their tests. "Only humanized text" stays and writes in the plain voice.
 - Verified: typecheck; Dive's store, human, session and window tests, humanizer and notes tests (pretend models). A choice saved earlier is dropped and costs no other setting.
@@ -171,10 +178,4 @@ Format:
 - Verified: `accounts-go-on.test.ts` 6 pass, `accounts-go-on-review.test.ts` 18 pass (all 18 fail on 8fda9296): the whole app, window and chat, with a pretend Google and a scripted model. The note alone with three free text models: right first call in 26 of 26 tries.
 - Not verified / assumed: a real Google account whose sign-in really ended; a real model inside the whole loop; Windows, a phone. Hosted connections do not take part: nothing says that their sign-in ended.
 - Open: other providers by their own APIs need an app registered by the owner at each; the real-account tests A to H wait for his three steps at Google.
-
-## 2026-12-31: Dive's lessons from the screen go into the shared knowledge store (Claude Code, branch claude/project-thread-0jrop3; E-2844)
-- Changed: `src/dive/session.ts` (optional part `found`, called after `learn` with `worked` was kept), `src/knowledge/shared.ts` (a note without a try; the teacher reads any note with steps), wiring in `src/app.ts`.
-- Verified: `dive-session.test.ts`, `knowledge.test.ts`, all `dive*.test.ts` (fake brain, no network). Release 6f38d0b6 (PRs 457, 464, 465) is on the owner's PC as main 5e5af6aa since 11:08Z: health 200, `learn_video` read a real MIT OpenCourseWare lecture and a TED talk there.
-- Not verified / assumed: Dive's live model on a real screen keeping a lesson and IMPEX finding it; that needs the owner's window.
-- Open: E-2840 (YouTube gives no transcript). No search by meaning.
 
