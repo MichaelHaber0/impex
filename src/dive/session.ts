@@ -988,7 +988,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const mine = (studying = new AbortController()), from_ = now();
     let how = "";
     let fromAhead = false;
-    try { const known = await aheadFor(questions, mine.signal); fromAhead = known !== undefined; how = known ?? await parts.think(questions, mine.signal); } catch (e) { parts.logger.warn("dive_think_failed", { detail: parts.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) }); }
+    // Stop does not wait for a model that is slow to let go.
+    try { const known = await aheadFor(questions, mine.signal); fromAhead = known !== undefined; how = known ?? await Promise.race([parts.think(questions, mine.signal), endOf_(mine.signal).then(() => "")]); } catch (e) { parts.logger.warn("dive_think_failed", { detail: parts.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) }); }
     finally { if (studying === mine) studying = undefined; goal.busy(); }
     parts.logger.info("dive_think", { questions: questions.length, seconds: Math.round((now() - from_) / 1000), ok: how !== "", ...(fromAhead ? { ahead: true } : {}) });
     if (stopped || closed) return { error: "The user pressed Stop. Do nothing and say nothing until they ask for something new." };
@@ -1117,11 +1118,18 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   interface So_ { asked: string; choices: Map<string, string>; chosen: string | undefined; /** Its fields have names of their own. */ ids: boolean; /** One answer out of several (radio buttons). */ one: boolean;
     /** Boxes to tick, several can be right: the ones that are ticked, as last seen whole. */ many: boolean; ticked?: string[]; /** Fields to write in. */ written: boolean; /** What Dive wrote into its field. */ typed?: string }
   /** What a question is known by from one look to the next: its fields' own names, or its words without numbers (a clock above it counts down) and its choices. */
-  const keyOf = (q: So_): string => (q.ids ? `id ${[...q.choices.keys()].sort().join("\n")}` : `${q.asked.replace(/\d+/g, "")}\n${[...q.choices.values()].sort().join("\n")}`);
+  const keyOf = (q: So_): string => (q.ids ? `id ${[...q.choices.keys()].sort().join("\n")}\n${steady(q.asked)}` : `${q.asked.replace(/\d+/g, "")}\n${[...q.choices.values()].sort().join("\n")}`);
+  /** The words of a question without what runs by itself (a clock beside it). */
+  const steady = (asked: string): string => asked.replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+  /**
+   * Whether these are the words of the same question: the same, or more or less of them (a question that was cut off at the edge). A quiz
+   * can show one question after the other in the same fields with the same choices ("True", "False"): other words are another question.
+   */
+  const sameAsked = (a: string, b: string): boolean => { const x = steady(a), y = steady(b); return !x || !y || x.includes(y) || y.includes(x); };
   const answersSo = new Set<So_>(), soOf = new Map<string, So_>();
   function remember(g: readonly Listed[], asked: string): So_ {
     const key = (c: Listed) => c.id ?? `${asked}|${c.name}`;
-    let one = g.map((c) => soOf.get(key(c))).find((x) => x && g.every((c) => (x.choices.get(key(c)) ?? c.name) === c.name));
+    let one = g.map((c) => soOf.get(key(c))).find((x) => x && sameAsked(x.asked, asked) && g.every((c) => (x.choices.get(key(c)) ?? c.name) === c.name));
     if (!one) answersSo.add(one = { asked, choices: new Map(), chosen: undefined, ids: g.every((c) => c.id !== undefined), one: g.every((c) => c.type === "RadioButton"), many: g.length > 1 && g.every((c) => c.type === "CheckBox"), written: g.every((c) => c.type === "Edit") }); // also when a page uses its fields again for another question
     if (asked.length > one.asked.length) one.asked = asked;
     for (const c of g) { one.choices.set(key(c), c.name); soOf.set(key(c), one); }
@@ -1203,8 +1211,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   const ahead = new Map<So_, { key: string; said: SaidAhead | undefined }>(), aheadRuns = new Map<So_, { key: string; run: Promise<void> }>();
   let aheadStop: AbortController | undefined, aheadGoing = 0;
   const AHEAD_AT_ONCE = 8, AHEAD_RUNS = 2;
-  /** Its choices as they were when it was asked: a question that was cut off by the edge has more of them later, and is asked anew. */
-  const keyNow = (q: So_): string => [...q.choices.values()].join("\n");
+  /** Its words and choices as they were when it was asked: a question that was cut off by the edge has more of them later, and is asked anew. */
+  const keyNow = (q: So_): string => [steady(q.asked), ...q.choices.values()].join("\n");
   const askable = (q: So_): boolean => /\p{L}|\d/u.test(q.asked) && (q.one || q.many ? q.choices.size > 1 && q.choices.size <= 8 && [...q.choices.values()].every((c) => c.trim() !== "") : q.written && q.choices.size === 1);
   function aheadSoon(qs: readonly So_[]): void {
     if (!seconds_() || stopped || closed || resting || now() < checkRests || aheadGoing >= AHEAD_RUNS) return;
@@ -1409,6 +1417,13 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
    * picture only when neither knows it. `why`: nothing is pressed.
    */
   async function aimAt(step: Step): Promise<Aim | { why: string } | undefined> {
+    fromKept = false;
+    const aim = await aimBy(step);
+    // Found in a list that was not read for this step: what lies at its place has to carry this very name, or nothing is pressed.
+    return aim && "at" in aim && fromKept ? { ...aim, kept: true } : aim;
+  }
+  let fromKept = false;
+  async function aimBy(step: Step): Promise<Aim | { why: string } | undefined> {
     if (!hands || handsGone || ofGame()) return undefined;
     const old = step.control === undefined ? undefined : listed.get(step.control), target = step.target?.trim() ?? "";
     if (step.control !== undefined && !old) return undefined; // steps.ts says so
@@ -1416,8 +1431,12 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (!raw || (!old && !target)) return undefined;
     const app = slowIn ? (await hands.front().catch(() => undefined))?.app ?? "" : "";
     if (slowIn && slowIn === app && !asksForAnswers()) return undefined;
-    const kept = afterList && now() - afterList.at <= LIST_YOUNG_MS ? afterList.got : undefined;
+    // The list of the look after the last answer is taken again (E-3000) only for something whose name stands once in it: a page can move
+    // right after that look (an explanation opens under the answer), and then the next question's "2" lies where this one's was.
+    const young = afterList && now() - afterList.at <= LIST_YOUNG_MS ? afterList.got : undefined, aimed = old?.name ?? target;
+    const kept = young && young.items.filter((c) => sameName(c.name, aimed)).length === 1 ? young : undefined;
     afterList = undefined;
+    fromKept = Boolean(kept);
     const from_ = now(), got = kept ?? await readList(1500), items = got?.items ?? [];
     slowIn = got && now() - from_ < 700 ? "" : got?.front.app ?? app;
     if (got) showSight(items, got.front);

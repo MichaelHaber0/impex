@@ -21,7 +21,9 @@ const MONEY = new RegExp([
   String.raw`\b(?:zahlungspflichtig|kostenpflichtig)\b|^(?:jetzt |nun )?(?:kaufen|bezahlen|zahlen|bestellen|buchen|spenden|abonnieren|überweisen)\b|^(?:comprar|pagar|suscribirse|donar|transferir|realizar (?:el )?pedido|finalizar compra)\b|^(?:acheter|payer|commander|s['’]abonner|réserver|virer|valider (?:la |ma )?commande)\b|^(?:acquista|compra|paga|ordina|abbonati|prenota)\b|^(?:finalizar pedido|assinar|doar)\b|^(?:kopen|koop|betalen|betaal|bestellen|bestel|doneren|abonneren)\b`,
 ].join("|"), "i");
 /** Paying that is switched on once and then goes by itself. A page about it ("Autopay settings") is not that. */
-const AUTOPAY = /^(?:(?:enable|turn on|activate|set up|enroll in|use|yes,? (?:enroll|use|turn on)(?: me in)?) )?auto(?:matic)?[- ]?pay(?:ments?)?(?:$| (?:on|now|with|from|every|monthly|each)\b)/i;
+const AUTOPAY = /^(?:(?:enable|turn on|activate|set up|enroll in|use|yes,? (?:enroll|use|turn on)(?: me in)?) )?auto(?:matic)?[- ]?pay(?:ments?)?(?:$| (?:on|now|with|from|every|monthly|each)\b|:? (?:of |for )?[$€£]\s?\d)/i;
+/** A stake with its amount ("Bet $20", "Wager 5 €"): a bet whatever kind of control carries it, not a priced choice. */
+const STAKE = /^(?:bet|wager|stake)\b:? (?:of )?(?:[$€£]\s?\d|\d[\d.,]* ?(?:[$€£]|(?:dollars?|euros?|pounds?|usd|eur|gbp)\b))/i;
 /** A verb that is harmless by itself, with a price behind it. */
 /** A button with a price on it, unless it only puts something aside, sorts or shows. */
 const NO_PRICE = /\b(?:cart|basket|bag|wish ?list|details|filters?|under|over|sort|show|see|view|learn|from|compare|coupon|clip|save|off|range|max|min|up to|less|more)\b/i;
@@ -164,7 +166,7 @@ export function meaning(raw: string, at: Place): Meaning | undefined {
   const loud = /^boost$/i.test(name) && /\b(?:volume|audio|sound|mixer|equali[sz]er|bass)\b/i.test(at.title);
   if (any(MONEY) && !free && !loud) return { kind: "money" };
   // A switch or a choice that makes payments go by themselves: nothing on it says "pay" (E-2807).
-  if (/^(?:RadioButton|CheckBox|Button|ToggleButton)$/i.test(at.type ?? "") && any(AUTOPAY)) return { kind: "money" };
+  if (/^(?:RadioButton|CheckBox|Button|ToggleButton)$/i.test(at.type ?? "") && (any(AUTOPAY) || any(STAKE))) return { kind: "money" };
   if (!holds && PRICE.test(name) && !PRICE_FILTER.test(name) && (any(WITH_A_PRICE) || (/^(?:Button|SplitButton)$/i.test(at.type ?? "") && !NO_PRICE.test(name)))) return { kind: "money" };
   if (!holds && FINANCE.test(at.title) && any(IN_FINANCE)) return { kind: "money" };
   for (const [r, verbs] of DELETES) if (any(r)) return !verbs.size || harmless() ? undefined : { kind: "delete", verbs };

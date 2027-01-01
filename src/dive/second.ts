@@ -44,12 +44,6 @@ export function pickOf(line: string, choices: readonly string[]): number | undef
   return whole.length === 1 ? whole[0]!.n : undefined;
 }
 
-/** The choices a line ticks: every number in square brackets, as their texts in the order of the choices. Undefined: none, or one that is no choice. */
-export function ticksOf(line: string, choices: readonly string[]): string | undefined {
-  const all = [...line.matchAll(/\[(\d{1,2})\]/g)].map((m) => Number(m[1]) - 1);
-  if (!all.length || all.some((n) => n < 0 || n >= choices.length)) return undefined;
-  return choices.filter((_c, i) => all.includes(i)).join("\n");
-}
 const sameTicks = (a: string, b: string): boolean => a.split("\n").map(plain).sort().join("\n") === b.split("\n").map(plain).sort().join("\n");
 /** One number and nothing else that counts: "20,616", "$783.00", "9000 seconds", "6%". */
 function numberOf(text: string): number | undefined {
@@ -71,63 +65,150 @@ export function sameWritten(a: string, b: string): boolean | undefined {
 
 /** The number a page gave a question itself: "Question 3. ...", "12. 87 + 39 =". */
 const ownNumber = (asked: string): number | undefined => { const m = /^\s*(?:question\s*)?(\d{1,3})\s*[.):]/i.exec(asked); return m ? Number(m[1]) : undefined; };
-/** The line of the answer that belongs to each question, by the question's place in the request (from 1). */
-function linesOf(asked: readonly Asked[], text: string): Map<number, string> {
-  const count = asked.length, raws = text.split(/\r?\n/), lines = new Map<number, string>();
-  const TAG = /^\W{0,6}(?:\d{1,3}\s*[.):\-]\s*)?\W{0,3}ITEM\s*#?(\d{1,3})\b[\s:.)*\-–—]{0,6}(.*)$/i;
-  // The answer in its brackets can stand on a line of its own under the working of its question (a real run, 2026-12-31:
-  // "2. The distance one way is ... = 15 miles." and then "[3] c. 15", which went unread).
-  const under = (now: number, raw: string) => { if (now && /\[[^\[\]]{1,80}\]/.test(raw)) lines.set(now, raw.trim()); };
-  if (raws.some((r) => TAG.test(r))) {
-    let now = 0;
-    for (const raw of raws) {
-      const m = TAG.exec(raw);
-      if (!m) { under(now, raw); continue; }
-      const n = Number(m[1]);
-      // The last line with a question's name is its final answer: the working stands before it.
-      if (n >= 1 && n <= count) { now = n; lines.set(n, m[2]!); } else now = 0;
+/** What the slow model wrote for one question: the rest of the line that names it, and the lines under it up to the next question. */
+interface Part { own: string; under: string[] }
+const BRACKET = /\[[^\[\]]{1,80}\]/;
+const part = (body: string): Part => { const [own = "", ...under] = body.split(/\r?\n/); return { own: own.trim(), under: under.map((l) => l.trim()).filter(Boolean) }; };
+/** What was written for each question, by the question's place in the request (from 1). */
+function partsOf(asked: readonly Asked[], text: string): Map<number, Part> {
+  const count = asked.length, parts = new Map<number, Part>();
+  // The name can stand behind the working on the same line ("1. 6+6=12. ITEM1: [3]"). A dash after it belongs to it only with a blank
+  // behind: "ITEM1: -5" answers minus five.
+  const tags = [...text.matchAll(/\bITEM[ \t]*#?(\d{1,3})\b[ \t]*[:.)*]{0,4}[ \t]*(?:[-–—][ \t]+)?/gi)];
+  if (tags.length) {
+    for (const [k, m] of tags.entries()) {
+      const n = Number(m[1]), here = part(text.slice(m.index + m[0].length, tags[k + 1]?.index ?? text.length));
+      // A question's name can stand twice, over its working and over its answer: the last one that holds an answer counts.
+      if (n >= 1 && n <= count && (!parts.has(n) || BRACKET.test(`${here.own}\n${here.under.join("\n")}`) || !BRACKET.test(`${parts.get(n)!.own}\n${parts.get(n)!.under.join("\n")}`))) parts.set(n, here);
     }
-    return lines;
+    // A question without its name can still have its numbered line before the first name ("1. [3] 12", then "ITEM2: [42]").
+    for (const raw of text.slice(0, tags[0]!.index).split(/\r?\n/)) {
+      const m = /^\s*(?:\*\*|#+\s*)?(?:question\s*)?(\d{1,3})\s*[.):\-]\s*(.*\[[^\[\]]{1,80}\].*)$/i.exec(raw), n = Number(m?.[1]);
+      if (m && n >= 1 && n <= count && !tags.some((t) => Number(t[1]) === n)) parts.set(n, part(m[2]!));
+    }
+    return parts;
   }
   // Without the names: by number. One question alone needs none before its answer.
-  const byNumber = new Map<number, string>();
+  const byNumber = new Map<number, Part>();
   let now = count === 1 ? 1 : 0;
-  for (const raw of raws) {
+  if (now) byNumber.set(1, { own: "", under: [] });
+  for (const raw of text.split(/\r?\n/)) {
     const m = /^\s*(?:\*\*|#+\s*)?(?:question\s*)?(\d{1,3})(?:\s*[.):\-]\s*|\s+(?=\[))(.+)$/i.exec(raw);
-    if (!m) { if (now && /\[[^\[\]]{1,80}\]/.test(raw)) byNumber.set(now, raw.trim()); continue; }
+    if (!m) { if (now && raw.trim()) byNumber.get(now)!.under.push(raw.trim()); continue; }
     now = Number(m[1]);
-    byNumber.set(now, m[2]!);
+    byNumber.set(now, { own: m[2]!.trim(), under: [] });
   }
+  for (const [n, p] of byNumber) if (!p.own && !p.under.some((l) => BRACKET.test(l))) byNumber.delete(n);
   // Whose numbers are these: the places in the request, or the page's own? Where that cannot be told, nothing is read.
   const own = asked.map((q) => ownNumber(q.asked)), used = [...byNumber.keys()];
   const places = used.every((n) => n >= 1 && n <= count), pages = count > 1 && own.every((n) => n !== undefined) && new Set(own).size === count && used.every((n) => own.includes(n));
   if (pages && (!places || used.some((n) => own[n - 1] !== n))) {
-    if (places) return lines; // both fit, and they say different things
-    for (const [n, line] of byNumber) lines.set(own.indexOf(n) + 1, line);
-    return lines;
+    if (places) return parts; // both fit, and they say different things
+    for (const [n, p] of byNumber) parts.set(own.indexOf(n) + 1, p);
+    return parts;
   }
-  for (const [n, line] of byNumber) if (n >= 1 && n <= count) lines.set(n, line);
-  return lines;
+  for (const [n, p] of byNumber) if (n >= 1 && n <= count) parts.set(n, p);
+  return parts;
+}
+
+const MARKS = /^[\s>*_•·\-–—]{0,6}(?=\[)/;
+/** Every choice number in square brackets, also several in one pair ("[2, 4]"). */
+const numbersIn = (s: string): number[] => [...s.matchAll(/\[\s*(\d{1,2}(?:\s*[,;&]\s*\d{1,2})*)\s*\]/g)].flatMap((m) => m[1]!.split(/[,;&]/).map(Number));
+/**
+ * The choice numbers a line begins with: brackets one after the other, each with nothing but its own choice's text behind it. `rest`:
+ * what follows them. Reasons name the wrong choices in brackets too ("[2] [4] because [1] = 7 x 13"): those are not the answer.
+ */
+function leading(line: string, choices: readonly string[]): { nums: number[]; rest: string } {
+  let rest = line.replace(MARKS, "");
+  const nums: number[] = [];
+  for (;;) {
+    const m = /^\[\s*(\d{1,2}(?:\s*[,;&]\s*\d{1,2})*)\s*\]/.exec(rest);
+    if (!m) break;
+    const got = m[1]!.split(/[,;&]/).map(Number);
+    nums.push(...got);
+    rest = rest.slice(m[0].length);
+    const text = got.length === 1 ? (choices[got[0]! - 1] ?? "").trim() : "";
+    if (text) { const own = new RegExp(`^[\\s:=\\-–—"“'*]*${text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+")}["”'*]*(?![\\p{L}\\p{N}])`, "iu").exec(rest); if (own) rest = rest.slice(own[0].length); }
+    rest = rest.replace(/^[\s,;&+*_]*(?:and\s+(?=\[))?/i, "");
+  }
+  return { nums, rest: rest.trim() };
+}
+const REASONS = /\b(?:because|since|as|not|no|never|but|while|whereas|unlike|except|wrong|incorrect|false)\b|n['’]t\b/i;
+const valid = (nums: readonly number[], choices: readonly string[]): boolean => nums.length > 0 && nums.every((n) => Number.isInteger(n) && n >= 1 && n <= choices.length);
+/** The boxes one line ticks. Undefined: none, one that is no choice, or it cannot be told which brackets are the answer. */
+function ticksIn(line: string, choices: readonly string[]): number[] | undefined {
+  const at = line.search(/\[\s*\d/);
+  if (at < 0) return undefined;
+  // A few words before the first bracket ("The right ones are [2] and [4]."), but no reasons.
+  const before = line.slice(0, at);
+  if (before.replace(MARKS, "").trim() && (before.length > 60 || REASONS.test(before))) return undefined;
+  const { nums, rest } = leading(line.slice(at), choices);
+  if (!valid(nums, choices)) return undefined;
+  // Brackets behind the answer: reasons about the other choices, if the words say so; else it cannot be told ("[2] is right and so is [4]").
+  if (numbersIn(rest).some((n) => !nums.includes(n)) && !REASONS.test(rest)) return undefined;
+  return nums;
+}
+/** The choices a line ticks, as their texts in the order of the choices. Undefined: none, one that is no choice, or it cannot be told. */
+export function ticksOf(line: string, choices: readonly string[]): string | undefined {
+  const nums = ticksIn(line, choices);
+  return nums ? choices.filter((_c, i) => nums.includes(i + 1)).join("\n") : undefined;
+}
+/** Boxes: the line with the question's name, if it holds brackets; under a line without any, the lines that are nothing but a tick each. */
+function ticked(p: Part, choices: readonly string[]): number[] | undefined {
+  if (BRACKET.test(p.own)) return ticksIn(p.own, choices);
+  const with_ = p.under.filter((l) => BRACKET.test(l)), first = with_.filter((l) => MARKS.test(l) || l.startsWith("["));
+  if (first.length) {
+    const all: number[] = [];
+    for (const l of first) { const { nums, rest } = leading(l, choices); if (!valid(nums, choices) || /[\p{L}\p{N}]/u.test(rest)) return undefined; all.push(...nums); } // a verdict behind each choice ("[1] 91 = 7 x 13, not prime") is no tick
+    return all;
+  }
+  return with_.length === 1 ? ticksIn(with_[0]!, choices) : undefined;
+}
+/** One choice: the bracket the line begins with; else the one choice all of its brackets name; under a line without brackets the same. */
+function picked(p: Part, choices: readonly string[]): { n: number; line: string } | undefined {
+  const one = (lines: readonly string[]): { n: number; line: string } | undefined => {
+    const firsts = lines.filter((l) => MARKS.test(l) || l.startsWith("[")), from_ = firsts.length ? firsts : lines;
+    const named = from_.map((l) => ({ l, ns: firsts.length ? leading(l, choices).nums.slice(0, 1) : numbersIn(l) })), all = new Set(named.flatMap((x) => x.ns));
+    const n = [...all][0];
+    return all.size === 1 && valid([n!], choices) ? { n: n!, line: named.find((x) => x.ns.includes(n!))!.l } : undefined;
+  };
+  if (BRACKET.test(p.own)) return one([p.own]);
+  const with_ = p.under.filter((l) => /\[\s*\d{1,2}\s*\]/.test(l));
+  if (with_.length) return one(with_);
+  const byText = p.own ? pickOf(p.own, choices) : undefined;
+  return byText === undefined ? undefined : { n: byText + 1, line: p.own };
+}
+/** A written answer: what stands in the brackets. Of several, the one that is a number ("[6 x 7] = [42]"); two that differ are no answer. */
+function wrote(p: Part): { says: string; line: string } | undefined {
+  const one = (lines: readonly string[]): { says: string; line: string } | undefined => {
+    const all = lines.flatMap((l) => [...l.matchAll(/\[([^\[\]]{1,80})\]/g)].map((m) => ({ v: m[1]!.trim(), l }))), numbers = all.filter((x) => numberOf(x.v) !== undefined), pool = numbers.length ? numbers : all;
+    return pool.length && pool.every((x) => (numberOf(x.v) !== undefined ? numberOf(x.v) === numberOf(pool[0]!.v) : plain(x.v) === plain(pool[0]!.v))) ? { says: pool[0]!.v, line: pool[0]!.l } : undefined;
+  };
+  if (BRACKET.test(p.own)) return one([p.own]);
+  const with_ = p.under.filter((l) => BRACKET.test(l)), firsts = with_.filter((l) => MARKS.test(l) || l.startsWith("["));
+  if (with_.length) return one(firsts.length ? firsts : with_);
+  // A number at the very start counts as what to write when the brackets were forgotten ("20616 Multiplication gives 20616."), not the
+  // first number of its working ("51 + 36").
+  const bare = /^\s*(-?\$?\d[\d,]*(?:\.\d+)?%?)(?=$|[\s.:;,)])(?!\s*[+\-−–x×*\/÷=^]\s)/.exec(p.own)?.[1];
+  return bare ? { says: bare, line: p.own } : undefined;
 }
 
 /** The slow model's answer to one question, in the form an answer has here (a choice's text; ticks, a line each; what to write). */
 export interface Said { says: string; why: string }
 /**
  * What the slow model answers to each question, in their order. `text`: its answer, one line for each question beginning with the
- * question's number. Undefined where it gave none or where its line names no single answer: only a clear answer counts.
+ * question's name or number. Undefined where it gave none or where it cannot be told which answer it means: only a clear answer counts.
+ * A note, a check or a reason under an answer never replaces it (E-3005).
  */
 export function saidOf(asked: readonly Asked[], text: string): Array<Said | undefined> {
-  const lines = linesOf(asked, text);
+  const parts = partsOf(asked, text), why = (line: string, all: boolean) => line.replace(all ? /\[[^\[\]]{1,80}\]/g : /\[\s*\d{1,2}\s*\]/, "").replace(/\s+/g, " ").trim().slice(0, WHY);
   return asked.map((q, i) => {
-    const line = lines.get(i + 1);
-    if (line === undefined) return undefined;
-    if (q.written || q.many) {
-      // A number at the very start counts as what to write when the brackets were forgotten ("20616 Multiplication gives 20616.").
-      const says = q.written ? (/\[([^\[\]]{1,80})\]/.exec(line)?.[1] ?? /^\s*(-?\$?\d[\d,]*(?:\.\d+)?%?)(?=$|[\s.:;,)])/.exec(line)?.[1])?.trim() : ticksOf(line, q.choices);
-      return says && !/^(?:\?+|unknown|n\/a|none)$/i.test(says) ? { says, why: line.replace(/\[[^\[\]]{1,80}\]/g, "").replace(/\s+/g, " ").trim().slice(0, WHY) } : undefined;
-    }
-    const pick = pickOf(line, q.choices);
-    return pick === undefined ? undefined : { says: q.choices[pick]!, why: line.replace(/\[\d{1,2}\]/, "").replace(/\s+/g, " ").trim().slice(0, WHY) };
+    const p = parts.get(i + 1);
+    if (!p) return undefined;
+    if (q.written) { const w = wrote(p); return w && w.says && !/^(?:\?+|unknown|n\/a|none)$/i.test(w.says) ? { says: w.says, why: why(w.line, true) } : undefined; }
+    if (q.many) { const nums = ticked(p, q.choices); return nums?.length ? { says: q.choices.filter((_c, n) => nums.includes(n + 1)).join("\n"), why: why(BRACKET.test(p.own) ? p.own : p.under.filter((l) => BRACKET.test(l)).join(" "), true) } : undefined; }
+    const pick = picked(p, q.choices);
+    return pick ? { says: q.choices[pick.n - 1]!, why: why(pick.line, false) } : undefined;
   });
 }
 /** Whether an answer is the one the slow model gave. Undefined: it cannot be told (a number against a word), and that is no doubt. */

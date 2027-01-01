@@ -98,3 +98,37 @@ test("the second look reads written answers and ticked boxes, and doubts only wh
   assert.match(say, /Select all that apply\.": ticked "91", "97", the check says "97", "89"/);
   assert.match(say, /tick what is missing and take away a wrong tick; write a written answer anew in place of the old one/);
 });
+
+test("a note, a check or a reason under the slow model's answer never replaces it, and where it cannot be told which brackets are the answer none is read (E-3005)", () => {
+  const Q = { asked: "What is 6 + 6?", choices: ["10", "11", "12", "13"] }, P = { asked: "Which are prime?", choices: ["91", "97", "51", "89"], many: true }, W = { asked: "What is 6 x 7?", choices: [], written: true };
+  const says = (qs: Parameters<typeof saidOf>[0], text: string) => saidOf(qs, text).map((x) => x?.says);
+  // One choice: the line with the question's name holds the answer, whatever stands under it.
+  assert.deepEqual(says([Q], "ITEM1: [3] 12\nNote: [2] 11 is a common mistake."), ["12"]);
+  assert.deepEqual(says([Q], "ITEM1: [3] 12\nCheck: [1] and [2] are too small."), ["12"]);
+  assert.deepEqual(says([Q], "ITEM1: 6 + 6 = 12\n[3] 12\nCheck: [1] is too small."), ["12"], "under a line without brackets: the line that begins with one");
+  assert.deepEqual(says([Q], "ITEM1: not [1], it is [3]"), [undefined], "two choices named and none first");
+  assert.deepEqual(says([Q], "ITEM1:\nEither [2] or [3]."), [undefined]);
+  // Boxes: the brackets the line begins with, not the ones in its reasons.
+  assert.deepEqual(says([P], "ITEM1: [2] [4] because [1] = 7 x 13 and [3] = 3 x 17"), ["97\n89"]);
+  assert.deepEqual(says([P], "ITEM1: [2] [4]\n[1] 91 = 7 x 13, not prime\n[3] 51 = 3 x 17, not prime"), ["97\n89"]);
+  assert.deepEqual(says([P], "ITEM1: [2, 4]"), ["97\n89"]);
+  assert.deepEqual(says([P], "ITEM1: [2] 97, [4] 89"), ["97\n89"], "each with its own text behind it");
+  assert.deepEqual(says([P], "ITEM1: The right ones are [2] and [4]."), ["97\n89"]);
+  assert.deepEqual(says([P], "ITEM1:\n[2] 97\n[4] 89"), ["97\n89"], "a line each under the name");
+  assert.deepEqual(says([P], "ITEM1: [2] is right and so is [4]"), [undefined], "which brackets are the answer cannot be told");
+  assert.deepEqual(says([P], "ITEM1:\n[1] 91: composite\n[2] 97: prime\n[3] 51: composite\n[4] 89: prime"), [undefined], "a verdict behind every choice is no tick");
+  assert.deepEqual(says([P], "ITEM1: [2] [5]"), [undefined], "one that is no choice");
+  // Written: the number among several brackets, and never a note under it.
+  assert.deepEqual(says([W], "ITEM1: [42]\n(in words: [forty-two])"), ["42"]);
+  assert.deepEqual(says([W], "ITEM1: [6 x 7] = [42]"), ["42"]);
+  assert.deepEqual(says([W], "ITEM1: [41] or [42]"), [undefined]);
+  assert.deepEqual(says([W], "ITEM1: -5"), ["-5"], "a minus is no dash behind the name");
+  assert.deepEqual(says([W], "ITEM1: 6 x 7\n[42]"), ["42"], "the first number of the working is not the answer");
+  // The name behind the working on the same line; a question without its name has its numbered line before the first name.
+  assert.deepEqual(says([Q, W], "1. 6+6=12. ITEM1: [3]\n2. ITEM2: [42]"), ["12", "42"]);
+  assert.deepEqual(says([Q, W], "1. [3] 12\nITEM2: [42]"), ["12", "42"]);
+  assert.deepEqual(says([Q, W], "1. First 10 + 1 = 11, no.\nITEM2: [42]"), [undefined, "42"], "a numbered line without brackets before the names is working");
+  assert.deepEqual(says([Q, W], "ITEM1: [3] 12\nITEM9: [1] 10\n[2] 11\nITEM2: [42]"), ["12", "42"]);
+  // Without the names the same holds.
+  assert.deepEqual(says([Q, W], "1. [3] 12\nNote: [2] 11 is a common mistake.\n2. [42]\n(in words: [forty-two])"), ["12", "42"]);
+});
