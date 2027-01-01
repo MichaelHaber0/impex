@@ -1,6 +1,8 @@
 // Reading how a person likes to be answered from their own words (ADR-0135): pure text rules, no file, no store, no
 // model. Shared by the owner's preference learner (src/memory/learn.ts, which re-exports all of it) and the public
 // platform (src/public/conversation.ts), which must not import the owner's memory modules (ADR-0170).
+import { aboutAThing, CELSIUS_WORD, FAHRENHEIT_WORD, saysLasting, unitWishIn } from "./unit-wish.ts";
+
 export type PreferenceDim = "length" | "technical" | "format" | "emoji" | "tone" | "questions" | "progress" | "units";
 export type LearningMode = "auto" | "explicit" | "off";
 export type Scope = "session" | "always" | "correction";
@@ -40,6 +42,8 @@ export const VALUES: Record<PreferenceDim, Record<string, { note: (who: string) 
     imperial: { note: (w) => `${w} wants US units only (miles, feet, pounds, °F), never metric ones.`, style: "US units only (miles, feet, pounds, °F): a metric value is converted, and no metric value is put beside it" },
     celsius: { note: (w) => `${w} wants temperatures in Celsius only, never Fahrenheit.`, style: "temperatures in Celsius only: a Fahrenheit value is converted, and no Fahrenheit value is put beside it" },
     fahrenheit: { note: (w) => `${w} wants temperatures in Fahrenheit only, never Celsius.`, style: "temperatures in Fahrenheit only: a Celsius value is converted, and no Celsius value is put beside it" },
+    both: { note: (w) => `${w} wants both unit systems in an answer (km and miles, °C and °F).`, style: "both unit systems side by side (km and miles, °C and °F)" },
+    either: { note: (w) => `${w} takes any unit, metric or US: an earlier wish for one of them is lifted.`, style: "any unit, metric or US: an earlier wish for one of them is lifted" },
   },
 };
 
@@ -68,35 +72,9 @@ const AT_THIS = String.raw`(?=\s*(?:$|[,.!?;:]|(?:and|so|but|here|stuff|kind\s+o
 /** "Don't ask" with nobody else named behind it: "no need to ask Bob" is about Bob. */
 const ASK = String.raw`ask(?!\s+(?!(?:me|first|back|for|so|about|any|every|each|all|again|permission|questions?|too|that|this|these|those|stupid|dumb|silly|unnecessary|more|clarifying|follow|if|when|unless|because|cuz|or|and|just|please|thanks|before|twice|now|always|here|anymore|IMPEX|bro|man|dude)\b)[\w'])`;
 const CASUAL = String.raw`(?:casual|relaxed|informal|chill|lowkey)`;
-// Units (E-2911). The words name what they are about (temperatures, units), so the rest of the message may be about
-// anything else: `named`. A verb counts only as an order: "use Celsius", not "should I use Celsius or Fahrenheit".
-const CELSIUS_WORD = String.raw`(?:cel[cs]ius|centigrade)`, FAHRENHEIT_WORD = String.raw`f(?:ah|a)rh?en?h(?:ei|ie|e)(?:gh)?t`; // as people spell them: celcius, farenheit
-const CELSIUS = String.raw`(?:degrees\s+)?${CELSIUS_WORD}`;
-const FAHRENHEIT = String.raw`(?:degrees\s+)?${FAHRENHEIT_WORD}`;
-const METRIC = String.raw`(?:the\s+)?metric(?:\s+(?:units|system|measurements?))?`;
-const US_UNITS = String.raw`(?:(?:the\s+)?(?:imperial|US(?:\s+customary)?|american)\s+(?:units|system|measurements?)|imperial)`;
-const TEMPS = String.raw`(?:(?:all\s+|the\s+|my\s+|any\s+)?(?:temperatures?|temps?|weather|forecasts?))`;
-const MEASURES = String.raw`(?:(?:all\s+|the\s+|my\s+|any\s+)?(?:units|measurements?|distances|weights|heights|lengths|everything))`;
-/** Where an order of his can start: at the beginning, behind a mark, or behind a word that leads one in ("so use metric", "can you use
- *  Celsius", "from now on ..."). "Scientists always use Celsius", "most countries use metric" and "weather apps show temperatures in
- *  Celsius" have somebody else in that place, "why do Americans never use metric" has too, and "do you use Celsius?" asks. */
+/** Where an order of his can start: at the beginning, behind a mark, or behind a word that leads one in. "My boss never uses emojis" and
+ *  "why do you never use emojis" have somebody else in that place. */
 const FROM_HIM = String.raw`(?<=^|[,.;:!?(]\s*|\b(?:please|kindly|and|so|but|also|just|now|ok|okay|hey|then|plus|IMPEX|on|forward|onwards?|today|future|general|default|rule)[\s,]+|\b(?:can|could|would|will)\s+you\s+(?:please\s+)?|\byou\s+to\s+)`;
-const ORDERED = String.raw`${FROM_HIM}(?:(?:always|only|just|please|kindly)\s+)*`;
-const GIVE = String.raw`${ORDERED}(?:give|tell|show|send|report|write|quote)\s+(?:me\s+|us\s+)?`;
-/** "temperatures in Celsius" as a wish of its own: it leads, or follows his "I want". "The forecast gives temperatures in Fahrenheit" tells what a forecast does. */
-const WANTED = String.raw`(?:${FROM_HIM}|(?<=\b(?:want|need|prefer|like|keep|with)\s+))`;
-const NO_MORE = String.raw`(?:${FROM_HIM}(?:never(?:\s+(?:use|give\s+me|show\s+me|send\s+me))?|no(?:\s+more)?|stop\s+(?:using|with|giving\s+me|sending\s+me|showing\s+me)|don't\s+(?:use|give\s+me|send\s+me|show\s+me)|${HATE})|without)`;
-const I_USE = String.raw`I\s+(?:only\s+|just\s+)?(?:prefer|want|like|need|use|think\s+in|understand|know|read|work\s+in)`;
-const NOT_THE = String.raw`,?\s+(?:not|never|no|instead\s+of|rather\s+than)\s+(?:in\s+)?`;
-/** "from now on Celsius" is a wish; "in the future Celsius may be replaced" and "always metric or imperial?" are none. */
-const NO_VERB = String.raw`(?!\s+(?:or|is|are|was|were|will|would|may|might|can|could|should|must|has|have|had|does|do|did|won't|isn't|aren't|gets?|became|becomes?|remains?|stays?)\b)`;
-const unitRules = (mine: string, theirs: string, what: string): string[] => [
-  String.raw`${GIVE}${what}\s+(?:only\s+)?in\s+${mine}(?:\s+only)?`, String.raw`${ORDERED}use\s+${mine}(?!\s+or\b)(?:\s+only)?(?:\s+(?:for|with)\s+${what})?`,
-  String.raw`${WANTED}${what}\s+(?:(?:should|must)\s+be\s+)?(?:only\s+|always\s+)?in\s+${mine}(?:\s+only)?`, String.raw`(?:${mine}\s+only|only\s+(?:in\s+)?${mine})(?!\s*\?)`,
-  String.raw`(?:in\s+)?${mine}${NOT_THE}${theirs}`, String.raw`${NO_MORE}\s+${theirs}`, String.raw`${I_USE}\s+${mine}(?!\s+or\b)`,
-  String.raw`${FROM_HIM}always\s+(?:in\s+)?${mine}${NO_VERB}`, String.raw`(?:from\s+now\s+on|going\s+forward|in\s+(?:the\s+)?future|by\s+default|as\s+a\s+rule)[,:]?\s+(?:in\s+|only\s+|just\s+)?${mine}${NO_VERB}`,
-  String.raw`my\s+units?\s+(?:is|are)\s+${mine}`,
-];
 const rule = (dim: PreferenceDim, value: string, parts: string[], kind: { named?: true; fact?: true } = {}): Rule => ({ dim, value, re: new RegExp(String.raw`(?<![\w'])(?:${parts.join("|")})(?![\w'])`, "i"), ...kind });
 const RULES: Rule[] = [
   rule("length", "short", [
@@ -183,21 +161,17 @@ const RULES: Rule[] = [
     String.raw`more\s+(?:progress\s+|status\s+)?updates`, String.raw`keep\s+me\s+(?:posted|updated|in\s+the\s+loop)(?:\s+with\s+(?:the\s+|all\s+the\s+)?details)?`, String.raw`(?:I\s+(?:want|like|need)|give\s+me|send\s+me)\s+(?:(?:regular|frequent|constant|detailed|progress|status)\s+)*(?:updates|progress\s+reports)`,
     String.raw`(?:I\s+(?:want|like|need)|give\s+me|send\s+me)\s+an?\s+(?:status|progress)\s+update\s+every\s+[\w ]{1,20}`, String.raw`tell\s+me\s+what\s+you're\s+doing`, String.raw`update\s+me\s+(?:on|at|after)\s+every\s+step`,
   ]),
-  // The wider wish first: "metric only, never Fahrenheit" is metric.
-  rule("units", "metric", unitRules(METRIC, String.raw`(?:${US_UNITS}|miles|feet|inches)(?:(?:,\s*|\s+(?:or|and)\s+)(?:miles|feet|pounds|inches|ounces|yards|gallons|fahrenheit))*`, MEASURES), { named: true }),
-  rule("units", "imperial", unitRules(US_UNITS, METRIC, MEASURES), { named: true }),
-  rule("units", "celsius", unitRules(CELSIUS, FAHRENHEIT, TEMPS), { named: true }),
-  rule("units", "fahrenheit", unitRules(FAHRENHEIT, CELSIUS, TEMPS), { named: true }),
 ];
 
 /** Phone typing without apostrophes and in shorthand, written out, so that every rule needs one spelling. */
 const TYPED: Array<[RegExp, string]> = [
   [/\btl;\s?dr\b/gi, "tldr"], [/[’‘´]/g, "'"], [/\b(do|does|is|was|are|did|ca|wo)nt\b/gi, "$1n't"], [/\bdo\s+not\b/gi, "don't"], [/\bim\b|\bI\s+am\b/gi, "I'm"], [/\byoure\b/gi, "you're"], [/\bthats\b/gi, "that's"], [/\bid\s+(?=like|love|prefer|rather|appreciate)/gi, "I'd "],
   [/\bits\s+(?=done|finished|ready|too\b|way\b|hard\b|easier\b|annoying\b)/gi, "it's "], [/\bu\b/gi, "you"], [/\bur\b/gi, "your"], [/\b(?:pls|plz)\b/gi, "please"], [/\b(?:ty|tysm|thx|thnx|kthx)\b/gi, "thanks"],
-  // E-2911: "never use emojis" is "from now on don't use emojis", the wording a standing wish most often has, and no rule
-  // read it. Only as an order of his: "my boss never uses emojis" and "I never use bullets" say nothing of his answers.
-  [new RegExp(String.raw`${FROM_HIM}(?:never(?:\s+ever)?|don't\s+ever)\s+(?=(?:use|send|put|ask|write|give|narrate|be|talk|bug|bother)\b)`, "gi"), "from now on don't "],
 ];
+/** E-2911: "never use emojis" is "from now on don't use emojis", the wording a standing wish most often has, and no rule read it. Only as an
+ *  order of his ("my boss never uses emojis" says nothing of his answers), and not beside a thing he orders: "write a bio, never use
+ *  bullets" and "in my app, never use emojis" are about the bio and the app. */
+const NEVER = new RegExp(String.raw`${FROM_HIM}(?:never(?:\s+ever)?|don't\s+ever)\s+(?=(?:use|send|put|ask|write|give|narrate|be|talk|bug|bother)\b)`, "gi");
 const STANDING = /\b(?:always|from\s+now\s+on|going\s+forward|in\s+(?:the\s+)?future|every\s+time|each\s+time|by\s+default|as\s+a\s+rule|permanently|in\s+general|generally)\b/i;
 const ONCE = /\b(?:this\s+time|for\s+now|just\s+this\s+once|this\s+once|for\s+this\s+(?:one|answer|reply|task|question|chat|conversation)|right\s+now|in\s+a\s+(?:hurry|rush))\b/i;
 const GENERAL = /\bI\s+(?:like|prefer|hate|want)\b|\bI'm\s+(?:an?\s+)?(?:\w+\s+)?(?:developer|engineer|programmer|coder|dev|technical|beginner|not)\b/i;
@@ -230,6 +204,8 @@ export function readPreferences(message: string): Reading[] {
   // Quoted and code text is someone else's words (text to send, a pasted mail): never read as his preference.
   let text = message.replace(/```[\s\S]*?```|`[^`]*`|"[^"]*"|“[^”]*”|'[^'\n]{12,}'/g, " ");
   for (const [typed, meant] of TYPED) text = text.replace(typed, meant);
+  const his = text.trim(); // the units have a reader of their own, which knows "never" itself
+  if (!aboutAThing(text) || saysLasting(text)) text = text.replace(NEVER, "from now on don't ");
   text = text.replace(/(?<=\S\s)(short|brief|clear|simple|casual|relaxed|informal|chill|lowkey|formal|professional|proper)(?:,|\s+(?:and|&))\s+(?:sweet|simple|clear|concise|direct|to\s+the\s+point|casual|relaxed|chill|friendly|fun|serious|polite|respectful|professional|formal)\b/gi, "$1").replace(/\s+/g, " ").trim();
   if (!text) return [];
   const words = text.split(" ").length;
@@ -238,12 +214,7 @@ export function readPreferences(message: string): Reading[] {
     if (out.has(r.dim)) return;
     // "Keep your answers short" is about answers in general; "keep it short" may be about this one: counted, not saved.
     const general = /\b(?:answers|replies|responses|explanations|messages)\b/i.test(said);
-    // A unit is stated, not guessed (E-2911): with a standing word, a "never", an "I use" or as the whole message
-    // ("Use Celsius.") it is his from now on; beside something else ("... of ethanol? Celsius only.") it is this
-    // conversation's and is never counted towards a preference.
-    const units = r.dim === "units";
-    const outright = STANDING.test(text) || (units ? /^(?:never|I|my)\b/i.test(said) || /\bmy\s+units?\s+(?:is|are)\b/i.test(text) || (words <= 5 && !text.includes("?")) : GENERAL.test(text) || general) || (SHORT_STANDING.test(text) && words <= 8);
-    const scope: Scope = ONCE.test(text) ? "session" : outright ? "always" : units ? "session" : "correction";
+    const scope: Scope = ONCE.test(text) ? "session" : STANDING.test(text) || GENERAL.test(text) || general || (SHORT_STANDING.test(text) && words <= 8) ? "always" : "correction";
     out.set(r.dim, { dim: r.dim, value: r.value, scope });
   };
   for (const r of RULES) {
@@ -268,6 +239,8 @@ export function readPreferences(message: string): Reading[] {
     if (!about && !NEUTRAL.test(clause) && !LEAD.test(clause) && !TAIL.test(clause)) elsewhere = true;
   }
   if (!elsewhere) for (const [r, said] of phrases) found(r, said);
+  const unit = unitWishIn(his);
+  if (unit) out.set("units", { dim: "units", ...unit });
   return [...out.values()];
 }
 

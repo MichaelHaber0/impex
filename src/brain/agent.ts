@@ -29,7 +29,7 @@ import { asksForShortcut } from "../shortcuts/asked.ts";
 import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, closeFromEvidence, planFromObjective, planLevel, uncoveredRequirements, type Plan, type PlanEvidence } from "./plan.ts";
 import { decideCompletion, enoughPlaces, givenUp, type IncompleteReason } from "./completion.ts";
 import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus, handedOn, requestedDeliverables } from "./deliverables.ts";
-import { acknowledged, calendarSays, type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, dictatedActionDone, isAck, fetchedBefore, madeUpSources, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nothingGiven, notRemembered, REMEMBER_NUDGE, nudgeText, type Reads, unsupportedCitations, withoutAddresses, withoutUnopened, wrongWeekday } from "./verifier.ts";
+import { acknowledged, calendarSays, type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, dictatedActionDone, isAck, saysItAgain, fetchedBefore, madeUpSources, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nothingGiven, notRemembered, REMEMBER_NUDGE, nudgeText, type Reads, unsupportedCitations, withoutAddresses, withoutUnopened, wrongWeekday } from "./verifier.ts";
 import { asksForWork, asksWhatHeMeant, GO_AHEAD_NUDGE, HESITATION_NUDGE, hesitates, leftToHim, MEANING_SENT_BACK, onlyTalks, POPUP_SENT_BACK, waitsForGoAhead } from "./hesitation.ts";
 import { asFirstAnswer, UNSEEN_DRAFT } from "./unseen-draft.ts";
 import { handsOverFile, needsFromHim } from "../shared/his-answer.ts";
@@ -1088,7 +1088,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   let goAheadNudges = 0; // verifier turns because the answer waited for a go-ahead (E-1101)
   let lookedAgain = false; // an answer that said "I can't" without a try went back once (ADR-0399)
   let planNudges = 0; // verifier turns about open plan steps (E-128)
-  let formNudged = false; // an answer went back once for the form he asked for (E-2911)
+  let formNote: ChatMessage | undefined; // an answer went back once for the form he asked for (E-2911)
   let progressAtPlanNudge: string | undefined; // successful tool steps and closed plan steps at the last of them
   let deepNudges = 0; // deep code's finish gate sent the model back this many times
   let uiNudges = 0; // the app check (uiGate) sent the model back this many times
@@ -1706,6 +1706,12 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   let pushed: { note: ChatMessage; r: ModelResponse; at: number; pieces: string[]; draft: string | undefined; draftBy: ModelResponse | undefined; nudge: ChatMessage | undefined; checking: string } | undefined;
   let endWithout: typeof pushed, lastWord = false;
   const push = (note: ChatMessage, r: ModelResponse) => { pushed = { note, r, at: newMessages.length, pieces: [...pieces], draft, draftBy, nudge, checking }; };
+  /** Everything as it stood before that push. */
+  const takeBack = (to: NonNullable<typeof pushed>) => {
+    newMessages.length = to.at;
+    pieces.splice(0, pieces.length, ...to.pieces);
+    ({ draft, draftBy, nudge, checking } = to);
+  };
   let ruledOut = false; // one of his rules or stops held a call since he last wrote: a "no" he gave before
   const leftOut = new Set<string>(); // steps skipped after he wrote again: taken out by him, not given up
   /** The call being handled: what a fault of IMPEX's own must be written against. `acted`: it was started and may have changed something. `marked`: what it read and wrote has its private marks. */
@@ -1898,11 +1904,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       const again = endWithout;
       endWithout = undefined;
       lastWord = again !== undefined;
-      if (again) {
-        newMessages.length = again.at;
-        pieces.splice(0, pieces.length, ...again.pieces);
-        ({ draft, draftBy, nudge, checking } = again);
-      }
+      if (again) takeBack(again);
       if (only && record.modelCalls >= FIRST_CALL_TRIES) return endWith(only.otherwise);
       specs = buildSpecs(); // a tool group can appear while the task runs (a service IMPEX just connected)
       if (only) specs = specs.filter((t) => t.name === only!.name);
@@ -1986,6 +1988,15 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           }
           newMessages.length = before;
         }
+        // E-2911: an answer sent back for its form alone was whole already. Where nothing better comes ("Understood, Celsius only from
+        // now on", nothing at all, a refusal), that first one goes out, as if it had never been sent back.
+        if (formNote && pushed?.note === formNote && newMessages.at(-1) === formNote && (r.stopReason === "refusal" || !saysItAgain(draft ?? "", r.text))) {
+          for (const n of noticesFor(r)) if (notices.includes(n)) notices.splice(notices.lastIndexOf(n), 1); // what he asked did not fail
+          takeBack(pushed);
+          r = pushed.r;
+          pushed = undefined;
+          assistant = { role: "assistant", text: r.text, native: { provider: r.provider, content: nativeOf(r, false) } };
+        }
         // Final answer. Refused and empty turns stay out of history (Claude rejects empty assistant
         // turns); if nothing else happened in this task, leave the session untouched so the user can rephrase.
         const keep = r.stopReason !== "refusal" && !isEmpty(r);
@@ -2027,7 +2038,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           : !declined.size && hesitant(besideTheText(answer, hisWords)) ? HESITATION_NUDGE // his "no" is no hesitation of the model (GitHub 294)
           : undefined)
           // E-2911: nothing else is sent back this round, and the answer would go out in a unit he asked never to get.
-          ?? (keep && r.stopReason === "end" && !formNudged && !limitReached() ? quoted?.form : undefined);
+          ?? (keep && r.stopReason === "end" && !formNote && !limitReached() ? quoted?.form : undefined);
         const found = keep && !unfinished ? opts.finding?.(answer) : false;
         if (found === "settled" || (found && !planNudge)) {
           newMessages.push(pieces.length ? { role: "assistant", text: answer } : assistant);
@@ -2145,7 +2156,9 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (nudgeWith) {
           // A rejected answer, or a question that never reached Michael (E-80), is not shown in his conversation.
           const held = nudgeWith === HESITATION_NUDGE ? (hesitantAnswer = { ...assistant, internal: true }) : undefined;
-          const forForm = !planNudge && nudgeWith === quoted?.form;
+          const forForm = !planNudge && nudgeWith === quoted?.form, note: ChatMessage = { role: "user", text: nudgeWith, internal: true };
+          // Only its form is asked for: when no model answers that, the job ends with this answer, which is no unfinished one.
+          if (forForm) push(formNote = note, r);
           newMessages.push(candidateProblem || nudgeWith === quoted?.nudge || forForm ? { ...assistant, internal: true } : held ?? assistant);
           hold();
           pieces.length = 0;
@@ -2153,12 +2166,11 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
             planNudges += 1;
             progressAtPlanNudge = progress;
           } else if (forForm) {
-            formNudged = true;
             opts.logger.info("answer_form_sent_back", { taskId: record.id });
           } else nudges += 1;
           checking = planNudge ? "my plan" : "my answer";
           record.nudged = true;
-          nudge = { role: "user", text: nudgeWith, internal: true };
+          nudge = note;
           newMessages.push(nudge);
           continue;
         }

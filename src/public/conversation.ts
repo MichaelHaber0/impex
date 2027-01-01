@@ -88,7 +88,7 @@ export function learnStyle(t: Tenant, text: string): { saved: string[]; now: str
     if (r.scope !== "always") { now.push(note); continue; }
     const same = new Set(preferenceNotes(r.dim, "The user"));
     const current = t.memories({ layer: "preference", limit: 500 }).filter((m) => same.has(m.text));
-    if (current.some((m) => m.text === note)) continue;
+    if (current.some((m) => m.text === note) || (r.value === "either" && !current.length)) continue; // a lifted wish needs one that was there (E-2911)
     const old = current[0];
     saved.push((old ? t.update(old.id, note) : t.remember({ layer: "preference", text: note, source: "user" })).id);
     for (const extra of current.slice(1)) t.forget(extra.id);

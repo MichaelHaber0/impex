@@ -99,12 +99,14 @@ export function createPreferenceLearner(o: {
     },
     unitLine(sessionId) {
       const value = unitWish(sessionId);
-      return value === undefined ? "" : `${VALUES.units[value]!.note(who)} This holds for every answer: a value in another unit is converted.`;
+      return value === undefined || value === "either" ? "" : `${VALUES.units[value]!.note(who)} This holds for every answer${value === "both" ? "." : ": a value in another unit is converted."}`;
     },
     hear(sessionId, message) {
       if (mode() === "off") return undefined;
       const notes: string[] = [];
       for (const r of readPreferences(message)) {
+        // "You can use Fahrenheit again" lifts a wish for one unit; where there is none it says nothing (E-2911).
+        if (r.dim === "units" && r.value === "either" && unitWish(sessionId) === undefined && !current().has("units")) continue;
         const words = VALUES[r.dim][r.value]!.style;
         setTemp(sessionId, r.dim, r.value); // what he says now wins in this conversation whatever happens below
         if (r.scope === "session") { notes.push(`${words} (this conversation only)`); continue; }
