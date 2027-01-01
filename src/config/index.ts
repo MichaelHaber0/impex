@@ -190,7 +190,7 @@ const FIELDS = {
   IMPEX_GOAL_SESSION_MIN: int(10, 720),
   IMPEX_GOAL_PING_HOURS: int(1, 168),
   IMPEX_GOAL_BUDGET_USD: z.coerce.number().positive(),
-  IMPEX_GOAL_CONCURRENCY: int(1, 4),
+  IMPEX_GOAL_CONCURRENCY: int(0, 8),
   IMPEX_NOTIFY_RATE: int(1, 200),
   IMPEX_DAILY_SUMMARY: z.string().regex(/^\d{1,2}:\d{2}$/),
   IMPEX_WEEKLY_SUMMARY: z.string().regex(/^(?:sun|mon|tue|wed|thu|fri|sat)[a-z]*\s+\d{1,2}:\d{2}$/i),

@@ -23,6 +23,10 @@ const NEVER_STOP = /\b(?:do\s*n['’]?t|do\s+not|never|without)\s+(?:stop(?:ping
 /** Does what he wrote ask for a goal of this kind? */
 export const wantsFull = (said: string | undefined): boolean => Boolean(said && (SLASH.test(said) || NEVER_STOP.test(said)));
 
+const CODING = /\b(?:coding|refactor\w*|debug\w*|unit tests?|test suite|source code|codebase|the code|repo(?:sitory)?|github|typescript|javascript|python|html|css|(?:build|make|create|write|develop|program|finish|fix|code|improve|update)\b[^.!?\n]{0,60}?\b(?:bugs?|(?:web ?|mobile |desktop )?apps?|web ?sites?|web ?pages?|landing pages?|games?|programs?|software|apis?|dashboards?|(?:browser )?extensions?|plug-?ins?|back-?end|front-?end))\b/i;
+/** Does he ask for work on code: a program, a site, an app, a repair (ADR-0543)? Such a goal goes on until it is done. */
+export const isCodingJob = (said: string | undefined): boolean => Boolean(said && CODING.test(said));
+
 /** The words after "/goal", or undefined when his message is not that command. */
 export function afterSlash(text: string): string | undefined {
   const m = SLASH.exec(text) ?? /^\s*\/goals(?:@\w+)?(?=\s*$)/i.exec(text);
