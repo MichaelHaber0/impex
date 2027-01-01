@@ -4,7 +4,7 @@ import type { ClaudeHelper } from "./config/paid.ts";
 import { answersQuestion, asksBefore } from "./brain/question-back.ts";
 import { exchanges } from "./shared/his-answer.ts";
 import { randomUUID } from "node:crypto";
-import { OUTCOME_UNKNOWN, runTask, urlsIn, PROVIDER_NAMES, STOPPED_BEFORE, GOT_NOTHING, type ApprovalRequest, type CheckedAnswer, type EarlierWork, type FirstCall, type Persist, type StepRecord, type TaskLimits, type TaskRecord, type TaskStatus } from "./brain/agent.ts";
+import { LOAD_TOOLS, OUTCOME_UNKNOWN, runTask, urlsIn, PROVIDER_NAMES, STOPPED_BEFORE, GOT_NOTHING, type ApprovalRequest, type CheckedAnswer, type EarlierWork, type FirstCall, type Persist, type StepRecord, type TaskLimits, type TaskRecord, type TaskStatus } from "./brain/agent.ts";
 import type { IncompleteReason } from "./brain/completion.ts";
 import type { Router } from "./models/router.ts";
 import { inTaskScope, taskHoldsPrivate } from "./models/private-data.ts";
@@ -29,6 +29,8 @@ export type { ApprovalRequest, StepRecord } from "./brain/agent.ts";
 export { STEER_PREFIX } from "./brain/agent.ts";
 import { withoutSteer } from "./brain/steer.ts";
 import { askedBefore, askedSomething, COMMON_SENSE, COMMON_SENSE_SHORT, LAST_ANSWER_WRONG, onlyTells, rejectsAnswer, TOLD_ONLY } from "./shared/common-sense.ts";
+import { CODE_IN_REPLY, NO_PROJECT_FOR_IT, wantsCodeInReply } from "./shared/code-in-reply.ts";
+import { requestedDeliverables } from "./brain/deliverables.ts";
 import { quotedFrom, repliedTo, type Quoted } from "./shared/quoted.ts";
 import { isBanter } from "./shared/small-talk.ts";
 import { settleActions, wasCutOff } from "./brain/carry-on.ts";
@@ -484,6 +486,9 @@ const mayAnswerNote = (objective: string) => `${ownerName()}'s message below may
  * Small talk, a reaction or just his name: answered by the fastest models. Every other short message is a question or a request
  * and goes to the stronger ones first (E-1521: "finish the lyrics", "no" and "who wrote ..." went to the smallest and were misread).
  */
+/** The tool groups that work in a project, a folder or a site: not what a few lines of code in a reply need (E-2912). */
+const PROJECT_GROUPS = new Set(["code", "workspace", "self", "site", "toolmaker", "edits"]);
+
 export function isChitChat(text: string, wantedGroups: string[]): boolean {
   return wantedGroups.length === 0 && isBanter(text);
 }
@@ -601,16 +606,27 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       const plan = continuing ? previous?.plan ?? restorePlan(session.messages.slice(taskStart), h.unattended ? h.brief ?? h.request ?? "" : objective, h.earlier?.plan) : h.earlier?.plan;
       const carried = plan && (h.unattended || !checkCompletion(plan).ok) ? plan : undefined;
       // Both modes are coding work: the code tools (and the ultracode team) are there from the first step.
-      const wanted = [...new Set([...(opts.preload?.(query) ?? []), ...(ultra || deep ? ["code"] : [])])];
-      // Without an intent matcher nothing says the message is only chat.
-      // The tool groups this task starts with: what Michael's words ask for, and what this conversation already used.
-      const groups = new Set(wanted);
+      const byWords = [...new Set([...(opts.preload?.(query) ?? []), ...(ultra || deep ? ["code"] : [])])];
+      const used = new Set<string>();
+      let inProject = false; // this conversation used or loaded the tools that work in a project (E-2912)
       for (const m of session.messages.slice(recentFrom(session.messages))) for (const c of m.toolCalls ?? []) {
         const g = opts.tools.groupOf(c.name);
-        if (g) groups.add(g);
+        if (g) used.add(g);
+        if (PROJECT_GROUPS.has(g ?? (c.name === LOAD_TOOLS ? String((c.input as { group?: unknown } | null)?.group ?? "") : ""))) inProject = true;
       }
+      // E-2912: a message that brings its own code, or asks for a small piece of it, wants the answer in the reply. Its
+      // words ("function", "JavaScript", "bug") call for no coding tools: with them came the whole coding method and the
+      // skill "fix-a-bug", and some free models opened a workspace for a one-line fix. What such code is to do ("sends
+      // an email", "reads a file") is no work for IMPEX's tools either, so only the box that can run it stays at hand.
+      // Not in a conversation that works on code already, not in a coding mode, not where nobody typed it.
+      const codeReply = !continuing && !mayAnswer && !rejected && !elsewhere && !firstCall && !h.unattended && !h.outside && !h.carriedOn && !ultra && !deep && !rehearse && !h.images?.length
+        && !inProject && wantsCodeInReply(text) && requestedDeliverables(text).length === 0;
+      const wanted = codeReply ? byWords.filter((g) => g === "program") : byWords;
+      // Without an intent matcher nothing says the message is only chat.
+      // The tool groups this task starts with: what Michael's words ask for, and what this conversation already used.
+      const groups = new Set([...wanted, ...used]);
       // Not in a coding conversation: there a short "try again" is work, and the fast lane would think at low effort.
-      const chit = Boolean(opts.preload) && !ultra && !deep && !continuing && !mayAnswer && !backTo.length && !h.images?.length && !h.quoted?.length && !groups.has("code") && !groups.has("self") && isChitChat(text, wanted);
+      const chit = Boolean(opts.preload) && !ultra && !deep && !continuing && !mayAnswer && !backTo.length && !h.images?.length && !h.quoted?.length && !codeReply && !groups.has("code") && !groups.has("self") && isChitChat(text, wanted);
       const personalitySettings = h.personality ?? (typeof opts.personality === "function" ? opts.personality() : opts.personality);
       const personalityBlock = personalitySettings ? personalityPrompt(personalitySettings) : "";
       // His own message only: a scheduled job, a background goal or anything it read can never set or lift a rule.
@@ -633,7 +649,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         opts.logger.error("user_turn_hook_failed", { detail: e instanceof Error ? e.message : String(e) });
       }
       // Memories go after the static prompt, so the cached prefix survives until memory changes.
-      const skillsText = opts.skillsBlock?.(query, session.id) ?? "";
+      const skillsText = codeReply ? "" : opts.skillsBlock?.(query, session.id) ?? ""; // E-2912: no saved skill for a few lines of code
       // Earlier talk is looked up by what he wrote himself; a "no" is about the question before it.
       const asked: Asked | undefined = h.unattended || h.outside ? undefined : {
         said: rejected ? query : withoutSteer(objective), messages: session.messages,
@@ -712,7 +728,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       }
       // E-2903: what he only tells is no job. Not an answer to a question of IMPEX's, and not where nobody typed it.
       const toldOnly = !continuing && !elsewhere && !h.unattended && !h.outside && !h.carriedOn && !askedSomething(answered) && onlyTells(text);
-      const turnNote = continuing ? continuingNote(quoted, carried, h.resume === true, answers) : mayAnswer ? mayAnswerNote(mayAnswer) : rejected ? LAST_ANSWER_WRONG : toldOnly ? TOLD_ONLY : "";
+      const turnNote = continuing ? continuingNote(quoted, carried, h.resume === true, answers) : mayAnswer ? mayAnswerNote(mayAnswer) : rejected ? LAST_ANSWER_WRONG : toldOnly ? TOLD_ONLY : codeReply ? CODE_IN_REPLY : "";
       // A report made from his mail that he answers inline is private in this conversation too (E-1498). What stands in this one
       // already needs no comparing: the conversation has the mark or it was made without such data.
       const privateQuote = (h.quoted ?? []).some(({ said }) => {
@@ -733,7 +749,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(deep ? { deep: true } : {}),
           ...(opts.now ? { now: opts.now } : {}), ...(opts.fetch ? { fetch: opts.fetch } : {}),
           ...(opts.preload || ultra || deep ? { preload: () => wanted } : {}),
-          ...(opts.groupMisfit ? { groupMisfit: (group: string) => opts.groupMisfit!(group, query) } : {}),
+          ...(opts.groupMisfit || codeReply ? { groupMisfit: (group: string) => (codeReply && PROJECT_GROUPS.has(group) ? NO_PROJECT_FOR_IT : opts.groupMisfit?.(group, query)) } : {}),
           ...(opts.preload ? { groupsFor: opts.preload } : {}),
           ...(h.images?.length ? { images: h.images } : {}),
           ...(h.quoted?.length ? { quoted: h.quoted } : {}),

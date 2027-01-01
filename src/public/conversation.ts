@@ -68,7 +68,8 @@ import { RecentFiles } from "./recent-files.ts";
 import { calendarSays, wrongWeekday } from "../shared/weekdays.ts";
 import { askedBefore, askedSomething, COMMON_SENSE, LAST_ANSWER_WRONG, needsTalk, rejectsAnswer } from "../shared/common-sense.ts";
 import { answersQuestion, exchanges, goesBackTo, asksOnlyLooks, needsFromHim } from "../shared/his-answer.ts";
-import { preferenceNote, preferenceNotes, readPreferences } from "../shared/preference-reader.ts";
+import { preferenceNote, preferenceNotes, readPreferences, VALUES } from "../shared/preference-reader.ts";
+import { pastWish } from "../shared/unit-wish.ts";
 import { heldThenNear, inViewFrom, talkLine, type Found } from "../shared/recall.ts";
 import { claimsPermission } from "../shared/permission-claim.ts";
 import { besideCard, notSaid } from "../shared/reply-files.ts";
@@ -83,15 +84,19 @@ import { doubtfulNo, saysOk, secondLookNote, triedAny } from "../shared/second-l
 export function learnStyle(t: Tenant, text: string): { saved: string[]; now: string[] } {
   const saved: string[] = [];
   const now: string[] = [];
-  for (const r of readPreferences(text)) {
+  // "Forget Fahrenheit" ends no wish for Celsius: a message that takes a unit back is read beside the wish that holds (E-2911).
+  const unit = () => Object.keys(VALUES.units).find((v) => t.memories({ layer: "preference", limit: 500 }).some((m) => m.text === preferenceNote("units", v, "The user")));
+  for (const r of readPreferences(text, unit)) {
     const note = preferenceNote(r.dim, r.value, "The user");
     if (r.scope !== "always") { now.push(note); continue; }
     const same = new Set(preferenceNotes(r.dim, "The user"));
     const current = t.memories({ layer: "preference", limit: 500 }).filter((m) => same.has(m.text));
-    if (current.some((m) => m.text === note)) continue;
+    if (current.some((m) => m.text === note) || (r.value === "either" && !current.length)) continue; // a lifted wish needs one that was there (E-2911)
     const old = current[0];
     saved.push((old ? t.update(old.id, note) : t.remember({ layer: "preference", text: note, source: "user" })).id);
     for (const extra of current.slice(1)) t.forget(extra.id);
+    // "Always Celsius", kept in their own words by the model beside that sentence, goes with the wish it says (E-2911).
+    if (r.dim === "units") for (const m of t.memories({ limit: 500 })) if (m.id !== saved.at(-1) && pastWish(m.text, r.value, [])) t.forget(m.id);
   }
   return { saved, now };
 }
