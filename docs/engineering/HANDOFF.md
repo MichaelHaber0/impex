@@ -16,6 +16,19 @@ Format:
 - Not verified / assumed: <anything not checked>
 - Open: <what the next agent or the owner should do>
 ```
+## 2027-01-01: Dive calculates questions in words itself and waits for a resting second look (Claude Code, branch claude/project-thread-93wz15; E-3009, E-3010, E-3011)
+- Changed: `src/dive/sums.ts` (`exactPick`: units, sums in words, percentages, a fraction to reduce, two numbers to compare, rounding, true/false statements, all in exact
+  fractions; headings as for plain sums), `src/dive/session.ts` (`sums` uses it for questions with choices; `rests` and `restWaited` in `onPage`: before a hand-in or
+  "Next" a slow model whose rest has a named end is waited for, 100 s per job at most). `test/unit/dive-session.test.ts`: the E-2804 test decides itself when the
+  pretend slow model answers (red once on main's Windows check under load, E-3011).
+- Verified here before the hand-over: typecheck, every Dive test and the docs tests; the cured test 16 of 16 green beside 16 busy loops (the old one red in 9 of 16).
+  The whole `npm run check` and the window check's 15 Dive steps ran on this head afterwards: their numbers are on the pull request. Pretend models and a made-up clock.
+  Real, owner's PC, Google's live model, simulated hands, one run (74a, commit 99c55de9, before the review's heading rule): 72 questions calculated by IMPEX itself
+  (58 before), question 77 right, 80 of 80 right counted from the chosen answers, all answered after 262 s (72 s of it a silence of Google's model), handed in after 276 s.
+- Not verified: the wait for a resting slow model in a real run (none rested in 74a); more than one run; the real mouse; a real school's site.
+- Open: E-3004 ("done" at the first "reached" after a hand-in IMPEX saw): built, 0.4 s in run 74a, refused by the review (a false "done" on six made-up pages),
+  not in this change; being rebuilt so that the page itself must say it is over. E-3008 (the window check's own flake) as before.
+- Release (PR 545, branch claude/project-thread-cyu8p1): joined at 9a39a94c with main 3780dda9 and the notes after PR 530 (one conflict, the rows added to `ISSUES.md`; the four code and test files are those of 153d01dc byte for byte). Every GitHub check green on 9a39a94c. For the PC and the download only: `deploy/live-pc.json` names 9a39a94c, `deploy/live.json` is unchanged, so the server keeps 0199ddaa and nothing restarts there.
 ## 2027-01-01: One joined release instead of four: PRs 527, 514, 528, 529 and 513 go live together (Claude Code, branch claude/project-thread-cyu8p1; PR 530)
 - Changed: no code by this thread. The release commit 0199ddaa is main e35b4d86 with 5602e632 (PR 527), f2088ecc (PR 514 with PR 528's 16907f26 inside) and
   eb505e39 (PR 529 with its reviewer's patch). Two files were changed by more than one part: `package.json` (one script line beside the others) and
@@ -24,13 +37,13 @@ Format:
 - Verified: every GitHub check green on 0199ddaa and on 141474e9 (check on Linux and Windows, window, Dive on four machines, phone, browser, the install tries).
   Here on 0199ddaa: `npm test` with 8,397 tests (8,374 pass, 0 fail, 23 skipped), the seven offline evals of `npm run check` and the typecheck, all green. The three reviewers' yes for exactly these commits. Pretend models and phones, unless a part's own entry says otherwise.
   Live by the builders on the joined commits, one run each: made-up users on the public line, 184 of 189 checks (0199ddaa, free models); Dive on the real practice test with Electron 45.8.2 on the owner's PC (141474e9): all 80 answered after 167 s, handed in by itself after 179 s, 79 of 80 counted from the chosen answers, simulated hands.
-- Not verified when this was written: the move itself (what was seen afterwards is in `STATUS.md` and on PR 530); the voice on a real phone; a person's Windows
-  or Mac window; Dive's gain over more than one run, and the real mouse.
+- Seen after the merge (3780dda9, 04:51 UTC): the server's updater took it on its first run (updater 04:53; owner 05:00, away 74.7 s; line 05:07, the broker away 8.4 s and the line 29.0 s); all units 0 restarts, health 200, unsigned webhook 400, 0 error lines. The PC: checkout at 3780dda9, Electron 45.8.2, health 200 after 18 s, no error line. Download `pc-v1.0.291` from 141474e9: its package equals the manifest's checksum, every source file in it equals the commit. The page's picture from outside after the Caddy step of 05:10 (E-2954). The speed thread's numbers: rows E-2980, E-2981, E-2983.
+- Not verified: the voice on a real phone (the live broker answered one made-up sentence with a voice); a Mac window (PR 528's part was looked at once in the real window on the owner's PC, 05:24 UTC); Dive's gain over more than one run, and the real mouse.
 - Traps: push nothing on top of a release commit while its `check` runs: the run is cancelled (one per branch) and the updater waits for it for good. A joined
   branch and the go-live commit go up in ONE push, so that the joined commit keeps the checks of its own pull request. The red `dive (macos-15-intel)` on
-  5602e632 was the check, not Dive (E-3008). After an Electron change the PC checkout needs `npm ci` once, with the window closed.
+  5602e632 was the check, not Dive (E-3008). After an Electron change the PC checkout needs `npm ci --include=dev` once, with the window closed: plain `npm ci` in a shell with `NODE_ENV=production` took Electron away that night and IMPEX on the PC was away four and a half minutes (E-3020).
 - Open: E-3008 (that check); E-2979 ("forget all of that" on the public number can leave a note worded unlike the list, found with made-up users on the
-  joined commit). By hand after the line has moved: `/app-window.jpg` into the server's Caddy list (E-2954).
+  joined commit); E-2988 (the copy of `src` one minute after a start holds the loop); E-3020 (no check notices a PC checkout without Electron).
 
 ## 2026-12-31: Faster start, less memory at rest, one Electron, the updater's retry (Claude Code, branch claude/project-thread-b6h2yu; E-2980..E-2985, E-2876, ADR-0534)
 - Changed: `src/cli/boot.ts`, `src/app.ts` (`toolsComing`: the interfaces start before the tool servers answered; a job waits for them, 15 s at most);
@@ -54,9 +67,10 @@ Format:
 
 ## 2026-12-31: The app people see: answers drawn in full, the window's place, right click and text size, the keyboard, a first start, the download page (Claude Code, branch claude/project-thread-68t93t; ADR-0528..0530, E-2940..E-2954)
 - Changed: `src/http/web/` (`app.js`: the markdown part, the palette, shortcuts, tabs, the welcome; `index.html`, `mono.css`, `app.css`), new `src/desktop/electron/comfort.cjs` called from `main.cjs`, `scripts/window-check.ts` (one new step), `src/public/web/messages-landing.*` with the new `/app-window.jpg` (one route in `src/public/server.ts`).
-- Verified: `web-markdown.test.ts` 8, `window-comfort.test.ts` 9, `web-keys.test.ts` 4 and `public-landing.test.ts` 3 pass (the first and third fail on c0be8441); axe-core 4.14: 19 failures before, 0 after on 11 screens and 4 site pages; a real Electron window under xvfb: place kept, menus as written, zoom by key and from the page. Independent review (`/mnt/project-files/qa/pr528-review/`): yes with six repairs, all in (E-2951..E-2953). RELEASE NOTE (E-2954): the page is served by the public LINE (7723) behind an exact list of addresses in the server's Caddyfile; `/app-window.jpg` must be added there by hand (`deploy/impex-messages-landing.caddy` says how), until then the page shows without its picture.
-- Not verified / assumed: Windows and a Mac by hand, a real screen reader, spelling suggestions, a maximized window coming back, Safari, Firefox and a phone on the download page (headless Chrome with their names).
-- Open: the download page is served by the public line's unit, so it shows only after that unit is moved. `mono.css` is a layer of `!important` rules: an override belongs in a later `@layer mono` block. The picture on the page is retaken with the practice model when the window's look changes.
+- Verified: `web-markdown.test.ts` 10, `window-comfort.test.ts` 11, `web-keys.test.ts` 6 and `public-landing.test.ts` 4 pass (31, run again on main 3780dda9; the first and third fail on c0be8441); axe-core 4.14: 19 failures before, 0 after on 11 screens and 4 site pages; a real Electron window under xvfb: place kept, menus as written, zoom by key and from the page. Independent review (`/mnt/project-files/qa/pr528-review/`): yes with six repairs, all in (E-2951..E-2953). RELEASE NOTE (E-2954): the page is served by the public LINE (7723) behind an exact list of addresses in the server's Caddyfile; a new file of the page must be added there by hand (`deploy/impex-messages-landing.caddy` says how), or the live host answers 404 for it although every test passes. Done for `/app-window.jpg` on 2027-01-01 05:10Z (one line, the old file kept beside it).
+- Live since 2027-01-01 (PR 530, main 3780dda9), each seen once: from the owner's PC every file of the page has main's bytes and Edge on Windows draws it with its picture; the download pc-v1.0.291 holds the eleven files of this work unchanged, and its setup file is the one of 1.0.276; in the real window on the owner's Windows PC (Electron 45.8.2) the palette, the shortcut list, the text size by its keys, the right-click menu (Copy on a picked word, Paste in the message box) and the saved place following a move.
+- Not verified / assumed: a Mac by hand, a real screen reader, spelling suggestions, a maximized window coming back and a quit and start on Windows, Safari, Firefox and a phone on the download page (headless Chrome with their names).
+- Open: `mono.css` is a layer of `!important` rules: an override belongs in a later `@layer mono` block. The picture on the page is retaken with the practice model when the window's look changes.
 
 ## 2027-01-01: IMPEX finishes more of its own work: what real jobs showed, four repairs (Claude Code, branch claude/project-thread-us7t58, PR #515; ADR-0525, E-2920..E-2927)
 - Measured first: the job records of the owner's PC (404 of 1,545 commands failed, about 125 only because a model wrote bash for Windows PowerShell 5.1; 38 of 59 timeouts at the default limit) and a new live battery, `npm run eval:work:live` (`evals/work-live.ts`).
@@ -144,11 +158,3 @@ Format:
 - Independent review of 70d1c8e1: "Sign in again" did nothing, the rows spoke to the model, Dive's lines sent his account list to Google's live model, pushed out two of his rules and took back what ADR-0443 allows (E-2867..E-2869, fixed with its patch).
 - Tried with three free text models and made-up windows: 8 of 12 tries used the account he named, 3 of 9 without the line. Not verified: Google's live model, his PC, YouTube with a real account (the owner was asked for three steps at Google).
 - Open: a one-time hold in Dive's code before it acts for good when he named an account (E-2854), who is signed in on a website, a default account chosen in the window, going on after a new sign-in, more providers by their own APIs.
-
-## 2026-12-31: Connected accounts, part 1: account list, Google permissions one by one, YouTube (Claude Code, branch claude/project-thread-9du7qx; ADR-0514, E-2850..E-2856)
-- Changed: new `src/accounts/registry.ts` (one list over the Google sign-in, further Gmail accounts and every connection; tool `my_accounts`; `accounts` in `GET /v1/overview`),
-  `src/connections/google-services.ts`, `src/tools/builtin/youtube.ts` (group `youtube`), `setup.ts` (a permission asked by itself with Google's incremental authorization; the signed-in
-  address kept with the sign-in and compared on every later one; renewal of an ended sign-in), `gmail.ts` (`onSignIn`), `connect_service` (`permissions`), intent words.
-- Verified: `accounts-youtube.test.ts` and the security review's `accounts-review-e2857.test.ts` (E-2857..E-2866, its patch applied unchanged) pass; about 700 more tests around connections, mail accounts, prompts, sizes, intent pass; typecheck clean. All against a stub `fetch`.
-- Not verified: anything with a real Google account or YouTube channel; the whole suite and the evals here (left to GitHub).
-- Open: security review before it goes live; the owner signs in once at Google (YouTube Data API v3 on in his Google project, project not in "Testing"); E-2854, E-2855.
