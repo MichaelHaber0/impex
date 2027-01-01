@@ -17,6 +17,25 @@ export const COMMON_SENSE_SHORT = "- People mistype and mix up names: answer wha
 export const LAST_ANSWER_WRONG = "This message says that your last answer was wrong. Do not repeat or defend it. Read again what they asked before it and what they add now, work out what else they could mean, check it with a tool where one can, and answer that. "
   + "If nothing else fits, say what you understood and ask one short question.";
 
+/** Said for one message that only tells something (E-2903): a free model looked a told hotel up and planned a "trip brief". */
+export const TOLD_ONLY = "This message tells you something and asks for nothing. Answer it briefly from what you know, and remember what will matter later. Look nothing up and start nothing he did not ask for.";
+
+const TELLS_LEAD = /^(?:(?:btw|fyi|oh|ah|so|well|also|and|ok(?:ay)?|hey|heads up|just so you know|by the way|guess what)[\s,:!-]+)*(?:i|we|he|she|they|it|there|my|our|the|this|that|today|yesterday|tomorrow|tonight)(?:['’](?:m|s|ve|re|ll|d))?\b/i;
+/** A wish, a question or an order anywhere in it, or something to work on (a link, a file, code, an error). */
+const WANTS = /\?|\b(?:please|pls|plz|can (?:you|u)|could (?:you|u)|would (?:you|u)|will (?:you|u)|help|needs?|want|wanna|would like|['’]d like|wish|looking for|have to|has to|got to|gotta|must|should|let me know|remind|remember|(?:keep|save|store|note|log|add|put|write) (?:it|that|this|them)|don['’]?t forget|wonder|curious|any (?:idea|chance|tips?)|from now on|always|never|so (?:find|book|add|check|get|tell|make|send|set)|how|what|why|which|who|errors?|fails?|failed|broken|bug|crash\w*)\b|https?:\/\/|\b[\w-]+\.(?:ts|js|py|json|csv|pdf|docx?|xlsx?|txt|md|html|css)\b|[`{};=]|\n/i;
+
+/**
+ * The message only tells something: each sentence states a thing about him or his day ("My flight lands at 6", "We're moving to
+ * Denver"), and nothing in it asks, wishes or orders. Anything unclear is not told apart: a wrong no costs nothing here.
+ */
+export function onlyTells(text: string): boolean {
+  const t = text.trim();
+  if (t.length < 12 || t.length > 300 || WANTS.test(t)) return false;
+  const tail = /^(?:by the way|btw|fyi|just so you know|that['’]?s all|finally)$/i;
+  const sentences = t.split(/(?<=[.!…])\s+|:\s+(?=\p{L})|;\s+/u).map((s) => s.trim().replace(/[.!…]+$/, "")).filter((s) => s && !tail.test(s));
+  return sentences.length > 0 && sentences.length <= 4 && sentences.every((s) => TELLS_LEAD.test(s));
+}
+
 const NO = "(?:no+|nope|nah|wrong|incorrect|false)";
 const NOT_IT = "(?:(?:that|this|it)(?:'?s| is| was)? ?(?:wrong|incorrect|false|not|isn'?t|ain'?t|wasn'?t|the wrong)|(?:that|this|it) (?:isn'?t|ain'?t|wasn'?t)|you(?:'?re| are) wrong)";
 /** The whole message is the no: "no", "wrong", "that's not it", "not that one", "try again". */

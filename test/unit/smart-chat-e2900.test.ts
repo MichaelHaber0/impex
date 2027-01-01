@@ -7,6 +7,7 @@ import { requestedDeliverables } from "../../src/brain/deliverables.ts";
 import { readFile } from "node:fs/promises";
 import { UNSEEN_DRAFT, asFirstAnswer } from "../../src/brain/unseen-draft.ts";
 import { COMPACT_SYSTEM_PROMPT, SYSTEM_PROMPT } from "../../src/orchestrator.ts";
+import { TOLD_ONLY, onlyTells } from "../../src/shared/common-sense.ts";
 import { SongDesk, songCheck } from "../../src/tools/builtin/song.ts";
 
 const kinds = (t: string) => requestedDeliverables(t).map((d) => d.kind as string);
@@ -99,4 +100,47 @@ test("E-2902: the check that sends an answer back says that he has not seen it",
 test("E-2903: both forms of the prompt say that something told is no job", () => {
   assert.match(SYSTEM_PROMPT, /a message that only tells you something \(a plan, a fact about him\) is no job\. Answer it briefly and remember what lasts\./);
   assert.match(COMPACT_SYSTEM_PROMPT, /what he only tells you is no job/);
+});
+
+// E-2903, the part code can settle: which message only tells something. The line in the long prompt alone did not keep a free
+// model from searching for "the Marlowe hotel" (2 of 2 runs), and the search then held the note back ("remember ... after
+// untrusted content was read"). Such a message now comes with one sentence of its own, as a turned-down answer does (ADR-0379).
+test("E-2903: a message that states something and asks for nothing is told apart", () => {
+  for (const told of [
+    "I'm planning a trip: I fly out on May 14 and fly back on May 23, staying at the Marlowe hotel.",
+    "I got the senior manager job at Brightwell today!",
+    "My flight to Lisbon lands at 6pm on Friday.",
+    "We're moving to Denver in June, by the way.",
+    "btw my car's in the shop until Thursday",
+    "I had sushi for lunch.",
+    "Oh, and the dentist moved my appointment to the 12th.",
+  ]) assert.equal(onlyTells(told), true, told);
+  for (const asks of [
+    "How many nights is my trip?",
+    "My sister Priya's birthday is March 9. Remember that.",
+    "I'm allergic to peanuts, by the way. Keep that in mind.",
+    "I need a hotel in Lisbon for the 14th.",
+    "My car's licence plate is 7KLM342, keep it for me.",
+    "I want to learn Spanish.",
+    "I'd like a table for two on Friday.",
+    "My site is down, can you look?",
+    "Book the Marlowe for May 14.",
+    "I wonder what the weather is like in Lisbon.",
+    "I fly out on May 14, so remind me the day before.",
+    "From now on always give me temperatures in Celsius only, never Fahrenheit.",
+    "The build fails with TypeError: x is undefined in src/app.ts",
+    "I have the report at https://example.com/report.pdf",
+    "yes",
+    "no, the second one",
+    "thanks",
+    "hi",
+  ]) assert.equal(onlyTells(asks), false, asks);
+  assert.match(TOLD_ONLY, /asks for nothing/);
+});
+
+test("E-2903: the sentence goes with such a message, and with no other", async () => {
+  const src = await readFile(new URL("../../src/orchestrator.ts", import.meta.url), "utf8");
+  assert.match(src, /toldOnly \? TOLD_ONLY/);
+  // An answer to a question of IMPEX's ("Which dates?" - "I fly out on May 14") is part of a job.
+  assert.match(src, /const toldOnly = [^\n]*!askedSomething\(answered\)[^\n]*onlyTells\(text\)/);
 });
