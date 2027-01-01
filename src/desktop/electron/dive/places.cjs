@@ -55,4 +55,20 @@ function movedTo(area, b) {
 /** Does the bar cover the place (in the same points) the hands are about to press? A little room around it counts too. */
 const covers = (b, p, room = 12) => p.x >= b.x - room && p.x <= b.x + b.width + room && p.y >= b.y - room && p.y <= b.y + b.height + room;
 
-module.exports = { DEFAULT_SHORTCUT, SHORTCUT, shortcutIn, writeCode, isFileIn, barAt, movedTo, covers };
+/**
+ * A question that is asked once at a time, and whether an answer to it came within `ms()`. For the list of the windows: a real desktop
+ * says it in 10 ms, one that keeps none lets Electron 45 wait three seconds, and a new question every 700 ms would pile up behind it
+ * (E-2985). A question that was open already does not count: it may have looked before the window with the passwords was there. Then
+ * one more is asked as soon as the open one is answered, for everybody who waits.
+ */
+function inTime(ask, ms) {
+  let asking = null, next = null;
+  const begin = () => (asking = Promise.resolve().then(ask).catch(() => {}).finally(() => { asking = null; }));
+  return () => new Promise((resolve) => {
+    const own = asking ? (next ??= asking.then(() => { next = null; return begin(); })) : begin();
+    const late = setTimeout(() => resolve(false), ms());
+    void own.then(() => { clearTimeout(late); resolve(true); });
+  });
+}
+
+module.exports = { DEFAULT_SHORTCUT, SHORTCUT, shortcutIn, writeCode, isFileIn, barAt, movedTo, covers, inTime };

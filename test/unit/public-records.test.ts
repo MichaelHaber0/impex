@@ -64,7 +64,8 @@ test("two people keep the same things, and neither ever sees the other's", async
   // Nothing of it stands readable in the database, and a row does not open under another account.
   const rows = s.accounts.attach((db) => db.prepare("SELECT account, value FROM account_state WHERE name = 'records'").all()) as { account: string; value: string }[];
   assert.equal(rows.length, 2);
-  assert.ok(rows.every((r) => !/Zelda|lunch|rent|nobody/i.test(r.value)));
+  // Whole words as they were written: "rent" in any capitals stood in a sealed row by chance once in about a thousand runs (E-2984).
+  assert.ok(rows.every((r) => !/Zelda|lunch|"rent"|nobody about|eating out|tickets/.test(r.value)));
   s.accounts.attach((db) => db.prepare("UPDATE account_state SET value = ? WHERE account = ? AND name = 'records'").run(rows.find((r) => r.account === ann.id)!.value, bob.id));
   assert.throws(() => s.platform.plans.book(bob.id));
   // The account's own download has it, and only its own.

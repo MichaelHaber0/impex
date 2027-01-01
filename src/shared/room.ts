@@ -9,14 +9,51 @@ const GROWTH = 12 * MB;
 /** A service that may use less than this in all is a small one. */
 const SMALL = 300 * MB;
 
-/** V8 looks for what is no longer used when it likes, not when others need the room. A small collection takes 1 ms, a whole one 25. */
+/**
+ * V8 looks for what is no longer used when it likes, not when others need the room. A small collection takes 1 ms, a whole one 25.
+ * "back": the whole one, and the room for new things is made small again (0.12 s). V8 never does that by itself: after a start, or one
+ * job, its 128 MB stayed with the process for as long as it ran (E-2983).
+ */
 export const tidyUp = (() => {
-  let gc: ((o?: { type: "minor" }) => void) | undefined;
-  return (whole = false): void => {
+  let gc: ((o?: { type: "minor" | "major", flavor?: "last-resort" }) => void) | undefined;
+  return (whole: boolean | "back" = false): void => {
     if (!gc) { v8.setFlagsFromString("--expose-gc"); gc = vm.runInNewContext("gc") as NonNullable<typeof gc>; v8.setFlagsFromString("--no-expose-gc"); }
-    if (whole) gc(); else gc({ type: "minor" });
+    if (whole === "back") gc({ type: "major", flavor: "last-resort" }); else if (whole) gc(); else gc({ type: "minor" });
   };
 })();
+
+/** The room V8 holds for new things, in bytes. It grows to 128 MB under work on a computer with much memory and is not given back. */
+export const youngRoom = (): number => v8.getHeapSpaceStatistics().find((s) => s.space_name === "new_space")?.space_size ?? 0;
+
+/** From this much on the room for new things is worth giving back. */
+const YOUNG_WORTH = 8 * MB;
+
+/** A process that used more than this share of the time since the last look is at work, whether or not a job is counted. */
+const WORKING = 0.05;
+const worked = (): number => { const u = process.cpuUsage(); return (u.user + u.system) / 1000; };
+
+/**
+ * Memory goes back to the computer when IMPEX has nothing to do (E-2983): measured on a start with 16 GB, 318 MB became 180, and the
+ * same again after a job. Looked at twice a minute; done only after `quietMs` without work, so no job waits for it. Work is a job that
+ * `busy` knows, and anything else that takes more than a twentieth of a processor (a download, a film being cut): `cpu` is the
+ * milliseconds worked. A quiet Dive session or call takes less (2 %, review of PR 527) and is not seen: one collection can fall into
+ * it after a busy spell, 0.1 s with 60 MB in use, 0.8 s with 300 MB. Sound comes that much later, nothing is lost.
+ */
+export function givesBackWhenIdle(o: { busy: () => boolean; everyMs?: number; quietMs?: number; young?: () => number; tidy?: () => void; now?: () => number; cpu?: () => number }): { look(): boolean; stop(): void } {
+  const now = o.now ?? Date.now, young = o.young ?? youngRoom, tidy = o.tidy ?? (() => tidyUp("back")), quietMs = o.quietMs ?? 30_000, cpu = o.cpu ?? worked;
+  let quietSince = now(), lookedAt = now(), workedThen = cpu();
+  const look = (): boolean => {
+    const t = now(), c = cpu(), working = t > lookedAt && (c - workedThen) / (t - lookedAt) > WORKING;
+    lookedAt = t; workedThen = c;
+    if (o.busy() || working) { quietSince = t; return false; }
+    if (t - quietSince < quietMs || young() < YOUNG_WORTH) return false;
+    try { tidy(); } catch { return false; } // never in the way
+    return true;
+  };
+  const timer = setInterval(look, o.everyMs ?? 30_000);
+  timer.unref();
+  return { look, stop: () => clearInterval(timer) };
+}
 
 /** What this process wrote. The pages of files (Node itself) do not count: they are given back when others need the room. */
 export function ownMemory(): number {

@@ -108,6 +108,12 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   Mocked only (stub `fetch` playing Groq's free tier); not run live on Groq.
 
 ## Agent loop, planning and evidence
+- A chat question stays a question (2027-01-01, `docs/evals/smart-live-2026-12-31.md`): one that ends asking about a scene in which something is made orders nothing
+  (E-2900), and an order with a question behind it stays an order (E-2906); behind a question, bold text in an answer is a song's name only with a singer or a word of
+  music, behind a typed line it is one (E-2901, E-2909); an answer that follows a check does not open with words about the try nobody saw, and loses no fact with them
+  (E-2902, E-2908); news or a plan that asks for nothing comes with a sentence saying that it is no job (E-2903, E-2907). Measured live with `npm run eval:smart:live`
+  (80 questions, free models): what a free model does with that sentence is its own doing (told messages without a look-up: 16 of 18 in three runs).
+  Open: E-2904, E-2905, E-2910, E-2911, E-2912.
 - Plans are read in the forms small models send them (E-1462): JSON text, other names for the list, "completed", steps inside steps, a
   title with its number left out. What a step claims is held to the task's record as before.
 - What backs a plan step (ADR-0125): the results are dealt out, one to a step (E-1871); one may back several whose notes repeat it (E-1474), if what was made (the tool, its
@@ -427,6 +433,11 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   (ADR-0012); IMPEX as an MCP server, `npm run mcp` (ADR-0016).
 - Desktop app (`npm run app`: chat window at `GET /` with in-page approvals, ADR-0018); the chat website (`src/http/web/`);
   the window is glass over the wallpaper in warm paper and clay (ADR-0027); dictation auto-send; scrolling pages.
+- The window as an app (ADR-0528..0530, `src/desktop/electron/comfort.cjs`, `src/http/web/`; headless Chrome and a real Electron window on Linux, not Windows or a
+  Mac by hand, no real screen reader): the desktop window opens where and as large as it was left, a right click offers Copy, Paste, spelling and a link's
+  address, Ctrl or Cmd with plus, minus and 0 change the text size. Ctrl or Cmd with K goes to any page or chat, Ctrl with / lists the keys, the Settings tabs
+  take the arrow keys. Answers draw tables (any rule line, scrolling in their own box), lists inside lists, check boxes and a code block's language. A copy
+  nobody has used shows where things are. An axe-core scan of 11 screens went from 19 failures to 0 (E-2947); a scan is not a person with a screen reader.
 - Staying up on the PC (ADR-0381, `src/desktop/electron/keeper.cjs` and `address.cjs`, `src/self/last-words.ts`, `src/shared/running.ts`):
   while the window's app runs, in the tray too, an IMPEX that did not start or that ended is started again (2 s to 1 min apart), a start that
   never answers and an IMPEX of this window that hangs for 15 minutes are ended and started again, the waiting page says why, and the owner is
@@ -451,7 +462,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   (`policy.ts`, asked about every click and key right before it goes down); no picture goes out while passwords can be seen. Hands on Linux where the desktop runs X11 (`src/dive/linux/hands.py`, ADR-0501, one Python file, `scripts/dive-hands-check-linux.ts`; none on Wayland), on Windows (`Hands.cs`) and on a Mac (`src/dive/mac/Hands.swift`, ADR-0463; macOS wants Accessibility and Screen Recording switched on once, `scripts/dive-hands-check-mac.ts` on GitHub's Macs), with `IMPEX_PC_CONTROL=on`. Checked with a pretend Google (`npm run check:window -- --only=Dive:`) and, on
   GitHub's Windows, with the real mouse and keyboard (`scripts/dive-hands-check.ts`; where clicks land: `scripts/dive-aim-check.ts`, ADR-0484). With Google's real model on the owner's PC (2026-12-30, `scripts/probe-dive-test.ts`, a hidden
   window whose hands are the page's own): a math test and a quiz laid out like a school's site 12 of 12 right, fast and careful, and an essay field with "Only humanized text". A real practice test (tests.com, every choice twice on the page) is walked question by question with a pretend
-  model only (E-2689); a click that chose nothing is "NOT done" (E-2690); `look_up` asks the web; it types at a person's pace; a circle goes around the word as read on the screen (E-2691): all mocked. Never: a real school's site,
+  model (E-2689); a click that chose nothing is "NOT done" (E-2690); `look_up` asks the web; it types at a person's pace; a circle goes around the word as read on the screen (E-2691): all mocked. With Google's real model on the owner's PC (2027-01-01, simulated hands, one run each, E-3000..E-3007) that practice test's 80 questions were answered in 167 to 207 s and handed in by itself, 79 of 80 right (the page's own score in one run, counted from the chosen answers in the other; before: 528 s, not handed in, 78 right); plain sums are calculated by IMPEX itself (E-3007). Never: a real school's site,
   the real mouse with the real model on such a page, a real microphone, two real monitors (E-1800). On the owner's iPhone (ADR-0457, `src/phone/`, `src/desktop/electron/dive/phone/`): "FaceTime me" on the public number,
   Face ID, and the PC joins his FaceTime call with its screen as the picture; voice and texts go to Dive. Seen with stand-ins (`scripts/check-phone.ts`)
   and on Apple's real page up to "Waiting to be let in"; never with a real iPhone.
@@ -726,6 +737,11 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   `IMPEX_BROKER_MODELS=1` and `IMPEX_PUBLIC_MODEL_BROKER=1`). Public AI stays off until a provider is reviewed and the broker
   is switched on.
 - Live calls from iMessage (ADR-0320, `src/call/`, `IMPEX_CALLS`): "call me" gives a one-time link; the page cuts sentences out of the microphone, the hub treats them as messages of the same conversation (`onSpoken`), answers are spoken, and what was not heard or comes after hanging up is texted. Speech never approves anything. Voice notes on request or from now on, whole and never as a reply (ADR-0321, `voiceWish`, `src/voice/speak-long.ts`, E-1220, E-1221). Mocked tests and one real-Chromium run with real speech and a scripted model ([`omni/voice.md`](omni/voice.md)); no iPhone, no live model, not deployed.
+- The public number's own voice (ADR-0531, `src/voice/gemini-tts.ts`, the broker's `gemini` voice): voice notes and the call page speak with
+  Google's free voice when Cloudflare's is missing or at its limit (`IMPEX_BROKER_GEMINI_VOICE`, default Kore, `off`); private requests
+  never go to it; it rests after a limit and takes at most 40% of Gemini's daily pool. The hello of a call is made when the link is sent.
+  Each answer leaves one log line `public_imessage_turn` (status, ms, model; no words). Mocked tests; live with the line's key: 2.2 to 4.5 s
+  a sentence, free tier confirmed. Not heard on a phone. Measured with invented people: `docs/evals/public-talk-2026-12-31.md`.
 - Voice calls on the web app (ADR-0176, `src/public/call.ts`, `/api/call/{config,turn,speak}`, `web/call*.js`): talk to IMPEX and hear the answer; speech is found in the browser (voice activity detection, barge-in), one utterance at a time goes up as a 16 kHz WAV, written down by the same engine and terms checks as a voice note, answered in call style, spoken by the device's voice or the broker's free Cloudflare Aura (`/v1/speech/synthesize`, 40% share of Cloudflare's pool). Per-account 150 spoken turns and 300 spoken sentences a day. Mocked tests (`call-vad`, `voice-call`) and one headless-Chromium run with a fake microphone; not run against live Groq/Cloudflare (`npm run voice:smoke` does that). A phone call to the iMessage number is not possible at $0 (Photon: shared lines cannot take calls).
 - What both numbers can make, work out and look up (ADR-0400, E-1846..E-1859; most of it made live on keyless models on 2026-12-24, never on
   the server): files (web page, CSV, calendar event, contact card, QR code, chart, PowerPoint), programs in a sealed box, pictures, GIF,
@@ -734,6 +750,12 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - "I can't" without a try goes back to the model once with the tools that fit, and "I ordered it" needs a deed (ADR-0399, E-1845; both lines).
 
 ## Setup and operations
+- Start, rest and one Electron (2026-12-31, E-2980, E-2983, ADR-0534): IMPEX answers as soon as its own parts are up and no longer waits
+  for its tool servers (a job that begins meanwhile waits for them, 15 s at most; `toolsComing`, `src/app.ts`); 30 s after the last
+  work it gives back the memory its start took (`givesBackWhenIdle`, `src/shared/room.ts`: 317 to 186 MB on a 16 GB Linux machine,
+  the owner's PC and the server not measured yet); the Windows app, the Mac and Linux downloads and every real-window check run the
+  same exact Electron, 45.8.2 (`one-electron-e2985.test.ts`). Where IMPEX may not write its own code (a server release), self-heal
+  only counts starts and the updater is the way back (E-2981).
 - Runtime settings (`data/settings.json`, autonomy switch in the window, ADR-0020 to 0026); `npm run doctor` checks the
   whole setup (never prints a key).
 - Zero-config first run (ADR-0103, `docs/decisions/0103-zero-config-first-run.md`, `src/setup/`): no key is needed to start
@@ -768,6 +790,9 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   archive for every other Linux, x64 and Arm, from the same release with the same proof, trial start and way back; IMPEX lies in `~/.local/share/IMPEX`.
   IMPEX Dive has its hands there on desktops that run X11 (ADR-0501), none on Wayland. Tested in a container and on GitHub's Ubuntu
   (`scripts/check-linux-app.ts`, 16 steps), without a model; never on a person's computer.
+- The download page (ADR-0530, `src/public/web/messages-landing.*`; headless Chrome only, live once the public line's unit is moved): the visitor's own system
+  is offered first (an Intel Mac and an Arm Linux where the browser tells the chip), the other systems and the install help fold away, a phone is told that
+  IMPEX is for a computer, and a real picture of the window stands over six statements that are true of a downloaded copy. Without its script: three downloads.
 - An IMPEX account in the desktop app (ADR-0424, `src/account/`, `src/public/saved.ts`): log in with a name and password, and settings, notes, contacts, lists, model
   keys and the newest conversations are saved by themselves, encrypted with a key the service never gets, and come back after a reinstall or on another computer.
   A recovery code, shown once, replaces a forgotten password. Reminders, schedules, goals and device sign-ins stay on the computer. Tested with two

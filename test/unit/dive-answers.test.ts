@@ -60,6 +60,9 @@ test("empty fields wait, the address bar and one lonely box do not", () => {
   for (const target of ["Continue", "Save and continue", "Check answer", "Check my answers"]) assert.equal(leaves({ do: "click", target } as never), true, target);
   assert.equal(leaves({ do: "scroll", amount: -4 } as never), false, "up is free");
   assert.equal(leaves({ do: "click", target: "Submit test" } as never), true);
+  // The button of a real practice test (tests.com, 2026-12-31): pressing it is handing in, not an answer (E-3002).
+  for (const target of ["Score My Practice Test", "Grade my quiz", "Score the test"]) assert.equal(leaves({ do: "click", target } as never), true, target);
+  for (const target of ["Score", "My score is 7", "Mark as read", "Grade 5"]) assert.equal(leaves({ do: "click", target } as never), false, target);
 });
 
 test("the list of questions outlives scrolling: seen twice counts once, and an answer above the edge is still known", () => {

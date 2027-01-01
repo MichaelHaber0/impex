@@ -288,12 +288,31 @@ function together(texts: readonly string[]): string[][] {
   if (texts.length > 1) return texts.flatMap((t) => together([t]));
   return texts[0]!.split(/(?<=[.!?…])\s+|\n+/).flatMap((s) => { const n = named(s); return Array.from({ length: Math.ceil(n.length / TOGETHER) }, (_, i) => n.slice(i * TOGETHER, (i + 1) * TOGETHER)); });
 }
+const ITEM = /^\s*(?:[-•*·–]|\d{1,2}[.)])\s+\S/;
+/**
+ * Lines of a list that stand under each other say one thing together: "- Name: Gus", "- Location: Denver", "- Work: nights at
+ * a hospital" are the note "im gus, i live in denver and work nights at a hospital", which no line of them is alone (E-2966,
+ * seen live: "forget all of that" deleted nothing). Every run of two to six short items, so a list about two notes still
+ * says each of them by its own lines.
+ */
+function listRuns(text: string): string[] {
+  const out: string[] = [], lines = text.split(/\n+/), item = (l: string | undefined) => l !== undefined && l.length <= 120 && ITEM.test(l);
+  for (let i = 0; i < lines.length && out.length < 60; i++) {
+    if (!item(lines[i])) continue;
+    for (let j = i + 1; j < i + 6 && item(lines[j]); j++) out.push(lines.slice(i, j + 1).join(" "));
+  }
+  return out;
+}
+/** Their message asks for what IMPEX knows of them, so its list is a list of notes. */
+const KNOWS = new RegExp(`${ABOUT_THEM.source}|\\bwho (?:am i|i am)\\b|\\b(?:what|which|show|list|tell|all)\\b[^.?!\\n]{0,40}\\b(?:you|u|ya)\\b[^.?!\\n]{0,15}\\b(?:know|remember|saved?|stored?|noted?|learned)\\b(?! (?:about|of|any|a|the|how|that|if|where|who)\\b(?! (?:me|us)\\b))|\\b(?:did|have) i (?:tell|told|say|said)\\b|\\b(?:my|your) notes?\\b`, "i");
 /** How the talk just before says a text: "yes", or "near" where only a part of a long sentence of IMPEX's does (E-2140). */
 type Spoken = "yes" | "near" | undefined;
 function spokenOf(before: readonly (string | undefined)[]): (text: string) => Spoken {
   // Their own message as a whole when it is short; IMPEX's answer sentence by sentence, also a short one: it has the words of many a note.
   const texts = before.filter((t) => t !== undefined), mine = together(texts.slice(0, 1)), answer = texts.slice(1).flatMap((t) => t.split(/(?<=[.!?…])\s+|\n+/)).flatMap((x) => together([x]));
-  const last = [...mine, ...answer], own = new Set(mine.map((x) => x.join(" "))), long = last.length > 1;
+  // Lines taken together are what IMPEX knows only where they asked for that. In a list of dinners or names the words of a note stand by chance: that is asked, not deleted.
+  const runs = texts.slice(1).flatMap(listRuns).flatMap((x) => together([x])), first = mine.length + answer.length, asksKnown = KNOWS.test(before[0] ?? "");
+  const last = [...mine, ...answer, ...runs], own = new Set(mine.map((x) => x.join(" "))), long = last.length > 1;
   const theirs = last.map((l) => own.has(l.join(" "))), all = [...new Set(last.flat())], look = lookOf(all), at = new Map<string, number[]>(all.map((w) => [w, []]));
   for (const [i, l] of last.entries()) for (const w of new Set(l)) at.get(w)!.push(i);
   // Which sentences have a word is looked up once for each word: comparing every sentence of a chat with each of these held everybody up (E-2141).
@@ -316,7 +335,7 @@ function spokenOf(before: readonly (string | undefined)[]): (text: string) => Sp
     for (const [i, n] of count) {
       if (n < x.length * ENOUGH) continue;
       // One word of a sentence in IMPEX's long answer does not make it about the note "i'm vegetarian"; their own message does.
-      if (!long || theirs[i] || last[i]!.filter((w) => hits.some((h) => h.words.has(w))).length >= last[i]!.length * 0.5) { said = "yes"; break; }
+      if (!long || theirs[i] || last[i]!.filter((w) => hits.some((h) => h.words.has(w))).length >= last[i]!.length * 0.5) { if (i < first || asksKnown) { said = "yes"; break; } }
       said = "near";
     }
     known.set(key, said);

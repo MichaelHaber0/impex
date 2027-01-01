@@ -35,8 +35,9 @@ export function createPublicCalls(o: PublicCallsOptions) {
   };
   const logger: Logger = { debug: () => {}, info: say, warn: say, error: say, redact: (t) => t };
   // One for the whole line: whether the voice is quick or broken is learned once, not on everybody's call. It costs this server
-  // no memory (it is Cloudflare's), so it is tried again after half an hour.
-  const server = createServerVoice({ voice: o.chat.lineVoice, logger, now, restMs: 30 * 60_000, shared: true });
+  // no memory (it is another company's), so it is tried again after half an hour. The hello is made once and kept, so it may
+  // take four seconds: Google's free voice needed 2.2 to 2.9 s for it live, and 2.5 s rested it every other time (ADR-0531).
+  const server = createServerVoice({ voice: o.chat.lineVoice, logger, now, quickMs: 4_000, restMs: 30 * 60_000, shared: true });
   const live = () => [...desks.values()].filter((d) => d.desk.active()).length;
   const drop = (account: string) => { desks.get(account)?.desk.close(); desks.delete(account); };
 
@@ -76,6 +77,8 @@ export function createPublicCalls(o: PublicCallsOptions) {
         desks.set(account, d);
       }
       d.until = now() + LINK_MS;
+      // The hello is made while the link is on its way, so the page does not wait for it at the tap (ADR-0531).
+      if (o.chat.mayCallVoice(account)) void server.ready();
       return d.desk.invite();
     },
     open(key: string): string | undefined {

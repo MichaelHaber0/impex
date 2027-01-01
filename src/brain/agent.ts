@@ -31,6 +31,7 @@ import { decideCompletion, enoughPlaces, givenUp, type IncompleteReason } from "
 import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus, handedOn, requestedDeliverables } from "./deliverables.ts";
 import { acknowledged, calendarSays, type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, dictatedActionDone, isAck, fetchedBefore, madeUpSources, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nothingGiven, notRemembered, REMEMBER_NUDGE, nudgeText, type Reads, unsupportedCitations, withoutAddresses, withoutUnopened, wrongWeekday } from "./verifier.ts";
 import { asksForWork, asksWhatHeMeant, GO_AHEAD_NUDGE, HESITATION_NUDGE, hesitates, leftToHim, MEANING_SENT_BACK, onlyTalks, POPUP_SENT_BACK, waitsForGoAhead } from "./hesitation.ts";
+import { asFirstAnswer, UNSEEN_DRAFT } from "./unseen-draft.ts";
 import { handsOverFile, needsFromHim } from "../shared/his-answer.ts";
 import type { Exchange } from "./kept-elsewhere.ts";
 import { besideTheText, forSomebody, messageAlone, onlySaysWritten, withoutAskedText, withoutWordClaims, wordsAlone, WROTE_VERBS } from "./own-words.ts";
@@ -564,7 +565,7 @@ export const CLAIM_NUDGE =
   "[IMPEX verifier - automatic check, not a message from Michael] Your answer says you did something, but no tool did it in this task. " +
   "Do it now with the right tool, or correct the answer and say plainly that it is not done. " +
   "If an earlier request already did it, say that instead; never repeat a send or another action that already happened. " +
-  "If you only wrote or changed words in your reply, give the reply again without saying that you did.";
+  "If you only wrote or changed words in your reply, give the reply again without saying that you did." + UNSEEN_DRAFT;
 /** He ordered something that only a tool can do, and the answer reads as if it was done (E-1877). */
 export const ORDER_NUDGE =
   "[IMPEX verifier - automatic check, not a message from Michael] He asked for something that only a tool can do, and no tool did it in this task: words in the chat change nothing, and nothing goes on after your answer. " +
@@ -577,11 +578,11 @@ export const FORGET_NUDGE =
 /** The answer says that IMPEX will come back to it, and nothing would (E-1877). */
 export const LATER_NUDGE =
   "[IMPEX verifier - automatic check, not a message from Michael] Your answer promises something for later, but no tool set it up: nothing goes on after your answer. " +
-  "If he asked for it, set it up now with the right tool. If not, give the answer again without the promise; you may offer it.";
+  "If he asked for it, set it up now with the right tool. If not, give the answer again without the promise; you may offer it." + UNSEEN_DRAFT;
 /** The same when his message asks a question: nothing is to be done now ("did you email Dan?" must never send a mail, E-1531). */
 export const CLAIM_ASKED_NUDGE =
   "[IMPEX verifier - automatic check, not a message from Michael] Your answer says you did something, but nothing in this conversation shows it. " +
-  "His message only asks: do not do it now. Look it up with a tool that can show it (sent mail, reminders, files, the task history), or answer without that claim and say plainly what you have no record of.";
+  "His message only asks: do not do it now. Look it up with a tool that can show it (sent mail, reminders, files, the task history), or answer without that claim and say plainly what you have no record of." + UNSEEN_DRAFT;
 /**
  * The answer hands Michael a step IMPEX can do itself: "run this command", "would you like me to run it?" (ADR-0086).
  * Not when it asks for something only he has (a password, a sign-in, a code, a payment).
@@ -629,7 +630,7 @@ const FILE_NOT_MADE = "The answer hands over a file that no step of this task ma
 const FILE_NUDGE =
   "[IMPEX verifier - automatic check, not a message from Michael] Your answer hands over something finished to open, but no step of this task made it and nothing in this conversation names it. " +
   "If he wants a file, a page or an app, make it now with the right tool and give its real name. If it was made earlier, look it up first. " +
-  "If your answer itself holds all he asked for, give it again without speaking of a file.";
+  "If your answer itself holds all he asked for, give it again without speaking of a file." + UNSEEN_DRAFT;
 /** The sentence says itself that it is about an earlier time: "I already sent that", "I sent it at 5:02". */
 const SAYS_EARLIER = /\b(?:already|earlier|before|previous(?:ly)?|last time|yesterday|(?:this|last) (?:morning|afternoon|evening|night|week|month)|ago|at \d{1,2}[:.]\d\d)\b/i;
 /** A time of day in a claim: the talk's record does not say when something was sent. */
@@ -637,7 +638,7 @@ const CLOCK_TIME = /\b(?:at |around |about )?\d{1,2}(?::\d\d)?\s*(?:[ap]\.?m\b\.
 const NOTHING_GIVEN = "The answer only says it is done: what was asked for is not in it.";
 const GIVE_NUDGE =
   "[IMPEX verifier - automatic check, not a message from Michael] Your reply only says it is done. Michael sees nothing but this reply. " +
-  "Give what he asked for in full now, or say plainly what is missing and why.";
+  "Give what he asked for in full now, or say plainly what is missing and why." + UNSEEN_DRAFT;
 const REVIEW_RESEARCH = /\b(?:fact[- ]check|cross[- ]check|verify (?:whether|the (?:claim|facts?|sources?|reports?)))\b/i;
 const CURRENT_RELEASE = /\b(?:latest|newest) (?:stable |public |software )?(?:version|release)\b|\bcurrent (?:stable |public )?release\b/i;
 const LOCAL_VERSION = /\b(?:locally|installed|this (?:file|copy|checkout|branch|repository)|on (?:this|my) (?:machine|PC|computer))\b/i;
@@ -1986,7 +1987,9 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         // turns); if nothing else happened in this task, leave the session untouched so the user can rephrase.
         const keep = r.stopReason !== "refusal" && !isEmpty(r);
         const partial = ownLinks(pieces.join("") + (keep ? r.text : ""));
-        const wrote = unfinished && partial.trim() ? UNFINISHED + partial : partial;
+        // E-2902: he never saw the answer a check sent back, so the next one does not open with a word about it.
+        const first = record.nudged ? asFirstAnswer(partial, userText, { answered: history.some((m) => m.role === "assistant" && !m.internal && m.text.trim() !== "") }) : partial;
+        const wrote = unfinished && first.trim() ? UNFINISHED + first : first;
         let quoted = keep ? opts.checkAnswer?.(wrote) : undefined;
         if (quoted?.look && !looked && !limitReached()) {
           looked = true;
@@ -2013,7 +2016,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           : candidateProblem === ORDER_EVIDENCE ? (ordered() === "fact" ? REMEMBER_NUDGE : ordered() === "forget" ? FORGET_NUDGE : ORDER_NUDGE) : candidateProblem === LATER_EVIDENCE ? LATER_NUDGE
           : candidateProblem === NOTHING_GIVEN ? GIVE_NUDGE
           : candidateProblem === FILE_NOT_MADE ? FILE_NUDGE
-          : candidateProblem ? `[IMPEX verifier] ${candidateProblem} Correct the answer using successful tool results, or state what could not be verified.${candidateProblem === UNFETCHED ? CITE_READ : candidateProblem === UNSEARCHED ? LOOK_IT_UP : ""}`
+          : candidateProblem ? `[IMPEX verifier - automatic check, not a message from Michael] ${candidateProblem} Write the whole answer again from successful tool results, and say plainly what could not be verified.${candidateProblem === UNFETCHED ? CITE_READ : candidateProblem === UNSEARCHED ? LOOK_IT_UP : ""}${UNSEEN_DRAFT}`
           : quoted?.nudge ? quoted.nudge
           : wrongDay ? `[IMPEX verifier - automatic check, not a message from Michael] A weekday in your answer does not fit its date: ${calendarSays(wrongDay)} Work out the dates in the answer again${opts.tools.get("date_math") ? " with date_math" : ""} and give the whole answer again. If it already says so itself, reply with just: OK`
           : opts.tools.get("remember") && notRemembered(words, record.steps) ? REMEMBER_NUDGE // E-1608

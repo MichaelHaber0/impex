@@ -64,6 +64,8 @@ export function sourceStamp(srcDir: string): string {
   return h.digest("hex");
 }
 
+const mayWrite = (dir: string): boolean => { try { fs.accessSync(dir, fs.constants.W_OK); return true; } catch { return false; } };
+
 export function createGuard(o: { root: string; dataDir: string; now?: () => number }) {
   const now = o.now ?? Date.now;
   const src = path.join(o.root, "src");
@@ -163,10 +165,15 @@ export function createGuard(o: { root: string; dataDir: string; now?: () => numb
  */
 export async function guarded(o: {
   root: string; dataDir: string; port?: number | undefined; log?: (line: string) => void; exit?: (code: number) => void;
+  /** Tests: whether this process may write into a folder. */
+  writable?: (dir: string) => boolean;
   start: (onRunning: () => void, onFailed: (reason: string, outside: boolean) => void, onCrash: (e: unknown) => void) => Promise<void>;
 }): Promise<void> {
   // A downloaded copy gets its code from releases, and its launcher takes a bad one back (ADR-0412): old code would stand there under the new number.
-  const guard = fs.existsSync(path.join(o.root, "pc-app.json")) ? { ...createGuard(o), good: () => false, failed: () => "counted" as const } : createGuard(o);
+  // The same for code this process may not write: a release the server's updater placed belongs to root, and the updater takes a bad one
+  // back. There the copy could never be saved, and every start said so a minute later (E-2981).
+  const fixed = fs.existsSync(path.join(o.root, "pc-app.json")) || !(o.writable ?? mayWrite)(path.join(o.root, "src"));
+  const guard = fixed ? { ...createGuard(o), good: () => false, failed: () => "counted" as const } : createGuard(o);
   const data = path.resolve(o.dataDir); // where IMPEX itself has it
   const log = o.log ?? ((l: string) => console.error(l));
   let up = false;

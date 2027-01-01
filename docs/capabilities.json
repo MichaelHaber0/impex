@@ -1323,10 +1323,11 @@
      "test/unit/call-server-voice.test.ts",
      "test/unit/voice-spare.test.ts",
      "test/unit/photon-voice-wish.test.ts",
-     "test/unit/speak-long.test.ts"
+     "test/unit/speak-long.test.ts",
+     "test/unit/public-voice-adr0531.test.ts"
     ]
    },
-   "gaps": "The call ran in a real browser with real speech and a scripted model (docs/omni/voice.md), once on an iPhone, silent both ways (E-1223; fixed, not yet heard on a phone); voice:smoke not run; on the public iMessage line each account gets its own call (ADR-0345), mocked, no call from a phone yet; phone and FaceTime calls to the shared line are impossible at $0."
+   "gaps": "The call ran in a real browser with real speech and a scripted model (docs/omni/voice.md), once on an iPhone, silent both ways (E-1223; fixed, not yet heard on a phone); voice:smoke not run; on the public iMessage line each account gets its own call (ADR-0345), mocked, no call from a phone yet; the public line's own voice is Google's free text-to-speech through the broker's Gemini key (ADR-0531, E-2960): four live requests with the line's key answered in 2.2 to 2.9 s, no voice note or call heard on a phone, daily limit unknown; phone and FaceTime calls to the shared line are impossible at $0."
   },
   {
    "id": "native-email",
@@ -1438,6 +1439,9 @@
      "test/unit/public-line-hardening.test.ts",
      "test/unit/public-line-load.test.ts",
      "test/unit/public-line-abilities.test.ts",
+     "test/unit/public-line-e2961.test.ts",
+     "test/unit/public-line-review-514.test.ts",
+     "test/unit/public-reminder-guesses.test.ts",
      "test/unit/public-line-conversations.test.ts",
      "test/unit/public-conversations.test.ts",
      "test/unit/public-true-words.test.ts",
@@ -2439,6 +2443,59 @@
     ]
    },
    "gaps": "Proven against a stub of Photon only: no real phone has texted a link code or received a reminder (E-2881). The sender is the IMPEX number, not the person's own Apple account (E-2882)."
+  },
+  {
+   "id": "window-as-an-app",
+   "area": "channels",
+   "name": "The desktop window keeps its place, has a right-click menu and a text size, works from the keyboard, and draws answers in full (ADR-0528, ADR-0529, ADR-0530)",
+   "status": "partially-verified",
+   "paths": [
+    "src/desktop/electron/comfort.cjs",
+    "src/desktop/electron/main.cjs",
+    "src/http/web/app.js",
+    "src/http/web/index.html",
+    "src/http/web/mono.css",
+    "scripts/window-check.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/web-markdown.test.ts",
+     "test/unit/web-keys.test.ts",
+     "test/unit/window-comfort.test.ts"
+    ]
+   },
+   "issues": [
+    "E-2940",
+    "E-2941",
+    "E-2943",
+    "E-2944",
+    "E-2945",
+    "E-2946",
+    "E-2947",
+    "E-2948"
+   ],
+   "gaps": "Headless Chrome and a real Electron window on Linux. Not seen: Windows and a Mac by hand, a real screen reader, spelling suggestions, a maximized window coming back. The accessibility scan (axe-core, 19 failures to 0) is not part of npm run check."
+  },
+  {
+   "id": "download-page",
+   "area": "operations",
+   "name": "The download page offers the visitor's own system first, shows the real window and says what a downloaded copy does (ADR-0530)",
+   "status": "partially-verified",
+   "paths": [
+    "src/public/web/messages-landing.html",
+    "src/public/web/messages-landing.css",
+    "src/public/web/messages-landing.js",
+    "src/public/web/app-window.jpg"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/public-landing.test.ts"
+    ]
+   },
+   "issues": [
+    "E-2950"
+   ],
+   "gaps": "Headless Chrome with the site's real server code. Not seen: Safari, Firefox, a real phone, the live address."
   },
   {
    "id": "linux-commands-on-windows",

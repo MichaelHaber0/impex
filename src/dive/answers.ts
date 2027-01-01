@@ -52,6 +52,10 @@ function counted(all: readonly Known[]): number[][] {
   return out;
 }
 
+/** The boxes to tick that stand together as one question each, guessed from the distances as in `inView` (its `maybe`). */
+export function boxesIn(items: readonly Listed[]): number[][] {
+  return groups(items.map((f, i) => ({ f, i })).filter(({ f }) => f.set !== undefined && f.on && f.type === "CheckBox")).filter((g) => g.length > 1);
+}
 export function inView(items: readonly Listed[]): View {
   const known = items.map((f, i) => ({ f, i })).filter(({ f }) => f.set !== undefined && f.on && !((f.type === "Edit" || f.type === "ComboBox") && NOT_ANSWERS.test(f.name.trim())));
   const radios = known.filter(({ f }) => f.type === "RadioButton"), told = (f: Listed) => Boolean(f.pos) && (f.size ?? 0) > 1; // "1 of 1": the page did not say what belongs together
@@ -131,7 +135,7 @@ export function createSheet(): Sheet {
 }
 
 const DOWN_KEYS = /(?:^|[\s,])(?:page_?down|pgdn|end|ctrl\+end|control\+end|cmd\+down|command\+down)(?=$|[\s,])/i;
-const ONWARD = /\b(?:next|continue|proceed|submit|finish|check (?:(?:my|your|the) )?answers?|turn (?:it )?in|hand (?:it )?in|done)\b/i;
+const ONWARD = /\b(?:next|continue|proceed|submit|finish|check (?:(?:my|your|the) )?answers?|turn (?:it )?in|hand (?:it )?in|done|(?:score|grade|mark) (?:my|the|this|your) (?:[\w-]+ ){0,2}(?:test|quiz|exam|assessment|answers|paper))\b/i;
 export const byKeys = (s: Step): boolean => s.do === "keys" && DOWN_KEYS.test(s.keys ?? "");
 /** Whether questions are left behind with this step. */
 export const leaves = (s: Step): boolean => (s.do === "scroll" && (s.amount ?? 3) > 0) || (s.do === "click" && ONWARD.test(s.target ?? ""));

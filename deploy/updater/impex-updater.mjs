@@ -20,6 +20,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** A condition that can pass by itself: tried again on the next run. Anything else ends the attempt for this commit. */
 class NotYet extends Error {}
+/** How long a change of the file that GitHub lists no pull request for is asked about again before it is refused (E-2876). */
+export const LISTING_WAIT_MS = 15 * 60_000;
 
 function run(cmd, args, { timeoutMs = 60_000, ...opts } = {}) {
   return new Promise((resolve, reject) => execFile(cmd, args, { timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 16 * 1024 * 1024, ...opts },
@@ -353,7 +355,14 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
       // Asked once for each yes: without a sign-in GitHub answers 60 questions an hour.
       if (state.approved !== change) {
         const known = (await api(`/repos/${cfg.repository}/commits/${change}/pulls`)).find((p) => p.merge_commit_sha === change);
+        // GitHub lists the pull request of a merge a moment after the merge itself: asked two seconds after one, the answer was empty and a
+        // good release was refused for good (E-2876). An empty answer is asked again for a quarter of an hour; nothing goes live meanwhile.
+        if (!known) {
+          if (state.unlisted?.change !== change) state.unlisted = { change, since: now() };
+          if (now() - state.unlisted.since < LISTING_WAIT_MS) throw new NotYet("GitHub does not list the pull request of this change yet");
+        }
         judgeApproval(known && await api(`/repos/${cfg.repository}/pulls/${Number(known.number)}`), change, cfg.approvers);
+        delete state.unlisted;
         state.approved = change;
       }
       if (!await isIn(commit, "main")) throw new Error("the commit is not part of main");

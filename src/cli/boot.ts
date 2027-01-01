@@ -37,6 +37,7 @@ import { RESTARTING, TURNED_AWAY_CODE } from "../shared/stopping.ts";
 import { stillRunning } from "../shared/running.ts";
 import { ASK_STATE, askNews } from "../models/own-server.ts";
 import { whileLocked } from "../shared/fs-retry.ts";
+import { givesBackWhenIdle } from "../shared/room.ts";
 import { lastSignOfLife, noteCrashes, noteFailedStart } from "../self/last-words.ts";
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -363,17 +364,20 @@ export async function runInterfaces(only?: InterfaceName, hooks: { freePort?: nu
       for (const s of m.connected) console.error(`MCP: ${s.name} (${s.tools} tools)`);
       for (const f of m.failed) warn(`MCP server ${f.name} unavailable: ${f.error}`);
     };
-    // E-1045: a slow tool server does not hold the HTTP API, the chat channels and the schedulers back.
-    const mcp = await settleWithin(mcpWork, MCP_BOOT_WAIT_MS);
-    if (!mcp) {
-      warn(`MCP servers are still connecting after ${MCP_BOOT_WAIT_MS / 1000} s: IMPEX starts now and gets their tools when they answer.`);
+    // E-1045: a slow tool server does not hold the HTTP API, the chat channels and the schedulers back. E-2980: no tool server does.
+    // The interfaces open at once (on his PC the window waited 10.8 s at the median of 259 starts, 20 s at every tenth); a job
+    // that begins before the servers answered waits for them instead, at most as long as the start used to.
+    a.toolsComing(settleWithin(mcpWork, MCP_BOOT_WAIT_MS).then((mcp) => {
+      if (mcp) return report(mcp);
+      warn(`MCP servers are still connecting after ${MCP_BOOT_WAIT_MS / 1000} s: jobs start now and get their tools when they answer.`);
       void mcpWork.then(report);
-    }
+    }));
+    // What the start and each job took goes back to the computer when nothing runs (E-2983).
+    a.onClose(givesBackWhenIdle({ busy: () => a.busy() }).stop);
     // Model lists change (new free models, retired ones): look again every six hours while IMPEX runs.
     const rediscover = setInterval(() => void a.discoverModels().catch(() => {}), 6 * 3_600_000);
     rediscover.unref();
     a.onClose(() => clearInterval(rediscover));
-    if (mcp) report(mcp);
     const { running, done, who } = await startAgent(a, {
       ...parts, ...(parts.http ? { http: { ...parts.http, introduce: handKeyToWindow } } : {}), signal: ac.signal,
       onError: (name, e) => warn(`${name} stopped: ${a.logger.redact(e instanceof Error ? e.message : String(e))}`),

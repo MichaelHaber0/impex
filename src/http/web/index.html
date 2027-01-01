@@ -14,9 +14,9 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="icon" href="/icon-512.png?v=mascot-fit" type="image/png" sizes="512x512">
 <link rel="icon" href="/icon.svg?v=mascot-fit" type="image/svg+xml" sizes="any">
-<link rel="stylesheet" href="/app.css?v=104">
+<link rel="stylesheet" href="/app.css?v=105">
 <link rel="stylesheet" href="/aurora.css?v=3">
-<link rel="stylesheet" href="/mono.css?v=25">
+<link rel="stylesheet" href="/mono.css?v=26">
 </head>
 <body>
 <div id="app" class="app">
@@ -46,7 +46,7 @@
       <button type="button" id="account-nav" class="nav-item" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/></svg><span>Log in</span></button>
     </nav>
     <button class="side-label" id="recent-toggle" type="button" aria-controls="chats" aria-expanded="true">Recent chats</button>
-    <div class="chats" id="chats" aria-label="Recent conversations"></div>
+    <div class="chats" id="chats" role="group" aria-label="Recent conversations"></div>
     <div class="side-foot">
       <button class="status" id="status" type="button" title="What IMPEX is running on">
         <span class="dot" id="status-dot"></span><span id="status-text">Connecting…</span>
@@ -55,7 +55,8 @@
   </aside>
   <button class="side-scrim" id="side-scrim" type="button" tabindex="-1" aria-label="Close sidebar"></button>
 
-  <main class="main">
+  <main class="main" id="main">
+    <h1 class="sr-only">IMPEX</h1>
     <header class="top">
       <button class="icon-btn round" id="expand" type="button" title="Chats and settings" aria-label="Show chats and settings">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16m4-11 3 3-3 3"/></svg>
@@ -87,7 +88,7 @@
       <div class="thread" id="thread">
         <div class="hello" id="hello">
           <span class="orb orb-lg pet" aria-hidden="true"><i></i><i></i></span>
-          <h1 id="greeting">Hello, Michael</h1>
+          <h2 id="greeting">Hello, Michael</h2>
         </div>
         <div class="msgs" id="msgs"></div>
       </div>
@@ -164,7 +165,7 @@
 
 
 <!-- The Menu pill's sheet: modes and everything else one tap away -->
-<div class="menu-sheet" id="menu-sheet" hidden>
+<div class="menu-sheet" id="menu-sheet" role="dialog" aria-label="Menu" hidden>
   <div class="ms-backdrop" data-act="close"></div>
   <div class="ms-panel" role="menu" aria-labelledby="menu-btn">
     <button type="button" role="menuitemcheckbox" class="ms-mode" data-act="ultra" id="ms-ultra" aria-checked="false"><span class="ms-ico">⚡</span><span class="ms-txt"><b>Ultra code</b><small>Parallel sub-agents, findings checked, then combined</small></span><span class="sw" aria-hidden="true"></span></button>
@@ -183,61 +184,32 @@
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
-<!-- Command Palette -->
-<div class="palette" id="palette" hidden role="dialog" aria-modal="true" aria-label="Command palette">
-  <div class="palette-backdrop"></div>
+<!-- Command palette (Ctrl+K, ADR-0529): every page, every switch and every conversation from the keyboard -->
+<div class="palette" id="palette" hidden role="dialog" aria-modal="true" aria-label="Go to a page, a command or a chat">
+  <div class="palette-backdrop" id="palette-backdrop"></div>
   <div class="palette-panel">
-    <div class="palette-head">
-      <span class="palette-title">Command Palette</span>
-      <kbd class="palette-hint"><span class="kbd-mod">⌘</span><span class="kbd-key">K</span></kbd>
-    </div>
     <div class="palette-search">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 19a8 8 0 1 1 0-16 8 8 0 0 1 0 16zm0-2a6 6 0 1 0 0-12 6 6 0 0 0 0 12zM21 21l-6-6"/></svg>
-      <input type="text" id="palette-input" placeholder="Type a command or search…" autocomplete="off" spellcheck="false" aria-label="Command search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+      <input type="text" id="palette-input" placeholder="Go to a page, a command or a chat…" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="palette-results" aria-autocomplete="list" aria-label="Go to a page, a command or a chat">
+      <kbd class="palette-hint" id="palette-hint">Ctrl K</kbd>
     </div>
-    <div class="palette-results" id="palette-results" role="listbox"></div>
-    <div class="palette-footer">
-      <span class="palette-shortcuts">
-        <kbd>↑↓</kbd> Navigate · <kbd>Enter</kbd> Select · <kbd>Esc</kbd> Close
-      </span>
-    </div>
+    <div class="palette-results" id="palette-results" role="listbox" aria-label="Results"></div>
+    <div class="palette-footer"><kbd>↑</kbd><kbd>↓</kbd> move <kbd>Enter</kbd> open <kbd>Esc</kbd> close</div>
   </div>
 </div>
 
-<!-- Keyboard Shortcuts Help Modal -->
-<div class="shortcuts" id="shortcuts" hidden role="dialog" aria-modal="true" aria-label="Keyboard shortcuts">
-  <div class="shortcuts-backdrop"></div>
+<!-- Keyboard shortcuts -->
+<div class="shortcuts" id="shortcuts" hidden role="dialog" aria-modal="true" aria-labelledby="shortcuts-title">
+  <div class="shortcuts-backdrop" id="shortcuts-backdrop"></div>
   <div class="shortcuts-panel">
     <div class="shortcuts-head">
-      <h3>Keyboard Shortcuts</h3>
-      <button class="icon-btn" id="shortcuts-close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      <h2 id="shortcuts-title">Keyboard shortcuts</h2>
+      <button class="icon-btn" id="shortcuts-close" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </div>
-    <div class="shortcuts-body" id="shortcuts-body"></div>
+    <dl class="shortcuts-body" id="shortcuts-body"></dl>
   </div>
 </div>
 
-<!-- Message Action Menu (popover) -->
-<div class="msg-menu" id="msg-menu" hidden role="menu" aria-label="Message actions">
-  <div class="msg-menu-backdrop"></div>
-  <div class="msg-menu-panel">
-    <button type="button" role="menuitem" data-action="copy">Copy message</button>
-    <button type="button" role="menuitem" data-action="copy-code">Copy code blocks</button>
-    <button type="button" role="menuitem" data-action="regenerate">Regenerate reply</button>
-    <button type="button" role="menuitem" data-action="edit">Edit & resend</button>
-    <button type="button" role="menuitem" data-action="branch">Branch from here</button>
-    <button type="button" role="menuitem" data-action="export">Export conversation</button>
-    <button type="button" role="menuitem" data-action="focus">Toggle focus mode</button>
-  </div>
-</div>
-
-<!-- Focus Mode Overlay -->
-<div class="focus-overlay" id="focus-overlay" hidden>
-  <button class="focus-exit" id="focus-exit" type="button" aria-label="Exit focus mode" title="Exit focus mode (Esc)">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
-    <span>Exit focus mode</span>
-  </button>
-</div>
-
-<script src="/app.js?v=104" type="module"></script>
+<script src="/app.js?v=105" type="module"></script>
 </body>
 </html>

@@ -101,6 +101,8 @@ export interface GoalParts {
   did?(): string;
   /** Questions that were scrolled past without an answer, in words, said once. */
   passed?(): string | undefined;
+  /** Every question that was seen has its answer: words about it, with the buttons in view that can end it where the page's end was reached, and the way on down where it was not. */
+  seenAll?(): string | undefined;
   /** How many things were sent or handed in for this, by IMPEX's own record. */
   sent?(): number;
   ended(how: "reached" | "stuck" | "given up", why: string, o: { minutes: number; steps: number; nudges: number; /** Nobody asked for a goal, and it was a small job. */ small: boolean }): void;
@@ -172,7 +174,8 @@ export function createGoal(p: GoalParts): Goal {
     heard(text) {
       until = 0;
       const t = text.trim().slice(0, 200);
-      if (words && t && t !== words) { const all = [...since, t]; since = all.filter((x, i) => i >= all.length - 4 || setsLimit(x)).slice(-12); last = p.now(); idle = 0; }
+      // New words end a "reached" that was said once: it has to be said twice again, and the next word to the model is the whole one.
+      if (words && t && t !== words) { const all = [...since, t]; since = all.filter((x, i) => i >= all.length - 4 || setsLimit(x)).slice(-12); last = p.now(); idle = 0; claimed = undefined; }
     },
     did(n) { if (words && n > 0) { steps += n; sinceNudge += n; idle = holds = until = 0; last = stepAt = p.now(); if (steps - stuckSteps >= UNSTUCK) stuckAt = 0; } },
     changed() { moved = true; },
@@ -200,12 +203,18 @@ export function createGoal(p: GoalParts): Goal {
         if (end_.kind === "work" && end_.handIn === "if it can be" && p.sent && !p.sent() && !doubted) {
           doubted = true;
           claimed = undefined;
+          // With every question answered and the page's end seen, only its button is missing: not from the top again (a real run,
+          // 2027-01-01: it went up 20 notches and down again, found no "submit" and said so, 40 s later and without handing in).
+          const all = p.seenAll?.();
+          if (all) return { ends: false, say: `IMPEX has no record of a step that handed anything in, so this is probably not the end. ${all} What is missing is the button that hands it in or goes on: it can be named Submit, Finish, Score, Grade, Check or Next, and controls lists every button by name. Press it with act. Only if there is no such button and no further page, call goal with reached again.` };
           return { ends: false, say: "IMPEX has no record of a step that handed anything in, so this is probably not the end. Go back to the top of the page and down again in small steps (scroll, amount 4): in each part answer every question that has no answer yet before you scroll on. Do the same on each further page. Then press its button (Submit, Finish, Next) with act. Only if everything is answered and there is no such button, call goal with reached again." };
         }
         // Once can be a hope: it has to say it again after a look, with nothing done in between. A few steps nobody called a goal, or a send on the record, are believed at once.
         if ((byItself && (steps < BELIEVED || p.sent?.())) || (claimed?.state === "reached" && claimed.steps === steps)) { const told = small(); end("reached", why); return { ends: true, say: told ? "Good. If you have not told the user yet, say in a few words that it is done; otherwise say nothing." : "Good. Tell the user in one short sentence what was reached." }; }
         claimed = { state, steps };
-        return { ends: false, say: `Look at the screen as it is now. If you really see that all of the goal is reached, and that it is done well, not just somehow, call goal with reached again and say what shows it. Otherwise improve it and go on with act.${end_.say ? ` ${end_.say}` : ""}` };
+        // Said to be done at once and without a word: a model that talks here ends its turn, and the next word to it waits until the
+        // minute's allowance is free (real tests, 2026-12-31 and 2027-01-01: "done" 61 to 66 s after the test was handed in, three times).
+        return { ends: false, say: `Not the end yet: it counts when you have looked once more. Say nothing to the user now. Look at the screen as it is now: if you really see that all of the goal is reached, and that it is done well, not just somehow, your very next call is goal with reached again, saying what shows it; only after that call speak to the user. Otherwise improve it and go on with act.${end_.say ? ` ${end_.say}` : ""}` };
       }
       claimed = undefined;
       stuckSteps = steps;
@@ -213,6 +222,8 @@ export function createGoal(p: GoalParts): Goal {
       return { ends: false, say: "Do not give up yet: look again and try another way (keys instead of the mouse, a menu, the controls list, another place, another program, the web, or learn how others do it). Only if no way is left, call goal with stuck again." };
     },
     tick() {
+      // A word to Google's live model while this minute's allowance is used up gets no sign (a real test, 2027-01-01: asked 4 s after its
+      // first "reached", it answered the next word a minute later), so the watcher waits for the allowance whatever stopped the model.
       if (!words || !p.free() || p.now() < until) return;
       if (holds && p.now() - heldAt > HELD_END_MS) return end("given up", "no free model answered for half a day");
       const pause = sinceNudge && !byItself ? AT_ONCE_MS : idle < NO_STEPS ? Math.min(LONGEST_MS, FIRST_MS * 2 ** idle) : Math.min(PAUSE_MS, LONGEST_MS * 2 ** (idle - NO_STEPS + 1));
@@ -223,6 +234,8 @@ export function createGoal(p: GoalParts): Goal {
       moved = false;
       nudges++;
       last = p.now();
+      // It said once that the goal is reached and did nothing since: it only has to look and say so again (E-3004).
+      if (claimed?.state === "reached" && claimed.steps === steps && !byItself) return p.nudge(`(From IMPEX, not the user.) You said the goal is reached. Look at the screen as it is now: if all of it is done, call goal with reached once more and say what shows it. If something is missing, go on with act.${p.did?.() ?? ""}`);
       p.nudge(`(From IMPEX, not the user.) ${byItself ? "Is all of it done? Then call goal with reached and do nothing again. Otherwise go on." : left() ? `Not finished yet: it goes on for ${left()} more minutes.` : ends ? "The time they gave is over: bring it to a good end and call goal with reached." : "Not finished yet."} What the user wants: "${words}".${((e) => (e ? ` ${e}` : ""))(endOf(words, since).say)}${p.did?.() ?? ""}${since.length ? ` Since then they said: ${since.map((s) => `"${s}"`).join(", ")}. That counts more: if they want something else now or no longer want this, call goal with dropped and do what they said last.` : ""} Look at the screen as it is now and take the next steps with act; if the last way did not work, try another. Do not ask and do not explain. When you see that all of it is reached, call goal with reached; if no way is left, with stuck.`);
     },
     clear() { words = ""; },

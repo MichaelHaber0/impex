@@ -73,6 +73,14 @@ test("guarded: a start that cannot even load counts as a failure; a start that r
     let ran = false;
     await guarded({ root, dataDir: path.join(root, "data"), log: (l) => lines.push(l), exit: () => {}, start: async (onRunning) => { onRunning(); ran = true; } });
     assert.ok(ran);
+    // E-2981: a release on the server lies in a folder of root's. Its code is not this process's to put back, and nothing is noted there.
+    fs.rmSync(path.join(root, "pc-app.json"));
+    fs.writeFileSync(path.join(root, "src", "app.ts"), "of the release the updater placed\n");
+    const placed = sourceStamp(path.join(root, "src")), noted = fs.readFileSync(path.join(root, "data", "self-heal", "boot.json"), "utf8");
+    for (let i = 0; i < 3; i++) await guarded({ root, dataDir: path.join(root, "data"), writable: () => false, log: (l) => lines.push(l), exit: () => {}, start: async () => { throw new SyntaxError("Unexpected token"); } });
+    assert.equal(sourceStamp(path.join(root, "src")), placed, "code this process may not write is left as the updater placed it");
+    assert.equal(fs.readFileSync(path.join(root, "data", "self-heal", "boot.json"), "utf8"), noted, "and no failure is counted for a copy that cannot be made");
+    process.exitCode = 0;
   } finally {
     process.exitCode = saved;
   }

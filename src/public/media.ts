@@ -24,8 +24,10 @@ export interface Speech {
   transcribe(audio: Buffer, mime: string, signal?: AbortSignal, o?: { private?: boolean }): Promise<string>;
   /** The provider that speaks (checked against the owner's terms like `provider`); absent: this engine does not speak. */
   speakProvider?: string;
-  /** Text to audio for the call page (ADR-0176). */
-  synthesize?(text: string, signal?: AbortSignal, o?: { private?: boolean }): Promise<{ audio: Buffer; mime: string }>;
+  /** Every provider that can speak, the preferred one first (ADR-0531); absent: `speakProvider` alone. The first the owner's terms allow is asked. */
+  speakProviders?: readonly string[];
+  /** Text to audio for the call page (ADR-0176). `provider`: one of `speakProviders`. */
+  synthesize?(text: string, signal?: AbortSignal, o?: { private?: boolean; provider?: string }): Promise<{ audio: Buffer; mime: string }>;
 }
 
 export const MEDIA_LIMITS = { audioBytes: 10 * 1024 * 1024, audioSeconds: 300, imageBytes: 4 * 1024 * 1024, images: 2, textFileChars: 100_000, ...CONVERT_LIMITS };

@@ -7,6 +7,8 @@ on:
   pull_request:
     paths:
       - ".github/workflows/mac.yml"
+      # The Electron the checks run is the one every download carries (E-2985): a new version is seen here first.
+      - "package-lock.json"
       - "src/dive/**"
       - "src/desktop/electron/dive/**"
       - "scripts/mac/**"
