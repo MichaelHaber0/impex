@@ -274,6 +274,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       return `Not yet: ${n === 1 ? "one part" : `${n} parts`} of the page went by with questions that had no answer. Go back to the top and down in small steps (scroll, amount 4), and answer in each part what has no answer yet. Then call goal with reached again.`;
     },
     sent: () => deeds.list.filter((k) => k === "send").length,
+    seenAll: () => (asksForAnswers() && atEnd && sheet.found > 0 && !sheet.open().length && !skipped ? `Every question IMPEX saw on the way down has its answer (${sheet.answered} of ${sheet.found}), and the page ended there: do not go through them again.${onwardNow.length ? ` In view when last looked: ${onwardNow.join(", ")}.` : ""}` : undefined),
     ended(how, why, o) {
       tellJob();
       if (!o.small) quiet.open();
@@ -1077,7 +1078,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       const view = asksForAnswers() && brain?.kind !== "private" ? await answerFields(true) : undefined;
       if (view) {
         const worked = view.open.length || view.maybe.length ? await workedOut(view.whole, AHEAD_WAIT_MS) : "";
-        lines.push(view.open.length ? [openNow(view.open), ...(worked ? [worked] : []), ...view.cut.map((c) => c.text)].join("\n") : view.cut.length ? view.cut.map((c) => c.text).join("\n") : view.maybe.length ? `${maybeNow(view.maybe)}${worked ? `\n${worked}` : ""}` : `Every field in view ${view.unsure ? "seems to have" : "has"} an answer. ${atEnd ? "The page goes no further here: if nothing below is still loading, press its button (Next, Submit), or call goal with reached when all is done." : "Check them in the picture, then scroll on (amount 4)."}`);
+        lines.push(view.open.length ? [openNow(view.open), ...(worked ? [worked] : []), ...view.cut.map((c) => c.text)].join("\n") : view.cut.length ? view.cut.map((c) => c.text).join("\n") : view.maybe.length ? `${maybeNow(view.maybe)}${worked ? `\n${worked}` : ""}` : `Every field in view ${view.unsure ? "seems to have" : "has"} an answer. ${atEnd ? `The page goes no further here: if nothing below is still loading, press its button (${view.onward.length && handsIn_() ? `in view: ${view.onward.join(", ")}` : "Next, Submit"}), or call goal with reached when all is done.` : "Check them in the picture, then scroll on (amount 4)."}`);
         if (sheet.found) lines.push(`Questions so far: ${sheet.found} found, ${sheet.answered} answered.${sheet.open().length ? ` Without an answer when last seen: ${numbers(sheet.open())}, counted from the top.` : ""}`);
         tellJob();
         const doubted = doubtsNow();
@@ -1101,6 +1102,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
 
   // ---------- questions on a page: answered before the page goes on (owner, 2026-12-30) ----------
   let atEnd = false; // the last scroll down moved nothing
+  let onwardNow: string[] = []; // the buttons that go on or hand in, as the model was last shown them
   let answered = 0, held = 0, skipped = 0, sentBack = 0, handed = 0;
   /** A place on the questions: what is scrolled there is the part of the window they stand in. */
   let onThem: Point | undefined;
@@ -1114,6 +1116,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   /** Fields to write in that were asked about and left empty on purpose. */
   const waived = new Set<string>();
   const asksForAnswers = () => goal.on && [goal.words, ...goal.later].some(hasQuestions);
+  /** Not where the user said that nothing is to be handed in: there its button is not pointed out. */
+  const handsIn_ = () => endOf(goal.words, goal.later).handIn !== "no";
   /** Each question with its words and the answer it has, for one look over all of them before it is handed in. Stays in this session. */
   interface So_ { asked: string; choices: Map<string, string>; chosen: string | undefined; /** Its fields have names of their own. */ ids: boolean; /** One answer out of several (radio buttons). */ one: boolean;
     /** Boxes to tick, several can be right: the ones that are ticked, as last seen whole. */ many: boolean; ticked?: string[]; /** Fields to write in. */ written: boolean; /** What Dive wrote into its field. */ typed?: string }
@@ -1294,12 +1298,16 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   let inViewNow: So_[] = [];
   let lookedOver = false;
   /** The fields in view, from the window itself. Undefined: it does not say, or not in time. */
-  async function answerFields(shown = false): Promise<{ /** The numbers in these lines count from now on. */ number(): void; fields: number; open: string[]; /** Only a guess from the distances. */ maybe: string[]; unsure: boolean; /** Questions without an answer that are not whole in view, and how far to scroll until they are. */ cut: Array<{ text: string; amount: number }>; /** The open ones, when all are fields to write in: one of them may need no answer. */ written?: string[] | undefined; /** The open ones that are whole in view, for what the slow model works out ahead. */ whole: InView[] } | undefined> {
+  async function answerFields(shown = false): Promise<{ /** The numbers in these lines count from now on. */ number(): void; fields: number; /** Buttons in view whose name says that they go on or hand in, with their numbers. */ onward: string[]; open: string[]; /** Only a guess from the distances. */ maybe: string[]; unsure: boolean; /** Questions without an answer that are not whole in view, and how far to scroll until they are. */ cut: Array<{ text: string; amount: number }>; /** The open ones, when all are fields to write in: one of them may need no answer. */ written?: string[] | undefined; /** The open ones that are whole in view, for what the slow model works out ahead. */ whole: InView[] } | undefined> {
     const got = hands && !handsGone ? await Promise.race([hands.controls(screen, undefined, true).catch(() => undefined), sleep(4000).then(() => undefined)]) : undefined;
     if (!got || isPasswordWindow(got.front)) return undefined;
     const words_ = got.items, items = words_.filter((c) => c.type !== "Text").slice(0, LISTED), view = sheet.see(items);
     showSight(items, got.front);
     onThem = undefined;
+    // The button that ends a page is named with its number where the page ends (a real run, 2027-01-01: all 80 answered, and the model
+    // said "no submission button exists" with "Score My Practice Test" under the last question). Naming it presses nothing.
+    const onward = shown ? items.flatMap((c, i) => { const name = c.name.replace(/\s+/g, " ").trim(); return c.on && (/^(?:Button|SplitButton)$/.test(c.type) || (c.type === "Hyperlink" && name.length <= 40)) && leaves({ do: "click", target: name } as Step) ? [`${i + 1}. ${c.type} "${name.slice(0, 80)}"`] : []; }).slice(0, 4) : onwardNow;
+    onwardNow = onward;
     if (!view.fields) return undefined;
     const mid = items[view.questions[Math.floor(view.questions.length / 2)]?.[0] ?? items.findIndex((c) => c.on && c.type === "RadioButton" && c.set !== undefined)];
     if (mid) onThem = toShare(mid, screen);
@@ -1330,7 +1338,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     // The moment a question is whole in view the slow model begins with it (E-3003).
     const whole = seconds_() ? [...view.questions.map((g, n) => ({ g, q: kept[n]! })), ...boxed.filter(({ g }) => !edged(g))].filter(({ g }) => !g.some((i) => half.has(i)) && g.some((i) => open.includes(i) || items[i]!.type === "CheckBox")).map(({ g, q }): InView => ({ q, at: new Map(g.map((i) => [items[i]!.name, i + 1])) })) : [];
     aheadSoon(whole.map((x) => x.q));
-    return { number, cut, whole, fields: view.fields, open: open.map(line), maybe: view.maybe.map(line), unsure: view.unsure,
+    return { number, cut, whole, onward, fields: view.fields, open: open.map(line), maybe: view.maybe.map(line), unsure: view.unsure,
       written: open.length && open.every((i) => items[i]!.type !== "RadioButton") ? open.map((i) => items[i]!.id ?? line(i)) : undefined };
   }
   const maybeNow = (maybe: readonly string[]) => `Perhaps without an answer (only guessed from the distances, an answer on two lines can look like this). Look at the picture and never change an answer that is right:\n${maybe.slice(0, 40).join("\n")}`;

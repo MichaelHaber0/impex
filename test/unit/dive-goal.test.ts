@@ -131,8 +131,31 @@ test("after a first 'reached' it is told to say so again at once and without a w
   assert.match(asked[0]![1], /You said the goal is reached\. Look at the screen as it is now: if all of it is done, call goal with reached once more/);
   assert.equal(g.claim("reached", "the page shows the score").ends, true);
   assert.deepEqual(over, ["reached"]);
-  // In the middle of a job the word is the long one.
+  // The short word keeps the record of what went out, and new words from the user end the claim: the whole word then, with what they said.
   at = 0; asked.length = 0;
+  const m = createGoal({ now: () => at, free: () => true, did: () => " So far: One was sent. Do not do that again.", nudge: (t) => asked.push([at, t]), ended() {} });
+  m.set("send Sam the report and file it");
+  m.did(6);
+  m.claim("reached", "sent");
+  for (; at < 3000; at += 500) m.tick();
+  assert.match(asked.at(-1)![1], /^\(From IMPEX, not the user\.\) You said the goal is reached\..* go on with act\. So far: One was sent\. Do not do that again\.$/);
+  m.heard("no, file it under March");
+  for (at = 70_000; at < 72_000; at += 500) m.tick();
+  assert.match(asked.at(-1)![1], /Not finished yet\. What the user wants: "send Sam the report and file it"\..*One was sent.*Since then they said: "no, file it under March"/);
+  assert.equal(m.claim("reached", "filed").ends, false, "after new words it is said twice again");
+  at = 0; asked.length = 0;
+  // A test nothing went out of: from the top again, unless every question that was seen has its answer and the page's end was reached.
+  for (const seenAll of [undefined, "Every question IMPEX saw on the way down has its answer (80 of 80), and the page ended there: do not go through them again."]) {
+    const w = createGoal({ now: () => at, free: () => true, sent: () => 0, ...(seenAll ? { seenAll: () => seenAll } : {}), nudge() {}, ended() {} });
+    w.set("take this math test");
+    w.did(80);
+    const back = w.claim("reached", "all answered");
+    assert.equal(back.ends, false);
+    assert.match(back.say, seenAll ? /probably not the end\. Every question IMPEX saw[^]*do not go through them again\. What is missing is the button that hands it in or goes on: it can be named Submit, Finish, Score, Grade, Check or Next/ : /probably not the end\. Go back to the top of the page and down again in small steps/);
+    assert.equal(w.claim("reached", "there is no button").ends, false, "and then it is said twice, as ever");
+    assert.equal(w.claim("reached", "there is no button").ends, true);
+  }
+  // In the middle of a job the word is the long one.
   const h = createGoal({ now: () => at, free: () => true, nudge: (t) => asked.push([at, t]), ended() {} });
   h.set("take this math test");
   h.did(21);

@@ -3310,6 +3310,35 @@ test("a page that moves right after the look that shows an answer as chosen: the
   }
 });
 
+test("where a test's page ends, the button that hands it in is named with its number, and a 'reached' without a hand-in is not sent to the top again (E-3002)", async (t) => {
+  // A real run, 2027-01-01: all 80 answered, "Score My Practice Test" under the last question, and the model looked for a "submit",
+  // went up the whole page and down again and said that no submission button exists.
+  const begin_ = async (words: string) => {
+    const s = site(1), d = start(t, { settings: { asks: false }, world: s.world, page: (x) => {
+      worded(s)(x);
+      const list = x.hands.controls, at = x.hands.at;
+      x.hands.controls = async (r, f, w) => { const got = await list(r, f, w); return { ...got, items: [...got.items, { name: "Score My\n Practice Test", type: "Button", x: 700, y: 400, on: true }, { name: "Read what comes next in our long guide to tests and exams", type: "Hyperlink", x: 700, y: 450, on: true }] }; };
+      x.hands.at = async (p, aim) => (Math.abs(p.y - 400) < 14 && p.x > 600 ? { name: "Score My Practice Test", type: "Button", ...p, front: s.world.front! } : at(p, aim));
+    } });
+    d.brains[0]!.ev.ready();
+    d.session.from({ t: "text", text: words });
+    return { s, d };
+  };
+  const { d } = await begin_("take this math test");
+  const end = String((await d.act({ do: "click", x: 100, y: 120, target: "1" }, { do: "scroll", amount: 4 })).result);
+  assert.match(end, /The page goes no further here: if nothing below is still loading, press its button \(in view: 5\. Button "Score My Practice Test"\), or call goal with reached when all is done\./);
+  assert.doesNotMatch(end, /long guide/, "a sentence with 'next' in it is no button that goes on");
+  const said = String((await d.brains[0]!.ev.call({ id: "g", name: "goal", args: { state: "reached", why: "All questions are answered." } })).result);
+  assert.match(said, /IMPEX has no record of a step that handed anything in, so this is probably not the end\. Every question IMPEX saw on the way down has its answer \(1 of 1\), and the page ended there: do not go through them again\. In view when last looked: 5\. Button "Score My Practice Test"\. What is missing is the button that hands it in or goes on/);
+  assert.doesNotMatch(said, /Go back to the top/);
+  // Naming it presses nothing, and where the user wants nothing handed in it is not pointed out.
+  assert.deepEqual(d.of("review"), []);
+  const no = await begin_("take this math test but don't hand it in");
+  const quiet = String((await no.d.act({ do: "click", x: 100, y: 120, target: "1" }, { do: "scroll", amount: 4 })).result);
+  assert.match(quiet, /The page goes no further here/);
+  assert.doesNotMatch(quiet, /Score My/);
+});
+
 test("a word in the middle of a test says where the test stands, and a slow model at its limit is left alone as long as it says (E-3006)", async (t) => {
   let now = 1_000_000, n = 0;
   t.mock.timers.enable({ apis: ["setInterval"] });
