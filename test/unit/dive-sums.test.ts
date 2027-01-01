@@ -34,6 +34,8 @@ test("more or less than a sum is left to the models: no answer is calculated (E-
     "Tom has 14 apples and gets 23. 14 + 23 =", "x + 5 = 12", "2x + 5 =", "5 + _ = 13", "5 + 3 = 8", "12 = 5 + ?", "21 6 x 5 =", "14 + 23 = 37 True or false?",
     "7 / 0 =", "12/25/2024", "3:30 + 0:45 =", "1,5 + 2 =", "3. 5 + 2. =", "17", "12.", "", "44. Which is largest?", "15% of 240 =", "2^3 =",
     "A long heading of many words here 3. 14 + 23 =",
+    // Review of E-3010: headings in the plural turn a sum as well.
+    "Opposites 5. 14 + 23 =", "Remainders 3. 17 / 5 =", "Roman Numerals 2. 14 + 23 =",
   ]) {
     const got = sumPick(asked, four);
     if (asked === "17 / 5") assert.equal(got?.says, "b. 3.4"); else assert.equal(got, undefined, asked);
@@ -174,7 +176,18 @@ test("a heading over the question counts only where it changes what is asked, an
   const pick = (asked: string, ...c: string[]) => exactPick(asked, c)?.says;
   assert.equal(pick("True or False 72. 21 days = 3 weeks", "True", "False"), "True");
   assert.equal(pick("Rounding 79. Round 578 to the nearest ten.", "570", "580"), "580");
-  assert.equal(pick("Time 77. How many hours are in 1/3 of a day?", "6", "8"), "8");
+  assert.equal(pick("Measurement 77. How many hours are in 1/3 of a day?", "6", "8"), "8");
+  // Review: a heading that turns a plain sum turns a question in words as well ("Rounding": the sum of 14 and 23 is asked as 40;
+  // "Binary": 10 and 11 make 101). Under such a heading nothing is calculated, and the models go on as before.
+  for (const [asked, ...c] of [
+    ["Rounding 4. The sum of 14 and 23", "37", "40"], ["Rounding 4. 14 plus 23", "37", "40"], ["Nearest Ten 4. 14 plus 23", "37", "40"],
+    ["Binary 3. The sum of 10 and 11", "21", "101"], ["Remainders 5. 17 divided by 5", "2", "3.4"], ["Opposites 5. The sum of 3 and 4", "7", "-7"],
+    ["Roman Numerals 2. 5 plus 5", "X", "10"], ["Time 77. How many hours are in 1/3 of a day?", "6", "8"], ["Rounding 3. How many inches make 1 foot?", "10", "12"],
+    ["Estimating 6. Reduce 12/15 to its lowest terms.", "4/5", "1"], ["Not true 72. 21 days = 3 weeks", "True", "False"],
+  ] as const) assert.equal(exactPick(asked, c), undefined, asked);
+  // Only the question that itself says "round ... to the nearest ..." stands under a heading about rounding, and under no other.
+  assert.equal(pick("Nearest Ten 79. Round 578 to the nearest ten.", "570", "580"), "580");
+  assert.equal(pick("Remainders 79. Round 578 to the nearest ten.", "570", "580"), undefined);
   assert.equal(pick("Which is not 72. 21 days = 3 weeks", "True", "False"), undefined);
   assert.equal(pick("Estimate 79. Round 578 to the nearest ten.", "570", "580"), undefined);
   assert.equal(pick("What is 78 minus 93?", "15", "-15"), "-15");

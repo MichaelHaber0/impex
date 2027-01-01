@@ -11,7 +11,7 @@ import { evaluate } from "../tools/builtin/calculate.ts";
 /** What stands before the sum: nothing, the question's number, and at most a short heading before that number ("Division 41."). */
 const BEFORE = /^(?:(\p{L}[\p{L} '&-]{0,40}?)[\s:]+)?(?:(?:question|q)\s*\.?\s*#?\d{1,3}\s*[.):]|#?\d{1,3}\s*[.)])\s+(?=\S)/iu;
 /** A heading that changes what is asked: then it is no plain sum. */
-const OTHER = /\b(?:round\w*|estimat\w*|approx\w*|about|roughly|nearest|remainder|mod(?:ulo)?|not|except|wrong|false|base|binary|hex\w*|roman|time|clock|date)\b/i;
+const OTHER = /\b(?:round\w*|estimat\w*|approx\w*|about|roughly|nearest|remainders?|mod(?:ulo)?|not|except|wrong|incorrect|false|opposites?|base|binary|hex\w*|roman|numerals?|time|clock|date)\b/i;
 /** After the sum: an equals sign and a place for the answer, or nothing. */
 const AFTER = /\s*(?:=\s*[?_.…\u25A1\u2610\s]*)?$/u;
 const SUM = /^[\d\s.,+\-−–x×*·∙/÷()]+$/iu;
@@ -148,14 +148,24 @@ function inUnit(much: string, of: string, as: string): { v: Part; unit: Unit } |
   return { v: times(n, part(b.size, a.size)!), unit: a };
 }
 
-/** What stands before the question itself is only its number and a short heading; a heading that changes what is asked ends it. */
-const TURNS = /\b(?:estimat\w*|approx\w*|about|roughly|not|except|wrong|incorrect|false)\b/i;
-function worded(asked: string): string | undefined {
-  let t = asked.replace(/\s+/g, " ").replace(/[\u2018\u2019]/g, "'").trim();
+/**
+ * What stands before the question itself is only its number and a short heading. A heading that changes what is asked ends it, the same
+ * headings as for a plain sum (review: under "Rounding", "the sum of 14 and 23" asks for 40, under "Binary" 10 and 11 make 101). One
+ * about rounding leaves the question that itself says "round ... to the nearest ...": `rounding`.
+ */
+function worded(asked: string): { t: string; rounding: boolean } | undefined {
+  let t = asked.replace(/\s+/g, " ").replace(/[\u2018\u2019]/g, "'").trim(), rounding = false;
   const before = BEFORE.exec(t);
-  // "True or False" over a part of a test only says how its answers read.
-  if (before) { if (before[1] && (TURNS.test(before[1].replace(/\btrue (?:or|\/) false\b/i, "")) || before[1].trim().split(/\s+/).length > 3)) return undefined; t = t.slice(before[0].length).trim(); }
-  return t && t.length <= 160 ? t : undefined;
+  if (before) {
+    if (before[1]) {
+      // "True or False" over a part of a test only says how its answers read.
+      const heading = before[1].replace(/\btrue (?:or|\/) false\b/i, "");
+      if (before[1].trim().split(/\s+/).length > 3) return undefined;
+      if (OTHER.test(heading)) { if (OTHER.test(heading.replace(/\b(?:round\w*|nearest)\b/gi, ""))) return undefined; rounding = true; }
+    }
+    t = t.slice(before[0].length).trim();
+  }
+  return t && t.length <= 160 ? { t, rounding } : undefined;
 }
 const shown = (v: Part): string => written(value(v));
 /** The one choice that is this number; `strip` takes away what may stand around it (a unit, a currency sign). */
@@ -288,8 +298,10 @@ function statementPick(t: string, choices: readonly string[]): Sum | undefined {
 export function exactPick(asked: string, choices: readonly string[]): Sum | undefined {
   const sum = sumPick(asked, choices);
   if (sum || choices.length < 2) return sum;
-  const t = worded(asked);
-  if (t === undefined) return undefined;
+  const w = worded(asked);
+  if (w === undefined) return undefined;
+  const t = w.t;
+  if (w.rounding) return roundPick(t, choices);
   const units = unitsPick(t, choices);
   if (units) return units;
   const words = inWords(t), said = words && only(choices, words.v, `${words.reads}${shown(words.v)}`);

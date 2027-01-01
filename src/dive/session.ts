@@ -275,7 +275,6 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       return `Not yet: ${n === 1 ? "one part" : `${n} parts`} of the page went by with questions that had no answer. Go back to the top and down in small steps (scroll, amount 4), and answer in each part what has no answer yet. Then call goal with reached again.`;
     },
     sent: () => deeds.list.filter((k) => k === "send").length,
-    over: () => overNow,
     // Not where the first question seen in this job carries a number above 1: the page was opened below its top, and what stands
     // above was never seen, so "from the top again" is right there (review). Questions without numbers cannot be told so.
     // The page's end not seen yet (a real run, 2027-01-01: "reached" right after the last answer, then 20 notches up and 300 down again
@@ -319,7 +318,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   let told = "", was_ = false;
   /** The window hears what the long job is, when that changes: at once, because IMPEX can end at any moment. */
   function tellJob(): void {
-    if (goal.on !== was_) { was_ = goal.on; handedIn = false; answered = held = skipped = sentBack = handed = 0; if (goal.on) { sheet.start(); answersSo.clear(); soOf.clear(); forgetChecks(); lookedOver = false; checks.forget(); waived.clear(); } if (goal.on) parts.logger.info("dive_goal", { how: goal.byItself ? "own" : "asked", kind: endOf(goal.words).kind }); }
+    if (goal.on !== was_) { was_ = goal.on; answered = held = skipped = sentBack = handed = 0; if (goal.on) { sheet.start(); answersSo.clear(); soOf.clear(); forgetChecks(); lookedOver = false; checks.forget(); waived.clear(); } if (goal.on) parts.logger.info("dive_goal", { how: goal.byItself ? "own" : "asked", kind: endOf(goal.words).kind }); }
     const at = said.findIndex(isGoals);
     const job: ToWindow = !goal.on ? { t: "job" } : {
       t: "job", words: goal.words, own: goal.byItself, did: deeds.list.filter((k) => k in DONE).slice(-2000), so: goal.so, refused: [...refused].slice(-100), ...(sheet.found ? { asked: [...sheet.list] } : {}), ...(resting ? { rests: true as const } : {}),
@@ -862,10 +861,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
           }
           if (g.state === "dropped") { drop(); return { result: "Good. Do what the user said last." }; }
           if (!goal.on) return { result: "Tell the user in one short sentence." };
-          // IMPEX looks itself before it asks the model to look again (E-3004).
-          overNow = g.state === "reached" && await pageOver();
           const r = goal.claim(g.state, g.why ?? "");
-          overNow = false;
           if (!r.ends) await look();
           return { result: r.say };
         }
@@ -1336,32 +1332,6 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (said.some((x) => !x)) return undefined;
     return said.map((x, i) => `${i + 1}. ${x!.says.split("\n").join(", ")}${x!.why ? ` (${x!.why})` : ""}`).join("\n");
   }
-  // "Done" without a second round (E-3004; owner, 2027-01-01: "done" came up to a minute after the test was handed in). The model had
-  // to say "reached" twice with a look in between; when it talked instead of saying it again, its turn was over and the next word to it
-  // waited for the minute's allowance. Where IMPEX can see the end itself, once is enough: its own record holds a send, the last step
-  // that could change the page was a press that handed in and did change it, and the window as it is now lists nothing of a test.
-  /** The last step that can change a page was a press that handed in, and the screen changed with it. */
-  let handedIn = false;
-  /** What the model says of the end is believed at once: IMPEX's own look, for the one call that asks. */
-  let overNow = false;
-  /** A button that answers a box ("Submit the quiz?"): while one is there, something is still asked. */
-  const ANSWERS_A_BOX = /^(?:yes|no|ok(?:ay)?|confirm|cancel|not yet|go back|i(?:'| a)m sure|sure)\W*$/i;
-  /** "Take the test again", "Submit another response": on the page after the end, and no way on. */
-  const ONCE_MORE = /\b(?:again|another|retake|new|restart|start over)\b/i;
-  /** "Start", "Begin section 2", "Go to question 5": more of the work lies ahead. */
-  const MORE_AHEAD = /\b(?:start|begin|resume|go on|go to|section|part|page \d+|questions?)\b/i;
-  async function pageOver(): Promise<boolean> {
-    if (!handedIn || !asksForAnswers() || !handsIn_() || !deeds.list.includes("send")) return false;
-    const got = await readList(2000);
-    // No list, a window with passwords, or a window that names nothing at all: nothing is known, and the model looks again as before.
-    if (!got || isPasswordWindow(got.front) || !got.items.length) return false;
-    const items = got.items.filter((c) => c.type !== "Text");
-    if (inView(items).fields) return false;
-    const named = (c: Listed) => c.name.replace(/\s+/g, " ").trim();
-    const asks = items.some((c) => c.on && (/^(?:Button|SplitButton)$/.test(c.type) || (c.type === "Hyperlink" && named(c).length <= 40)) && (ANSWERS_A_BOX.test(named(c)) || ((leaves({ do: "click", target: named(c) } as Step) || MORE_AHEAD.test(named(c))) && !ONCE_MORE.test(named(c)))));
-    parts.logger.info("dive_over", { over: !asks });
-    return !asks;
-  }
   /** The questions in view at the last look at the fields. */
   let inViewNow: So_[] = [];
   let lookedOver = false;
@@ -1697,8 +1667,6 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     return set;
   }
   async function afterStep(step: Step): Promise<string | { failed: string } | undefined> {
-    // Scrolling, waiting and moving the pointer change no page: the record of a hand-in stands through them, and through nothing else (E-3004).
-    if (step.do !== "scroll" && step.do !== "wait" && step.do !== "move") handedIn = false;
     if (leaves(step) || step.do === "scroll" || step.do === "keys" || step.do === "open") { sheet.scrolled(); base = undefined; }
     if (leaves(step)) answered = held = 0; else if (answers(step)) answered++;
     if (leaves(step) || answers(step)) reminded = false;
@@ -1732,8 +1700,6 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     }
     // A press that changed nothing handed nothing in (Google's real model, 2026-12-30: "submitted", and the test was still there).
     if (handsIn && seen.still) { unsent?.(); seen.say = "Nothing on the screen is different after it, so nothing was handed in or turned over. Find the button in the new picture (controls lists it) and press it there."; }
-    // "Next" and "Continue" go on; they hand nothing in (as for the look over all answers in `onPage`).
-    if (handsIn && !seen.still && !/\b(?:next|continue|proceed)\b/i.test(step.target ?? "")) handedIn = true;
     // The click was made and the page shows nothing of it: that is no answer, whatever the model believes (tests.com, E-2690).
     const nothing = step.do === "click" && !handsIn && seen.still && asksForAnswers() && (chosen === false && pressed?.type === "RadioButton" ? `The click was made, and "${pressed.name.slice(0, 80)}" is still not chosen: the window says so and the screen looks as before. This question has NO answer yet. Read the newest list (controls) and click the answer by its number; if a window or a banner lies over it, close that first.`
       : aimed?.by === "picture" && chosen === undefined && byAnswers(before_, aimed.at) ? `The click was made at a place taken from the picture only, and nothing on the screen is different: it chose nothing. Nothing is answered by it. Take the answer's number from the newest list (controls) and click that.` : undefined);
