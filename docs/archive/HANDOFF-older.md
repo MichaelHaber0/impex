@@ -2,11 +2,25 @@
 
 Entries moved out of `docs/engineering/HANDOFF.md`, which keeps the newest 15. Newest first; history, not current state
 (some name files at the paths they had then).
+## 2026-12-31: Learning from videos, part 2 of the learning system (Claude Code, branch claude/project-thread-0jrop3, PR #456; E-2829..E-2831, ADR-0510)
+- Changed: `src/knowledge/video.ts` (`learn_video`: YouTube data, transcript with times, sections; four states), `watch_video` files what it saw as a source, `knowledge_keep` takes "v1"; the group `knowledge` is preloaded when a request speaks of a video.
+- Verified: `knowledge-video.test.ts` 3 pass with a stub `fetch` (mocked); typecheck. Live from the cloud container YouTube refuses (429): only the metadata path was seen there.
+- Not verified / assumed: a real YouTube transcript read by IMPEX on the owner's PC; a free model using `learn_video` in a conversation.
+- Open: no frames of a YouTube video (terms); ADR-0511..0513 as below.
+
 ## 2026-12-31: One knowledge store for IMPEX and Dive, part 1 of the learning system (Claude Code, branch claude/project-thread-0jrop3; E-2820..E-2828, ADR-0509)
 - Changed: `src/knowledge/` (store, tools, shared.ts for Dive), wiring in `src/app.ts` (store, tool group `knowledge` preloaded when notes fit or the request is research, one code-built prompt line, Dive's teacher wrapped), routes `/v1/knowledge`, backup, sync and own-state lists, intent words for research, `evals/learning-live.ts`.
 - Verified: `npm run check` (see the PR); `knowledge.test.ts` 13 pass; live on keyless free models `npm run eval:learning:live` (`docs/evals/learning-live-2026-12-31.md`).
 - Not verified / assumed: the owner's PC and the server (not deployed when this was written); Dive's own session using the store (its thread adds the calls); retrieval by meaning does not exist.
 - Open: ADR-0510 videos, ADR-0511 learning by doing from step records, ADR-0512 skills made from notes and research when stuck, ADR-0513 the page in the app. `src/dive/` belongs to the Dive thread.
+
+## 2026-12-30: every job goes on until it is done, not only a building one (Claude Code, branch claude/project-thread-peuqyp; E-2740, ADR-0454 "Changed 2026-12-30")
+- Changed: `src/brain/agent.ts` (`goesOn`, `underWay`: one step of real work is enough, scheduled jobs too, not one that comes round within the hour), `src/orchestrator.ts` (a goal's run gets no `persist`).
+- Verified: `every-job-goes-on-e2740.test.ts` (three cases fail on main), `build-goes-on-adr0454.test.ts` unchanged; `npm test` 8,054 pass, 0 fail; scripted models.
+- Not verified: a real free model, the owner's PC, the server, a phone. Found in his PC's record of jobs; no job of his was run again.
+- Reviewed 2026-12-31: E-2741 to E-2747 found and fixed in the same PR (`every-job-goes-on-review-e2741.test.ts`); also `src/brain/hesitation.ts` (`wantsASay`, `leftToHim`), `src/shared/his-answer.ts` (`endsAskingHim`),
+  `src/shared/asks.ts` (`asksWhether`), `src/brain/evidence.ts` (`Unsettled.command`), `src/http/server.ts` (a handed-over job hears of no wait).
+- Open: the public number has a loop of its own (`src/public/conversation.ts`) and is not reached by this. Next free: E-2753, ADR 0497. E-2752 (reviewer's third patch, applied unchanged): `ordersTheCure` reads requests through `askedFor`, not words.
 
 ## 2026-12-31: App reminders as iMessages on the owner's linked phone (Claude Code, branch claude/project-thread-cneu0z; ADR-0519, E-2880..E-2883)
 - Changed: new `src/public/app-link.ts` (the line: register, code, send into the tied chat only, state, wait), `src/notify/imessage-link.ts` (the app: number, code,
@@ -16,14 +30,6 @@ Entries moved out of `docs/engineering/HANDOFF.md`, which keeps the newest 15. N
   and the real scheduler. `npm run check`: see the PR.
 - Not verified: any real phone, Photon itself, the server's egress fence with the new host, delivery receipts from Photon (stubbed), a long two-way talk on a free model.
 - Open: E-2881 (the owner links his phone and presses the test button). The sender is the IMPEX number; his own Apple account needs an always-on Mac (E-2882).
-
-## 2026-12-30: every job goes on until it is done, not only a building one (Claude Code, branch claude/project-thread-peuqyp; E-2740, ADR-0454 "Changed 2026-12-30")
-- Changed: `src/brain/agent.ts` (`goesOn`, `underWay`: one step of real work is enough, scheduled jobs too, not one that comes round within the hour), `src/orchestrator.ts` (a goal's run gets no `persist`).
-- Verified: `every-job-goes-on-e2740.test.ts` (three cases fail on main), `build-goes-on-adr0454.test.ts` unchanged; `npm test` 8,054 pass, 0 fail; scripted models.
-- Not verified: a real free model, the owner's PC, the server, a phone. Found in his PC's record of jobs; no job of his was run again.
-- Reviewed 2026-12-31: E-2741 to E-2747 found and fixed in the same PR (`every-job-goes-on-review-e2741.test.ts`); also `src/brain/hesitation.ts` (`wantsASay`, `leftToHim`), `src/shared/his-answer.ts` (`endsAskingHim`),
-  `src/shared/asks.ts` (`asksWhether`), `src/brain/evidence.ts` (`Unsettled.command`), `src/http/server.ts` (a handed-over job hears of no wait).
-- Open: the public number has a loop of its own (`src/public/conversation.ts`) and is not reached by this. Next free: E-2753, ADR 0497. E-2752 (reviewer's third patch, applied unchanged): `ordersTheCure` reads requests through `askedFor`, not words.
 
 ## 2026-12-31: IMPEX for Linux, with Dive's hands (Claude Code, branch claude/project-thread-480yeq; E-2760..E-2765, ADR-0500, ADR-0501)
 - Changed: `src/desktop/mac/{main,updates}.cjs` know Linux (`kind`, `~/.local/share/IMPEX`, `/proc`, a menu entry); `electron/main.cjs` (the Linux app is its own

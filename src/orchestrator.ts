@@ -28,7 +28,7 @@ export type { ImagePart, ProviderId } from "./models/types.ts";
 export type { ApprovalRequest, StepRecord } from "./brain/agent.ts";
 export { STEER_PREFIX } from "./brain/agent.ts";
 import { withoutSteer } from "./brain/steer.ts";
-import { askedBefore, askedSomething, COMMON_SENSE, COMMON_SENSE_SHORT, LAST_ANSWER_WRONG, rejectsAnswer } from "./shared/common-sense.ts";
+import { askedBefore, askedSomething, COMMON_SENSE, COMMON_SENSE_SHORT, LAST_ANSWER_WRONG, onlyTells, rejectsAnswer, TOLD_ONLY } from "./shared/common-sense.ts";
 import { quotedFrom, repliedTo, type Quoted } from "./shared/quoted.ts";
 import { isBanter } from "./shared/small-talk.ts";
 import { settleActions, wasCutOff } from "./brain/carry-on.ts";
@@ -710,7 +710,9 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         const s = await settleActions(task, opts.tools, { signal: h.signal ?? new AbortController().signal, now: opts.now ?? Date.now, fetch: opts.fetch ?? globalThis.fetch, sessionId: session.id });
         if (s.settled) { opts.logger.info("actions_settled", { sessionId: session.id, settled: s.settled, unknown: s.unknown.length }); save(); }
       }
-      const turnNote = continuing ? continuingNote(quoted, carried, h.resume === true, answers) : mayAnswer ? mayAnswerNote(mayAnswer) : rejected ? LAST_ANSWER_WRONG : "";
+      // E-2903: what he only tells is no job. Not an answer to a question of IMPEX's, and not where nobody typed it.
+      const toldOnly = !continuing && !elsewhere && !h.unattended && !h.outside && !h.carriedOn && !askedSomething(answered) && onlyTells(text);
+      const turnNote = continuing ? continuingNote(quoted, carried, h.resume === true, answers) : mayAnswer ? mayAnswerNote(mayAnswer) : rejected ? LAST_ANSWER_WRONG : toldOnly ? TOLD_ONLY : "";
       // A report made from his mail that he answers inline is private in this conversation too (E-1498). What stands in this one
       // already needs no comparing: the conversation has the mark or it was made without such data.
       const privateQuote = (h.quoted ?? []).some(({ said }) => {

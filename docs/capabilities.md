@@ -108,6 +108,10 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   Mocked only (stub `fetch` playing Groq's free tier); not run live on Groq.
 
 ## Agent loop, planning and evidence
+- A chat question stays a question (2027-01-01, `docs/evals/smart-live-2026-12-31.md`): one that ends asking about a scene in which something is made orders nothing
+  (E-2900); bold text in an answer is a song's name only with a singer or a word of music (E-2901); an answer that follows a check does not open with a word about the
+  try nobody saw (E-2902); a message that only tells something comes with a sentence saying that it is no job (E-2903). Measured live with `npm run eval:smart:live`
+  (80 questions, free models); open: E-2904, E-2905.
 - Plans are read in the forms small models send them (E-1462): JSON text, other names for the list, "completed", steps inside steps, a
   title with its number left out. What a step claims is held to the task's record as before.
 - What backs a plan step (ADR-0125): the results are dealt out, one to a step (E-1871); one may back several whose notes repeat it (E-1474), if what was made (the tool, its

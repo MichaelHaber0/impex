@@ -28,14 +28,23 @@ const NO_SINGER = /^(?:that|this|it|he|she|here|there|what|who|where|let|the|a|a
 /** Stands for a song that was named, and for anything else in quotes. No text of a model has them. */
 const SONG = "\uE000", OTHER = "\uE001";
 interface Read { said: string; songs: NamedSong[] }
-/** The answer with each song it names, and what it quotes, taken out. */
-function read(reply: string): Read {
+/** Behind a title: "– Queen", "(Queen, 1975)", ", Queen, 1975". */
+const SUNG_BY = new RegExp(String.raw`^\s*(?:[—–-]\s+${SINGER}(?=\s*(?:$|[^\p{L}\p{N}\s]))|(?:\(|,\s+)${SINGER},?\s+(?:19|20)\d\d\b)`, "u");
+/** In front of one: "That's from", "a line from the classic", "You're quoting". "The best line is **Prime Plus Two**" speaks of no song. */
+const OUT_OF_IT = /\b(?:that['’]?s from|(?:lines?|lyrics?|words|verses?|hook|chorus) (?:from|of|in|to)|quot(?:ing|ed)|humming|singing)(?: (?:the|an?|that|old|\w+['’]s|classic|famous|hit|single|track)){0,4}\s+$/i;
+/**
+ * The answer with each song it names, and what it quotes, taken out. `line`: it answers a bare line somebody typed, and then a name
+ * in bold is most likely a song. Behind a question most bold is the result ("it's **5:00 PM in London**", E-2901): there it is a
+ * title only with a singer, in an answer that speaks of a song, or behind "a line from".
+ */
+function read(reply: string, line = false): Read {
   const songs: NamedSong[] = [], clean = (t: string) => t.replace(/[\s.,!?;:]+$/, "").trim();
   const isSinger = (a: string | undefined): a is string => a !== undefined && !a.split(/\s+/).every((w) => NO_SINGER.test(w.replace(/[.'’]+$/, "")));
   const take = (title: string, artist = "") => { songs.push({ title: clean(title), artist: artist.replace(/[\s'’_-]+$/, "") }); return SONG; };
   // In bold: a title when it looks like one, else what stands in it. "**"Daisy Bell"** by **The Bicycles**" is the same without the marks.
+  const music = line || A_SONG.test(reply.slice(0, 6000)) || NEXT_LINE.test(reply.slice(0, 6000));
   let said = reply.slice(0, 6000).replace(/[\uE000\uE001]/g, " ").replace(/[^\S\n]+/g, " ").replace(/\n{2,}/g, "\n\n").replace(/[*_]{1,3}(?=["“])|(?<=["”])[*_]{1,3}/g, "")
-    .replace(/(?<![\p{L}\p{N}*_])([*_]{1,3})([^*_"“”\n]{1,80})\1(?![\p{L}\p{N}])/gu, (whole, __, inside: string, at: number, all: string) => (isTitle(inside) && !inside.trim().endsWith(":") && !/\bby\s+$/.test(all.slice(0, at)) && (wordsOf(inside).length > 1 || /^\s+by\s+\p{Lu}/u.test(all.slice(at + whole.length, at + whole.length + 20))) ? `“${inside.trim()}”` : inside));
+    .replace(/(?<![\p{L}\p{N}*_])([*_]{1,3})([^*_"“”\n]{1,80})\1(?![\p{L}\p{N}])/gu, (whole, __, inside: string, at: number, all: string) => (isTitle(inside) && !inside.trim().endsWith(":") && !/\bby\s+$/.test(all.slice(0, at)) && (/^\s+by\s+\p{Lu}/u.test(all.slice(at + whole.length, at + whole.length + 20)) || wordsOf(inside).length > 1 && (music || OUT_OF_IT.test(all.slice(0, at)) || !/\d/.test(inside) && SUNG_BY.test(all.slice(at + whole.length)))) ? `“${inside.trim()}”` : inside));
   const row = ON_A_ROW.exec(said);
   if (row) said = said.replace(row[0], () => `It's “${clean(row[2]!)}”${BY_A_ROW.test(said) ? ` by ${BY_A_ROW.exec(said)![1]}` : ""}.`);
   said = said.replace(BARE, (whole: string, front: string, title: string, artist: string) => (isTitle(title) && (/\p{L}/u.test(front) || /^\s*(?:$|[^\p{L}\p{N}\s])/u.test(said.slice(whole.length))) ? `${front}“${title}” by ${artist}` : whole));
@@ -51,6 +60,7 @@ function read(reply: string): Read {
 // ------------------------------------------------------------------ and what it says of the words that were typed
 
 const A_SONG = /\b(?:songs?|lyrics?|chorus|refrain|sings?|sang|sung|singing|singer|tune|anthem|band|carol|hymn|lullaby|nursery rhyme)\b|[\u{1F3B5}\u{1F3B6}\u{1F3A4}\u266A\u266B]/iu;
+const NEXT_LINE = /\b(?:next|opening) (?:line|lyric|verse)s?\b/i;
 const OF_OTHERS = /\b(?:poems?|poets?|poetry|novels?|books?|films?|movies?|plays?|speech|bible|psalms?|scripture|prayer|proverb|episode|sitcom)\b/i;
 /** What an answer may start with before it names the song. */
 const AHA = String.raw`(?:(?:a+h+|o+h+|aha|oo+h+|wow|(?:ha)+h*|(?:he){2,}|hey|yes|yep|yup|yeah|mm+|nice(?: one)?|good one|(?:great|good) (?:song|line|one|choice|tune|pick)|(?:i )?love (?:it|that(?: one| song)?|this(?: one| song))|i (?:know|recogni[sz]e|remember) (?:that|this)(?: one| song)?|(?:what )?an? (?:\w+ )?classic|classic|beautiful|lovely|iconic)\b[\s,!.—–-]*){0,3}`;
@@ -66,15 +76,23 @@ const LINE_COMES = new RegExp(String.raw`\bnext (?:line|lyric|verse)s?\b(?! (?:o
 
 const claims = ({ said }: Read): boolean => LINE_COMES.test(said) && (A_SONG.test(said) || !OF_OTHERS.test(said)) || (IT_IS.test(said) || OUT_OF.test(said)) && !(OF_OTHERS.test(said) && !A_SONG.test(said));
 
-/** The song an answer names: the one it says the words are out of, else the first. Something in quotes that could be anything (a file, a book) is none. */
-export function songSaid(reply: string): NamedSong | undefined {
-  const r = read(reply), at = IT_IS.exec(r.said) ?? OUT_OF.exec(r.said);
+/** The song an answer names: the one it says the words are out of, else the first. Something in quotes that could be anything (a file, a book) is none. `line`: see `read`. */
+export function songSaid(reply: string, line = false): NamedSong | undefined {
+  const r = read(reply, line), at = IT_IS.exec(r.said) ?? OUT_OF.exec(r.said);
   if (!A_SONG.test(r.said) && (OF_OTHERS.test(r.said) || !claims(r) && !r.songs.some((s) => s.artist))) return undefined;
   const before = at ? r.said.slice(0, at.index + at[0].indexOf(SONG)).split(SONG).length - 1 : 0;
   return r.songs[before] ?? r.songs[0];
 }
 /** It says plainly that what was typed is out of a song, or how that goes on: "That's “X” by Y.", "a line from “X”", "“X”! It goes on: ...". */
-export const saysWhichSong = (reply: string): boolean => claims(read(reply));
+export const saysWhichSong = (reply: string, line = false): boolean => claims(read(reply, line));
+/**
+ * Somebody named the work and its maker themselves ("my favourite book is dune by frank herbert"), and the answer only says it
+ * again: nothing was taken for a line of a song (E-2901).
+ */
+export function saidItThemselves(typed: string, named: NamedSong): boolean {
+  const flat = (t: string) => wordsOf(t.toLowerCase()).join(" "), mine = ` ${flat(typed)} `;
+  return named.artist !== "" && mine.includes(` ${flat(named.artist)} `) && mine.includes(` ${flat(named.title)} `);
+}
 /** It speaks of a song in so many words, not only of something with a title. */
 export const speaksOfSong = (reply: string): boolean => A_SONG.test(read(reply).said);
 
@@ -92,11 +110,14 @@ const OF_ITS_OWN = /\b(?:an?|one|some|any|every|many|most|no|your|my|the|sad|lov
  * "There's a song for exactly this feeling" or "“X” by Y was written for nights like this" it is about the song in the answer, and
  * what somebody told before it stays here. Without a name the first song it speaks of decides.
  */
-export function takesForSong(reply: string): boolean {
-  const r = read(reply);
+export function takesForSong(reply: string, line = false): boolean {
+  const r = read(reply, line);
   if (claims(r)) return true;
   const as = r.songs.length ? null : (A_SONG.test(r.said) ? TAKEN_TOO : TAKEN).exec(r.said);
   return as !== null && as.index <= (OF_ITS_OWN.exec(r.said)?.index ?? Infinity);
 }
-/** It has a song of its own in it, whatever that has to do with what was typed. */
-export const hasItsOwnSong = (reply: string): boolean => { const r = read(reply); return (r.songs.length > 0 || A_SONG.test(r.said)) && !takesForSong(reply); };
+/**
+ * It has a song of its own in it, whatever that has to do with what was typed. What keeps somebody's words here reads every title in
+ * bold as one: "I'd put on **Here Comes the Sun**. It helps a little." (E-2909).
+ */
+export const hasItsOwnSong = (reply: string): boolean => { const r = read(reply, true); return (r.songs.length > 0 || A_SONG.test(r.said)) && !takesForSong(reply, true); };

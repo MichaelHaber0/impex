@@ -59,6 +59,7 @@
     "eval:everyday:more:live": "node --import ./test/temp-sandbox.ts evals/everyday-more-live.ts",
     "eval:work:live": "node --import ./test/temp-sandbox.ts evals/work-live.ts",
     "eval:learning:live": "node --import ./test/temp-sandbox.ts evals/learning-live.ts",
+    "eval:smart:live": "node --import ./test/temp-sandbox.ts evals/smart-live.ts",
     "eval:coding:live": "node --import ./test/temp-sandbox.ts evals/coding-live.ts",
     "eval:business:readout": "node evals/business-readout.ts",
     "benchmark": "node --import ./test/temp-sandbox.ts evals/benchmark/run.ts",
