@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { findChrome } from "../../src/browser/internal.ts";
 import { startHttpServer } from "../../src/http/server.ts";
+import { pageFor } from "../../src/shared/owner-name.ts";
 import { testApp } from "./helpers.ts";
 import { openApp } from "./open-app.ts";
 
@@ -20,6 +21,21 @@ const CONTRAST = `((node) => {
   const style = getComputedStyle(node), a = lum(rgb(style.color)), b = lum(colour ?? [21, 21, 21]);
   return Number(style.opacity) < 1 ? 0 : (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 })`;
+
+test("E-2942: a copy greets its person by name, a copy without a name greets without one, and the served text still names the person", () => {
+  const text = fs.readFileSync(path.join(import.meta.dirname, "../../src/http/web/app.js"), "utf8");
+  const greeting = (name: string | undefined, hour: number) => {
+    const served = pageFor(text, name);
+    const m = served.match(/const said = \(([^\n]*)\);\n[^\n]*\n  \$\("greeting"\)\.textContent = ([^\n]*);/);
+    assert.ok(m, "the greeting is two lines of the page's script");
+    return { served, says: new Function("h", `const said = (${m[1]}); return ${m[2]}`)(hour) as string };
+  };
+  assert.deepEqual([3, 9, 14, 20].map((h) => greeting("friend", h).says), ["Still up?", "Good morning", "Good afternoon", "Good evening"]);
+  assert.deepEqual([3, 9].map((h) => greeting("Anna O'Neil", h).says), ["Still up, Anna O\u2019Neil?", "Good morning, Anna O\u2019Neil"]);
+  assert.equal(greeting(undefined, 9).says, "Good morning, Michael");
+  // The checks of the installed apps (scripts/check-*-app.ts) read these very words in the served script.
+  assert.ok(greeting("Anna b O'Neil", 9).served.includes("Good morning, Anna b O"));
+});
 
 test("E-2948: a copy nobody has used yet says where things are; one press and it is gone for good", { skip, timeout: 120_000 }, async (t) => {
   const ta = testApp({});

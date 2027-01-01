@@ -1477,10 +1477,9 @@ function renderChips() {
 
 function greet() {
   const h = new Date().getHours();
-  // A copy whose owner gave no name is served with "friend" in place of the name (src/shared/owner-name.ts): greet without one.
-  const who = "Michael", named = who !== "fri" + "end";
-  const words = h < 5 ? "Still up" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
-  $("greeting").textContent = named ? words + ", " + who + (h < 5 ? "?" : "") : words + (h < 5 ? "?" : "");
+  const said = (h < 5 ? "Still up, Michael?" : h < 12 ? "Good morning, Michael" : h < 18 ? "Good afternoon, Michael" : "Good evening, Michael");
+  // A copy whose owner gave no name is served with "friend" in place of the name (src/shared/owner-name.ts): greet without one (E-2942).
+  $("greeting").textContent = said.replace(/, friend(\??)$/, "$1");
 }
 
 // ---------------------------------------------------------------- views
