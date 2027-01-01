@@ -17,6 +17,11 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-31: Dive on tests: twice as fast, hands in, written answers and boxes (Claude Code, branch claude/project-thread-93wz15; E-2807, E-3000..E-3005)
+- Changed: `src/dive/session.ts` (`afterList`, `aheadSoon`, `workedOut`, `aheadFor`, `checkSoon`), `second.ts` (`saidOf`, `linesOf`, names `ITEMn`), `answers.ts`, `names.ts` (bets, autopay, "Score my test"), `goal.ts` (`quiet`), `prompt.ts`; probes `scripts/probe-dive-test.ts` (through the app's router, `--page=hard`, ten minutes on a real page) and `probe-dive-page.cjs` (an input button has its name).
+- Verified: all `dive-*.test.ts` (fake brain, no network). Real, owner's PC, Google's live model, simulated hands, https://www.tests.com/practice/math-test, one run each: all 80 answered after 528 s and not handed in before; after 273 s, handed in after 290 s, the page's own score 79 of 80. Made-up hard test (`--page=hard`, 16 questions with written answers and boxes): before (7986618e) 15 of 16 answered and right, one box question left empty, handed in after 269 s; with E-3003 alone (c6fe089b) 14 of 16 in 151 s; after (940e96c3) 16 of 16 answered, 15 right, handed in after 146 s; one run each, and the one miss came while every free model was at its limit (no worked-out answer for that question).
+- Not verified / assumed: the gain over several runs; the real mouse; a real school site; E-3004 in a real run; the careful pace is unchanged.
+- Open: the worked-out answer is one free model's answer. Window-check flakes (scroll "up,down" on Ubuntu, Intel Mac goal timing) and `public-records.test.ts:67` are still unrepaired.
 ## 2026-12-31: Dive is right more often at the quick pace (Claude Code, branch claude/project-thread-93wz15; E-2804..E-2806)
 - Changed: new `src/dive/second.ts`; `session.ts` (`checkSoon`, the wait before a scroll or a press that leaves the page), `actions.ts` and `prompt.ts` (`think` at the quick pace), `policy.ts` (an answer naming a price), probes `scripts/probe-dive-test.ts` (`--ask`, WRONG lines) and new `scripts/probe-dive-check.ts`.
 - Verified: all `dive-*.test.ts` (fake brain, no network). Real, owner's PC, Google's live model, simulated hands, https://www.tests.com/practice/math-test: 71 of 80 right before, 75 of 80 after, one run each. The check alone through the app's router: 9 of 9 wrong caught, 0 of 9 right doubted.
@@ -110,13 +115,3 @@ Format:
   and the real scheduler. `npm run check`: see the PR.
 - Not verified: any real phone, Photon itself, the server's egress fence with the new host, delivery receipts from Photon (stubbed), a long two-way talk on a free model.
 - Open: E-2881 (the owner links his phone and presses the test button). The sender is the IMPEX number; his own Apple account needs an always-on Mac (E-2882).
-
-## 2026-12-31: IMPEX for Linux, with Dive's hands (Claude Code, branch claude/project-thread-480yeq; E-2760..E-2765, ADR-0500, ADR-0501)
-- Changed: `src/desktop/mac/{main,updates}.cjs` know Linux (`kind`, `~/.local/share/IMPEX`, `/proc`, a menu entry); `electron/main.cjs` (the Linux app is its own
-  launcher, "Open when I sign in" as a file in `~/.config/autostart`), `installed.cjs`, `launch.ts`; new `scripts/{build,check}-linux-app.ts` (.deb and .tar.gz, x64 and Arm);
-  new `src/dive/linux/{hands.py,apps.ts}`, `hands.ts` (Linux branch, `linuxHandsEnv`), `app.ts`, `prompt.ts`; `scripts/dive-hands-check-linux.ts`, `scripts/linux/window.py`;
-  `pc-app.yml` (jobs `linux`, `linux-arm`, `try-linux`; `publish` needs `linux`), new `linux.yml`; the site's Linux button.
-- Verified in a Linux container: the app check 16 of 16 steps (real package, Electron, Node, IMPEX; as root, so Chromium's guard was off there), the hands check 22 of 22
-  (real X11 mouse and keyboard, GTK, a page in Chrome), `window-check "--only=Dive:"` 15 of 15, `linux-app.test.ts` and the Dive, pc-app and mac-app tests.
-- Not verified: a person's Linux computer or desktop, Wayland (no hands there by its design, ADR-0501), Google's real model on Linux, Firefox, Qt, the login in the Linux app.
-- Open: never name a commit from before this one in `deploy/live-pc.json` (nothing would be published). E-2765 (Wayland) only if the owner asks.
