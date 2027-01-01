@@ -319,6 +319,6 @@ export function unitBreach(value: string, answer: string, asked: string): string
 /** What goes back to the model, once, for such an answer. */
 export function unitNudge(value: string, found: string, who = "Michael"): string {
   const g = GIVEN[value]!;
-  return `[IMPEX verifier - automatic check, not a message from ${who}] He asked for ${g.want}, and your answer gives "${found}". Give the whole answer again with every such value converted, and with no ${g.other} value beside it. ` +
-    "A title that holds such a word stays as it is (a book, a film, a song), and so does a value his message itself asks for in that unit; any other value is converted or left out. He has not seen that answer and will read only your next one: write it as the first and only answer, with no word about this check or about that answer and its faults.";
+  return `[IMPEX verifier - automatic check, not a message from ${who}] He asked for ${g.want}, and your answer gives "${found}". Write the whole answer again with no ${g.other} value in it: ` +
+    "convert each one or leave it out, also where it is what a book or a source says. He has not seen that answer and will read only your next one: write it as the first and only answer, with no word about this check or about that answer and its faults.";
 }

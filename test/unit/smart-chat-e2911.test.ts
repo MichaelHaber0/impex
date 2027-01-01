@@ -190,7 +190,9 @@ test("E-2911 only what he said outright is held against an answer", () => {
   const nudge = learner.breach(answer, asked);
   assert.equal(nudge, unitNudge("celsius", "451 °F"));
   assert.match(nudge ?? "", /^\[IMPEX verifier - automatic check, not a message from Michael\] He asked for temperatures in Celsius only, and your answer gives "451 °F"\./);
-  assert.match(nudge ?? "", /A title that holds such a word stays as it is \(a book, a film, a song\), and so does a value his message itself asks for in that unit; any other value is converted or left out\./);
+  assert.match(nudge ?? "", /Write the whole answer again with no Fahrenheit value in it: convert each one or leave it out, also where it is what a book or a source says\./);
+  assert.match(unitNudge("metric", "29,032 feet"), /He asked for metric units only, and your answer gives "29,032 feet"\. Write the whole answer again with no miles, feet, pounds or Fahrenheit value in it: /);
+  assert.match(unitNudge("imperial", "42 km"), /He asked for US units only \(miles, feet, pounds, °F\), and your answer gives "42 km"\. Write the whole answer again with no metric value in it: /);
   assert.equal(learner.breach("About 233 °C.", asked), undefined);
   assert.equal(learner.unitLine(), "Michael wants temperatures in Celsius only, never Fahrenheit. This holds for every answer: a value in another unit is converted.");
   assert.equal(learner.unitLine("other"), learner.unitLine()); // a saved wish stands in every conversation
