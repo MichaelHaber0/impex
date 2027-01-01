@@ -16,6 +16,18 @@ Format:
 - Not verified / assumed: <anything not checked>
 - Open: <what the next agent or the owner should do>
 ```
+## 2027-01-01: Dive says "done" when the page itself says the work went in (Claude Code, branch claude/project-thread-93wz15; E-3004)
+- Changed: new `src/dive/over.ts` (`readOver`: what a page says after a hand-in, read from the window's own list with its plain words: said, said plainly, against,
+  fields, buttons that ask); `src/dive/session.ts` (`pageOver`, `lookOver`: IMPEX's own look into the window a hand-in went into; the act's answer and the
+  watcher's reminder say what it saw; two plain looks five seconds apart end a plain job without the model); `src/dive/goal.ts` (`severalPieces` counts homework,
+  `onlyTheWork` is a short list of what is allowed, `plain`, `seen`, and `over` for the model's single "reached").
+- Verified: typecheck, all 388 Dive tests, 15 of 15 Dive steps of the window check, and the review's three scripts (7 of 7, 12 of 12, 24 of 24 wordings): pretend models,
+  pretend hands, a made-up clock. The whole `npm run check` ran on the head afterwards: its numbers are on the pull request. Real, owner's PC, Google's live
+  model, simulated hands, tests.com's 80 questions: "done" 6.5 s after the hand-in by IMPEX's own two looks (run 76b, before the review's four cures) and about 1 s after it by the model's single "reached", believed on IMPEX's look (run 76c, this code); no reminder in either; 133 and 144 s in the two runs before.
+- Not verified: IMPEX's own end with the review's cures in, in a real run (in 76c the model's call came first; the real page alone was read with them: nothing holds it back);
+  a real school's site; the real mouse; a page that asks in a box before it hands in (the quick end does not come there); more than one run of this code.
+- Open: words that ask for more than the work ("... and tell me my score"), homework and pages that say nothing still wait for the model's own "reached", which is
+  late when it talks instead. E-3008 (the window check's own flake) as before.
 ## 2027-01-01: Dive calculates questions in words itself and waits for a resting second look (Claude Code, branch claude/project-thread-93wz15; E-3009, E-3010, E-3011)
 - Changed: `src/dive/sums.ts` (`exactPick`: units, sums in words, percentages, a fraction to reduce, two numbers to compare, rounding, true/false statements, all in exact
   fractions; headings as for plain sums), `src/dive/session.ts` (`sums` uses it for questions with choices; `rests` and `restWaited` in `onPage`: before a hand-in or
@@ -152,9 +164,3 @@ Format:
 - Later the same day (E-2842, E-2843): `learn_video` reads video pages that publish their captions or transcript (live: MIT OpenCourseWare, TED, Wikimedia Commons); versions are kept as numbers and linked; `remember` points to `knowledge_keep` for technical how-to. Live from the cloud container: learns-from-a-lecture PASS, newer-version PASS on the fourth run, contradiction PASS on the third (`docs/evals/learning-live-2026-12-31.md`).
 - Open: E-2840 (no YouTube transcript without going around the site's protection); Dive's own session and the store (waits for PR 457 on main); a contradiction's doubt and history never taken with a live model.
 
-## 2026-12-31: Connected accounts, part 2: the account list in the window, and Dive knows about accounts (Claude Code, branch claude/project-thread-9du7qx; ADR-0514, E-2854, E-2855)
-- Changed: `src/http/web/app.js` ("Your accounts" at the head of the Connectors page), `src/accounts/registry.ts` (`forDive`), `src/app.ts` (one line about accounts after his own rules in Dive's `rules`).
-- Verified: `accounts-page.test.ts` in a headless Chrome on the real HTTP server (pretend Google), `accounts-youtube.test.ts` 13 pass, the Dive tests that touch its instructions 209 pass. On the owner's PC part 1's list showed his real Google account and seven connections (2026-12-31 07:12Z).
-- Independent review of 70d1c8e1: "Sign in again" did nothing, the rows spoke to the model, Dive's lines sent his account list to Google's live model, pushed out two of his rules and took back what ADR-0443 allows (E-2867..E-2869, fixed with its patch).
-- Tried with three free text models and made-up windows: 8 of 12 tries used the account he named, 3 of 9 without the line. Not verified: Google's live model, his PC, YouTube with a real account (the owner was asked for three steps at Google).
-- Open: a one-time hold in Dive's code before it acts for good when he named an account (E-2854), who is signed in on a website, a default account chosen in the window, going on after a new sign-in, more providers by their own APIs.

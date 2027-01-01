@@ -74,7 +74,11 @@ It gives up only when nothing at all was done for three hours. Google ends each 
 
 **To the real end** (ADR-0475). "Play X" goes on until the game itself shows its end (final score, result of the match, credits), through every round, menu and queue. "Do this assignment" means every
 question answered and read through, and then handed in when the page has a button for it, without another question (with "Ask me before risky steps" on, it still asks). "But don't turn it in" keeps the last
-press for you. When you asked for "turn it in", Dive only says it is done if its own record holds a step that sent something; otherwise it tells you that it has no record of handing it in. On a page with questions it goes from the top down, and does not scroll on while a question in view has no answer. It keeps a list of all questions it found, and tells you at the end if one stayed open.
+press for you. When you asked for "turn it in", Dive only says it is done if its own record holds a step that sent something; otherwise it tells you that it has no record of handing it in. After it
+handed a test in, IMPEX reads the page itself (E-3004): when the page says in its own words that the work went in (a score, "Thank you for taking the test", "submitted"),
+twice and five seconds apart, and nothing on it says otherwise, asks, or tells of more to come, Dive says "done" within seconds, also when the model only talks. It
+does that by itself only for a plain wish ("take this math test", "do my quiz and hand it in"). When you asked for more ("and tell me my score"), for homework, which
+can be several pieces, on a page that says nothing of the kind, or with another window in front, the model decides as before, and that can take a minute or two. On a page with questions it goes from the top down, and does not scroll on while a question in view has no answer. It keeps a list of all questions it found, and tells you at the end if one stayed open.
 
 **Pause.** The button beside Stop, or "pause": it stops at once and keeps the job. Press it again or say "go on", and it looks at the screen first. The box says what it is doing.
 

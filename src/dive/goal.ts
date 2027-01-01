@@ -45,6 +45,39 @@ export const pursues = (words: string): boolean => PURSUES.test(words) || isScho
 /** One answer goes out after the other: after a restart the next one is no second time (not in a mail or chat program, `front`). */
 export const manyAnswers = (words: string): boolean => !MESSAGE.test(words) && (isSchool(words) ? /\b(?:quiz(?:zes)?|tests?|exams?)\b/i.test(words) : isGame(words));
 
+/**
+ * The words name more than one piece of work ("both quizzes", "all my assignments", "the next one too", "3 worksheets"), or work that
+ * can be any number of pieces ("my homework", "my schoolwork", "my missing work"): one page that says it is handed in is then not
+ * the end of what they want (E-3004, review: "do my homework", the first piece said "Your work has been turned in" and the next one
+ * stood right there as a link). Read widely on purpose: "all the questions" counts too, and costs only the second look every other
+ * job gets.
+ */
+const SEVERAL = /\b(?:both|all|every|each|several|multiple|many|rest|remaining|others?|another|too|also|as well|twice|thrice|times|two|three|four|five|six|seven|eight|nine|ten|\d+|next (?:one|test|quiz|exam|assignment|worksheet|form|lesson|section|part|page))\b/i;
+const PIECES = /\b(?:tests|quizzes|exams|assignments|homeworks|worksheets|forms|surveys|sections|parts|pages|lessons|modules|courses|units|chapters|tasks|exercises|sets|papers|sheets|levels|rounds|attempts)\b/i;
+const ANY_NUMBER = /\b(?:homework|schoolwork|classwork|coursework|work)\b/i;
+export const severalPieces = (words: string): boolean => SEVERAL.test(words) || PIECES.test(words) || ANY_NUMBER.test(words);
+
+/** A hand-in asked for along with the work: "and hand it in", "then submit it", "and turn it in when you are done". */
+const AND_HAND_IN = /(?:,?\s*\b(?:and|then|and then)\s+)?\b(?:(?:hand|turn|send)\s+(?:it|that|this|them)\s+in|(?:hand|turn)\s+in(?:\s+(?:it|that|this|them))?|submit(?:\s+(?:it|that|this|them))?)\b(?:\s+(?:when|once)\s+(?:you(?:'re| are)|it(?:'s| is))\s+(?:done|finished))?/gi;
+/** Said around a wish without changing it, and whom it is said to. */
+const AROUND = /\b(?:please|for me|right now|now|thanks|thank you)\b/gi, TO_WHOM = /^(?:\W|(?:hey|hi|ok|okay|impex|dive|just)\b)+/i;
+/**
+ * One piece of work, named plainly: "take this math test", "do my quiz", "finish the chapter review worksheet". A list of what is
+ * allowed, not of what is forbidden (review: "ace this math test" and "take this test without mistakes" ended on a page that said
+ * 50 %): one of four verbs, this/the/my, at most three plain words, and one of five kinds of work.
+ */
+const THE_WORK = /^(?:(?:can|could|would|will) you )?(?:take|do|finish|complete) (?:this|the|my) (?:[a-z]+(?:['’-][a-z]+)* ){0,3}(?:test|quiz|exam|worksheet|assignment)$/i;
+/**
+ * The words ask for one piece of work and at most for handing it in, and for nothing beside or after it ("take this test",
+ * "do my quiz and hand it in"): only then can IMPEX itself see the end of it (E-3004). Read narrowly on purpose: any other word
+ * ("... and tell me the score", "pass", "without mistakes", a second sentence, a condition, homework that can be several pieces)
+ * leaves the end to the model as before.
+ */
+export const onlyTheWork = (words: string): boolean => {
+  const rest = words.replace(AND_HAND_IN, " ").replace(AROUND, " ").replace(TO_WHOM, "").replace(/[\s.!]+$/, "").replace(/\s+/g, " ").trim();
+  return THE_WORK.test(rest) && !severalPieces(words);
+};
+
 /** What kind of thing has an end of its own (ADR-0475): a game shows it, schoolwork is handed in. */
 export function endOf(words: string, since: readonly string[] = []): { kind: "game" | "work" | "other"; handIn: "asked" | "if it can be" | "no"; say: string } {
   if (isSchool(words)) {
@@ -105,6 +138,12 @@ export interface GoalParts {
   seenAll?(): string | undefined;
   /** How many things were sent or handed in for this, by IMPEX's own record. */
   sent?(): number;
+  /**
+   * IMPEX's own look at the window, just now (E-3004): the last thing done was a press that handed in and changed the page, the page
+   * itself says in its own words that the work went in (a score, thanks for it, "submitted"), nothing on it says otherwise, and it
+   * shows no field to answer, no button that hands in or goes on, and no box that asks.
+   */
+  over?(): boolean;
   ended(how: "reached" | "stuck" | "given up", why: string, o: { minutes: number; steps: number; nudges: number; /** Nobody asked for a goal, and it was a small job. */ small: boolean }): void;
 }
 export interface So { began: number; ends: number; steps: number }
@@ -131,6 +170,13 @@ export interface Goal {
   /** No model answers now (the free allowance is used up, no network): it waits longer and longer, and that does not count as being stuck. */
   held(): void;
   claim(state: "reached" | "stuck", why: string): { ends: boolean; say: string };
+  /** The words ask for one piece of work that may be handed in and for nothing else, nothing was said since, and no time is set: IMPEX's own look can end it (`seen`). */
+  readonly plain: boolean;
+  /**
+   * IMPEX itself saw the end (E-3004): its own record holds the hand-in and its own looks found the page saying so (`over`). Where
+   * the goal is `plain`, it ends here, with or without a word from the model. True: it ended.
+   */
+  seen(why: string): boolean;
   tick(): void;
   clear(): void;
 }
@@ -144,6 +190,7 @@ export function createGoal(p: GoalParts): Goal {
   let claimed: { state: string; steps: number } | undefined, stuckAt = 0, stuckSteps = 0, stepAt = 0, ends = 0;
   const small = () => words !== "" && byItself && steps < SHORT;
   const left = () => { const min = Math.ceil((ends - p.now()) / 60_000); return ends && min > 0 ? min : 0; };
+  const plain = () => { if (!words || ends || since.length || !onlyTheWork(words)) return false; const e = endOf(words); return e.kind === "work" && e.handIn !== "no"; };
   function end(how: "reached" | "stuck" | "given up", why: string): void {
     const o = { minutes: Math.round((p.now() - began) / 60_000), steps, nudges, small: small() };
     words = "";
@@ -210,7 +257,11 @@ export function createGoal(p: GoalParts): Goal {
           return { ends: false, say: "IMPEX has no record of a step that handed anything in, so this is probably not the end. Go back to the top of the page and down again in small steps (scroll, amount 4): in each part answer every question that has no answer yet before you scroll on. Do the same on each further page. Then press its button (Submit, Finish, Next) with act. Only if everything is answered and there is no such button, call goal with reached again." };
         }
         // Once can be a hope: it has to say it again after a look, with nothing done in between. A few steps nobody called a goal, or a send on the record, are believed at once.
-        if ((byItself && (steps < BELIEVED || p.sent?.())) || (claimed?.state === "reached" && claimed.steps === steps)) { const told = small(); end("reached", why); return { ends: true, say: told ? "Good. If you have not told the user yet, say in a few words that it is done; otherwise say nothing." : "Good. Tell the user in one short sentence what was reached." }; }
+        // So is one piece of work that IMPEX's own record and its own look at the window show as handed in (E-3004): the second look
+        // was IMPEX's then, and the model is not sent around once more (real tests: "done" up to 66 s after the test was handed in).
+        // Not where the words name several pieces: the page of the first one says "submitted" too (review).
+        const over = end_.kind === "work" && end_.handIn !== "no" && ![words, ...since].some(severalPieces) && Boolean(p.sent?.()) && Boolean(p.over?.());
+        if ((byItself && (steps < BELIEVED || p.sent?.())) || over || (claimed?.state === "reached" && claimed.steps === steps)) { const told = small(); end("reached", why); return { ends: true, say: told ? "Good. If you have not told the user yet, say in a few words that it is done; otherwise say nothing." : "Good. Tell the user in one short sentence what was reached." }; }
         claimed = { state, steps };
         // Said to be done at once and without a word: a model that talks here ends its turn, and the next word to it waits until the
         // minute's allowance is free (real tests, 2026-12-31 and 2027-01-01: "done" 61 to 66 s after the test was handed in, three times).
@@ -220,6 +271,12 @@ export function createGoal(p: GoalParts): Goal {
       stuckSteps = steps;
       if (++stuckAt >= 5) { end("stuck", why); return { ends: true, say: "Tell the user in one or two sentences how far you came and what holds you up." }; }
       return { ends: false, say: "Do not give up yet: look again and try another way (keys instead of the mouse, a menu, the controls list, another place, another program, the web, or learn how others do it). Only if no way is left, call goal with stuck again." };
+    },
+    get plain() { return plain(); },
+    seen(why) {
+      if (!plain() || !p.sent?.() || !p.over?.()) return false;
+      end("reached", why);
+      return true;
     },
     tick() {
       // A word to Google's live model while this minute's allowance is used up gets no sign (a real test, 2027-01-01: asked 4 s after its
