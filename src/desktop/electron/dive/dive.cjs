@@ -15,8 +15,8 @@ const FONT = path.join(__dirname, "..", "..", "..", "http", "web", "font.woff2")
 const LEAVES_OUT = process.platform !== "win32" || Number(os.release().split(".")[2]) >= 19041;
 /** What Dive's own pages may have: the microphone ("media") and the film of the screen. */
 const SEES = ["media", "display-capture"];
-/** How long a picture waits for the list of the windows. */
-const LIST_WAIT_MS = 400;
+/** How long a picture waits for the list of the windows: on a desktop that has not said one yet, and on one that has. */
+const LIST_WAIT_MS = 400, SLOW_LIST_MS = 5_000;
 const MAC = process.platform === "darwin", SYSTEM = MAC ? "macOS" : "Windows"; // on a Mac: ADR-0463
 const MIC_SETTINGS = { win32: "ms-settings:privacy-microphone", darwin: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone" };
 /** The switches a Mac wants before anything sees the screen or uses the mouse. */
@@ -127,8 +127,8 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
   }
   // The list as it is now, if the desktop says it in time (a real one takes 10 ms). A desktop that keeps none (no window manager does it)
   // answers Electron 45 only after three seconds, 33 at once: no picture waits for that (E-2985). A picture whose list is late goes
-  // without any, and IMPEX then counts the windows as unknown.
-  const listedNow = inTime(listWindows, LIST_WAIT_MS);
+  // without any, and IMPEX then counts the windows as unknown and does not look at it. So a busy desktop that does keep one is waited for.
+  const listedNow = inTime(listWindows, () => (lists.length ? SLOW_LIST_MS : LIST_WAIT_MS));
   async function picture(m) {
     const to = link;
     const listed = LISTS && await listedNow();
