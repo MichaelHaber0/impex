@@ -57,6 +57,7 @@
     "eval:everyday:live": "node --import ./test/temp-sandbox.ts evals/everyday-live.ts",
     "eval:talk:live": "node --import ./test/temp-sandbox.ts evals/public-talk-live.ts",
     "eval:everyday:more:live": "node --import ./test/temp-sandbox.ts evals/everyday-more-live.ts",
+    "eval:work:live": "node --import ./test/temp-sandbox.ts evals/work-live.ts",
     "eval:learning:live": "node --import ./test/temp-sandbox.ts evals/learning-live.ts",
     "eval:coding:live": "node --import ./test/temp-sandbox.ts evals/coding-live.ts",
     "eval:business:readout": "node evals/business-readout.ts",

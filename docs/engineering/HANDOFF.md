@@ -30,6 +30,13 @@ Format:
   Under Electron 45 the film of the screen is the permission `display-capture`, not `media`, and the window list of a desktop without a window manager takes 3 s. `--max-semi-space-size` set after the start does nothing.
 - Open: nothing in code. The server keeps 11 GB of old copies from before each deploy in the service user's `impex-backups`; deleting them is the owner's word.
 
+## 2027-01-01: IMPEX finishes more of its own work: what real jobs showed, four repairs (Claude Code, branch claude/project-thread-us7t58, PR #515; ADR-0525, E-2920..E-2927)
+- Measured first: the job records of the owner's PC (404 of 1,545 commands failed, about 125 only because a model wrote bash for Windows PowerShell 5.1; 38 of 59 timeouts at the default limit) and a new live battery, `npm run eval:work:live` (`evals/work-live.ts`).
+- Changed: new `src/shell/for-powershell.ts` and `src/shell/time-limit.ts`, used by `run_command` (`pc.ts`) and `shell` (`code.ts`); `src/brain/agent.ts` (`OWN_NOTE`: IMPEX's own tool notes are marked as its own); `library.ts` (`recall_past` leaves out the running request); `completion.ts` (`ownCheck`).
+- Verified: `for-powershell.test.ts`, `own-notes-e2921.test.ts`, `time-limit-e2927.test.ts`, `planning-engine.test.ts` "E-2923", two new `eval:planning` cases (scripted models, stand-in shells; each failed before its repair). Real Windows PowerShell 5.1 on GitHub's Windows machine: the two "real PowerShell" tests. Live, free models, a container: 7 of 11 on main c0be844, 9 of 10 after (`docs/evals/work-live-2027-01-01.md`), one run each.
+- Review (thread "Review changes before they go live", 48 lines run in bash and PowerShell 7.4): a line with `&&` ran nothing in 5.1 before, so translating it brought its other bash parts to life (`test -f .env || cp .env.example .env` wrote over `.env`); `ownCheck` let 14 of 15 skipped errands end "done". The reviewer's patch is in unchanged: a chain runs only when each part says the same in both shells (`same`), `ownCheck` covers only what IMPEX itself made, a server or watcher keeps the usual time limit, `find -maxdepth` beside names (5.1 ignores `-Depth` with `-Include`).
+- Not verified / assumed: the owner's PC with a real model writing bash; a week of his jobs after the change; whether `Select-Object -First` leaves a stopped program's exit code behind in 5.1.
+- Open: E-2924 (small jobs take 1 to 2 million characters of prompt), E-2925 (calls nobody asked for at a job's end), E-2926 (customer data needs a private model). Not translated on purpose: `rm -rf`, heredocs, `sed`, `awk`, `xargs`. Count the PC's failed commands again after a week: `data/tasks.jsonl`, steps of `run_command` and `shell`.
 ## 2026-12-31: Dive is right more often at the quick pace (Claude Code, branch claude/project-thread-93wz15; E-2804..E-2806)
 - Changed: new `src/dive/second.ts`; `session.ts` (`checkSoon`, the wait before a scroll or a press that leaves the page), `actions.ts` and `prompt.ts` (`think` at the quick pace), `policy.ts` (an answer naming a price), probes `scripts/probe-dive-test.ts` (`--ask`, WRONG lines) and new `scripts/probe-dive-check.ts`.
 - Verified: all `dive-*.test.ts` (fake brain, no network). Real, owner's PC, Google's live model, simulated hands, https://www.tests.com/practice/math-test: 71 of 80 right before, 75 of 80 after, one run each. The check alone through the app's router: 9 of 9 wrong caught, 0 of 9 right doubted.
@@ -106,14 +113,6 @@ Format:
 - Verified: `npm run check` (see the PR); `knowledge.test.ts` 13 pass; live on keyless free models `npm run eval:learning:live` (`docs/evals/learning-live-2026-12-31.md`).
 - Not verified / assumed: the owner's PC and the server (not deployed when this was written); Dive's own session using the store (its thread adds the calls); retrieval by meaning does not exist.
 - Open: ADR-0510 videos, ADR-0511 learning by doing from step records, ADR-0512 skills made from notes and research when stuck, ADR-0513 the page in the app. `src/dive/` belongs to the Dive thread.
-
-## 2026-12-30: every job goes on until it is done, not only a building one (Claude Code, branch claude/project-thread-peuqyp; E-2740, ADR-0454 "Changed 2026-12-30")
-- Changed: `src/brain/agent.ts` (`goesOn`, `underWay`: one step of real work is enough, scheduled jobs too, not one that comes round within the hour), `src/orchestrator.ts` (a goal's run gets no `persist`).
-- Verified: `every-job-goes-on-e2740.test.ts` (three cases fail on main), `build-goes-on-adr0454.test.ts` unchanged; `npm test` 8,054 pass, 0 fail; scripted models.
-- Not verified: a real free model, the owner's PC, the server, a phone. Found in his PC's record of jobs; no job of his was run again.
-- Reviewed 2026-12-31: E-2741 to E-2747 found and fixed in the same PR (`every-job-goes-on-review-e2741.test.ts`); also `src/brain/hesitation.ts` (`wantsASay`, `leftToHim`), `src/shared/his-answer.ts` (`endsAskingHim`),
-  `src/shared/asks.ts` (`asksWhether`), `src/brain/evidence.ts` (`Unsettled.command`), `src/http/server.ts` (a handed-over job hears of no wait).
-- Open: the public number has a loop of its own (`src/public/conversation.ts`) and is not reached by this. Next free: E-2753, ADR 0497. E-2752 (reviewer's third patch, applied unchanged): `ordersTheCure` reads requests through `askedFor`, not words.
 
 ## 2026-12-31: App reminders as iMessages on the owner's linked phone (Claude Code, branch claude/project-thread-cneu0z; ADR-0519, E-2880..E-2883)
 - Changed: new `src/public/app-link.ts` (the line: register, code, send into the tied chat only, state, wait), `src/notify/imessage-link.ts` (the app: number, code,

@@ -121,6 +121,7 @@ export function libraryTools(opts: LibraryOptions): Tool<any>[] {
     },
   };
 
+  const NO_WORDS = "Give a few words to search for.", NOTHING_PAST = "Nothing in past conversations matches ";
   const recallInput = z.object({ query: z.string().min(2).max(200).describe("Words from what was said, e.g. 'oracle server ip' or 'geometry dash'."), max_results: z.number().int().min(1).max(20).optional() }).strict();
   const recallPast: Tool<z.infer<typeof recallInput>> = {
     name: "recall_past",
@@ -128,16 +129,21 @@ export function libraryTools(opts: LibraryOptions): Tool<any>[] {
     risk: "read_only",
     group: LIBRARY_GROUP,
     untrustedOutput: true, // an old answer can contain text from a web page
+    // Nothing found: the model has read IMPEX's own sentence and his own search words (E-2922).
+    trustedResult: (text) => text === NO_WORDS || text.startsWith(NOTHING_PAST),
     input: recallInput,
-    async run(i) {
+    async run(i, ctx) {
       const q = ftsQuery(i.query);
-      if (!q) return "Give a few words to search for.";
-      const rows = await (past ??= createPastIndex(opts.dataDir)).search(q, i.max_results ?? 8, opts.forgotten);
+      if (!q) return NO_WORDS;
+      // The message he is being answered right now is in the index already, and is no find: with nothing else found, the
+      // answer is "nothing", and not his own question handed back as a past conversation (seen live, E-2922).
+      const flat = (text: string) => text.replace(/[[\]…]/g, "").replace(/\s+/g, " ").trim().toLowerCase(), now = flat(ctx?.said ?? "");
+      const rows = (await (past ??= createPastIndex(opts.dataDir)).search(q, i.max_results ?? 8, opts.forgotten)).filter((r) => !(r.kind === "Michael" && now && flat(r.text) && now.includes(flat(r.text))));
       showsKept(...rows.map((r) => ({ private: r.private === 1 })));
       // An old answer of IMPEX is a model's text, so an address or a number in it is no proof of one (E-1496). One he gave
       // stays in one piece: the marks around the words that matched are taken out of it.
       const shown = (text: string) => text.replace(/\s+/g, " ").replace(/\S*@\S*/g, (a) => a.replace(/[[\]]/g, ""));
-      return rows.length ? rows.map((r) => `${r.kind === "IMPEX" ? `${OWN_LINE}(${r.at}) ` : `- ${r.at} ${r.kind}: `}${shown(r.text)}`).join("\n") : `Nothing in past conversations matches "${i.query}".`;
+      return rows.length ? rows.map((r) => `${r.kind === "IMPEX" ? `${OWN_LINE}(${r.at}) ` : `- ${r.at} ${r.kind}: `}${shown(r.text)}`).join("\n") : `${NOTHING_PAST}"${i.query}".`;
     },
   };
 
