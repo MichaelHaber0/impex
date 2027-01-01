@@ -575,6 +575,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
       aggregator.push(chat, "/stop");
       keptLast.delete(chat);
       asking.delete(chat);
+      heldBack.delete(chat);
       const dropped = inbox.dropHeld(chat) > 0;
       if (dropped) keptNoted.delete(chat); // what the note was about is gone: the next message that is kept is said again
       stopAsked(chat, t, dropped || at > 0);
@@ -678,15 +679,18 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
   const keptLast = new Set<string>();
   /** Chats where the last thing IMPEX said asks something and the person has not written since, and when it was said. */
   const asking = new Map<string, number>();
+  /** Chats where a question of IMPEX's held a picture's answer back, and since when: many answers end in a question, and together they hold it no longer than one. */
+  const heldBack = new Map<string, number>();
   const saidLast = (chat: string, reply: string) => { keptLast.delete(chat); if (reply.includes("?")) asking.set(chat, now()); else asking.delete(chat); };
   /**
    * A picture that is answered late does not come into the middle of a conversation (E-2976): not while a turn of this chat
    * runs or is being read, and not while IMPEX's last word there is a question the person may be answering. Their "yes"
-   * belongs to that question, and code acts on it (a deletion, a send).
+   * belongs to that question, and code acts on it (a deletion, a send). `turn`: something runs or is being read; `question`: only that.
    */
-  const midTalk = (chat: string) => {
+  const midTalk = (chat: string): "turn" | "question" | undefined => {
     const t = talks.get(chat);
-    return Boolean(t && (t.run || t.batch || t.picked.size || t.queued || t.fetching || t.picking)) || aggregator.holding(chat) || now() - (asking.get(chat) ?? -Infinity) < QUESTION_MS;
+    if ((t && (t.run || t.batch || t.picked.size || t.queued || t.fetching || t.picking)) || aggregator.holding(chat)) return "turn";
+    return now() - (asking.get(chat) ?? -Infinity) < QUESTION_MS ? "question" : undefined;
   };
   let lastSweep = 0;
   function admit(sender: string, group: keyof typeof lineTimes, at: number): boolean {
@@ -728,7 +732,10 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
       recover();
       for (const { chat, since, vision } of inbox.due(WAKES)) {
         const account = routeOf(chat)?.account;
-        if (vision && midTalk(chat)) { inbox.wake(chat, now() + LATE_LOOK_MS, true); continue; }
+        const talking = vision ? midTalk(chat) : undefined;
+        if (talking === "question" && !heldBack.has(chat)) heldBack.set(chat, now());
+        if (talking === "turn" || (talking && now() - heldBack.get(chat)! < QUESTION_MS)) { inbox.wake(chat, now() + LATE_LOOK_MS, true); continue; }
+        if (vision) heldBack.delete(chat);
         inbox.wake(chat, account ? o.ready?.(account, since, vision) : undefined, vision);
       }
       if (Math.abs(now() - emptied) > LOG_MS) emptyLog();
@@ -883,6 +890,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
         keptNoted.delete(chat);
         keptLast.delete(chat);
         asking.delete(chat);
+        heldBack.delete(chat);
         sinks.delete(chat);
       }
       if (chats.length) emptyLog();

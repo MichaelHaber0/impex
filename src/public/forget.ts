@@ -377,6 +377,8 @@ function saying(note: string, stay: readonly string[][]): (t: string) => boolean
 const pointsBack = (text: string): boolean => { const t = text.replace(/\[Voice note\]\s*/g, "").trim(); return t !== ASKED && (YES.test(t) || named(t).every((w) => w === "save" || w === "store")); };
 const input = z.object({ about: z.string().trim().min(2).max(500).optional().describe("What to forget, in the user's words (\"my birthday\"). Leave it out for everything.") }).strict();
 const quote = (all: readonly string[], most = 5) => `${all.slice(0, most).map((x) => `“${x.length > 140 ? `${x.slice(0, 139).trimEnd()}…` : x}”`).join(", ")}${all.length > most ? ` and ${all.length - most} more` : ""}`;
+/** "Remember that", "save it pls": about what was said before it, whatever IMPEX answers. */
+const KEEPS_THAT = /\b(?:remember|save|store|keep|note)\s+(?:that|this|it|them|those|these)\b/i;
 /** A text without spaces, signs and Markdown: a bubble is a piece of the message as it is stored. */
 const letters = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 /** How the tool's own question shows a note (E-2979): on one line, without quote marks of its own, cut as `quote` cuts. */
@@ -562,11 +564,16 @@ export function forgetTool(o: {
       const { notes, messages, says, open } = found, gone = new Set(messages.filter((m) => says(m.text)).map((m) => m.id));
       for (const [i, m] of messages.entries()) if (m.role === "user" && gone.has(m.id) && messages[i + 1]?.role === "assistant") gone.add(messages[i + 1]!.id); // the answer to it
       // What they wrote right after it without words of their own ("remember that", "yes", "thanks") is about it, and so is the
-      // answer to that: it repeats the note in words of its own, which no count of words finds (E-3021). In this talk only.
+      // answer to that: it repeats the note in words of its own, which no count of words finds (E-3021). In this talk only. "Yes" may as
+      // well be to a quiz or a tax summary, and "how are you" has no words of its own either: unless they said to remember it, the
+      // answer has to have a word of what goes.
+      const word = oneOf([...notes, ...messages.filter((m) => m.role === "user" && says(m.text))].flatMap((m) => named(m.text)), alike), saysOfIt = (t: string | undefined) => t !== undefined && named(t).some(word);
       const here = tenant.messages(forgot.conversation, { limit: 500 }).filter((m) => m.id !== forgot.mine);
       for (const [i, m] of here.entries()) if (m.role === "user" && !gone.has(m.id) && i > 0 && gone.has(here[i - 1]!.id) && pointsBack(m.text)) {
+        const reply = here[i + 1]?.role === "assistant" ? here[i + 1]! : undefined;
+        if (!KEEPS_THAT.test(m.text) && !saysOfIt(reply?.text)) continue;
         gone.add(m.id);
-        if (here[i + 1]?.role === "assistant") gone.add(here[i + 1]!.id);
+        if (reply) gone.add(reply.id);
       }
       tenant.erase(notes.map((m) => m.id), [...gone]);
       lost.push(...notes.map((m) => m.text), ...found.orders.flatMap((x) => [x.whole, ...x.parts]).filter((x) => !open.includes(x)).map((x) => x.said));

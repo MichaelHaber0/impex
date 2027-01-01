@@ -191,10 +191,10 @@ test("E-3021: after “forget all of that” the answer to “remember that” i
 
 test("E-3021: only a message without words of its own goes with the exchange before it, and only right after it", async (t) => {
   const s = await setup(t, lived((said) => (/peru/.test(said) ? "Lima." : /thanks/.test(said) ? "Anytime." : undefined))), a = await s.pair(alice);
-  // "ok" before the facts and after another answer stays; "remember that" and "thanks" right after what goes are about it.
+  // "ok" before the facts and after another answer stays; "remember that" right after what goes is about it; "thanks" and its "Anytime." say nothing of it.
   for (const say of ["ok", FACTS, "remember that", "thanks", "whats the capital of peru", "ok"]) await s.say(alice, say);
   assert.match((await s.say(alice, "forget that i live in denver and work nights at a hospital")).join("\n"), /^Deleted: “im gus/);
-  assert.deepEqual(chat(s, a), ["ok", "Got it.", "whats the capital of peru", "Lima.", "ok", "Got it.", "(The user asked IMPEX to forget something it knew.)", "I deleted what you asked me to forget."]);
+  assert.deepEqual(chat(s, a), ["ok", "Got it.", "thanks", "Anytime.", "whats the capital of peru", "Lima.", "ok", "Got it.", "(The user asked IMPEX to forget something it knew.)", "I deleted what you asked me to forget."]);
 });
 
 test("E-3021: a yes to the question of an answer that goes, and what came of it, go as well; a new wish right after it stays", async (t) => {
@@ -206,4 +206,16 @@ test("E-3021: a yes to the question of an answer that goes, and what came of it,
   for (const say of [FACTS, "where do i get tacos"]) await t2.say(alice, say);
   await t2.say(alice, "forget that i live in denver and work nights at a hospital");
   assert.deepEqual(chat(t2, b).slice(0, 2), ["where do i get tacos", "Try the corner place near the hospital."], "a message with words of its own is not taken by guess");
+});
+
+for (const [what, talk] of Object.entries({
+  "a game of yes and no": [["yes", "Great. Is it an animal?"], ["no", "Is it bigger than a car?"], ["yes!", "You were thinking of Everest."]],
+  "small talk": [["how are you", "Good, thanks for asking."]],
+  "something else that was offered": [["yes please", "Tax summary: income 40,210 and deductions 3,900."], ["thanks", "Anytime."]],
+} satisfies Record<string, [string, string][]>)) test(`E-3021: ${what} right after the exchange that goes stays in the chat`, async (t) => {
+  const s = await setup(t, lived((said) => talk.find(([q]) => q === said)?.[1])), a = await s.pair(alice);
+  for (const say of [FACTS, ...talk.map(([q]) => q)]) await s.say(alice, say);
+  await s.say(alice, "forget that i live in denver and work nights at a hospital");
+  assert.deepEqual(notes(s, a), []);
+  assert.deepEqual(chat(s, a).slice(0, -2), talk.flat());
 });

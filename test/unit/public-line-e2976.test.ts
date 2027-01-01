@@ -191,6 +191,20 @@ test("E-2976: a question nobody answers holds a photo's answer back for five min
   await until(() => s.texts(alice).at(-1) === "A receipt.", "the photo's answer");
 });
 
+test("E-2976: answers that each end in a question do not put a photo's answer off again and again", async (t) => {
+  let blind = true;
+  const s = await setup(t, (req) => { if (sees(req)) { if (blind) throw down(); return { text: "A receipt." }; } return { text: "I could not look at it yet. Can you tell me what it says?" }; }, two);
+  await s.pair(alice);
+  await photo(s);
+  blind = false;
+  for (let i = 0; i < 5 && s.texts(alice).at(-1) !== "A receipt."; i++) {
+    await s.text(alice, "can u see it now");
+    await s.settle();
+    await later(s, 2);
+  }
+  await until(() => s.texts(alice).includes("A receipt."), "the photo's answer, though they write every two minutes");
+});
+
 test("E-2976: a second photo waits with the first and both are looked at together; a restart loses neither", async (t) => {
   let blind = true;
   const script = (req: Parameters<typeof sees>[0]) => { if (sees(req)) { if (blind) throw down(); return { text: "A receipt and a dog." }; } return { text: "Hi!" }; };
