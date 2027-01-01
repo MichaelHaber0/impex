@@ -134,7 +134,7 @@ test("E-2983: memory goes back only when nothing runs, after a quiet while, and 
     busy = true; young = 128 * MB; at = 200_000; idle.look(); // the next job
     busy = false; at = 231_000;
     assert.equal(idle.look(), true, "and again after each job");
-    // Dive listens, a call runs, a file comes in: no job is counted, but the processor works. Nothing may stand still for it then.
+    // A file comes in, a film is cut: no job is counted, but the processor works. Nothing may stand still for it then.
     young = 128 * MB; at = 331_000; cpu += 30_000 * 0.2;
     assert.equal(idle.look(), false, "a fifth of the time at work is not rest");
     at = 362_000; cpu += 100;

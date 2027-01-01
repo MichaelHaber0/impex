@@ -49,6 +49,63 @@ test("E-2980: his Stop ends the wait, and tool servers that fail hold no job bac
   assert.equal(r.text, "Done.");
 });
 
+/** He was shown a list with a step for a tool server; IMPEX has started again since, and that server has not answered yet. */
+async function shownBefore() {
+  const added: string[] = [];
+  const board = { name: "board_add", description: "Puts a card on his board.", risk: "reversible" as const, input: z.object({ title: z.string() }), run: async ({ title }: { title: string }) => { added.push(title); return `Added ${title}.`; } };
+  const plan = () => [{ reply: "", stopReason: "tool_use" as const, toolCalls: [{ id: "c1", name: "board_add", input: { title: "buy paint" } }] }, { reply: "That puts it on the board." }];
+  const before = testApp({ gemini: plan(), groq: plan() }, {}, { extraTools: [board] });
+  const { id } = before.app.orchestrator.createSession();
+  const shown = await before.app.orchestrator.handle({ id, messages: [] }, "Dry run: put buy paint on my board");
+  assert.match(shown.text, /^A rehearsal[\s\S]*buy paint/);
+  before.app.close();
+  const { app } = testApp({}, { IMPEX_DATA_DIR: before.dataDir });
+  let answered!: () => void;
+  app.toolsComing(new Promise<void>((r) => { answered = r; }));
+  assert.equal(app.tools.get("board_add"), undefined);
+  return { app, added, session: app.sessions.load(id)!, answer: () => { app.tools.add([board]); answered(); } };
+}
+/** Started while the tool servers connect, and stopped by him in that wait. */
+async function stoppedInTheWait(run: (signal: AbortSignal) => Promise<unknown>) {
+  const ac = new AbortController(), job = run(ac.signal).catch((e: unknown) => e);
+  await tick(100);
+  ac.abort();
+  await Promise.race([job, tick(5_000).then(() => assert.fail("it still waits after Stop"))]);
+}
+
+test("E-2980: \"go ahead\" on a list he was shown before the start waits for the tool servers too", async () => {
+  const s = await shownBefore();
+  const job = s.app.orchestrator.handle(s.session, "go ahead", { approve: async () => true });
+  await tick(150);
+  s.answer();
+  const r = await job;
+  assert.deepEqual(s.added, ["buy paint"], r.text);
+  assert.doesNotMatch(r.text, /Not done|Not started/);
+});
+
+test("E-2980: his Stop in that wait does nothing of the list and keeps it for his next \"go ahead\"", async () => {
+  const s = await shownBefore();
+  await stoppedInTheWait((signal) => s.app.orchestrator.handle(s.session, "go ahead", { signal, approve: async () => true }));
+  s.answer();
+  await tick(50);
+  assert.deepEqual(s.added, []);
+  const r = await s.app.orchestrator.handle(s.session, "go ahead", { approve: async () => true });
+  assert.deepEqual(s.added, ["buy paint"], r.text);
+});
+
+test("E-2980: an order IMPEX carries out without a model waits as well, and is not carried out once he stopped it", async () => {
+  const { app } = testApp({ gemini: [{ reply: "Done." }], groq: [{ reply: "Done." }] });
+  let answered!: () => void;
+  app.toolsComing(new Promise<void>((r) => { answered = r; }));
+  const order = "/goal read one page of the book every day";
+  await stoppedInTheWait((signal) => app.orchestrator.handle(app.orchestrator.createSession(), order, { signal }));
+  assert.equal(app.goals.list().length, 0, "stopped, and the goal was made all the same");
+  const job = app.orchestrator.handle(app.orchestrator.createSession(), order);
+  answered();
+  await job;
+  assert.equal(app.goals.list().length, 1);
+});
+
 const SERVE = path.resolve(import.meta.dirname, "../../src/cli/serve.ts");
 const TRAP = pathToFileURL(path.resolve(import.meta.dirname, "network-trap.ts")).href;
 const freePort = () => new Promise<number>((resolve, reject) => {

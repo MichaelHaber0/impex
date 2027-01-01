@@ -35,7 +35,9 @@ const worked = (): number => { const u = process.cpuUsage(); return (u.user + u.
 /**
  * Memory goes back to the computer when IMPEX has nothing to do (E-2983): measured on a start with 16 GB, 318 MB became 180, and the
  * same again after a job. Looked at twice a minute; done only after `quietMs` without work, so no job waits for it. Work is a job that
- * `busy` knows, and anything else that keeps the processor going (Dive listening, a call, a download): `cpu` is the milliseconds worked.
+ * `busy` knows, and anything else that takes more than a twentieth of a processor (a download, a film being cut): `cpu` is the
+ * milliseconds worked. A quiet Dive session or call takes less (2 %, review of PR 527) and is not seen: one collection can fall into
+ * it after a busy spell, 0.1 s with 60 MB in use, 0.8 s with 300 MB. Sound comes that much later, nothing is lost.
  */
 export function givesBackWhenIdle(o: { busy: () => boolean; everyMs?: number; quietMs?: number; young?: () => number; tidy?: () => void; now?: () => number; cpu?: () => number }): { look(): boolean; stop(): void } {
   const now = o.now ?? Date.now, young = o.young ?? youngRoom, tidy = o.tidy ?? (() => tidyUp("back")), quietMs = o.quietMs ?? 30_000, cpu = o.cpu ?? worked;

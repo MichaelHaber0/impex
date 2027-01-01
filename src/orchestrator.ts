@@ -559,7 +559,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       // What he wanted to see first is not done unseen: until he lets it go, what he says is about it, unless it is plainly something else.
       const about = his && !elsewhere && (showed !== undefined || stillRehearsal(session.messages[taskStart])) && !somethingElse(rawText);
       const [told, holds] = await inTaskScope(false, async () => {
-        const said = h.unattended || h.carriedOn || h.images?.length || goes || first ? undefined : await opts.command?.(rawText, { freeOnly: Boolean(h.freeOnly || h.onlyProvider), sessionId: session.id });
+        const said = h.signal?.aborted || h.unattended || h.carriedOn || h.images?.length || goes || first ? undefined : await opts.command?.(rawText, { freeOnly: Boolean(h.freeOnly || h.onlyProvider), sessionId: session.id });
         return [said, taskHoldsPrivate()] as const;
       });
       if (told !== undefined) {

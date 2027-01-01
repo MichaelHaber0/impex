@@ -8,7 +8,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "postinstall": "node -e \"try{require.resolve('electron/install.js')}catch{process.exit(0)};require('electron/install.js')\"",
+    "postinstall": "node -e \"if(process.env.ELECTRON_SKIP_BINARY_DOWNLOAD)process.exit(0);try{require.resolve('electron/install.js')}catch{process.exit(0)};require('electron/install.js')\"",
     "start": "node src/cli/index.ts",
     "agent": "node src/cli/agent.ts",
     "engineering": "node src/cli/engineering.ts",

@@ -2022,7 +2022,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // /workspace or a temp path (E-321). The coding prompt holds it; any other job that names the workspace is told as well (E-1641).
   const workspaceLine = `Your workspace folder, where "your workspace" and new projects live: ${path.resolve("workspace")}. Use absolute paths under it.`;
   const workspaceFor = (objective: string) => hostOn && /\bworkspace\b/i.test(objective) && !groupsFor(objective, tools.groups()).some((g) => g === CODE_GROUP || g === SELF_GROUP) ? workspaceLine : "";
-  // E-2980: a job that begins while the tool servers still connect waits for them (as long as the start itself used to wait), or for its own Stop.
+  // E-2980: a message that comes while the tool servers still connect waits for them (as long as the start itself used to wait), or for its own Stop.
   let toolsWork: Promise<unknown> | undefined;
   const toolsThere = (signal?: AbortSignal): Promise<void> | undefined => {
     const work = toolsWork;
@@ -2143,7 +2143,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     groupPrompt: (groups) => [groups.includes(SITE_GROUP) ? SITE_PROMPT : "", groups.includes(BIZOPS_GROUP) ? BIZOPS_PROMPT : "", groups.includes(CODE_GROUP) || groups.includes(SELF_GROUP) ? [CODING_PROMPT, hostOn ? workspaceLine : "", selfOn ? SELF_CODE_PROMPT : ""].filter(Boolean).join("\n") : ""].filter(Boolean).join("\n"),
     // The clock goes in with every request (2026-11-18: dates were guessed wrong without it), then the memories.
     // Whether he refers back is read from his request alone: the prompt of a goal's session itself says "where you left off".
-    prepare: async (request, signal) => { await toolsThere(signal); if (tools.get("email_draft")) await writingStyle.prepare(request, signal); },
+    prepare: async (request, signal) => { if (tools.get("email_draft")) await writingStyle.prepare(request, signal); },
     memoryBlock: (objective, sessionId, request = objective, asked) => [clockLine(now()), workspaceFor(request), orNothing(() => recentElsewhere(sessions, asked?.talk ?? sessionId, now(), request, asked?.messages, talk.forgotten)), learner.styleBlock(sessionId), memory.relevantBlock(objective, MEMORY_IN_PROMPT, undefined, { includePrivate: sessionHoldsPrivate(sessionId) }), styleFor(request, sessionId), directives.promptBlock(sessionHoldsPrivate(sessionId)), businessOs.constitution.promptBlock(sessionHoldsPrivate(sessionId))].filter(Boolean).join("\n\n"),
     // The small-window form (ADR-0282): the clock, fewer notes in less room, and every standing rule and constitution line.
     compactMemoryBlock: (objective, sessionId, request = objective) => [clockLine(now()), workspaceFor(request), memory.relevantBlock(objective, COMPACT_MEMORY_NOTES, COMPACT_MEMORY_CHARS, { includePrivate: sessionHoldsPrivate(sessionId) }), styleFor(request, sessionId), directives.promptBlock(sessionHoldsPrivate(sessionId)), businessOs.constitution.promptBlock(sessionHoldsPrivate(sessionId))].filter(Boolean).join("\n\n"),
@@ -2201,6 +2201,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     async handle(session, text, h) {
       inFlight++;
       try {
+        await toolsThere(h?.signal); // before anything looks at the tools: "go ahead" on a shown list begins without a model's first call
         // The last place his safeword is taken out, whichever way the text came (ADR-0404); the chats did it before.
         const said = safeword.clean(text);
         // A test of his models is run by IMPEX itself: a model that is asked for it may be the one that is down (E-1840).

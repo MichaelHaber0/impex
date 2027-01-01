@@ -22,7 +22,9 @@ Two things were wrong with that (E-2985):
 2. **The install fetches the program.** Electron's package has no install step of its own any more: the program is fetched the
    first time something asks for it. A root `postinstall` in `package.json` does that at `npm ci`, so a build, a check and the
    owner's PC have it before anything starts. It does nothing where the package is absent (`npm ci --omit=dev`, the container
-   image); the server's updater installs with `--ignore-scripts` and never had Electron.
+   image) or `ELECTRON_SKIP_BINARY_DOWNLOAD` is set: Electron 45's own install step no longer reads that switch, and `check.yml`,
+   two jobs of `windows.yml` and `scripts/codex-setup.sh` rely on it (review of PR 527: 276 MB were fetched with the switch on, and
+   `npm ci` failed where GitHub's files cannot be reached). The server's updater installs with `--ignore-scripts` and never had Electron.
 3. **The screen under either name.** Dive's session allows its own pages `media` (the microphone) and `display-capture` (the
    screen); the film page of a call takes `display-capture`, or `media` without a kind as before. The page of the call itself
    still gets nothing, and `media` with "video" or "audio" (a real camera or microphone) stays refused for the film.
