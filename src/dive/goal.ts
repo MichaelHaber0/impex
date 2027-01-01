@@ -101,7 +101,7 @@ export interface GoalParts {
   did?(): string;
   /** Questions that were scrolled past without an answer, in words, said once. */
   passed?(): string | undefined;
-  /** Every question that was seen has its answer and the page's end was reached: words about it, with the buttons in view that can end it. */
+  /** Every question that was seen has its answer: words about it, with the buttons in view that can end it where the page's end was reached, and the way on down where it was not. */
   seenAll?(): string | undefined;
   /** How many things were sent or handed in for this, by IMPEX's own record. */
   sent?(): number;

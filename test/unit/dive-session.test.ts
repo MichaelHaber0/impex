@@ -3339,6 +3339,23 @@ test("where a test's page ends, the button that hands it in is named with its nu
   assert.doesNotMatch(quiet, /Score My/);
 });
 
+test("a 'reached' before the page's end, with all that was seen answered, sends Dive on down and not to the top (E-3002)", async (t) => {
+  // A real run, 2027-01-01: "reached" right after the 80th answer, "Go back to the top", 20 notches up and 300 down past 80 answered questions.
+  const s = site(3), d = start(t, { settings: { asks: false }, world: s.world, page: worded(s) });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "take this math test" });
+  await d.act({ do: "click", x: 100, y: 120, target: "1" }, { do: "click", x: 100, y: 580, target: "2" }); // questions 1 and 2 of 3, no scroll yet
+  const said = String((await d.brains[0]!.ev.call({ id: "g", name: "goal", args: { state: "reached", why: "done" } })).result);
+  assert.match(said, /probably not the end\. Every question IMPEX saw so far has its answer \(2 of 2\), but the end of this page was not reached yet: do not go back to the top\. Scroll on down from here \(amount 4\) and answer what comes, down to the page's end\. What is missing is the button that hands it in or goes on/);
+  assert.doesNotMatch(said, /Go back to the top|do not go through them again/);
+  // With a question seen that has no answer, it is told that first, as before.
+  const s2 = site(3), e = start(t, { settings: { asks: false }, world: s2.world, page: worded(s2) });
+  e.brains[0]!.ev.ready();
+  e.session.from({ t: "text", text: "take this math test" });
+  await e.act({ do: "click", x: 100, y: 120, target: "1" });
+  assert.match(String((await e.brains[0]!.ev.call({ id: "g", name: "goal", args: { state: "reached", why: "done" } })).result), /Not yet: of 2 questions found, 1 had no answer when they were last seen/);
+});
+
 test("a test opened below its top: a 'reached' at its end still sends Dive to the top, where the questions it never saw stand (E-3002, review)", async (t) => {
   for (const from of [0, 230]) {
     const s = site(3), d = start(t, { settings: { asks: false }, world: s.world, page: worded(s) });

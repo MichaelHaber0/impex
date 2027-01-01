@@ -277,7 +277,12 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     sent: () => deeds.list.filter((k) => k === "send").length,
     // Not where the first question seen in this job carries a number above 1: the page was opened below its top, and what stands
     // above was never seen, so "from the top again" is right there (review). Questions without numbers cannot be told so.
-    seenAll: () => (asksForAnswers() && atEnd && Number(/^\s*(?:question\s*)?(\d{1,3})\s*[.):]/i.exec([...answersSo][0]?.asked ?? "")?.[1] ?? 1) <= 1 && sheet.found > 0 && !sheet.open().length && !skipped ? `Every question IMPEX saw on the way down has its answer (${sheet.answered} of ${sheet.found}), and the page ended there: do not go through them again.${onwardNow.length ? ` In view when last looked: ${onwardNow.join(", ")}.` : ""}` : undefined),
+    // The page's end not seen yet (a real run, 2027-01-01: "reached" right after the last answer, then 20 notches up and 300 down again
+    // past 80 answered questions, 50 s): then it goes on down from where it is.
+    seenAll: () => (asksForAnswers() && Number(/^\s*(?:question\s*)?(\d{1,3})\s*[.):]/i.exec([...answersSo][0]?.asked ?? "")?.[1] ?? 1) <= 1 && sheet.found > 0 && !sheet.open().length && !skipped
+      ? atEnd ? `Every question IMPEX saw on the way down has its answer (${sheet.answered} of ${sheet.found}), and the page ended there: do not go through them again.${onwardNow.length ? ` In view when last looked: ${onwardNow.join(", ")}.` : ""}`
+        : `Every question IMPEX saw so far has its answer (${sheet.answered} of ${sheet.found}), but the end of this page was not reached yet: do not go back to the top. Scroll on down from here (amount 4) and answer what comes, down to the page's end.`
+      : undefined),
     ended(how, why, o) {
       tellJob();
       if (!o.small) quiet.open();
