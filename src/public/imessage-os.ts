@@ -117,6 +117,8 @@ export interface TurnInput {
   read?: (a: TurnAttachment) => void;
   /** This message was kept before. */
   waited?: Waited;
+  /** A picture of theirs from before this message still waits for a model that sees (E-2976): nobody has looked at it. */
+  unseen?: boolean;
   /** Said on a live call (ADR-0345): the answer is read aloud. */
   spoken?: boolean;
   /** Tells the line which tool started, for a word of progress when the turn takes long. */
@@ -146,6 +148,8 @@ const BUSY_NOTE_MS = 8_000;
 const FLOOD_NOTE_MS = 10 * 60_000;
 /** Told at most this often that messages are kept, and so many chats with kept messages are looked at in one pass. */
 const KEPT_NOTE_MS = 10 * 60_000, WAKES = 4;
+/** A question of IMPEX's is waited on this long before a picture that was kept is answered after it, and a chat in use is looked at again this soon (E-2976). */
+const QUESTION_MS = 5 * 60_000, LATE_LOOK_MS = 20_000;
 /** The write-ahead log is emptied this often: a text lies there as it was sent until then (E-1784). */
 const LOG_MS = 10 * 60_000;
 /** A turn that is still using its tools after this long says once what it is doing. */
@@ -227,7 +231,8 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
   interface Part { id: number; chars: number; waited?: Waited; file?: TurnAttachment; quoted?: string; free?: () => void }
   interface Batch { texts: string[]; parts: Part[]; asked?: string; since: number; spoken?: boolean }
   /** `settle`: its messages leave the inbox, unless they are `kept`. `forgot`: the person had something deleted, and the answer may name it. */
-  interface Run { control: AbortController; began: number; noted: boolean; kept?: Kept; forgot?: true; settle: () => void; free: () => void; read: (a: TurnAttachment) => void }
+  /** `apart`: of a kept turn, the messages that do not wait with its pictures (E-2976): read again at once, or at `until` when no model is free for them either. */
+  interface Run { control: AbortController; began: number; noted: boolean; kept?: Kept; apart?: { ids: number[]; until?: number }; forgot?: true; settle: () => void; free: () => void; read: (a: TurnAttachment) => void }
   interface Talk {
     picked: Map<string, Part>; // by message id
     batch?: Batch;
@@ -367,6 +372,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
     const { asked } = batch;
     const text = batch.texts.join("\n");
     const attachments = batch.parts.flatMap((p) => p.file ? [p.file] : []);
+    const pictures = new Set(batch.parts.flatMap((p) => p.file?.kind === "image" ? [p.id] : [])); // noted now: a turn lets go of its files
     const quoted = text.trim() ? [...new Set(batch.parts.flatMap((p) => p.quoted ? [p.quoted] : []))] : [];
     const spoken = batch.spoken === true;
     if (!spoken) void typing(chat);
@@ -378,6 +384,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
     // chat, no account, no phone.
     const turnLog = (status: "done" | "waiting" | "error", r?: { model?: string; limited?: string }) => log("public_imessage_turn", { status, ms: Math.round(now() - began), ...(r?.model ? { model: r.model.slice(0, 60) } : {}), ...(r?.limited ? { limited: r.limited.slice(0, 20) } : {}) });
     const began = now();
+    if (!spoken) asking.delete(chat); // they have written since: whatever IMPEX asked is answered or left
     note({ t: "in", len: text.length, ...(attachments.length ? { files: attachments.length } : {}), outcome: "task" });
     // The reply is written to the ledger and the messages it answers leave the inbox in one step (E-1164). It is a native
     // inline reply when newer messages came in between.
@@ -408,22 +415,24 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
         if (x.handled) {
           answered = true;
           run.free();
-          if (x.reply && !control.signal.aborted) await say(x.reply);
+          if (x.reply && !control.signal.aborted) { await say(x.reply); saidLast(chat, x.reply); }
           note({ t: "task", status: "done", len: x.reply?.length ?? 0, ms: Math.round(now() - began) });
           if (!welcomeFirst) await sendCard(chat, control.signal);
           return;
         }
       }
-      if (!spoken && inbox.held(chat) && o.ready && o.ready(account, now(), inbox.needsVision(chat)) === undefined) {
-        // A model is free again: what was kept and this are read as one, in the order they were written.
-        inbox.wake(chat);
+      if (!spoken && inbox.held(chat, false) && o.ready && o.ready(account, now(), false) === undefined) {
+        // A model is free again: what was kept and this are read as one, in the order they were written. A picture that waits
+        // for a model that sees stays where it is (E-2976): that model may be free and fail, and this message would wait with it.
+        inbox.wake(chat, 0, false);
         run.kept = {};
         answered = true;
         return;
       }
+      const unseen = !spoken && inbox.held(chat, true) > 0;
       const waits = batch.parts.flatMap((p) => p.waited ? [p.waited] : []), joined = waits.length < batch.parts.length;
       const waited: Waited | undefined = waits.length ? { since: Math.min(...waits.map((w) => w.since)), times: Math.max(...waits.map((w) => w.times)), ...(joined ? { joined } : {}) } : undefined;
-      const result = await o.turn(account, text, signal, { attachments, ...(quoted.length ? { quoted } : {}), ...(waited ? { waited } : {}),
+      const result = await o.turn(account, text, signal, { attachments, ...(quoted.length ? { quoted } : {}), ...(waited ? { waited } : {}), ...(unseen ? { unseen } : {}),
         patienceMs: Math.max(PATIENCE_MIN_MS, PATIENCE_MS - (Date.now() - batch.since)), read: run.read, onStep: (tool) => { step = tool; }, ...(spoken ? { spoken } : {}) });
       for (const a of attachments) empty(a.bytes);
       run.free(); // the answer is there: the next turn may begin while this one is being sent
@@ -432,11 +441,17 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
       if (overdue.signal.aborted) throw new Error("The turn took too long.");
       if (result.again !== undefined) {
         run.kept = { until: result.again, failed: result.limited === "no-answer", ...(result.vision ? { vision: true } : {}) };
+        // Only the pictures wait for a model that sees (E-2976). What came with them needs no eyes: it is read again without
+        // them, at once when a model for that is free. Nothing was done for it yet: a turn that did something is not kept.
+        if (result.vision && pictures.size && pictures.size < batch.parts.length) {
+          const until = o.ready?.(account, now(), false);
+          run.apart = { ids: batch.parts.flatMap((p) => pictures.has(p.id) ? [] : [p.id]), ...(until === undefined ? {} : { until }) };
+        }
         answered = true;
         note({ t: "task", status: "waiting", ms: Math.round(now() - began) });
         turnLog("waiting", result);
         // Said when there is something new to say it about, not at every try.
-        if (result.urgent || (joined && now() - (keptNoted.get(chat) ?? -Infinity) >= KEPT_NOTE_MS)) { keptNoted.set(chat, now()); await say(result.reply); }
+        if (result.urgent || (joined && now() - (keptNoted.get(chat) ?? -Infinity) >= KEPT_NOTE_MS)) { keptNoted.set(chat, now()); await say(result.reply); keptLast.add(chat); }
         return;
       }
       const turnMs = Math.round(now() - began);
@@ -452,6 +467,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
       try {
         if (reply || (!files.length && !voiced)) await say(reply || NO_ANSWER);
       } catch (e) { answered = true; note({ t: "send_failed", detail: e instanceof Error ? e.name : "Error" }); throw e; }
+      if (!spoken) saidLast(chat, reply);
       note({ t: "task", status: "done", len: reply.length, ms: turnMs });
       turnLog("done", result);
       if (!reply && !voiced) note({ t: "reply_empty" });
@@ -498,8 +514,11 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
         settle: () => { // once: the inbox may use an id again
           if (settled) return;
           settled = true;
-          for (const id of ids) t.plain.delete(id);
-          if (run.kept) inbox.keep(chat, ids, run.kept); else inbox.done(chat, ids);
+          const apart = run.kept ? run.apart : undefined, rest = new Set(apart?.ids);
+          for (const id of ids) if (!apart || apart.until !== undefined || !rest.has(id)) t.plain.delete(id); // one that is read again at once is read as it was read before
+          if (!run.kept) return inbox.done(chat, ids);
+          inbox.keep(chat, ids.filter((id) => !rest.has(id)), run.kept);
+          if (apart) inbox.keep(chat, apart.ids, { ...(apart.until === undefined ? {} : { until: apart.until }), vision: false });
         },
         free: () => { free(); for (const p of batch.parts) { p.free?.(); delete p.file; } },
         read: (a) => { const p = batch.parts.find((x) => x.file === a); if (p) { empty(a.bytes); p.free?.(); delete p.file; } },
@@ -549,12 +568,16 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
     const account = routeOf(chat)?.account, said = rows[at]?.work.content;
     // "Cancel that" and "nvm" stop what is going on. With nothing going on they are about the conversation (the reminder that
     // was just set), and "Nothing is running" would leave the person believing it is cancelled.
-    if (at === 0 && said?.type === "text" && !command(said.text) && !t.run && !t.batch && !t.picked.size && !inbox.held(chat) && !(account && o.working?.(account))) t.plain.add(rows[0]!.id);
+    if (at === 0 && said?.type === "text" && !command(said.text) && !t.run && !t.batch && !t.picked.size && (!inbox.held(chat) || !keptLast.has(chat)) && !(account && o.working?.(account))) t.plain.add(rows[0]!.id);
     else if (at >= 0) {
       inbox.done(chat, rows.slice(0, at + 1).map((r) => r.id));
       reset(t);
       aggregator.push(chat, "/stop");
-      stopAsked(chat, t, inbox.dropHeld(chat) > 0 || at > 0);
+      keptLast.delete(chat);
+      asking.delete(chat);
+      const dropped = inbox.dropHeld(chat) > 0;
+      if (dropped) keptNoted.delete(chat); // what the note was about is gone: the next message that is kept is said again
+      stopAsked(chat, t, dropped || at > 0);
       rows = rows.slice(at + 1);
     }
     const have = new Set([...t.picked.values(), ...t.batch?.parts ?? []].map((p) => p.id));
@@ -651,6 +674,20 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
   const senders = new Map<string, number[]>();
   const lineTimes: { known: number[]; stranger: number[] } = { known: [], stranger: [] };
   const floodNoted = new Map<string, number>(), keptNoted = new Map<string, number>();
+  /** Chats where the last thing IMPEX said was that a message is kept: there "nvm" is about that message. After any other answer it is about the conversation (E-2976). */
+  const keptLast = new Set<string>();
+  /** Chats where the last thing IMPEX said asks something and the person has not written since, and when it was said. */
+  const asking = new Map<string, number>();
+  const saidLast = (chat: string, reply: string) => { keptLast.delete(chat); if (reply.includes("?")) asking.set(chat, now()); else asking.delete(chat); };
+  /**
+   * A picture that is answered late does not come into the middle of a conversation (E-2976): not while a turn of this chat
+   * runs or is being read, and not while IMPEX's last word there is a question the person may be answering. Their "yes"
+   * belongs to that question, and code acts on it (a deletion, a send).
+   */
+  const midTalk = (chat: string) => {
+    const t = talks.get(chat);
+    return Boolean(t && (t.run || t.batch || t.picked.size || t.queued || t.fetching || t.picking)) || aggregator.holding(chat) || now() - (asking.get(chat) ?? -Infinity) < QUESTION_MS;
+  };
   let lastSweep = 0;
   function admit(sender: string, group: keyof typeof lineTimes, at: number): boolean {
     const line = lineTimes[group] = lineTimes[group].filter((x) => x > at - 60_000);
@@ -659,6 +696,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
       for (const [k, v] of senders) if (!v.length || v.at(-1)! <= at - 3_600_000) senders.delete(k);
       for (const [k, v] of floodNoted) if (v <= at - FLOOD_NOTE_MS) floodNoted.delete(k);
       for (const [k, v] of keptNoted) if (v <= at - KEPT_NOTE_MS) keptNoted.delete(k);
+      for (const [k, v] of asking) if (v <= at - QUESTION_MS) asking.delete(k);
     }
     const mine = (senders.get(sender) ?? []).filter((x) => x > at - 3_600_000);
     const lastMinute = mine.filter((x) => x > at - 60_000).length;
@@ -688,9 +726,10 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
     if (stop.signal.aborted) return;
     try {
       recover();
-      for (const { chat, since } of inbox.due(WAKES)) {
+      for (const { chat, since, vision } of inbox.due(WAKES)) {
         const account = routeOf(chat)?.account;
-        inbox.wake(chat, account ? o.ready?.(account, since, inbox.needsVision(chat)) : undefined);
+        if (vision && midTalk(chat)) { inbox.wake(chat, now() + LATE_LOOK_MS, true); continue; }
+        inbox.wake(chat, account ? o.ready?.(account, since, vision) : undefined, vision);
       }
       if (Math.abs(now() - emptied) > LOG_MS) emptyLog();
       await Promise.all(inbox.chats().map(pick));
@@ -842,6 +881,8 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
         });
         newest.delete(chat);
         keptNoted.delete(chat);
+        keptLast.delete(chat);
+        asking.delete(chat);
         sinks.delete(chat);
       }
       if (chats.length) emptyLog();

@@ -16,7 +16,9 @@ import { ASKS_TO_DELETE, deletions, isHello, type Deletion } from "./told.ts";
 /** How the request and the answer are kept in the chat: what was deleted must not come back through them. */
 export const ASKED = "(The user asked IMPEX to forget something it knew.)", DONE = "I deleted what you asked me to forget.";
 /** Of this turn: `mine` is the user's message as it is stored, `lines` say what was deleted, `says` whether a text would bring it back, `closest` is a note that only comes near what they named, or the several that may be meant, `all` that no single thing was meant, `undone` what is ordered and still there. */
-export interface Forgot { conversation: string; mine: number | undefined; lines: string[]; says?: (text: string) => boolean; closest?: string | string[]; all?: boolean; undone?: () => Undone | undefined }
+export interface Forgot { conversation: string; mine: number | undefined; lines: string[]; says?: (text: string) => boolean; closest?: string | string[]; all?: boolean; undone?: () => Undone | undefined;
+  /** After "forget all of that": the notes that stayed, named by the tool itself (E-2979). `ask` ends in its one question; `told` asks nothing. */
+  still?: { ask: string; told: string } }
 /**
  * All of it, or these notes (none: only messages say it). `named`: how the person put it. `order`: that is what they say, no line of a text or a list.
  * `sure`: the words can mean nothing else, as "forget the peanuts" can. `clear`: no other note fits.
@@ -224,6 +226,12 @@ const THAT_IS_ALL = new RegExp(`^(?:[^\\p{L}\\p{N}]|(?:${[
 /** A note that IMPEX's question quotes: its "or", its "my" and its "everything" are not IMPEX's own words. */
 const QUOTED = /“([^“”\n]{2,500})”|"([^"\n]{2,500})"/g, HIDDEN = /“(\d+)”/g;
 const ONLY_QUOTES = new RegExp(`^(?:get rid of|\\p{L}+)(?:[\\s:,]+(?:the|this|that|these|both|my|your|one|notes?|entry|entries|fact|facts|saying|says?|which|about|of))*[\\s:,]+((?:“\\d+”(?:[\\s,&]|and\\b)*)+)(?:[^\\p{L}\\p{N}“]|(?:${["from|in|out|of|my|your|our|the|notes?|memory|chats?|messages?|too|as well|now|then|permanently|completely|for good|also"].join("|")})(?![\\p{L}\\p{N}]))*$`, "iu");
+/**
+ * After "forget all of that" left notes, the tool names them itself and asks once (E-2979). `STILL_ASKS` finds that question in
+ * IMPEX's last answer: its quotes are the exact words of one note each. `ONLY_NODS`: an answer that may only take note of it.
+ */
+const STILL_ASKS = /(?:^|\n)(?:One note is|\d+ notes are) still there\. Do you want me to delete “/;
+const ONLY_NODS = /^[^\p{L}\p{N}]*(?:ok(?:ay)?|correct|exactly|confirm(?:ed)?)(?:[^\p{L}\p{N}]+(?:thanks|thank you|thx))*[^\p{L}\p{N}]*$/iu;
 const quotedIn = (order: string | undefined): string[] => (order && /^delete “/.test(order) ? [...order.matchAll(QUOTED)].map((m) => m[1] ?? m[2]!) : []);
 /**
  * A plain yes says the words of IMPEX's question, so these are read as the person's own order, by the rules for one they type (E-1889):
@@ -232,9 +240,20 @@ const quotedIn = (order: string | undefined): string[] => (order && /^delete “
  */
 export function agreed(text: string, answer = "", before?: string): string | undefined {
   if (!YES.test(text)) return undefined;
+  // IMPEX's own question about the notes that stayed comes right after it says what it deleted (E-2979): "ok" and "ok thanks"
+  // may be for that, and "sure?" asks back, so they are no yes to it.
+  if (STILL_ASKS.test(answer) && (ONLY_NODS.test(text) || text.includes("?"))) return undefined;
   const notes: string[] = [], back = (t: string) => t.replace(HIDDEN, (_, i) => `“${notes[Number(i)]}”`);
-  const hidden = answer.replace(/[’‘]/g, "'").replace(QUOTED, (all, a: string | undefined, b: string | undefined, at: number, whole: string) =>
-    ASKS_TO_DELETE.test(whole.slice(0, at).split(/[.?!\n]/).at(-1)!) && named(a ?? b!).length ? `“${notes.push(a ?? b!) - 1}”` : all);
+  // One quote after the other: the full stop of a note that is hidden already does not end the sentence for the next one.
+  const plain = answer.replace(/[’‘]/g, "'");
+  let hidden = "", from = 0;
+  for (const m of plain.matchAll(QUOTED)) {
+    hidden += plain.slice(from, m.index);
+    const said = m[1] ?? m[2]!;
+    hidden += ASKS_TO_DELETE.test(hidden.split(/[.?!\n]/).at(-1)!) && named(said).length ? `“${notes.push(said) - 1}”` : m[0];
+    from = m.index + m[0].length;
+  }
+  hidden += plain.slice(from);
   const [asked = "", after, ...more] = hidden.replace(/\byes\W{1,4}or\W{1,4}no\b/gi, "").split("?");
   if (after === undefined || more.length || /\b(?:or|instead|otherwise|alternatively)\b/i.test(after)) return undefined;
   const question = asked.split(/(?<!\b(?:dr|mrs?|ms|st|prof|e\.g|i\.e))[.!](?=\s|$)|\n/i).at(-1)!.trim(), at = question.length > 600 ? -1 : question.search(ASKS_TO_DELETE);
@@ -279,7 +298,8 @@ const POINTS = /\b(?:that|this|those|these|them|it|all|what i|the (?:info|data|n
 export const onlyForgets = (text: string): boolean => text.length <= 160 && !/[?\n]|\b(?:and|then|also|but|y|et|und)\b|[,;.!]\s+\S/iu.test(text.replace("[Voice note]", "").trim());
 
 /** What goes: the notes, and `says` for the messages. `open`: what was named and is nowhere. */
-interface Found { notes: Memory[]; messages: StoredMessage[]; says: (text: string) => boolean; open: Thing[]; clear: boolean; orders: Order[] }
+/** `rest`: they pointed at a list of what IMPEX knows, and these notes were not taken (E-2979). */
+interface Found { notes: Memory[]; messages: StoredMessage[]; says: (text: string) => boolean; open: Thing[]; clear: boolean; orders: Order[]; rest?: Memory[] }
 /** What is said together: a short text as a whole, a longer one sentence by sentence. In a long answer the words of any note stand somewhere (E-1752). */
 const TOGETHER = 40;
 function together(texts: readonly string[]): string[][] {
@@ -353,10 +373,27 @@ function saying(note: string, stay: readonly string[][]): (t: string) => boolean
   const f = named(note);
   return (t) => { const n = named(t); return f.length > 0 && (inside(f, n) || ((within(f, n) >= ENOUGH || (n.length > 1 && within(n, f) >= ENOUGH)) && !someoneElses(note, t) && !stay.some((k) => inside(k, n)))); };
 }
+/** A message of theirs that has no words of its own: it points at what was said before it, or only says yes to it. */
+const pointsBack = (text: string): boolean => { const t = text.replace(/\[Voice note\]\s*/g, "").trim(); return t !== ASKED && (YES.test(t) || named(t).every((w) => w === "save" || w === "store")); };
 const input = z.object({ about: z.string().trim().min(2).max(500).optional().describe("What to forget, in the user's words (\"my birthday\"). Leave it out for everything.") }).strict();
 const quote = (all: readonly string[], most = 5) => `${all.slice(0, most).map((x) => `“${x.length > 140 ? `${x.slice(0, 139).trimEnd()}…` : x}”`).join(", ")}${all.length > most ? ` and ${all.length - most} more` : ""}`;
 /** A text without spaces, signs and Markdown: a bubble is a piece of the message as it is stored. */
 const letters = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+/** How the tool's own question shows a note (E-2979): on one line, without quote marks of its own, cut as `quote` cuts. */
+const asQuoted = (text: string): string => { const t = text.replace(/[“”"]/g, "'").replace(/\s*\n\s*/g, " ").trim(); return t.length > 140 ? `${t.slice(0, 139).trimEnd()}…` : t; };
+/** The notes that words in quotes stand for: the same letters, or the same beginning where the quote was cut. */
+const quotedNotes = (notes: readonly Memory[], t: string): Memory[] => notes.filter((m) => letters(m.text) === letters(t) || (/…$/.test(t) && letters(m.text).startsWith(letters(t))));
+/**
+ * What is said of the notes that "forget all of that" did not take (E-2979). The question is asked only where a plain yes can
+ * be carried out to the letter: at most five notes, each one the only note its quoted words stand for.
+ */
+function stillThere(rest: readonly Memory[]): { ask: string; told: string } {
+  const texts = rest.map((m) => asQuoted(m.text)), n = rest.length === 1 ? "One note is" : `${rest.length} notes are`;
+  const told = rest.length === 1 ? `One note is still there: “${texts[0]}”. Text “forget” and its words if it should go too.`
+    : `${n} still there: ${quote(texts)}. Tell me which of them should go too, or text “forget everything” on its own for all I know about you.`;
+  const exact = rest.length <= 5 && rest.every((m, i) => named(texts[i]!).length > 0 && texts[i]!.length >= 2 && quotedNotes(rest, texts[i]!).every((x) => x === m));
+  return { told, ask: exact ? `${n} still there. Do you want me to delete ${list(texts.map((x) => `“${x}”`))} too?` : told };
+}
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const list = (all: readonly string[]) => (all.length > 1 ? `${all.slice(0, -1).join(", ")} and ${all.at(-1)}` : all[0] ?? "");
 
@@ -376,6 +413,8 @@ export function forgetTool(o: {
   tenant: Tenant; userText: string; tainted: () => boolean; forgot: Forgot; now: () => number;
   /** The user's message before this one and IMPEX's answer to it: what "that" is. */
   before: readonly (string | undefined)[];
+  /** When IMPEX gave that answer: a yes to its question is about the notes as they were then (E-2979). */
+  asked?: number | undefined;
   /** Forgets the time zone; true when there was one. */
   zone: () => boolean;
   /** What has tools of its own and stays, such as "1 reminder". */
@@ -424,8 +463,15 @@ export function forgetTool(o: {
   /** One thing or more by name. The person's own words choose the notes; `about`, the model's, only says which of several is meant, or what "that" is. */
   const part = (about: string | undefined, orders: Order[], notes: Memory[], by: Thing, some: boolean, dry: boolean): Found => {
     const messages = tenant.allMessages().filter((m) => m.id !== forgot.mine), theirs = messages.filter((m) => m.role === "user"), spoken = spokenOf(o.before);
-    const word = (t: string) => notes.filter((m) => letters(m.text) === letters(t) || (/…$/.test(t) && letters(m.text).startsWith(letters(t))));
-    const sure = (x: Thing) => { const same = word(x.said); return same.length ? same : notes.filter((m) => fits(x, m.text)); };
+    const word = (t: string) => quotedNotes(notes, t);
+    // A yes to the tool's own question about the notes that stayed (E-2979) takes the one note each quote is the words of, as it
+    // was when IMPEX asked, or none: not what only comes near, and not one that was added or changed since.
+    const strict = exactly.length > 0 && STILL_ASKS.test(o.before[1] ?? "");
+    const sure = (x: Thing) => {
+      const same = word(x.said);
+      if (strict) { const then = same.filter((m) => o.asked === undefined || m.updated <= o.asked); return then.length === 1 ? then : []; }
+      return same.length ? same : notes.filter((m) => fits(x, m.text));
+    };
     const quoted = notes.filter((m) => about?.toLowerCase().includes(m.text.toLowerCase())), meant = quoted.length ? quoted : by.words.length ? sure(by) : [];
     let clear = true;
     /** All of them where they say the same or all about it is to go, else the one that is meant. */
@@ -438,6 +484,7 @@ export function forgetTool(o: {
       throw no(`${hits.length} notes fit: ${quote(hits.map((m) => m.text))}. Call again with \`about\` set to the exact words of the one they mean.`);
     };
     const hit = new Set<Memory>(), says: ((t: string) => boolean)[] = [], open: Thing[] = [], already = (x: Thing) => lost.some((t) => t === x.said || fits(x, t));
+    let listed = false; // they asked what IMPEX knows and point at its answer
     const take = (found: Memory[]) => { for (const m of found) hit.add(m); };
     if (orders.length) {
       // Each order that says "forget", and any other that the model's words are about: "remove Luna" may be about a list.
@@ -446,7 +493,7 @@ export function forgetTool(o: {
         if (whole.length) take(which(whole, x.all));
         if (x.all) says.push((t) => fits(x.whole, t));
         if (!whole.length) for (const one of x.parts.length ? x.parts : [x.whole]) {
-          const found = sure(one), said = found.length ? [] : theirs.filter((m) => fits(one, m.text));
+          const found = sure(one), said = found.length || strict ? [] : theirs.filter((m) => fits(one, m.text));
           if (found.length) take(which(found, false));
           else if (said.length) says.push((t) => fits(one, t));
           else if (!already(one)) open.push(one);
@@ -466,6 +513,7 @@ export function forgetTool(o: {
           : `it is not clear whether they mean my note ${quote(near)}. Ask them: “Do you want me to delete ${quote(near)}?” A yes to that is enough.`);
       }
       for (const m of theirs) if (named(m.text).length > 1 && spoken(m.text) === "yes") says.push(saying(m.text, []));
+      listed = KNOWS.test(o.before[0] ?? "");
     } else if (named(userText).length) open.push(thing(userText));
     else throw no("it is not clear what they mean. Ask them what to forget, or whether they mean everything.");
     if (!hit.size && !says.some((f) => theirs.some((m) => f(m.text)))) {
@@ -481,7 +529,10 @@ export function forgetTool(o: {
     }
     const stay = notes.filter((m) => !hit.has(m)).map((m) => content(m.text));
     for (const m of hit) says.push(saying(m.text, stay));
-    return { notes: [...hit], open, clear, orders, says: (t) => says.some((f) => f(t)), messages };
+    // The list said some notes in other words than theirs ("Location: Denver" for "I live in Denver."): those are not taken by
+    // guess. They are named, so that nobody believes them gone (E-2979).
+    const rest = listed && hit.size ? notes.filter((m) => !hit.has(m)) : [];
+    return { notes: [...hit], open, clear, orders, says: (t) => says.some((f) => f(t)), messages, ...(rest.length ? { rest } : {}) };
   };
   forgot.undone = () => {
     try {
@@ -510,10 +561,18 @@ export function forgetTool(o: {
       }
       const { notes, messages, says, open } = found, gone = new Set(messages.filter((m) => says(m.text)).map((m) => m.id));
       for (const [i, m] of messages.entries()) if (m.role === "user" && gone.has(m.id) && messages[i + 1]?.role === "assistant") gone.add(messages[i + 1]!.id); // the answer to it
+      // What they wrote right after it without words of their own ("remember that", "yes", "thanks") is about it, and so is the
+      // answer to that: it repeats the note in words of its own, which no count of words finds (E-3021). In this talk only.
+      const here = tenant.messages(forgot.conversation, { limit: 500 }).filter((m) => m.id !== forgot.mine);
+      for (const [i, m] of here.entries()) if (m.role === "user" && !gone.has(m.id) && i > 0 && gone.has(here[i - 1]!.id) && pointsBack(m.text)) {
+        gone.add(m.id);
+        if (here[i + 1]?.role === "assistant") gone.add(here[i + 1]!.id);
+      }
       tenant.erase(notes.map((m) => m.id), [...gone]);
       lost.push(...notes.map((m) => m.text), ...found.orders.flatMap((x) => [x.whole, ...x.parts]).filter((x) => !open.includes(x)).map((x) => x.said));
+      if (found.rest) forgot.still = stillThere(found.rest);
       return done(notes.length ? `Deleted: ${quote(notes.map((m) => m.text))}. ${notes.length > 1 ? "They are" : "It is"} gone from my notes, and so are the messages that said it.`
-        : "Deleted: the messages in which you said that, and my answers to them. I found no note that says it.", says, open.length ? ` Nothing is saved about ${quote(open.map((x) => x.said))}: if they asked to forget that too, say so.` : "", messages.filter((m) => gone.has(m.id)).map((m) => m.text));
+        : "Deleted: the messages in which you said that, and my answers to them. I found no note that says it.", says, `${open.length ? ` Nothing is saved about ${quote(open.map((x) => x.said))}: if they asked to forget that too, say so.` : ""}${found.rest ? " The user is also told which notes are left, and asked about them where that is needed: say nothing of your notes and ask nothing about them." : ""}`, messages.filter((m) => gone.has(m.id)).map((m) => m.text));
     },
   };
 }

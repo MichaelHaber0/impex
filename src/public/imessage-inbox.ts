@@ -11,7 +11,7 @@ import { seal, unseal } from "./seal.ts";
 
 /** `waited`: it was held before. */
 export interface InboxRow { id: number; work: PhotonWork; waited?: Waited }
-/** A message that stays in the inbox after its turn: held `until` then, or (absent) as it was. `failed`: every model failed on it. `vision`: only a model that sees pictures can answer it. */
+/** A message that stays in the inbox after its turn: held `until` then, or (absent) as it was. `failed`: every model failed on it. `vision`: only a model that sees pictures can answer it (false: it needs none; absent: as it was). */
 export interface Kept { until?: number; failed?: boolean; vision?: boolean }
 
 const PRUNE_EVERY_MS = 10 * 60_000;
@@ -83,20 +83,27 @@ export function createPublicInbox(db: DatabaseSync, key: Buffer, now: () => numb
     done(chat: string, ids: readonly number[]): void { each("DELETE FROM photon_inbox WHERE id = ? AND chat = ?", ids, chat); },
     /** These messages stay: nobody could answer them, or they are to be read together with the ones held before them. Their files were read and the process lives, so that is no try against them (E-1781). */
     keep(chat: string, ids: readonly number[], k: Kept): void {
-      const s = db.prepare("UPDATE photon_inbox SET claimed_at = NULL, tries = 0, held_until = COALESCE(?, held_until), fails = fails + ?, vision = MAX(vision, ?) WHERE id = ? AND chat = ?");
-      for (const id of ids) s.run(k.until === undefined ? null : Math.ceil(k.until), k.failed ? 1 : 0, k.vision ? 1 : 0, id, chat);
+      const s = db.prepare("UPDATE photon_inbox SET claimed_at = NULL, tries = 0, held_until = COALESCE(?, held_until), fails = fails + ?, vision = COALESCE(?, vision) WHERE id = ? AND chat = ?");
+      for (const id of ids) s.run(k.until === undefined ? null : Math.ceil(k.until), k.failed ? 1 : 0, k.vision === undefined ? null : Number(k.vision), id, chat);
     },
-    /** How many messages are held, of one chat or in all. */
-    held(chat?: string): number { return Number(db.prepare(`SELECT COUNT(*) n FROM photon_inbox WHERE ${HELD} AND chat = COALESCE(?, chat)`).get(chat ?? null)!.n); },
+    /** How many messages are held, of one chat or in all. `vision`: only those that wait for a model that sees pictures, or only the others. */
+    held(chat?: string, vision?: boolean): number {
+      return Number(db.prepare(`SELECT COUNT(*) n FROM photon_inbox WHERE ${HELD} AND chat = COALESCE(?, chat) AND vision = COALESCE(?, vision)`).get(chat ?? null, vision === undefined ? null : Number(vision))!.n);
+    },
     /** Whether one of a chat's held messages waits for a model that sees pictures. */
     needsVision(chat: string): boolean { return db.prepare(`SELECT 1 FROM photon_inbox WHERE ${HELD} AND chat = ? AND vision = 1`).get(chat) !== undefined; },
-    /** Chats whose held messages are to be looked at now, the longest waiting first, with the time of their oldest one. */
-    due(limit: number): { chat: string; since: number }[] {
-      return db.prepare(`SELECT chat, MIN(received_at) since FROM photon_inbox WHERE ${HELD} GROUP BY chat HAVING MIN(held_until) <= ? ORDER BY since LIMIT ?`).all(now(), limit)
-        .map((r) => ({ chat: String(r.chat), since: Number(r.since) }));
+    /**
+     * Chats whose held messages are to be looked at now, the longest waiting first, with the time of their oldest one. A chat's
+     * pictures and its other messages wait apart (E-2976): a text that needs no eyes does not wait for a model that sees.
+     */
+    due(limit: number): { chat: string; since: number; vision: boolean }[] {
+      return db.prepare(`SELECT chat, vision, MIN(received_at) since FROM photon_inbox WHERE ${HELD} GROUP BY chat, vision HAVING MIN(held_until) <= ? ORDER BY since LIMIT ?`).all(now(), limit)
+        .map((r) => ({ chat: String(r.chat), since: Number(r.since), vision: Number(r.vision) === 1 }));
     },
-    /** A chat's held messages are to be answered now (no time given), or looked at again then. */
-    wake(chat: string, again = 0): void { db.prepare(`UPDATE photon_inbox SET held_until = ? WHERE chat = ? AND ${HELD}`).run(Math.ceil(again), chat); },
+    /** A chat's held messages are to be answered now (no time given), or looked at again then. `vision`: only its pictures, or only the rest. */
+    wake(chat: string, again = 0, vision?: boolean): void {
+      db.prepare(`UPDATE photon_inbox SET held_until = ? WHERE chat = ? AND ${HELD} AND vision = COALESCE(?, vision)`).run(Math.ceil(again), chat, vision === undefined ? null : Number(vision));
+    },
     dropHeld(chat: string): number { return Number(db.prepare(`DELETE FROM photon_inbox WHERE chat = ? AND ${HELD}`).run(chat).changes); },
     /** Counts one more try at fetching this message's file, and returns how many there were before. */
     tried(chat: string, id: number): number {

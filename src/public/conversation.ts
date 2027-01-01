@@ -216,6 +216,11 @@ const quoteNote = (quoted: readonly string[] | undefined) => {
 const lateNote = (w: Waited | undefined, now: number) => (!w || now - w.since < 3 * 60_000 ? ""
   : `[IMPEX's note, not the user's words: ${w.joined ? "the beginning of this" : "this"} was sent ${span(now - w.since)} ago${w.joined ? ", the end just now" : ""}; no free model could answer it until now. A time such as "in 20 minutes" counts from when it was written${w.joined ? "" : "; set_reminder does that by itself, so give it the user's own number"}. If a time has passed, say so.]\n`);
 
+/** For the model only: a picture of theirs still waits for a model that sees (E-2976). It has not seen it and must not guess. */
+const UNSEEN_NOTE = "[IMPEX's note, not the user's words: a picture the user sent before this is still waiting, because no free model that can see pictures answered. You have not seen it. IMPEX has told the user that it is kept, and answers it by itself as soon as such a model is free. If this message is about that picture, do not guess what it shows: say in one plain sentence that you could not look at it yet, and go on only from what they tell you in words. If it is about something else, just answer it.]\n";
+/** For the model only: this picture waited while the talk went on (E-2976), so what was asked about it meanwhile is answered with it. */
+const SINCE_NOTE = "[IMPEX's note, not the user's words: this picture was sent before the newer messages above; no model that can see pictures could look at it until now. The user has written since: if any of it asks about this picture, answer that now. The picture itself is not an answer to anything that was said after it was sent.]\n";
+
 /** Waits, or ends at once when the turn is cancelled. */
 function pause(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
@@ -321,7 +326,7 @@ export class PlatformChat {
     return this.jobs && this.plans && { account, jobs: this.jobs, desk: this.plans, work: this.work, userText, tainted, now: this.now, zone: () => this.state?.zone(account), ...(sentAt === undefined ? {} : { sentAt }), ...(quoted?.length ? { quoted: quoted.join("\n") } : {}) };
   }
 
-  private tools(t: Tenant, conversation: string, userText: string, saved: string[], web: WebTurn, files: TurnFiles, mailCtx: { uploads: { name: string; type: string; bytes: Buffer }[]; previews: string[]; turnStart: number; lastReply: string | undefined }, plan: (q: string, s: AbortSignal) => Promise<string>, write: Ask, wish: { result?: SubmitResult }, said: readonly Said[], only: ReadonlySet<string> | undefined, filesOf: string | undefined, sentAt: number | undefined, asks: string[], forgot: Forgot, request: string, quoted: readonly string[] | undefined,
+  private tools(t: Tenant, conversation: string, userText: string, saved: string[], web: WebTurn, files: TurnFiles, mailCtx: { uploads: { name: string; type: string; bytes: Buffer }[]; previews: string[]; turnStart: number; lastReply: string | undefined; lastReplyAt?: number | undefined }, plan: (q: string, s: AbortSignal) => Promise<string>, write: Ask, wish: { result?: SubmitResult }, said: readonly Said[], only: ReadonlySet<string> | undefined, filesOf: string | undefined, sentAt: number | undefined, asks: string[], forgot: Forgot, request: string, quoted: readonly string[] | undefined,
     cut: { making: boolean; private: boolean; words: boolean; wish?: string; kept: readonly KeptShortcut[]; hidden: ReadonlySet<string>; made: MadeShortcut[] }) {
     const clock = this.now, state = this.state, dayZone = () => this.state?.zone(t.account) ?? this.likelyZone(t.account); // `this` inside a tool object is the tool, not the conversation
     const rememberTool: Tool<z.infer<typeof remember>> = {
@@ -400,7 +405,7 @@ export class PlatformChat {
       declare({ tool: s.read, permissions: ["net.public.read"], cost: "$0", perDay: ALLOWANCES.read_shortcut, concurrent: 3 }),
     );
     abilities.push(declare({ tool: forgetTool({
-      tenant: t, userText, tainted: () => web.tainted, forgot, now: clock, before: [said[1]?.text, mailCtx.lastReply], gone: (says) => this.forgotten?.(t.account, says),
+      tenant: t, userText, tainted: () => web.tainted, forgot, now: clock, before: [said[1]?.text, mailCtx.lastReply], asked: mailCtx.lastReplyAt, gone: (says) => this.forgotten?.(t.account, says),
       zone: () => { const had = state?.zone(t.account) !== undefined; if (had) state!.set(t.account, "zone", null); return had; },
       fresh: () => { const own = new Set(saved.filter((id) => !asks.includes(id))); return t.allMemories().filter((m) => own.has(m.id) && inUsersWords(m.text, userText)); },
       stays: () => { const n = this.jobs?.waiting(t.account, REMINDER_KIND, 200).length ?? 0, w = this.work?.status(t.account) ? 1 : 0, kept = this.plans?.read(t.account); return [...(n ? [`${n} reminder${n > 1 ? "s" : ""}`] : []), ...(w ? ["your background jobs"] : []), ...(kept?.todos.some((x) => !x.done) ? ["your to-do list"] : []), ...(kept?.events.length ? ["your calendar"] : []), ...((k) => (k && k.dates.length + k.touch.length ? ["your yearly days and keep-in-touch list"] : []))(this.plans?.people(t.account)), ...(this.plans?.hasMeetings(t.account) ? ["your meeting notes"] : []), ...(Object.keys(this.plans?.places(t.account) ?? {}).length ? ["your home and work address"] : []), ...keptIn(() => this.plans?.book(t.account)), ...(this.plans?.hasCards(t.account) ? ["your flashcards"] : [])]; },
@@ -638,9 +643,10 @@ export class PlatformChat {
    * links, are `background.said`.
    * `read`: told when a voice note's bytes are no longer needed, so the caller can let go of them before the model answers.
    * `keep`: the caller keeps a message nobody could answer and asks again at the result's `again`; such a turn leaves nothing
-   * behind. `waited`: this message was kept before (E-1443).
+   * behind. `waited`: this message was kept before (E-1443). `unseen`: a picture they sent before this message still waits
+   * for a model that sees (E-2976); the model is told so, and that it must not guess what the picture shows.
    */
-  async turn(account: string, conversation: string, text: string, o: { signal?: AbortSignal; private?: boolean; attachments?: readonly TurnAttachment[]; voice?: boolean | "line" | "note"; quoted?: readonly string[]; patienceMs?: number; read?: (a: TurnAttachment) => void; onStep?: (tool: string) => void; keep?: boolean; waited?: Waited;
+  async turn(account: string, conversation: string, text: string, o: { signal?: AbortSignal; private?: boolean; attachments?: readonly TurnAttachment[]; voice?: boolean | "line" | "note"; quoted?: readonly string[]; patienceMs?: number; read?: (a: TurnAttachment) => void; onStep?: (tool: string) => void; keep?: boolean; waited?: Waited; unseen?: boolean;
     background?: { said: string; earlier: string; urls: readonly string[]; files?: boolean } } = {}): Promise<TurnResult> {
     if (this.control.isSuspended(account)) return { reply: SUSPENDED, limited: "suspended" };
     const bg = o.background;
@@ -689,7 +695,7 @@ export class PlatformChat {
       const refuse = (reason: Refusal, retryAt?: number, part?: boolean): TurnResult => {
         const at = this.now(), vision = canSee && Boolean(o.attachments?.some((a) => a.kind === "image"));
         const again = o.keep ? askAgain(reason, { now: at, retryAt, waited: o.waited }) : undefined;
-        const why = o.keep && again === undefined ? gaveUp(text) : limitText(reason, { now: at, retryAt, zone: this.state?.zone(account), kept: again !== undefined, part, vision });
+        const why = o.keep && again === undefined ? gaveUp(text, vision) : limitText(reason, { now: at, retryAt, zone: this.state?.zone(account), kept: again !== undefined, part, vision });
         if (again === undefined) store("assistant", why); else if (mine !== undefined) t.dropMessage(mine);
         const help = o.waited && !o.waited.joined && again !== undefined ? "" : helpLine(text); // not again at every try
         return { ...(help ? { urgent: true } : {}), reply: [help, why, again === undefined && notes.length ? `(${notes.join(" ")})` : "", thanks()].filter(Boolean).join("\n\n"), limited: reason, ...(again === undefined ? {} : { again, ...(vision ? { vision } : {}) }), ...(bg && retryAt !== undefined ? { retryAt } : {}) };
@@ -864,7 +870,7 @@ export class PlatformChat {
       const chat = history.map((m, i): ChatMessage => ({ role: m.role, text: shown[i]! }));
       const messages: ChatMessage[] = [
         ...chat.slice(0, last), ...aside(known), ...chat.slice(last), ...aside(before.join("\n")),
-        { role: "user", text: `${lateNote(o.waited, turnStart)}${plan ? planNote(plan, web) : ""}${quoteNote(o.quoted)}${shows.map((x) => `${x}\n`).join("")}${text || "(The user sent only the attachment.)"}`, ...(images.length ? { images } : {}) },
+        { role: "user", text: `${lateNote(o.waited, turnStart)}${o.waited && images.length && history.some((m) => m.role === "user" && m.at > o.waited!.since) ? SINCE_NOTE : ""}${o.unseen ? UNSEEN_NOTE : ""}${plan ? planNote(plan, web) : ""}${quoteNote(o.quoted)}${shows.map((x) => `${x}\n`).join("")}${text || "(The user sent only the attachment.)"}`, ...(images.length ? { images } : {}) },
       ];
       const MAX_OUT = 2000; // a report goes out as make_document's argument, so the reply allowance must fit one
       const saved: string[] = [], asks: string[] = []; // asks: saved only if the person says yes to it
@@ -879,7 +885,7 @@ export class PlatformChat {
       // is asked, so it counts even when the model is unavailable; a vague one only adds a sentence to this turn's prompt.
       const found = this.feedback && !bg && !making ? detectWish(text) : { signal: "none" as const, excerpt: "" };
       if (this.feedback && found.signal === "explicit" && !o.waited) wish.result = this.feedback.submit(account, found.excerpt, "rule");
-      const tools = this.tools(t, conversation, text, saved, web, files, { uploads, previews, turnStart, lastReply: answeredBefore }, (q, s) => this.plan(account, privateRequest, q, AbortSignal.any([s, ...(o.signal ? [o.signal] : [])])),
+      const tools = this.tools(t, conversation, text, saved, web, files, { uploads, previews, turnStart, lastReply: answeredBefore, lastReplyAt: history.at(-1)?.role === "assistant" ? history.at(-1)!.at : undefined }, (q, s) => this.plan(account, privateRequest, q, AbortSignal.any([s, ...(o.signal ? [o.signal] : [])])),
         async (system, words, maxTokens, s) => ({ text: await this.aside(account, privateRequest, system, words, { maxTokens, ms: 45_000, signal: AbortSignal.any([s, ...(o.signal ? [o.signal] : [])]), tries: 3 }) }), wish,
         [{ text, at: o.waited?.since ?? turnStart }, ...history.filter((m) => m.role === "user").reverse().map((m) => ({ text: m.text.replace(/\[file [^[\]]*\]/g, ""), at: m.at }))], bg && (bg.files === false ? FINDING_TOOLS : BACKGROUND_TOOLS), reopen ? conversation : undefined, o.waited?.joined ? undefined : o.waited?.since, asks, forgot, request, o.quoted, // a file's name is not what the person typed (E-1511)
         { making, private: privateRequest, words: wantsWords(cut, text, history), ...(cut === "make" ? { wish: text } : {}), kept: cuts, hidden, made });
@@ -1228,7 +1234,10 @@ export class PlatformChat {
         if (forgot.lines.length && alone) reply = "";
       }
       const wrote = Boolean(reply) && !sung; // a model did: only its words can be the text of a file (E-1786)
-      const forgets = forgot.lines.join("\n");
+      // The notes that "forget all of that" left are named in the tool's own words (E-2979). Its question is asked only where the
+      // rest of the answer asks nothing, neither the model nor the question whether to remember a note: a yes must say to what.
+      const still = forgot.still && forgot.lines.length ? (reply.includes("?") || asks.some((id) => t.memory(id)) ? forgot.still.told : forgot.still.ask) : "";
+      const forgets = [...forgot.lines, still].filter(Boolean).join("\n");
       if (forgets && !reply && onlyForgets(text)) reply = forgets;
       if (!reply && !files.files.length && !cards.size) reply = askedBack;
       if (!reply && files.files.length) reply = `Here ${files.files.length === 1 ? "is" : "are"} ${files.files.map((f) => f.name).join(", ")}.`;
@@ -1292,7 +1301,7 @@ export class PlatformChat {
       // History keeps a note of each file, never its bytes.
       const kept = o.voice ? Object.values(splitCallReply(reply)).join("\n") : reply;
       if (!bg) this.keepMade(account, conversation, [...files.files, ...made]);
-      store("assistant", forgets ? [DONE, told].filter(Boolean).join("\n") : files.files.length ? `${kept}\n[Sent ${files.files.map((f) => f.name).join(", ")}]` : kept);
+      store("assistant", forgets ? [DONE, still, told].filter(Boolean).join("\n") : files.files.length ? `${kept}\n[Sent ${files.files.map((f) => f.name).join(", ")}]` : kept);
       saved.splice(0, saved.length, ...style.saved, ...saved.filter((id) => t.memory(id)));
       return { reply, ...(model ? { model } : {}), ...(saved.length ? { memorySaved: saved } : {}), ...(files.files.length ? { files: files.files } : {}), ...(bg ? { urls: [...web.vouched].slice(-40) } : {}) };
     } finally { this.busy.delete(place); }
