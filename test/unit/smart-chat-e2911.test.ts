@@ -119,7 +119,7 @@ test("E-2911 the unit is saved once, every conversation sees it, and a new word 
   const told = learner.hear("s1", "From now on always give me temperatures in Celsius only, never Fahrenheit.");
   assert.match(told ?? "", /temperatures in Celsius only.*saved as his preference/);
   assert.deepEqual(memory.current().map((m) => [m.text, m.kind, m.dim, m.value, m.confidence]), [["Michael wants temperatures in Celsius only, never Fahrenheit.", "preference", "units", "celsius", "confirmed"]]);
-  assert.match(learner.styleBlock("a conversation a week later"), /- temperatures in Celsius only: a Fahrenheit value is converted, and none is added$/m);
+  assert.match(learner.styleBlock("a conversation a week later"), /- temperatures in Celsius only: a Fahrenheit value is converted, and no Fahrenheit value is put beside it$/m);
   // It is a how-to-answer setting: shown in the style block, not a second time among the notes picked by the request's words.
   assert.equal(memory.relevantBlock("how hot does a pizza oven get", 10), "");
   learner.hear("s2", "I moved to the US: always use Fahrenheit now.");

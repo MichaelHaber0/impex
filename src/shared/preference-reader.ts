@@ -36,10 +36,10 @@ export const VALUES: Record<PreferenceDim, Record<string, { note: (who: string) 
   },
   // E-2911: which units he reads. One value: who wants Celsius and miles says so in a note of his own.
   units: {
-    metric: { note: (w) => `${w} wants metric units only (km, m, kg, °C), never miles, feet, pounds or Fahrenheit.`, style: "metric units only (km, m, kg, °C): a value in another unit is converted, and no miles, feet, pounds or Fahrenheit are added" },
-    imperial: { note: (w) => `${w} wants US units only (miles, feet, pounds, °F), never metric ones.`, style: "US units only (miles, feet, pounds, °F): a metric value is converted, and none is added" },
-    celsius: { note: (w) => `${w} wants temperatures in Celsius only, never Fahrenheit.`, style: "temperatures in Celsius only: a Fahrenheit value is converted, and none is added" },
-    fahrenheit: { note: (w) => `${w} wants temperatures in Fahrenheit only, never Celsius.`, style: "temperatures in Fahrenheit only: a Celsius value is converted, and none is added" },
+    metric: { note: (w) => `${w} wants metric units only (km, m, kg, °C), never miles, feet, pounds or Fahrenheit.`, style: "metric units only (km, m, kg, °C): a value in another unit is converted, and no miles, feet, pounds or Fahrenheit are put beside it" },
+    imperial: { note: (w) => `${w} wants US units only (miles, feet, pounds, °F), never metric ones.`, style: "US units only (miles, feet, pounds, °F): a metric value is converted, and no metric value is put beside it" },
+    celsius: { note: (w) => `${w} wants temperatures in Celsius only, never Fahrenheit.`, style: "temperatures in Celsius only: a Fahrenheit value is converted, and no Fahrenheit value is put beside it" },
+    fahrenheit: { note: (w) => `${w} wants temperatures in Fahrenheit only, never Celsius.`, style: "temperatures in Fahrenheit only: a Celsius value is converted, and no Celsius value is put beside it" },
   },
 };
 
