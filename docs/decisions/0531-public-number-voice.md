@@ -12,7 +12,11 @@ voice note" is not in HELP, and a call from the public number is heard only wher
 What the broker does hold is a Gemini key, already allowed for end users in the owner's provider file (it may train on what it is
 sent, so private requests never go there). Google's text-to-speech model `gemini-3.8-flash-lite-tts` is free of charge on that key's
 free tier. One request with a made-up sentence on 2026-12-31, from the server with the broker's key: HTTP 200 after 2.9 s, a 24 kHz
-mono 16-bit WAV of 4.4 s. Its daily limit is not published.
+mono 16-bit WAV of 4.4 s. A sentence of 382 letters (the longest piece of a voice note) took 4.5 s. Its daily limit is not published.
+
+That the key is on the free tier, with no billing, was checked the same day: a two-letter request with it to `gemini-4-neon`, a
+model that has no free tier, was refused with HTTP 429 and four quota names that all end in `FreeTier`, limit 0. A paying project
+would have been answered. On a paying project the voice would cost $0.003 per 10 s of speech from 2027-01-01.
 
 ## Decision
 1. **One more voice at the broker, no new key and no new setting that must be set.** `speakTransports` adds `gemini` when
@@ -25,11 +29,14 @@ mono 16-bit WAV of 4.4 s. Its daily limit is not published.
    A sentence goes to the first allowed one; when it fails, to the next. A turn that asked for a voice note and got none still
    sends the words as text, as before.
 4. **The request is fixed.** `src/voice/gemini-tts.ts`: one address, the key in a header only, no redirects followed, the words
-   cut to 400 characters, an answer that is not a WAV refused. A failure carries the status only, never the key or the words; a 429
-   carries Google's wait so the broker rests that voice.
-5. **Free only.** The model is free on the free tier. The broker counts a sentence against the provider's daily pool like a model
-   call, so a runaway cannot go past what the owner's file allows. No paid tier is used and none is switched on (ADR-0401 is
-   untouched).
+   cut to 400 characters, an answer that is not a WAV refused. A failure carries the status only, never the key or the words. After
+   a 429 the broker rests that voice for as long as Google says (a minute when it says nothing), after a 401 or 403 for an hour,
+   and a 402 stops the provider for the day like any other complaint about billing: a voice at its limit must not use up the
+   requests the chat needs from the same pool (E-2975, from the independent review).
+5. **Free only.** The model is free on the free tier, and the key is on it (see above). The broker counts a sentence against the
+   provider's daily pool like a model call, speech may take at most 40% of it, so a runaway cannot go past what the owner's file
+   allows. No paid tier is used and none is switched on (ADR-0401 is untouched). The broker cannot see whether a key has billing:
+   **if billing is ever switched on for that Google project, set `IMPEX_BROKER_GEMINI_VOICE=off` first.**
 
 ## Consequences
 - The public number gets voice notes ("answer with a voice note") and a server voice on calls without anything being bought.

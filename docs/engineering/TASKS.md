@@ -12,6 +12,7 @@ is kept as an idea for the day the owner asks for more.
 ## Done, newest first (nothing is in progress)
 | Task | Owner | Status | Evidence / next |
 |-|-|-|-|
+| The public iMessage number: its own voice, faults seen with made-up users, a record of answer times (ADR-0531, E-2960..E-2978; owner's ask of 2026-12-31) | Claude (iMessage thread) | review | branch `claude/project-thread-2ugps6`, PR 514; `public-line-e2961.test.ts`, `public-voice-adr0531.test.ts`, `public-line-review-514.test.ts`; `docs/evals/public-talk-2026-12-31.md`; open: a real phone, E-2968, E-2969, E-2976 |
 | App reminders as iMessages on the owner's linked phone (ADR-0519, E-2880..E-2883; owner's ask of 2026-12-31) | Claude | review | branch `claude/project-thread-cneu0z`; `imessage-link-adr0519.test.ts`; open: a real phone (E-2881) |
 | Connected accounts for IMPEX and Dive, part 1: account list, Google permissions one by one, YouTube (ADR-0514, E-2850..E-2856; owner's specification of 2026-12-31) | Claude (accounts thread) | review | branch `claude/project-thread-9du7qx`; pretend Google only; next: security review, the owner's real sign-in, Dive, the account page |
 | Importing memory from ChatGPT or Claude has a place in the app and reads real-shaped answers (ADR-0503, E-2780..E-2783; owner's ask of 2026-12-31) | Claude | review | branch `claude/project-thread-mmc7um`; `memory-import-adr0503.test.ts`, the page in a headless Chrome |

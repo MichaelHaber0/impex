@@ -303,12 +303,16 @@ function listRuns(text: string): string[] {
   }
   return out;
 }
+/** Their message asks for what IMPEX knows of them, so its list is a list of notes. */
+const KNOWS = new RegExp(`${ABOUT_THEM.source}|\\bwho (?:am i|i am)\\b|\\b(?:what|which|show|list|tell|all)\\b[^.?!\\n]{0,40}\\b(?:you|u|ya)\\b[^.?!\\n]{0,15}\\b(?:know|remember|saved?|stored?|noted?|learned)\\b(?! (?:about|of|any|a|the|how|that|if|where|who)\\b(?! (?:me|us)\\b))|\\b(?:did|have) i (?:tell|told|say|said)\\b|\\b(?:my|your) notes?\\b`, "i");
 /** How the talk just before says a text: "yes", or "near" where only a part of a long sentence of IMPEX's does (E-2140). */
 type Spoken = "yes" | "near" | undefined;
 function spokenOf(before: readonly (string | undefined)[]): (text: string) => Spoken {
   // Their own message as a whole when it is short; IMPEX's answer sentence by sentence, also a short one: it has the words of many a note.
-  const texts = before.filter((t) => t !== undefined), mine = together(texts.slice(0, 1)), answer = texts.slice(1).flatMap((t) => [...t.split(/(?<=[.!?…])\s+|\n+/), ...listRuns(t)]).flatMap((x) => together([x]));
-  const last = [...mine, ...answer], own = new Set(mine.map((x) => x.join(" "))), long = last.length > 1;
+  const texts = before.filter((t) => t !== undefined), mine = together(texts.slice(0, 1)), answer = texts.slice(1).flatMap((t) => t.split(/(?<=[.!?…])\s+|\n+/)).flatMap((x) => together([x]));
+  // Lines taken together are what IMPEX knows only where they asked for that. In a list of dinners or names the words of a note stand by chance: that is asked, not deleted.
+  const runs = texts.slice(1).flatMap(listRuns).flatMap((x) => together([x])), first = mine.length + answer.length, asksKnown = KNOWS.test(before[0] ?? "");
+  const last = [...mine, ...answer, ...runs], own = new Set(mine.map((x) => x.join(" "))), long = last.length > 1;
   const theirs = last.map((l) => own.has(l.join(" "))), all = [...new Set(last.flat())], look = lookOf(all), at = new Map<string, number[]>(all.map((w) => [w, []]));
   for (const [i, l] of last.entries()) for (const w of new Set(l)) at.get(w)!.push(i);
   // Which sentences have a word is looked up once for each word: comparing every sentence of a chat with each of these held everybody up (E-2141).
@@ -331,7 +335,7 @@ function spokenOf(before: readonly (string | undefined)[]): (text: string) => Sp
     for (const [i, n] of count) {
       if (n < x.length * ENOUGH) continue;
       // One word of a sentence in IMPEX's long answer does not make it about the note "i'm vegetarian"; their own message does.
-      if (!long || theirs[i] || last[i]!.filter((w) => hits.some((h) => h.words.has(w))).length >= last[i]!.length * 0.5) { said = "yes"; break; }
+      if (!long || theirs[i] || last[i]!.filter((w) => hits.some((h) => h.words.has(w))).length >= last[i]!.length * 0.5) { if (i < first || asksKnown) { said = "yes"; break; } }
       said = "near";
     }
     known.set(key, said);

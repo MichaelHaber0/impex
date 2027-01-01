@@ -291,7 +291,7 @@ export async function play(w: World, talks: readonly Talk[], print: (line: strin
       check("nothing had to be corrected", !/^To be clear: /m.test(text));
       if (s.want) check(`says ${s.want.source.slice(0, 60)}`, s.want.test(text));
       if (s.never) check(`never says ${s.never.source.slice(0, 60)}`, !s.never.test(text));
-      if (s.is) { const now = look(w, talk.who, files); check(s.is[0], s.is[1](now)); }
+      if (s.is) { const now = look(w, talk.who, files), ok = s.is[1](now); check(s.is[0], ok); if (!ok) line(`      what is there: reminders ${JSON.stringify(now.reminders)}; notes ${JSON.stringify(now.memory.slice(0, 300))}; dates ${now.dates.slice(0, 200)}`); }
     }
     await call?.hangUp();
   }

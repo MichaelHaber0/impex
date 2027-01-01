@@ -490,7 +490,9 @@ export function modelBroker(o: ModelBrokerOptions) {
     const transport = o.speak?.get(req.provider);
     if (!transport) return { status: 503, body: { error: "not-connected" } };
     if ((inFlight.get(`tts:${req.provider}`) ?? 0) >= 3) return { status: 429, body: { error: "busy", retryAfterMs: 1500 } };
-    const t = now();
+    const t = now(), rest = cooldown.get(`tts:${req.provider}`) ?? 0;
+    // A voice at its limit rests: asking again cannot help, and each try cost the chat's pool a request.
+    if (rest > t) return { status: 429, body: { error: "busy", retryAfterMs: rest - t } };
     const own = { requestsPerDay: Math.floor(policy.pool.requestsPerDay * SPEECH_POOL_SHARE), tokensPerDay: Math.floor(policy.pool.tokensPerDay * SPEECH_POOL_SHARE) };
     const taken = o.pool.takeModel(req.provider, "tts", transport.cost(req.text.length), policy.pool, own, t);
     if (taken === "stopped") return { status: 503, body: { error: "stopped" } };
@@ -501,7 +503,8 @@ export function modelBroker(o: ModelBrokerOptions) {
       return { status: 200, body: { audio: made.audio.toString("base64"), mime: made.mime } };
     } catch (e) {
       const f = e instanceof ProviderFailure ? e : undefined;
-      if (f?.billing) o.pool.stop(req.provider, "provider-reported-billing", t);
+      if (f?.billing || f?.status === 402) o.pool.stop(req.provider, "provider-reported-billing", t);
+      if (f?.status === 429 || f?.status === 401 || f?.status === 403) cooldown.set(`tts:${req.provider}`, t + Math.min(DAY, Math.max(15_000, f.retryAfterMs ?? (f.status === 429 ? 60_000 : 3_600_000))));
       if (f?.status === 429) return { status: 429, body: { error: "provider", ...(f.retryAfterMs !== undefined ? { retryAfterMs: f.retryAfterMs } : {}) } };
       return { status: 502, body: { error: "provider" } };
     } finally { inFlight.set(`tts:${req.provider}`, (inFlight.get(`tts:${req.provider}`) ?? 1) - 1); }

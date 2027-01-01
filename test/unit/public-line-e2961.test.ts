@@ -64,7 +64,7 @@ test("a repeating job is told that IMPEX itself texts its answer, so it does not
   const system = s.asked.at(-1)!.system!;
   assert.match(system, /working on a job in the background/);
   assert.match(system, /IMPEX itself texts your reply to the user/);
-  assert.match(system, /never say that you cannot text/);
+  assert.match(system, /never say that you cannot text it to the user/, "only of the text to the user: a job that should text somebody else may still say that it could not");
 });
 
 test("E-2965: \"Done.\" after a background job was started is not corrected with \"no file was made\"", async (t) => {

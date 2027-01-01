@@ -152,7 +152,7 @@ const TEXT_PART = "Anything the user must read or tap (a link, an address, a lis
 const LINE_CALL_STYLE = `This is a live voice call the user opened from this chat, and your answer is read aloud. Their words were transcribed, so allow for misheard ones. Do the work fully, then answer in one to three short, warm, plain spoken sentences: no lists, markdown or emoji. ${TEXT_PART}`;
 const NOTE_STYLE = `The user wants this answer as a voice note: your reply is read out and sent as one, so write exactly the words to be spoken, in plain sentences, at most 150 words. ${TEXT_PART} Never say you cannot send audio.`;
 /** A step of a longer job: nobody is there to answer. */
-const BACKGROUND_STYLE = " You are working on a job in the background: nobody can answer a question now, so decide sensibly and say what you assumed. IMPEX itself texts your reply to the user: write the result, and never say that you cannot text or message them. Reply in plain text.";
+const BACKGROUND_STYLE = " You are working on a job in the background: nobody can answer a question now, so decide sensibly and say what you assumed. IMPEX itself texts your reply to the user: write the result, and never say that you cannot text it to the user. Reply in plain text.";
 const FINDING_TOOLS = new Set(["calculate", "search_memory", "research", "web_search", "read_page", "get_weather", "exchange_rate", "news"]);
 const MAKERS = ["make_file", "make_slides", "make_event", "make_contact", "make_qr", "make_chart", "make_animation", "make_sound", "make_picture", "run_program"] as const;
 /** The map is not among them: its rules allow what a person asks for now, not questions that come back by themselves. */

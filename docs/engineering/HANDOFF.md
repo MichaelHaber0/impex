@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-31: The public iMessage number: a voice of its own, and faults seen with made-up users (Claude Code, branch claude/project-thread-2ugps6, PR #514; ADR-0531, E-2960..E-2978)
+- Changed: new `src/voice/gemini-tts.ts`; the broker's `gemini` voice and its rest after a limit (`model-broker.ts`, `model-broker-client.ts`); `src/public/`: `conversation.ts` (voices in order, the background sentence, no "no file was made" after a job started), `closing.ts` (`saidOnce`, `ownOrigin`), `forget.ts` (list lines), `claims.ts` ("is sent" about privacy), `imessage-os.ts` (log line `public_imessage_turn`), `calls.ts` (hello: 4 s, begun at the link), `reminders.ts` (a corrected time moves the reminder whatever its new words, "tomorrow" on another day is refused, a model may take back what it set in the same message). `eval:talk:live`: `--set fresh` (ten new people), `--trace`, a photo step.
+- Verified: `public-line-e2961.test.ts`, `public-voice-adr0531.test.ts`, `public-line-review-514.test.ts`, two tests in `public-conversations.test.ts` and one in `public-line-abilities.test.ts`, each failing before its fix (scripted model, stub `fetch`). Live with the line's own key and made-up words: Google's voice answered five times in 2.2 to 4.5 s; a model without a free tier refused the key with `FreeTier` quotas, so the key has no billing. Live with made-up people on four keyless free models: `docs/evals/public-talk-2026-12-31.md`.
+- Independent review (another Claude thread, `/mnt/project-files/qa/pr514-review/`): five faults in the first cures (E-2971..E-2975), all reproduced and fixed with its diff unchanged.
+- Not verified / assumed: a voice note or a call heard on a real phone; Google's daily limit for the voice; the server's own models (Groq, Gemini) in the measurement; a photo read by any keyless free model.
+- Open: E-2968 (free models wander through tools after "I can't"), E-2969 (one "models didn't answer", not reproduced), E-2976 (texts wait behind a photo no model can read). After release: read `public_imessage_turn` on the server for real answer times. If billing is ever switched on for the Google project: `IMPEX_BROKER_GEMINI_VOICE=off` first.
 ## 2026-12-31: Dive is right more often at the quick pace (Claude Code, branch claude/project-thread-93wz15; E-2804..E-2806)
 - Changed: new `src/dive/second.ts`; `session.ts` (`checkSoon`, the wait before a scroll or a press that leaves the page), `actions.ts` and `prompt.ts` (`think` at the quick pace), `policy.ts` (an answer naming a price), probes `scripts/probe-dive-test.ts` (`--ask`, WRONG lines) and new `scripts/probe-dive-check.ts`.
 - Verified: all `dive-*.test.ts` (fake brain, no network). Real, owner's PC, Google's live model, simulated hands, https://www.tests.com/practice/math-test: 71 of 80 right before, 75 of 80 after, one run each. The check alone through the app's router: 9 of 9 wrong caught, 0 of 9 right doubted.
@@ -111,12 +117,3 @@ Format:
 - Not verified: any real phone, Photon itself, the server's egress fence with the new host, delivery receipts from Photon (stubbed), a long two-way talk on a free model.
 - Open: E-2881 (the owner links his phone and presses the test button). The sender is the IMPEX number; his own Apple account needs an always-on Mac (E-2882).
 
-## 2026-12-31: IMPEX for Linux, with Dive's hands (Claude Code, branch claude/project-thread-480yeq; E-2760..E-2765, ADR-0500, ADR-0501)
-- Changed: `src/desktop/mac/{main,updates}.cjs` know Linux (`kind`, `~/.local/share/IMPEX`, `/proc`, a menu entry); `electron/main.cjs` (the Linux app is its own
-  launcher, "Open when I sign in" as a file in `~/.config/autostart`), `installed.cjs`, `launch.ts`; new `scripts/{build,check}-linux-app.ts` (.deb and .tar.gz, x64 and Arm);
-  new `src/dive/linux/{hands.py,apps.ts}`, `hands.ts` (Linux branch, `linuxHandsEnv`), `app.ts`, `prompt.ts`; `scripts/dive-hands-check-linux.ts`, `scripts/linux/window.py`;
-  `pc-app.yml` (jobs `linux`, `linux-arm`, `try-linux`; `publish` needs `linux`), new `linux.yml`; the site's Linux button.
-- Verified in a Linux container: the app check 16 of 16 steps (real package, Electron, Node, IMPEX; as root, so Chromium's guard was off there), the hands check 22 of 22
-  (real X11 mouse and keyboard, GTK, a page in Chrome), `window-check "--only=Dive:"` 15 of 15, `linux-app.test.ts` and the Dive, pc-app and mac-app tests.
-- Not verified: a person's Linux computer or desktop, Wayland (no hands there by its design, ADR-0501), Google's real model on Linux, Firefox, Qt, the login in the Linux app.
-- Open: never name a commit from before this one in `deploy/live-pc.json` (nothing would be published). E-2765 (Wayland) only if the owner asks.

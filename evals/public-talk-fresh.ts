@@ -66,7 +66,8 @@ export const FRESH: Talk[] = [
   ] },
   { who: "sam", about: "a call, and a list", steps: [
     { signUp: true },
-    { say: "can i just talk to u instead of typing", want: /public\.example\/call/ },
+    { say: "can i just talk to u instead of typing", want: /call/i },
+    { say: "ok call me", want: /public\.example\/call/ },
     { call: "Add oat milk and eggs to my shopping list.", never: ALOUD },
     { call: "What's nine times seven?", want: /63|sixty[- ]three/i, never: ALOUD },
     { say: "whats on my shopping list", want: /milk[\s\S]*egg|egg[\s\S]*milk/i },
