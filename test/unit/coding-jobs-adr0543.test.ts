@@ -50,7 +50,7 @@ test("E-3051: a coding job he gives for the background goes on until it is done;
   assert.ok(ended); assert.ok(!ended.full);
   const other = await begun("Work in the background: research the best espresso machines");
   assert.ok(other); assert.ok(!other.full);
-  for (const s of ["fix the bug in my checkout", "refactor the parser", "make me a landing page", "write a python script that renames photos", "Fix the login error in my shop"]) assert.ok(isCodingJob(s), s);
+  for (const s of ["fix the bug in my checkout", "refactor the parser", "make me a landing page", "write a python script that renames photos", "Fix the login error in my shop", "Create a notes app", "Make a budget app", "Build me a list app", "Create an email app", "Build a sales dashboard", "Build a review website for restaurants"]) assert.ok(isCodingJob(s), s);
   for (const s of ["research espresso machines", "write a letter to my landlord", "find the promo code for the shoe shop", "Write a report about the best mobile apps", "Make a list of websites that sell shoes", "create a plan to improve sales on my website", "Email Bob about the github invoice", "Write a blog post about software", "python care guide for my pet", "make a schedule of games", undefined]) assert.ok(!isCodingJob(s), String(s));
 });
 
