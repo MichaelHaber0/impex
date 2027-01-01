@@ -3231,6 +3231,31 @@ test("at the quick pace the slow model works the questions out as they come into
   assert.equal(asked4.length, 0);
 });
 
+test("a word in the middle of a test says where the test stands, and a slow model at its limit is left alone as long as it says (E-3006)", async (t) => {
+  let now = 1_000_000, n = 0;
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const pass = async (k: number) => { for (let i = 0; i < k; i++) { now += 1000; t.mock.timers.tick(1000); await sleep(3); } };
+  const s = site(4), d = start(t, { settings: { asks: false }, world: s.world, page: worded(s), parts: { now: () => now, think: async () => { n++; throw new Error("All model providers failed. Every model is at its limit; the first is free again in about 7 minutes."); } } }), b = d.brains[0]!;
+  b.ev.ready();
+  d.session.from({ t: "text", text: "take this math test" });
+  await d.act({ do: "click", x: 100, y: 120, target: "1" }, { do: "click", x: 100, y: 640, target: "2" });
+  assert.equal(n, 1, "asked once, and it is at its limit");
+  // It stops with talk in the middle: the word that sends it on says how far the test is, so that it does not begin at the top again.
+  b.ev.said("The answer to question 2 is 2.", true);
+  b.ev.thinking(false);
+  await pass(4);
+  const word = b.told.find((x) => /Not finished yet/.test(x)) ?? "";
+  assert.match(word, /Questions so far: 2 found, 2 answered\. Each of them has its answer: go on below them, not from the top again\./);
+  // A minute later there are new questions: the slow model said seven minutes, so it is not asked.
+  now += 60_000;
+  await d.act({ do: "scroll", amount: 4 });
+  await d.act({ do: "wait", seconds: 0 });
+  assert.equal(n, 1);
+  now += 7 * 60_000;
+  await d.act({ do: "wait", seconds: 0 });
+  assert.equal(n, 2, "asked again when its time is over");
+});
+
 test("boxes to tick are worked out ahead once nothing of them can be below the edge, and boxes nobody ticked are named before the page is left (E-3005)", async (t) => {
   const make = (below: boolean) => {
     const page = { ticks: new Set<number>(), pressed: 0 }, names = ["91", "97", "51", "89"], world: Partial<World> = { front: { app: "chrome", title: "Mixed test" } }, asked: string[][] = [];

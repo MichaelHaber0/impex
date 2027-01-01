@@ -257,10 +257,13 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   });
   let ownTry = false; // IMPEX, not the user, asked the model to go on
   let forWish = 0; // steps done since they last asked for something
+  // Where a test stands, for a model that stopped in its middle: told "work from the top down" it went back to the first question and
+  // clicked 21 answers again (a real run, 2026-12-31).
+  const stands = (): string => { if (!asksForAnswers() || !sheet.found) return ""; const open = sheet.open(); return ` Questions so far: ${sheet.found} found, ${sheet.answered} answered. ${open.length ? `Without an answer when last seen: ${numbers(open)}, counted from the top: answer those.` : "Each of them has its answer: go on below them, not from the top again."}`; };
   const idle_ = (): boolean => !closed && !stopped && !acting && !studying && !thinking && !reviews.size && !writing && !taken && !resting && brain !== undefined && up;
   const goal = createGoal({
     now, free: () => idle_() && perMinute() < TIGHT, quiet: () => idle_(),
-    nudge: (text) => void look().then(() => { if (closed || stopped || !goal.on) return; quiet.works(); ownTry = true; nudgedAt ||= now(); brain?.tell(text); }),
+    nudge: (text) => void look().then(() => { if (closed || stopped || !goal.on) return; quiet.works(); ownTry = true; nudgedAt ||= now(); brain?.tell(`${text}${stands()}`); }),
     did: () => done(),
     passed: () => {
       const left = asksForAnswers() ? sheet.open() : [];
@@ -1131,8 +1134,10 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   // chosen. Where it comes to another answer the live model is told once and decides; nothing is clicked from here.
   const checkedAs = new Map<So_, Set<string>>(); // the answers of a question that went to the check
   let doubts: Doubt[] = [], checking: Promise<void> | undefined, checkStop: AbortController | undefined;
-  const CHECK_AT_ONCE = 16, CHECK_FROM = 4, CHECKS_EACH = 2, CHECK_REST_MS = 15_000;
+  const CHECK_AT_ONCE = 16, CHECK_FROM = 4, CHECKS_EACH = 2, CHECK_REST_MS = 15_000, CHECK_REST_MOST_MS = 10 * 60_000;
   let checkRests = 0; // a check failed (no model, a limit): not asked again before this
+  /** How long to leave the slow model alone after this failure: as long as its own words say ("free again in about 7 minutes"), else a moment. */
+  const restOf = (e: unknown): number => { const m = /free again in about (\d+) (second|minute|hour)/i.exec(e instanceof Error ? e.message : String(e)); return m ? Math.min(CHECK_REST_MOST_MS, Math.max(CHECK_REST_MS, Number(m[1]) * ({ second: 1000, minute: 60_000, hour: 3_600_000 }[m[2]!.toLowerCase()] ?? 1000))) : CHECK_REST_MS; };
   // Not beside careful thinking: there the same slow model gave the answer before it was clicked.
   const seconds_ = () => brain?.kind === "live" && Boolean(parts.think) && !thinks() && asksForAnswers() && !passwords;
   /** The answer a question has, as the check compares it: the chosen one; the ticked boxes, a line each; a short written answer (E-3001). */
@@ -1175,11 +1180,11 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     for (const [n, q] of due.entries()) checkedAs.set(q, (checkedAs.get(q) ?? new Set()).add(sent[n]!.chosen));
     const mine = (checkStop = new AbortController()), from_ = now(), job = goal.words;
     checking = (async () => {
-      let found: Doubt[] = [], ok = false;
+      let found: Doubt[] = [], ok = false, failed: unknown;
       try { const text = await parts.think!(sent.map(toAsk), mine.signal); ok = true; found = doubtsOf(sent, text); }
-      catch (e) { if (!mine.signal.aborted) parts.logger.warn("dive_check_failed", { detail: parts.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) }); }
+      catch (e) { failed = e; if (!mine.signal.aborted) parts.logger.warn("dive_check_failed", { detail: parts.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) }); }
       // Not checked after all: these answers are asked about again, after a rest.
-      if (!ok) { checkRests = now() + CHECK_REST_MS; for (const [n, q] of due.entries()) checkedAs.get(q)?.delete(sent[n]!.chosen); }
+      if (!ok) { checkRests = now() + restOf(failed); for (const [n, q] of due.entries()) checkedAs.get(q)?.delete(sent[n]!.chosen); }
       // What changed meanwhile is not doubted: another job, or an answer that is no longer the one that was checked.
       if (!mine.signal.aborted && goal.on && goal.words === job) {
         const still = found.filter((d) => due[d.n] && answerOf(due[d.n]!) === d.chosen);
@@ -1212,7 +1217,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     mine.run = (async () => {
       let said: Array<SaidAhead | undefined> | undefined;
       try { said = saidOf(sent, await parts.think!(sent.map(toAsk), stop.signal)); }
-      catch (e) { if (!stop.signal.aborted) { checkRests = now() + CHECK_REST_MS; parts.logger.warn("dive_ahead_failed", { detail: parts.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) }); } }
+      catch (e) { if (!stop.signal.aborted) { checkRests = now() + restOf(e); parts.logger.warn("dive_ahead_failed", { detail: parts.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) }); } }
       if (stop.signal.aborted) return; // another job by now
       for (const [n, q] of due.entries()) { if (aheadRuns.get(q)?.run === mine.run) aheadRuns.delete(q); if (said) ahead.set(q, { key: keys[n]!, said: said[n] }); }
       parts.logger.info("dive_ahead", { questions: sent.length, answered: said?.filter(Boolean).length ?? 0, seconds: Math.round((now() - from_) / 1000), ok: Boolean(said) });
