@@ -11,12 +11,14 @@ export const NAME_MOST = 60;
 export const tidyName = (name: string): string => name.replace(/[\p{Cc}\s]+/gu, " ").replace(/^[\s"'“”‘’.,:;]+|[\s"'“”‘’.,:;!?]+$/gu, "").trim().slice(0, NAME_MOST).trim();
 const sameKey = (name: string): string => tidyName(name).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 export const sameJobName = (a: string, b: string): boolean => sameKey(a) !== "" && sameKey(a) === sameKey(b);
-// "Job", "routine" or "task" has to be said: "save this as report.docx" is about the document on the screen.
-const SAVE = new RegExp(`${LEAD}(?:save|keep|remember|store) (?:it|this|that|the(?: last)?|my last)?(?: ?last)? ?(?:(?:job|routine|task) (?:as|under(?: the name)?|called|named)|(?:as|under) (?:a |my |the )?(?:job|routine|task)(?: (?:called|named))?)\\s*:?\\s+(.+)$`, "i");
+// "Job", "routine" or "task" has to be said: "save this as report.docx" is about the document on the screen, and so is "as a job application".
+const SAVE = new RegExp(`${LEAD}(?:save|keep|remember|store) (?:it|this|that|the(?: last)?|my last)?(?: ?last)? ?(?:(?:job|routine|task) (?:as|under(?: the name)?|called|named)|(?:as|under) (?:a |my |the )?(?:job|routine|task) (?:called|named))\\s*:?\\s+(.+)$`, "i");
+/** "As a PDF", "for Monday", "report.docx": what becomes of a document, and no name. */
+const NO_NAME = /^(?:in|for|an?|my|to)\b|^(?:pdfs?|docx?|word|excel|xlsx?|csv|pptx?|powerpoint|png|jpe?g|gif|txt|html?|zip|mp[34]|favou?rites?|drafts?|templates?)$|\.[a-z][a-z0-9]{1,4}$/i;
 /** "Save this job as morning setup": the name. */
 export function savesAs(words: string): string | undefined {
   const name = words.length < 160 ? tidyName((SAVE.exec(words)?.[1] ?? "").replace(/\W+(?:please|thanks|thank you)\W*$/i, "")) : "";
-  return sameKey(name) ? name : undefined;
+  return sameKey(name) && !NO_NAME.test(name) ? name : undefined;
 }
 /** The whole sentence asks for a saved job, by its name: "run morning setup", "do my morning setup please", "morning setup". */
 export function asksForSaved<T extends { name: string }>(words: string, saved: readonly T[]): T | undefined {
@@ -37,6 +39,12 @@ const spanFirst = new RegExp(`${LEAD}${SPAN}(?:\\s*[,:]\\s*|\\s+)(?:then\\s+|ple
 // Behind the wish only for what is plainly started or ended at a time. "Finish this test in 20 minutes" is a limit and "book a table at 7 pm" an appointment.
 const SWITCH = String.raw`${LEAD}((?:close|open|shut|turn|switch|restart|reboot|lock|play|pause|mute|unmute|run|start|launch)\b(?:(?!\b(?:i|we|that|which|from|until|till)\b)[^.!?\n]){0,60}?)`;
 const spanLast = new RegExp(`${SWITCH}\\s+${SPAN}${TAIL}`, "iu"), clockLast = new RegExp(`${SWITCH}\\s+${CLOCK}${TAIL}`, "iu");
+/** Behind the wish a time of day can belong to the thing: "play the video at 2:15", "open the email sent at 5 pm", "open my meeting at 3 pm". */
+const SHUTS = new RegExp(`${LEAD}(?:close|shut|lock|restart|reboot|turn|switch|mute|unmute)\\b`, "i");
+const FILM = /\b(?:videos?|films?|movies?|clips?|songs?|tracks?|music|episodes?|shows?|recordings?|podcasts?|audio|playlists?|streams?|youtube|netflix|spotify|play|pause|unpause)\b/i;
+const ITS_OWN_TIME = /\b(?:sent|taken|opened|closed|made|saved|written|received|created|changed|recorded|posted|got|from|starting|meetings?|events?|appointments?|calendars?|calls?|flights?|reminders?|alarms?)\b/i;
+/** A second sentence, or something meant for now, is not put off with the first. */
+const MORE = /(?<!\b(?:mr|mrs|ms|dr|st|vs|no|etc))[.!?;\n]\s+(?!(?:and |then|after that)\b)\S|\b(?:right now|right away|immediately|straight away|meanwhile|in the meantime|until then)\b/i;
 /** With a time of day these put something into a calendar or a clock: the time belongs to the thing. */
 const SETS_A_TIME = /^(?:add|book|schedule|set|create|put|make|reserve|plan|change|move|arrange)\b/i;
 
@@ -66,7 +74,8 @@ export interface Later { at: number; words: string }
 export function startsLater(said: string, now: number, named: (words: string) => boolean = () => false): Later | undefined {
   const words = said.trim();
   const fits = (at: number | undefined, rest: string | undefined): Later | undefined => {
-    const work = (rest ?? "").trim();
+    const work = (rest ?? "").trim().replace(/[.!]\s+(?:please|thanks|thank you)\W*$/i, "");
+    if (MORE.test(work)) return undefined;
     return at !== undefined && at > now && at - now <= LATEST_MS && work && !/\?\s*$/.test(work) && !takesBack(work) && (beginsWithWork(work) || named(work)) ? { at, words: work } : undefined;
   };
   const a = spanFirst.exec(words);
@@ -77,8 +86,43 @@ export function startsLater(said: string, now: number, named: (words: string) =>
   if (c) return fits(now + spanMs(c[2]!, c[3]!, c[4]), c[1]);
   const d = clockLast.exec(words);
   // "Open the book at 5": a page, not a time, unless it reads like one.
-  if (d && (d[3] || d[5] || d[6] || d[2] || d[7])) return fits(clockAt(now, { day: d[2] ?? d[7], special: d[3], h: d[4], min: d[5], half: d[6] }), d[1]);
+  const sure = d && (SHUTS.test(words) ? d[3] || d[5] || d[6] || d[2] || d[7] : (d[3] || d[6]) && !FILM.test(d[1]!));
+  if (d && sure && !ITS_OWN_TIME.test(d[1]!)) return fits(clockAt(now, { day: d[2] ?? d[7], special: d[3], h: d[4], min: d[5], half: d[6] }), d[1]);
   return undefined;
+}
+
+// ---------- called off ----------
+const FILLED = /^(?:\W|(?:no|nope|oh|ok|okay|wait|actually|sorry|hey|um+|uh+|well|but|so|and|please|impex|dive|can you|could you|now|just)\b)+/i;
+/** "Don't forget to send it" and "don't wait" want it all the more. */
+const ALL_THE_MORE = /\b(?:don['’]?t|do not|never) (?:\w+ )?(?:forget|stop|cancel|drop|skip|wait|worry|hesitate|miss)\b|\bwhy (?:don['’]?t|do not) you\b|\b(?:i|we|they) (?:don['’]?t|do not) (?!want|need)\w+/gi;
+const OFF = /^(?:cancel|forget|drop|scrap|skip|stop|call off|abandon|never)\b|\b(?:don['’]?t|do not|cancel|call (?:it|that) off|no longer|no need|needn['’]?t|changed my mind|no more)\b|^(?:delete|remove|clear)\b.*\b(?:jobs?|tasks?|timers?|reminders?)\b/i;
+const HOLD = /\b(?:hold off|hold on|wait|not yet|until|myself|postpone|delay)\b/i;
+const EMPTY = new Set("a an the it its that this these those them one ones my your our his her their to for with from of in on at and or but so if i me we you he she they im ill id dont do does did not never no nope cancel forget drop scrap skip stop call off abandon delete remove clear mind about need neednt want have has been longer more changed after all any anymore now today tonight later please thanks thank job jobs task tasks routine timer timers reminder reminders thing things plan planned scheduled set actually wait oh ok okay sorry anything everything both every still yet impex dive be is isnt are because then instead just really leave give up enough thats can could will would should hold until myself postpone delay as well hey us".split(" "));
+const keys = (words: string): string[] => words.toLowerCase().replace(/['’]/g, "").split(/[^\p{L}\p{N}]+/u).filter((w) => w && !EMPTY.has(w)).map((w) => (w.length > 3 ? w.replace(/(?:ing|ed|es|s|e)$/, "") : w));
+export interface CalledOff<T> { /** Surely these. */ drop: T[]; /** Perhaps these: they are not started without another word. */ doubt: T[]; /** What they want instead, if anything. */ rest: string }
+/** "Don't send it", "cancel the report job", "never mind", with jobs set for later: which of them they mean. `idle`: nothing else it could be about. */
+export function callsOff<T extends { words: string }>(said: string, set: readonly T[], newest: T | undefined, idle: boolean): CalledOff<T> | undefined {
+  const plain = said.slice(0, 600).replace(ALL_THE_MORE, " ");
+  if (!set.length) return undefined;
+  const parts = plain.split(/[,.;!\n]+\s*|\b(?:but|instead)\b/i).map((p) => p.replace(FILLED, "").trim()).filter(Boolean);
+  const isOff = (p: string) => OFF.test(p) || takesBack(p);
+  const from = parts.findIndex((p) => beginsWithWork(p) && !isOff(p)), head = from < 0 ? parts : parts.slice(0, from), rest = from < 0 ? "" : parts.slice(from).join(", ");
+  const off = head.some(isOff) || takesBack(head.join(" "));
+  if (!off && !HOLD.test(plain) && !parts.some(isOff)) return undefined;
+  const key = keys((head.some(isOff) ? head.filter(isOff) : head).join(" ")), shared = (t: T, of: string[]) => { const has = new Set(keys(t.words)); return of.filter((k) => has.has(k)).length; };
+  if (off && key.length) {
+    const fits = set.filter((t) => shared(t, key) === key.length);
+    if (fits.length === 1) return { drop: fits, doubt: [], rest };
+    if (fits.length) return newest && fits.includes(newest) ? { drop: [newest], doubt: [], rest } : { drop: [], doubt: fits, rest };
+  } else if (off && idle) {
+    if (/\b(?:all|any|anything|everything|both|every)\b/i.test(head.join(" ").replace(/\bafter all\b/gi, ""))) return { drop: [...set], doubt: [], rest };
+    const one = set.length === 1 ? set[0] : newest;
+    return one ? { drop: [one], doubt: [], rest } : { drop: [], doubt: [...set], rest };
+  }
+  // A new wish with a "don't" of its own says nothing about the others, unless it is plainly about the same.
+  const all = keys(plain), near = set.filter((t) => shared(t, all) >= (head.length && !rest ? 1 : 2));
+  const doubt = idle && off ? [...set] : near.length || !idle || key.length || !head.length ? near : [...set];
+  return doubt.length ? { drop: [], doubt, rest: said } : undefined;
 }
 
 /** "at 5:20 PM", "tomorrow at 9:00 AM". */
@@ -91,7 +135,9 @@ export function sayWhen(at: number, now: number): string {
 
 // ---------- tell me when ----------
 /** Something comes to an end or changes. "Tell me when the meeting is" and "when the store opens" are questions. */
-const CHANGES = /\b(?:done|finish(?:ed|es)?|ready|complete[ds]?|load(?:ed|s)|download(?:ed|s)|upload(?:ed|s)|install(?:ed|s)|render(?:ed|s)|arriv(?:ed|es)|repl(?:y|ied|ies)|answer(?:ed|s)|writes? back|chang(?:ed|es)|appear(?:ed|s)?|shows? up|pops? up|comes? (?:in|back|up|online)|gets? (?:here|a|an|to|below|above|under|over|in)|goes (?:below|above|under|over|down|up|away|live|online|offline)|over|ends?|ended|stop(?:ped|s)|drop(?:ped|s)|reach(?:ed|es)|hits?|fail(?:ed|s)|crash(?:ed|es)|exports?|exported|sold out|back in stock|available|empty|full|gone|my turn|at \d+ ?%)\b/i;
+const CHANGES = new RegExp(String.raw`\b(?:ready|complete|finish(?:es)?|completes|loads|downloads|uploads|installs|renders|arrives|repl(?:y|ies)|answers|writes? back|changes|appears?|shows? up|pops? up|comes? (?:in|back|up|online)|gets? (?:here|an?|to|below|above|under|over|in)|goes (?:below|above|under|over|down|up|away|live|online|offline)|over|ends?|stops|drops|reach(?:es)?|hits?|fails|crashes|exports?|back in stock|available|empty|full|my turn|at \d+ ?%)\b|`
+  // "When the war ended" is a question about the past; "has ended" is waited for.
+  + String.raw`(?:\b(?:is|are|was|were|has|have|gets?|been|being|its|theyre)|['’](?:s|re|ve)) (?:\w+ ){0,2}?(?:done|finished|completed|loaded|downloaded|uploaded|installed|rendered|arrived|replied|answered|changed|appeared|ended|stopped|dropped|reached|failed|crashed|exported|sold out|gone)\b`, "i");
 const TELL = new RegExp(`${LEAD}(?:tell|let|notify|alert|warn|ping) me(?: know)? (?:when|as soon as|once|whenever|the moment) (?!i\\b|you\\b|we\\b|you['’])(.{3,300})$`, "is");
 /** "Let me know when the download is done": something on the screen to wait for. `busy`: with a job of Dive's own under way "it" is that job. */
 export function tellsWhen(words: string, busy: boolean): boolean {

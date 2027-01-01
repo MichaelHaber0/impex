@@ -4079,3 +4079,31 @@ test("after IMPEX was started again the window says what was set, and a page can
   e.brains[0]!.ev.ready();
   assert.match(String((await e.brains[0]!.ev.call({ id: "w", name: "watch", args: { state: "set" } })).error), /asked for nothing/);
 });
+
+test("what is set for later is taken back whenever they say so, and asked about when that is not sure (review of PR 554)", async (t) => {
+  for (const [back, mins] of [["don't send it", 0], ["never mind", 3], ["cancel the report job", 3], ["don't send the report after all", 3]] as const) await t.test(back, async (t) => {
+    let skip = 0;
+    const d = start(t, { parts: { now: () => Date.now() + skip } }), b = d.brains[0]!;
+    b.ev.ready();
+    d.session.from({ t: "text", text: "in 20 minutes, send the report to Bob" });
+    skip = mins * 60_000;
+    d.session.from({ t: "text", text: back });
+    assert.deepEqual(jobsNow(d).later, []);
+    assert.match(d.of("note").at(-1)!.text, /Dropped: send the report to Bob/);
+    await sleep(10);
+    assert.equal(b.told.length, 0);
+  });
+  let skip = 0;
+  const d = start(t, { parts: { now: () => Date.now() + skip } }), b = d.brains[0]!;
+  b.ev.ready();
+  d.session.from({ t: "text", text: "in 20 minutes, send the report to Bob" });
+  d.session.from({ t: "text", text: "don't send the email to Bob" });
+  assert.match(d.of("note").at(-1)!.text, /I ask you before I start it/);
+  await until(() => b.told.length === 1);
+  skip = 21 * 60_000;
+  await until(() => d.of("alert").length > 0);
+  assert.equal(d.of("alert")[0]!.title, "Shall I still do this?");
+  assert.equal(jobsNow(d).later[0]!.missed, true);
+  await sleep(1200);
+  assert.equal(b.told.length, 1, "it was not started");
+});

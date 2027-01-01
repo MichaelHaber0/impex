@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { asksForSaved, createWatch, savesAs, sayWhen, startsLater, tellsWhen } from "../../src/dive/jobs.ts";
+import { asksForSaved, callsOff, createWatch, savesAs, sayWhen, startsLater, tellsWhen } from "../../src/dive/jobs.ts";
 import { createDiveStore } from "../../src/dive/store.ts";
 
 const MIN = 60_000, at = (h: number, m = 0, day = 1) => new Date(2027, 0, day, h, m).getTime();
@@ -71,4 +71,34 @@ test("saved jobs are kept on the disk, without secrets, and survive \"Forget it 
   for (let i = 0; i < 29; i++) assert.equal(s.saveJob(`job ${i}`, "open Mail"), undefined);
   assert.match(s.saveJob("one more", "open Mail") ?? "", /30 jobs/);
   assert.equal(s.saveJob("job 3", "open Word"), undefined, "the same name takes its place");
+});
+
+test("what was wrongly read as a name, a time or something to wait for (review of PR 554)", () => {
+  const now = at(14);
+  for (const said of ["save this as a job application", "save this as a task in Todoist", "save this job as a PDF", "save the job as report.pdf", "save that as a task for Monday", "save this job as pdf"]) assert.equal(savesAs(said), undefined, said);
+  for (const said of ["play the video at 2:15", "pause the song at 1:20", "play the movie at 8 pm", "open the email sent at 5 pm", "open my meeting at 3 pm", "open the calendar for tomorrow at 3 pm", "in 20 minutes close Chrome. Right now open Zoom", "in 20 minutes close Chrome and right now open Zoom"]) assert.equal(startsLater(said, now), undefined, said);
+  assert.equal(startsLater("open Zoom at 5 pm", now)?.words, "open Zoom");
+  assert.equal(startsLater("in 20 minutes, mail Dr. Smith the report. Thanks.", now)?.words, "mail Dr. Smith the report");
+  assert.equal(startsLater("in 20 minutes open Mail. Then write to Bob", now)?.words, "open Mail. Then write to Bob");
+  for (const said of ["tell me when World War 2 ended", "tell me when Queen Elizabeth stopped ruling"]) assert.ok(!tellsWhen(said, false), said);
+  for (const said of ["tell me when the show has ended", "tell me when the upload's finished", "let me know when its done"]) assert.ok(tellsWhen(said, false), said);
+});
+
+test("taking back what is set for later: the one it fits or the only one, and a doubt where it is not sure", () => {
+  const report = { words: "send the report to Bob at 5:00 PM" }, zoom = { words: "open Zoom at 6:00 PM" }, shut = { words: "close Zoom at 7:00 PM" };
+  const off = (said: string, set = [report], newest: typeof report | undefined = undefined, idle = true) => { const c = callsOff(said, set, newest, idle); return c && { drop: c.drop, doubt: c.doubt }; };
+  for (const said of ["never mind", "don't send it", "don't send the report after all", "cancel the report job", "don't send anything today", "no, don't do it", "forget the report", "I changed my mind", "you don't need to send it", "actually cancel the 5 pm job", "the numbers are wrong, don't send it"]) assert.deepEqual(off(said), { drop: [report], doubt: [] }, said);
+  for (const said of ["don't forget to send the report", "don't wait for me", "I don't know", "what is the weather", "open the report", "thank you", "write to Ann but don't save it", "why don't you show me the report?"]) assert.equal(off(said), undefined, said);
+  for (const said of ["don't send the email to Bob", "wait with the report until I say so", "I will send the report myself", "cancel my dentist appointment"]) assert.deepEqual(off(said), { drop: [], doubt: [report] }, said);
+  assert.deepEqual(off("cancel the Zoom job", [report, zoom, shut]), { drop: [], doubt: [zoom, shut] });
+  assert.deepEqual(off("cancel the Zoom job", [report, zoom]), { drop: [zoom], doubt: [] });
+  assert.deepEqual(off("never mind", [report, zoom]), { drop: [], doubt: [report, zoom] });
+  assert.deepEqual(off("never mind", [report, zoom], zoom), { drop: [zoom], doubt: [] });
+  assert.deepEqual(off("cancel everything", [report, zoom]), { drop: [report, zoom], doubt: [] });
+  assert.equal(off("never mind", [report], report, false), undefined, "with a job under way it is about that one");
+  assert.deepEqual(off("don't send the report", [report], undefined, false), { drop: [report], doubt: [] });
+  assert.equal(callsOff("never mind, open Word", [report], undefined, true)?.rest, "open Word");
+  const began = performance.now();
+  for (const x of ["don't ", "never mind, ", "i don't ", "a, ", "wait "]) callsOff(x.repeat(2000), [report], undefined, true);
+  assert.ok(performance.now() - began < 300, String(performance.now() - began));
 });

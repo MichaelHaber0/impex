@@ -86,7 +86,7 @@ cheating programs may block it or your account: do not use it in online games su
 ## Jobs: saved, for later, and "tell me when"
 IMPEX keeps these itself (ADR-0540); the **Jobs** button in the bar shows them all.
 - **Save:** after a job say "save this job as morning setup". Later say or type "morning setup", or press Run in the list.
-- **Later:** "in 20 minutes, close Chrome", "at 5 pm open my email". At most 36 hours ahead. If the PC slept and it is more than half an hour late, it waits in the list for you.
+- **Later:** "in 20 minutes, close Chrome", "at 5 pm open my email". At most 36 hours ahead. If the PC slept and it is more than half an hour late, it waits in the list for you. "Never mind" or "don't send it" drops it; if Dive is not sure which you mean, it asks before it starts.
 - **Tell me when:** "tell me when the download is done". It looks now and then, plays a sound and shows a notification. One thing at a time, for at most 12 hours.
 
 Dive has to stay open and the PC on and unlocked; it keeps the PC awake meanwhile. Closing Dive drops what was set for later; saved jobs stay. Paying still needs your click.

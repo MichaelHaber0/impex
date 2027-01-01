@@ -17,7 +17,7 @@ import { type Aim, answerAt, byAnswers, cutOff, far, found, inLine, inWindow, in
 import { type Asked, answers, boxesIn, byKeys, createSheet, inView, leaves, MOST_NOTCHES } from "./answers.ts";
 import { createChecks } from "./checks.ts";
 import { createGoal, endOf, hasQuestions, manyAnswers, pursues, severalPieces, type So } from "./goal.ts";
-import { asksForSaved, createWatch, LATEST_MS, savesAs, sayWhen, startsLater, tellsWhen } from "./jobs.ts";
+import { asksForSaved, callsOff, createWatch, LATEST_MS, savesAs, sayWhen, startsLater, tellsWhen } from "./jobs.ts";
 import { readOver } from "./over.ts";
 import { createQuiet, givesUp } from "./quiet.ts";
 import { holdsSecret, mayRewrite, rewrite, wantsHuman, type Humanizer, type Where } from "./human.ts";
@@ -381,7 +381,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   }
 
   // ---------- jobs that IMPEX keeps itself (ADR-0540): saved under a name, set for later, and what is waited for on the screen ----------
-  interface Planned { id: number; at: number; words: string; missed?: true; /** The spoken sentence it came from, which may still go on. */ line?: Said | undefined }
+  interface Planned { id: number; at: number; words: string; missed?: true; /** They said something after it that may have meant it: it asks before it starts. */ doubt?: true; /** The spoken sentence it came from, which may still go on. */ line?: Said | undefined }
   let later: Planned[] = [], planId = 0;
   const watch = createWatch(now);
   let heldUntil = 0; // the last spoken sentence was for IMPEX itself: a model that is quicker than that news does nothing for it
@@ -422,14 +422,32 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       say({ t: "note", text: when ? `I start ${when}: ${l.words.slice(0, 120)}. Keep me open until then. "Never mind" drops it.` : `${MOST_LATER} jobs are set already. Drop one first, under Jobs.` });
       return { done: when ? `it is set to start ${when}, and IMPEX tells you then` : "too many jobs are set already, so this one was not" };
     }
-    if (takesBack(text) && !goal.on && !acting && setLast !== undefined && now() - setAt < 2 * 60_000) {
-      unplan(setLast);
-      say({ t: "note", text: "Dropped." });
-      return { done: "what was just set was dropped" };
-    }
+    const off = callOff(text);
+    if (off) return off.rest ? undefined : { done: off.done };
     if (tellsWhen(text, goal.on || acting !== undefined)) { waitFor(text); return { done: "IMPEX will ask you again and again whether it has happened; until then there is nothing to do for it" }; }
     const job = savedJob(text);
     return job ? { run: job.words } : undefined;
+  }
+  /** They take back what was set for later, or what is waited for. What cannot be told for sure is not dropped, but asked about at its time. */
+  function callOff(text: string): { done: string; rest: string } | undefined {
+    interface Kept { words: string; id: number | "watch" }
+    const set: Kept[] = [...later.filter((p) => !p.missed).map((p) => ({ words: `${p.words} ${sayWhen(p.at, now())}`, id: p.id })), ...(watch.words ? [{ words: `${watch.words} watching watch looking telling`, id: "watch" as const }] : [])];
+    const since = said.some((w) => w.at > setAt && !w.over && now() - w.at < 10 * 60_000 && isJob(w.text)); // "never mind" can mean that one
+    const idle = noWork() && !since, recent = now() - setAt < 2 * 60_000 ? set.find((k) => k.id === setLast) : undefined;
+    const c = callsOff(text, set, recent, idle);
+    if (!c) return undefined;
+    const name = (k: Kept) => (k.id === "watch" ? watch.words : later.find((p) => p.id === k.id)?.words ?? "").slice(0, 120);
+    if (c.drop.length) {
+      const names = c.drop.map(name).join("; ");
+      for (const k of c.drop) unplan(k.id);
+      const later_ = /\b(?:at \d|in (?:\d|an?\b|half)|tomorrow|tonight|later)/i.test(c.rest); // a new time in words that are not read: nobody does it now instead
+      say({ t: "note", text: `Dropped: ${names}.${later_ ? ' For another time say it like "at 6 pm, open Mail".' : ""}` });
+      return { done: "what was set was dropped", rest: later_ ? "" : c.rest };
+    }
+    const unsure = c.doubt.flatMap((k) => later.filter((p) => p.id === k.id && !p.doubt));
+    for (const p of unsure) p.doubt = true;
+    if (unsure.length) say({ t: "note", text: `Still set: ${unsure.slice(0, 3).map((p) => `${p.words.slice(0, 60)} (${sayWhen(p.at, now())})`).join("; ")}. After what you just said I ask you before I start it. Drop it under Jobs.` });
+    return { done: "", rest: text };
   }
   function waitFor(text: string): void {
     if (goal.on && goal.words === text.trim()) drop();
@@ -479,6 +497,11 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (next && now() - next.at > LATE_MS) { // the computer slept, or another job took all that time: nobody expects it any more
       next.missed = true;
       say({ t: "note", text: `I could not start this in time: ${next.words.slice(0, 120)}. It is under Jobs; start it there if you still want it.` });
+      tellJobs();
+    } else if (next?.doubt) {
+      next.missed = true;
+      say({ t: "alert", title: "Shall I still do this?", text: next.words.slice(0, 200) });
+      say({ t: "note", text: `I did not start this, because you may have taken it back: ${next.words.slice(0, 120)}. Press Start now under Jobs if you still want it.` });
       tellJobs();
     } else if (next && up && noWork()) return startPlanned(next);
     if (watch.tired) { say({ t: "note", text: `I watched for half a day and it did not happen: ${watch.words.slice(0, 120)}` }); unplan("watch"); }

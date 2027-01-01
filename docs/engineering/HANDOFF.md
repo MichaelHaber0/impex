@@ -18,7 +18,8 @@ Format:
 ```
 ## 2027-01-01: Dive keeps jobs itself: saved jobs, jobs for later, "tell me when" (Claude Code, branch claude/project-thread-9tajca; ADR-0540)
 - Changed: `src/dive/jobs.ts` (new: reads the sentences, paces the looks), `session.ts`, `store.ts`, `actions.ts` (tool `watch`), `prompt.ts`, `words.ts`; the bar (`bar.html`, `bar.css`, `bar.js`: Jobs button, list, sound) and `dive.cjs` (notification, stays awake, keeps what is set over an IMPEX restart); one step in `scripts/dive-steps.ts`. Built on PR 552.
-- Verified: typecheck 0; `dive-session` 199 of 199, the other Dive tests 109 of 109, docs and capability tests 127 of 127; the real window on Linux, 15 Dive steps of 15 (two monitors not checked there). Whole suite and Windows: GitHub, on the pull request.
+- Verified: typecheck 0; `dive-session` 204 of 204, the other Dive tests and the docs budget 117 of 117, docs and capability tests 127 of 127; the real window on Linux, 15 Dive steps of 15 (two monitors not checked there). Whole suite and Windows: GitHub, on the pull request.
+- Review of 0bc6c192 (no: "don't send it" did not take back a job set for later; film times, "as a PDF" and past events read wrongly): cured with tests (`callsOff`; its `bl2.sh` 6 of 6).
 - Not verified / assumed: Google's real model with `watch`, a real hour-long wait, a sleeping PC. Every test uses a pretend model.
 - Open: after a restart of the window jobs for later are lost (ADR-0540, Limits). Ids E-3030 to E-3049 unused.
 
