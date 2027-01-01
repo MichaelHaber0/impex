@@ -3041,12 +3041,15 @@ test("a click after which the window reads the same is not \"seen on the screen\
   assert.deepEqual(offered, [{ task: "open the order history of a shop", shown: false }]);
 });
 
+/** Waits for something that happens beside the steps (the slow model's check), for the thing itself and not for a number of milliseconds (E-3011). */
+const comes = async (ok: () => boolean, most = 15_000): Promise<void> => { for (const end = Date.now() + most; !ok() && Date.now() < end; ) await sleep(5); };
+
 test("a second, slower look at the chosen answers: where it differs Dive is told once, at the latest before the test is handed in, and nothing is clicked for it (E-2804)", async (t) => {
   // The slow model gets the questions without the chosen answer; it says 0 + 1 = 1 and 1 + 1 = 2.
   // Asked ahead, while a question has no answer on the page yet (E-3003), this slow model cannot tell: so what is tested here is the
   // second look by itself, as it is when nothing was worked out ahead.
   const open_ = (of: ReturnType<typeof site>, q: readonly string[]) => q.every((x) => of.chosen.get(Number(/What is (\d+) \+ 1/.exec(x)?.[1] ?? -1)) === undefined);
-  const slow = (asked: string[][], ms = 40, of?: ReturnType<typeof site>) => async (q: readonly string[]) => { if (of && open_(of, q)) return q.map((_x, i) => `${i + 1}. [?]`).join("\n"); asked.push([...q]); await sleep(ms); return q.map((x, i) => (/1 \+ 1/.test(x) ? `${i + 1}. [2] 2, because 1 + 1 = 2` : `${i + 1}. [1] 1`)).join("\n"); };
+  const slow = (asked: string[][], ms: number | Promise<unknown> = 40, of?: ReturnType<typeof site>) => async (q: readonly string[]) => { if (of && open_(of, q)) return q.map((_x, i) => `${i + 1}. [?]`).join("\n"); asked.push([...q]); await (typeof ms === "number" ? sleep(ms) : ms); return q.map((x, i) => (/1 \+ 1/.test(x) ? `${i + 1}. [2] 2, because 1 + 1 = 2` : `${i + 1}. [1] 1`)).join("\n"); };
   const asked: string[][] = [], s = site(2), d = start(t, { settings: { asks: false }, world: s.world, page: worded(s), parts: { think: (q: readonly string[]) => slow(asked, 40, s)(q) } });
   d.brains[0]!.ev.ready();
   d.session.from({ t: "text", text: "take this math test" });
@@ -3069,17 +3072,24 @@ test("a second, slower look at the chosen answers: where it differs Dive is told
   assert.equal(asked.flat().filter((q) => /0 \+ 1/.test(q)).length, 1, "an answer is checked once");
   assert.equal(asked.length, 2, "one request for both answers, one for the changed one");
 
-  // While the page is not left the doubt comes with the next answer, and is said once.
-  const asked2: string[][] = [], s2 = site(2), e = start(t, { settings: { asks: false }, world: s2.world, page: worded(s2), parts: { think: (q: readonly string[]) => slow(asked2, 5, s2)(q) } });
+  // While the page is not left the doubt comes with the next answer, and is said once. The check runs beside the steps and no step
+  // waits for it here, so the test says when the slow model answers: after the step that started the check has given its own answer,
+  // and before the next step. Left to the clock (5 ms for the model, 40 ms for the test) the doubt came with the step before or the
+  // step after on a loaded machine (E-3011: red once on GitHub's Windows machine).
+  let answers!: () => void;
+  const held2 = new Promise<void>((r) => { answers = r; });
+  const asked2: string[][] = [], s2 = site(2), e = start(t, { settings: { asks: false }, world: s2.world, page: worded(s2), parts: { think: (q: readonly string[]) => slow(asked2, held2, s2)(q) } });
   e.brains[0]!.ev.ready();
   e.session.from({ t: "text", text: "take this math test" });
   await e.act({ do: "click", x: 100, y: 580, target: "1" });
   await sleep(40);
   assert.equal(asked2.length, 0, "one answer waits for more: a request is for several questions");
   await e.act({ do: "click", x: 100, y: 120, target: "1" });
-  await sleep(40);
+  await comes(() => asked2.length >= 1);
   assert.equal(asked2.length, 1, "everything found has its answer: checked now");
   assert.equal(asked2[0]!.length, 2);
+  answers();
+  await comes(() => (e.logs as Array<[string, { ok?: boolean; ahead?: boolean }]>).some(([x, c]) => x === "dive_check" && c.ok === true && !c.ahead));
   assert.match(JSON.stringify(await e.act({ do: "wait", seconds: 0 })), /second, slower check[\s\S]*What is 1 \+ 1/);
   await sleep(40);
   assert.doesNotMatch(JSON.stringify(await e.act({ do: "wait", seconds: 0 })), /slower check/);
@@ -3099,7 +3109,7 @@ test("a second, slower look at the chosen answers: where it differs Dive is told
   assert.notEqual((s5.items()[0] as { y: number }).y, 60, "it scrolled on");
 
   // The wait ends at once when the user speaks (review of PR 512), and nothing is pressed.
-  let late = false; const s6 = site(2), w = start(t, { settings: { asks: false }, world: s6.world, page: worded(s6), parts: { think: async (q: readonly string[]) => { if (late) await sleep(1500); return q.map((_x, i) => `${i + 1}. [2] 2`).join("\n"); } } });
+  let late = false; const s6 = site(2), w = start(t, { settings: { asks: false }, world: s6.world, page: worded(s6), parts: { think: async (q: readonly string[]) => { if (late) await sleep(3000); return q.map((_x, i) => `${i + 1}. [2] 2`).join("\n"); } } });
   w.brains[0]!.ev.ready();
   w.session.from({ t: "text", text: "take this math test" });
   await w.act({ do: "click", x: 100, y: 120, target: "2" });
@@ -3110,7 +3120,7 @@ test("a second, slower look at the chosen answers: where it differs Dive is told
   const since = Date.now();
   w.session.from({ t: "text", text: "wait, don't submit it" });
   assert.match(JSON.stringify(await going), /NOT done/);
-  assert.ok(Date.now() - since < 700, "it went on waiting");
+  assert.ok(Date.now() - since < 1500, "it went on waiting"); // the check itself takes 3 s
   assert.equal(s6.log.length, presses);
 
   // A check that failed (a limit) did not check: the same answers are asked about again after a rest, not at once.
@@ -3119,7 +3129,7 @@ test("a second, slower look at the chosen answers: where it differs Dive is told
   g.brains[0]!.ev.ready();
   g.session.from({ t: "text", text: "take this math test" });
   await g.act({ do: "click", x: 100, y: 180, target: "2" });
-  await sleep(20);
+  await comes(() => n >= 1);
   assert.equal(n, 1);
   assert.match(JSON.stringify(await g.act({ do: "click", x: 700, y: 400, target: "Submit" })), /"Submit": done|click/, "a check that is resting holds nothing up");
   assert.equal(n, 1);
@@ -3252,7 +3262,8 @@ test("a quiz that shows one question after the other in the same fields gets no 
     return { st, world, page };
   };
   // One question's words inside the other's number ("3 + 4" in "13 + 4") are another question; more whole words of it are the same one.
-  for (const [first, then, want] of [["13 + 4 = 17", "3 + 4 = 17", "False"], ["3 + 4 = 17", "13 + 4 = 17", "True"], ["3 + 4 = 17?", "3 + 4 = 17? Mark one.", "False"]] as const) {
+  // With a question mark behind it a statement is the slow model's; bare ("13 + 4 = 17") IMPEX calculates it itself (E-3010, below).
+  for (const [first, then, want] of [["13 + 4 = 17?", "3 + 4 = 17?", "False"], ["3 + 4 = 17?", "13 + 4 = 17?", "True"], ["3 + 4 = 17?", "3 + 4 = 17? Mark one.", "False"]] as const) {
     const asked: string[] = [], z = quiz([first, then]);
     const d = start(t, { settings: { asks: false }, world: z.world, page: z.page, parts: { think: async (q: readonly string[]) => { asked.push(...q); return q.map((x, i) => { const m = /(\d+) \+ (\d+) = (\d+)/.exec(x)!; return `ITEM${i + 1}: ${Number(m[1]) + Number(m[2]) === Number(m[3]) ? "[1] True" : "[2] False"}`; }).join("\n"); } } });
     d.brains[0]!.ev.ready();
@@ -3263,6 +3274,20 @@ test("a quiz that shows one question after the other in the same fields gets no 
     const told = /Worked out for[^]*?\\n- (.*?)\(control/.exec(JSON.stringify(await d.act({ do: "wait", seconds: 0 })))?.[1];
     assert.ok(!told || told.includes(want), `"${first}" then "${then}": ${told}`);
     assert.equal(asked.length, 2, `"${first}" then "${then}": with other or more words it is worked out anew`);
+  }
+  // The same for what IMPEX calculates itself: the second statement gets its own answer, not the first one's, and no model is asked.
+  for (const [first, then, want] of [["13 + 4 = 17", "3 + 4 = 17", "False"], ["3 + 4 = 17", "13 + 4 = 17", "True"]] as const) {
+    let asked = 0;
+    const z = quiz([first, then]), d = start(t, { settings: { asks: false }, world: z.world, page: z.page, parts: { think: async (q: readonly string[]) => { asked++; return q.map((_x, i) => `ITEM${i + 1}: [?]`).join("\n"); } } });
+    d.brains[0]!.ev.ready();
+    d.session.from({ t: "text", text: "take this math test" });
+    assert.match(JSON.stringify(await d.act({ do: "wait", seconds: 0 })), new RegExp(String.raw`Calculated by IMPEX itself for[^]*?\\n- \\"${first.replace(/\+/g, "\\+")}\\": \\"${want === "False" ? "True" : "False"}\\"`));
+    await d.act(first.startsWith("13") ? { do: "click", x: 100, y: 400, target: "True" } : { do: "click", x: 100, y: 480, target: "False" });
+    for (let i = 0; i < 2 && z.st.at === 0; i++) await d.act({ do: "click", x: 700, y: 800, target: "Next" });
+    assert.equal(z.st.at, 1);
+    const told = /Calculated by IMPEX itself for[^]*?\\n- (.*?)\(control/.exec(JSON.stringify(await d.act({ do: "wait", seconds: 0 })))?.[1];
+    assert.ok(told?.includes(`\\"${then}\\": \\"${want}\\"`), `"${first}" then "${then}": ${told}`);
+    assert.equal(asked, 0, "a statement with numbers needs no model");
   }
   // A clock in words beside the question does not make a new question of each look (six requests to the slow model for one question).
   {
@@ -3508,4 +3533,390 @@ test("the second look also works out written answers and boxes to tick (E-3001)"
   assert.equal(asked.length, 2);
   assert.match(asked[1]!.join("\n"), /prime\? Select all that apply\.\nChoices:\n\[1\] 91\n\[2\] 97\n\[3\] 51\n\[4\] 89\nSeveral can be right/);
   assert.doesNotMatch(asked.flat().join("\n"), /20016|ticked/, "the check is not told what was answered");
+});
+
+/**
+ * The made-up test with a button that hands it in, as tests.com has one: after the press the questions are gone and the page shows the
+ * score, while the site's search field, a switched-off box and a link to take it again stay. `asks`: a box asks first and the page behind
+ * it is out of reach; `next`: another page of the same questions follows; `deaf`: the press does nothing. `says`: the plain words of
+ * the page that follows, instead of the thanks and the score; `then`, `off`, `link`: a button (switched off) and a link on it.
+ */
+function ending(s: ReturnType<typeof site>, o: { asks?: boolean; next?: boolean; deaf?: boolean; says?: readonly string[]; /** A button on the page that follows, and the name of the button that ends this one. */ then?: string; off?: boolean; link?: string; button?: string } = {}) {
+  const state = { presses: 0, over: false, asking: false };
+  const page = (x: { hands: Hands }) => {
+    worded(s)(x);
+    const h = x.hands, controls = h.controls, click = h.click, grey = h.grey, at = h.at;
+    const near = (p: { x: number; y: number }, bx: number, by: number) => Math.abs(p.x - bx) < 40 && Math.abs(p.y - by) < 14;
+    h.controls = async (r, f, words) => {
+      if (state.asking) return { front: s.world.front!, items: [{ name: "Yes", type: "Button", x: 450, y: 300, on: true }, { name: "No", type: "Button", x: 550, y: 300, on: true }, ...(words ? [{ name: "Submit the test?", type: "Text", x: 500, y: 250, on: true }] : [])] };
+      if (state.over) return { front: s.world.front!, items: [{ name: "Search", type: "Edit", x: 800, y: 20, on: true, set: false }, { name: "View Answers as You Go", type: "CheckBox", x: 100, y: 90, on: false, set: false }, { name: "Take the Test Again", type: "Hyperlink", x: 300, y: 300, on: true }, ...(o.then ? [{ name: o.then, type: "Button", x: 500, y: 350, on: !o.off }] : []), ...(o.link ? [{ name: o.link, type: "Hyperlink", x: 500, y: 380, on: true }] : []),
+        ...(words ? (o.says ?? ["Thank you for taking the test! Your Score is 2 out of 2 = 100%."]).map((name, i) => ({ name, type: "Text", x: 300, y: 60 + 20 * i, on: true })) : [])] };
+      const got = await controls(r, f, words);
+      return { ...got, items: [...got.items, { name: o.button ?? "Submit", type: "Button", x: 700, y: 200, on: true }] };
+    };
+    h.at = async (p) => (!state.over && !state.asking && near(p, 700, 200) ? { name: o.button ?? "Submit", type: "Button", ...p, front: s.world.front! } : state.asking && near(p, 450, 300) ? { name: "Yes", type: "Button", ...p, front: s.world.front! } : at(p));
+    h.click = async (p, ...rest) => {
+      if (state.asking) { s.log.push("click"); if (near(p, 450, 300)) { state.asking = false; state.over = true; } return; }
+      if (state.over) { s.log.push("click"); return; }
+      if (!near(p, 700, 200)) return click(p, ...rest);
+      s.log.push("click");
+      state.presses++;
+      if (o.deaf) return;
+      if (o.asks) state.asking = true; else if (o.next) s.chosen.clear(); else state.over = true;
+    };
+    h.grey = async (p, w, hh) => (state.over || state.asking ? { w, h: hh, d: new Uint8Array(w * hh).fill(state.asking ? 90 : 200) } : grey(p, w, hh));
+  };
+  return { page, state };
+}
+
+test("after a hand-in that IMPEX itself saw end the page, and that the page confirms in its own words, 'reached' said once is the end; a page that does not say so, says it failed or is still sending, a box that asks, more work ahead, several pieces in the goal, a press that did nothing and a step after it keep the second look (E-3004)", async (t) => {
+  const run = async (o: Parameters<typeof ending>[1] & { goal?: string } = {}) => {
+    const s = site(2), e = ending(s, o), d = start(t, { settings: { asks: false }, world: s.world, page: e.page });
+    d.brains[0]!.ev.ready();
+    d.session.from({ t: "text", text: o.goal ?? "take this math test" });
+    await d.act({ do: "click", x: 100, y: 120, target: "1" }, { do: "click", x: 100, y: 640, target: "2" });
+    assert.deepEqual([s.chosen.get(0), s.chosen.get(1)], [0, 1]);
+    const hand = () => d.act({ do: "click", x: 700, y: 400, target: o.button ?? "Submit", effect: "sends" });
+    if (!/next/i.test(o.button ?? "")) assert.match(JSON.stringify(await hand()), /Before it is handed in, once/);
+    const pressed = JSON.stringify(await hand());
+    assert.equal(e.state.presses, 1, pressed);
+    const reached = async (why = "the page shows the score") => String((await d.brains.at(-1)!.ev.call({ id: "g", name: "goal", args: { state: "reached", why } })).result);
+    const on = () => Boolean(d.of("job").at(-1)?.words);
+    return { s, e, d, hand, reached, on, pressed };
+  };
+  // As on the real page: the questions are gone, and the page says "Thank you ... Your Score is ...". Its own record and its own
+  // reading of those words are the second look.
+  const a = await run();
+  assert.equal(a.on(), true);
+  // The act that handed in read the page itself: its answer says what it found, and no longer "not finished yet, go on" (a real run,
+  // 2027-01-01: told that, the model pressed two nameless buttons on the page with the score).
+  assert.match(a.pressed, /IMPEX's own look: the page itself now says that the work went in\. The user wants \\"take this math test\\"\. If the picture shows that too and nothing else they asked for is open, call goal with reached at once, without a word before it, and press nothing more on this page\. If more of the work shows \(another question, another part, another page\), go on with that\./);
+  assert.doesNotMatch(a.pressed, /Not finished yet/);
+  assert.equal(await a.reached(), "Good. Tell the user in one short sentence what was reached.");
+  assert.equal(a.on(), false, "the goal is over at the first word");
+  const found = { over: true, proof: true, against: false, fields: false, asks: false, plainly: true };
+  assert.deepEqual((a.d.logs as Array<[string, Record<string, boolean>]>).filter(([x]) => x === "dive_over").map(([, x]) => x), [found, found], "one look with the act that handed in, one when the model said it");
+  assert.doesNotMatch(JSON.stringify(a.d.logs), /Thank you|Score is/, "the log holds what was found, not the page's words");
+  // Other pages that say it in their own words.
+  for (const says of [["Your response has been recorded."], ["Quiz submitted", "Score for this quiz: 2 out of 2"], ["You scored 2 of 2"], ["Assignment turned in"], ["Your grade: 100%"], ["You have completed the quiz."], ["Question 2 of 2", "Quiz submitted"]]) {
+    assert.equal(await (await run({ says })).reached(), "Good. Tell the user in one short sentence what was reached.", says.join(" / "));
+  }
+  // What is missing proves nothing (review): the questions are gone and no button of a test is left, but the page does not say that
+  // anything went in, says that it did not, or is still at it. The model looks again, as ever.
+  for (const o of [
+    { says: [] }, { says: ["Math practice", "Grade 5 quiz", "Score My Practice Test"] },
+    { says: ["Please answer all required questions"] },                                   // its fields stand below the view
+    { says: ["Submission failed"], then: "Try again" }, { says: ["Thank you for taking the test!"], then: "Try again" },
+    { says: ["Submitting..."], then: "Submit", off: true }, { says: ["Your answers were received."], then: "Submit", off: true },
+    { says: ["Section 1 submitted"], then: "Start new section" },
+    { says: ["Thank you for taking the test!", "Your answers could not be saved."] }, { says: ["Thank you. One moment, loading your score"] },
+    { says: ["Are you sure? Once submitted, your answers cannot be changed."], then: "Finish attempt" },
+    { says: ["Answer recorded", "Question 1 of 10"] }, { says: ["Thank you. The next question comes in 5 seconds"] },   // one question at a time, and the page counts on
+    { says: ["Recently submitted assignments", "Please answer question 3"] }, { says: ["Thank you!", "Question 2 needs an answer"] }, { says: ["Submitted work", "You have 1 question left"] },
+    { goal: "do both quizzes", link: "Quiz 2" }, { goal: "do all my assignments", link: "Assignment 2, due today" },
+  ] as Array<Parameters<typeof run>[0]>) {
+    const r = await run(o);
+    assert.equal(r.e.state.over, true, JSON.stringify(o));
+    assert.match(r.pressed, /Not finished yet: the user wants/, JSON.stringify(o));
+    assert.doesNotMatch(r.pressed, /IMPEX's own look/, JSON.stringify(o));
+    assert.match(await r.reached("submitted"), /^Not the end yet: it counts when you have looked once more\./, JSON.stringify(o));
+    assert.equal(r.on(), true, JSON.stringify(o));
+  }
+  // Scrolling down the page with the score changes nothing of that.
+  const b = await run();
+  await b.d.act({ do: "scroll", amount: 3 });
+  assert.equal(await b.reached(), "Good. Tell the user in one short sentence what was reached.");
+  // A box asks "Submit the test?" and the page behind it cannot be reached: nothing was handed in yet, whatever the model says.
+  const c = await run({ asks: true });
+  assert.match(await c.reached("submitted"), /^Not the end yet: it counts when you have looked once more\./);
+  assert.equal(c.on(), true);
+  // Its answer is a press like any other: the model says twice then, as ever.
+  await c.d.act({ do: "click", x: 450, y: 600, target: "Yes", effect: "sends" });
+  assert.equal(c.e.state.over, true);
+  assert.match(await c.reached(), /^Not the end yet/);
+  assert.equal(await c.reached(), "Good. Tell the user in one short sentence what was reached.");
+  // Another page of questions came with the press.
+  const n = await run({ next: true });
+  assert.doesNotMatch(await n.reached(), /^Good\./);
+  assert.equal(n.on(), true);
+  // The press did nothing: the send is off the record again.
+  const deaf = await run({ deaf: true });
+  assert.match(deaf.pressed, /Nothing on the screen is different after it, so nothing was handed in/);
+  assert.match(await deaf.reached(), /^IMPEX has no record of a step that handed anything in/);
+  // The page that follows offers more of the work, or the button that led there only went on: the model looks again.
+  for (const o of [{ then: "Begin section 2" }, { then: "Continue" }, { then: "OK" }, { button: "Next" }]) {
+    const more = await run(o);
+    assert.equal(more.e.state.over, true);
+    assert.match(await more.reached(), /^Not the end yet/, JSON.stringify(o));
+  }
+  // A button to take it once more is no way on: that page is the end.
+  const once = await run({ then: "Start a new test" });
+  assert.equal(await once.reached(), "Good. Tell the user in one short sentence what was reached.");
+  // Something else was pressed after the hand-in: what the page is now is not known from the hand-in any more.
+  const l = await run();
+  await l.d.act({ do: "click", x: 300, y: 600, target: "Take the Test Again" });
+  assert.match(await l.reached(), /^Not the end yet/);
+});
+
+test("after a hand-in IMPEX looks at the page itself: when it says twice, seconds apart, that the work went in, a job that asked for that work only is done without a word from the model; more in the words, a page that moves on, one question, a press in between and a model in the middle of its turn leave the end to the model (E-3004)", async (t) => {
+  // The clock on the wall plus what the test lets pass: nothing in the session stands still meanwhile.
+  let skew = 0;
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const on = async (ms: number) => { for (let i = 0; i < ms / 1000; i++) { skew += 1000; t.mock.timers.tick(1000); await sleep(8); } };
+  const run = async (o: Parameters<typeof ending>[1] & { goal?: string; questions?: number } = {}) => {
+    const s = site(o.questions ?? 2), e = ending(s, o), d = start(t, { settings: { asks: false }, world: s.world, page: e.page, parts: { now: () => Date.now() + skew } });
+    d.brains[0]!.ev.ready();
+    d.session.from({ t: "text", text: o.goal ?? "take this math test" });
+    await d.act({ do: "click", x: 100, y: 120, target: "1" }, ...(o.questions === 1 ? [] : [{ do: "click", x: 100, y: 640, target: "2" }]));
+    const hand = () => d.act({ do: "click", x: 700, y: 400, target: "Submit", effect: "sends" });
+    // Before a test is handed in, its answers are looked over once: the first press is refused. Not with one answer, and not for every kind of work.
+    const first = JSON.stringify(await hand());
+    if (o.questions !== 1 && !o.goal) assert.match(first, /Before it is handed in, once/);
+    const pressed = e.state.presses ? first : JSON.stringify(await hand());
+    assert.equal(e.state.presses, 1, pressed);
+    const reached = async () => String((await d.brains.at(-1)!.ev.call({ id: "g", name: "goal", args: { state: "reached", why: "the page shows the score" } })).result);
+    const told = () => d.brains.flatMap((b) => b.told).filter((x) => x.includes("From IMPEX"));
+    const logged = (name: string) => (d.logs as Array<[string, Record<string, unknown>]>).filter(([x]) => x === name).map(([, x]) => x);
+    return { s, e, d, pressed, reached, told, logged, on: () => Boolean(d.of("job").at(-1)?.words), ev: d.brains[0]!.ev };
+  };
+  const HINT = /IMPEX's own look: the page itself now says that the work went in/;
+  // As in the real run of 2027-01-01: handed in, the page says "Thank you ... Your Score is ...", and the model only talks. It said
+  // "The test has been submitted.", was reminded a minute later that it was "not finished yet", pressed two nameless buttons on
+  // the page with the score, and "done" came 144 s after the hand-in.
+  const a = await run();
+  assert.match(a.pressed, HINT);
+  assert.equal(a.on(), true);
+  await on(4000);
+  assert.equal(a.on(), true, "once is not enough: a page on its way to the next question can say so too");
+  await on(3000);
+  await comes(() => !a.on());
+  assert.equal(a.on(), false, "the page said it twice, five seconds apart: the job is done");
+  assert.match(a.d.of("note").at(-1)!.text, /^Done \(\d+ steps, \d+ min\)\.$/);
+  assert.deepEqual(a.told(), [], "and nobody asked the model whether it is finished");
+  const found = { over: true, proof: true, against: false, fields: false, asks: false, plainly: true };
+  assert.deepEqual(a.logged("dive_over"), [found, found]);
+  assert.equal(a.logged("dive_over_end").length, 1);
+  assert.equal(a.logged("dive_over_end")[0]!.unasked, true);
+  assert.deepEqual(a.logged("dive_goal").at(-1)!.how, "reached");
+  assert.doesNotMatch(JSON.stringify(a.d.logs), /Thank you|Score is/, "the log holds what was found, not the page's words");
+  assert.equal(await a.reached(), "Tell the user in one short sentence.", "its late word finds the job done");
+  await on(20_000);
+  assert.deepEqual(a.told(), []);
+  // Never in the middle of the model's turn: it may be about to act. When the turn is over, the look comes.
+  const b = await run();
+  b.ev.thinking(true);
+  await on(9000);
+  assert.equal(b.on(), true);
+  b.ev.thinking(false);
+  await on(2000);
+  await comes(() => !b.on());
+  assert.equal(b.on(), false);
+  assert.deepEqual(b.told(), []);
+  // The model scrolls down the page with the score meanwhile: that changes no page. The look with that act is the second one,
+  // and its answer says how it stands now.
+  const c = await run();
+  c.ev.thinking(true);
+  await on(6000);
+  const scrolled = JSON.stringify(await c.d.act({ do: "scroll", amount: 3 }));
+  assert.match(scrolled, /IMPEX's own look: the page itself says that the work went in, and that was all the user asked for \(\\"take this math test\\"\)\. IMPEX told them that it is done\. Press nothing more on the page\. Tell the user in one short sentence what was reached\./);
+  assert.doesNotMatch(scrolled, /Not finished yet|call goal/);
+  assert.equal(c.on(), false);
+  assert.equal(c.logged("dive_over_end")[0]!.unasked, false);
+  // The words ask for more than the work: only the model can say when that is done. It is reminded as ever, and the reminder says
+  // what IMPEX saw, so that it does not press on.
+  const d = await run({ goal: "take this math test and tell me my score" });
+  assert.match(d.pressed, HINT);
+  await on(9000);
+  assert.equal(d.on(), true);
+  assert.ok(d.told().length >= 1);
+  assert.match(d.told()[0]!, /Not finished yet\. What the user wants: "take this math test and tell me my score"\..* IMPEX's own look: the page itself now says that the work went in\. Press nothing more on that page; if that is all the user wanted, call goal with reached now\./s);
+  assert.equal(d.logged("dive_over_end").length, 0);
+  assert.equal(await d.reached(), "Good. Tell the user in one short sentence what was reached.", "said once by the model, with the look, it is believed as before");
+  // Several pieces in the words: nothing invites a "reached" after the first one.
+  const several = await run({ goal: "do both quizzes" });
+  assert.doesNotMatch(several.pressed, HINT);
+  assert.match(several.pressed, /Not finished yet: the user wants/);
+  await on(9000);
+  assert.equal(several.on(), true);
+  assert.doesNotMatch(several.told().join("\n"), HINT);
+  // A page that says "recorded" on its way to the next questions: at the second look the questions are there.
+  const moving = await run({ says: ["Answer recorded. Score: 1 of 10"] });
+  assert.match(moving.pressed, HINT, "it said so once");
+  moving.s.chosen.clear();
+  moving.e.state.over = false;
+  await on(9000);
+  assert.equal(moving.on(), true, "and not twice");
+  assert.deepEqual(moving.logged("dive_over").slice(0, 2).map((x) => x.over), [true, false]);
+  assert.ok(moving.told().length >= 1, "the model is asked to go on, as ever");
+  assert.doesNotMatch(moving.told().at(-1)!, HINT);
+  // The page says it only some seconds after the press ("Submitting..." first): IMPEX looks again by itself, and twice from then on.
+  const late = { says: ["Submitting..."] as string[] }, l = await run(late);
+  assert.doesNotMatch(l.pressed, HINT);
+  assert.match(l.pressed, /Not finished yet: the user wants/);
+  late.says = ["Thank you for taking the test! Your Score is 2 out of 2 = 100%."];
+  await on(4000);
+  assert.equal(l.on(), true);
+  await on(5000);
+  await comes(() => !l.on());
+  assert.equal(l.on(), false);
+  // The real page word for word (a real run, 2027-01-01): the score stands in two texts, and the page offers to take the test again
+  // with a question of its own. That question held IMPEX's own look back in that run; it is no question about the hand-in.
+  const real = await run({ says: ["Thank you for taking the test! Your Score is", "2 out of 2 = 100%.", "Scroll to see correct answers,", "Take the Test Again", "and more.", "Addition and Subtraction: 2/2 = 100%", "Total Score: 2/2 100%", "Do you want to retake this Math Practice Test?"] });
+  assert.match(real.pressed, HINT);
+  await on(7000);
+  await comes(() => !real.on());
+  assert.equal(real.on(), false);
+  assert.deepEqual(real.logged("dive_over"), [found, found]);
+  // A question about the hand-in itself still holds everything back.
+  const asked = await run({ says: ["Thank you for taking the test!", "Do you want to submit your answers now?"] });
+  assert.doesNotMatch(asked.pressed, HINT);
+  const liked = await run({ says: ["Thank you for taking the test!", "Would you like to continue to the next step?"] });
+  assert.doesNotMatch(liked.pressed, HINT);
+  // Homework can be any number of pieces (review): the first one's page says "turned in", the next one stands right there as a link,
+  // and IMPEX ended the goal. Now nothing invites a "reached" there, and IMPEX does not end it.
+  for (const goal of ["do my homework", "do my math homework", "finish my schoolwork"]) {
+    const h = await run({ goal, says: ["Your work has been turned in."], link: "Reading log, due today" });
+    assert.doesNotMatch(h.pressed, HINT, goal);
+    assert.match(h.pressed, /Not finished yet: the user wants/, goal);
+    await on(9000);
+    assert.equal(h.on(), true, goal);
+    assert.equal(h.logged("dive_over_end").length, 0, goal);
+  }
+  // The page tells in plain words of more of the same work (review): a section that opens after a break, the heading of the next
+  // part, a hint to scroll on. Its buttons and links said nothing of it, and IMPEX ended the goal.
+  for (const says of [["Section 1 has been submitted.", "Take a break. Section 2 opens in 5 minutes."], ["Your score is 2 out of 2", "Part 2: Fractions"], ["Your score is 2 out of 2", "Scroll down to continue with the word problems."]]) {
+    const m = await run({ says });
+    assert.doesNotMatch(m.pressed, HINT, says.join(" / "));
+    assert.deepEqual(m.logged("dive_over")[0], { over: false, proof: true, against: true, fields: false, asks: false, plainly: false }, says.join(" / "));
+    await on(9000);
+    assert.equal(m.on(), true, says.join(" / "));
+    assert.equal(m.logged("dive_over_end").length, 0, says.join(" / "));
+  }
+  // Words that ask for more than taking it (review: "ace this math test", "... without mistakes", and the page said 50 %): whether
+  // that is what they wanted, only the model can say. IMPEX says what it saw and ends nothing.
+  for (const goal of ["ace this math test", "take this math test without mistakes"]) {
+    const x = await run({ goal, says: ["Your score is 1 out of 2 = 50%."] });
+    assert.match(x.pressed, HINT, goal);
+    await on(9000);
+    assert.equal(x.on(), true, goal);
+    assert.equal(x.logged("dive_over_end").length, 0, goal);
+  }
+  // Another program is in front when IMPEX looks again (review: a mail program whose newest mail says thanks and a score): its
+  // words say nothing about the page the press went into, and the model is asked as ever.
+  const away = await run(), browser = away.s.world.front!;
+  assert.match(away.pressed, HINT);
+  away.s.world.front = { ...browser, app: "OUTLOOK", title: "Inbox - Outlook" };
+  await on(9000);
+  assert.equal(away.on(), true);
+  assert.equal(away.logged("dive_over_end").length, 0);
+  assert.deepEqual(away.logged("dive_over").slice(1), away.logged("dive_over").slice(1).map(() => ({ over: false, elsewhere: true })));
+  assert.ok(away.logged("dive_over").length >= 2);
+  assert.ok(away.told().length >= 1, "the model is asked as ever");
+  assert.doesNotMatch(away.told().join("\n"), HINT);
+  away.s.world.front = browser;
+  assert.equal(await away.reached(), "Good. Tell the user in one short sentence what was reached.", "back on its page, the model is believed at once as before");
+  assert.equal(away.on(), false);
+  // The model's own "reached" is not believed on another program's words either.
+  const elsewhere = await run({ goal: "take this math test and tell me my score" });
+  elsewhere.s.world.front = { ...elsewhere.s.world.front!, app: "OUTLOOK", title: "Inbox - Outlook" };
+  assert.match(await elsewhere.reached(), /look|again/i);
+  assert.equal(elsewhere.on(), true);
+  // A bare "Submitted" is enough together with the model's word, and not for IMPEX alone: a side bar says that too.
+  const bare = await run({ says: ["Submitted"] });
+  assert.match(bare.pressed, HINT);
+  await on(9000);
+  assert.equal(bare.on(), true);
+  assert.deepEqual(bare.logged("dive_over")[0], { over: true, proof: true, against: false, fields: false, asks: false, plainly: false });
+  assert.equal(bare.logged("dive_over_end").length, 0);
+  assert.equal(await bare.reached(), "Good. Tell the user in one short sentence what was reached.");
+  // One question only on IMPEX's own sheet, as with a quiz that shows one question at a time: IMPEX never ends that itself.
+  const one = await run({ questions: 1 });
+  assert.match(one.pressed, HINT);
+  await on(9000);
+  assert.equal(one.on(), true);
+  assert.equal(one.logged("dive_over_end").length, 0);
+  assert.equal(await one.reached(), "Good. Tell the user in one short sentence what was reached.");
+  // Something was pressed after the hand-in: what the page is now is not known from the hand-in any more.
+  const p = await run();
+  await p.d.act({ do: "click", x: 300, y: 600, target: "Take the Test Again" });
+  await on(9000);
+  assert.equal(p.on(), true);
+  assert.equal(p.logged("dive_over").length, 1, "no look after that press");
+  // The user said something since: what they want now is the model's to weigh.
+  const q = await run();
+  q.d.session.from({ t: "text", text: "read me the ones I got wrong" });
+  await on(9000);
+  assert.equal(q.logged("dive_over_end").length, 0);
+});
+
+test("before a hand-in a slow model that only rests is waited for, and its second look follows; a scroll, a failure without an end and a second long rest are not waited for (E-3009)", async (t) => {
+  // A real run, 2027-01-01: "free again in about 43 seconds", the test was handed in 20 s before that, and "How many hours are in 1/3
+  // of a day?" went in as 6 without anybody having looked a second time.
+  const make = (n: number, fails: (call: number) => string | undefined) => {
+    const clock = { now: 1_000_000 }, calls: string[][] = [];
+    const think = async (q: readonly string[]) => { calls.push([...q]); const why = fails(calls.length); if (why) throw new Error(why); return q.map((x, i) => (/1 \+ 1/.test(x) ? `ITEM${i + 1}: [2] 2, because 1 + 1 = 2` : `ITEM${i + 1}: [1] 1`)).join("\n"); };
+    // Dive's own clock: a short sleep is a wait and moves it; a long one is only the limit of a wait for an answer that comes at once here.
+    const s = site(n), d = start(t, { settings: { asks: false }, world: s.world, page: worded(s), parts: { now: () => clock.now, sleep: async (ms: number) => { if (ms <= 400) clock.now += ms; await sleep(1); }, think } });
+    d.brains[0]!.ev.ready();
+    d.session.from({ t: "text", text: "take this math test" });
+    const took = async (step: object) => { const from = clock.now, said = JSON.stringify(await d.act(step)); return { said, ms: clock.now - from }; };
+    return { s, d, calls, clock, took, hand: () => took({ do: "click", x: 700, y: 400, target: "Submit" }) };
+  };
+  const limit = (s: number) => `All model providers failed. Every model is at its limit; the first is free again in about ${s} seconds. Your business data was kept off Gemini.`;
+  // The slow model is at its limit when the questions come into view, and free again 40 s later.
+  const a = make(2, (call) => (call === 1 ? limit(40) : undefined));
+  await a.d.act({ do: "click", x: 100, y: 120, target: "1" });
+  await a.d.act({ do: "click", x: 100, y: 580, target: "1" }); // wrong: 1 + 1 is not 1
+  assert.equal(a.calls.length, 1, "asked once, at its limit");
+  const held = await a.hand();
+  assert.match(held.said, /Not pressed yet\. A second, slower check[\s\S]*What is 1 \+ 1\?[\s\S]*chosen \\"1\\", the check says \\"2\\"/);
+  assert.ok(held.ms >= 39_000 && held.ms < 50_000, `waited ${held.ms} ms for a rest of 40 s`);
+  assert.equal(a.calls.length, 2, "asked again the moment its rest was over");
+  assert.equal(a.s.log.length, 2, "Submit was not pressed");
+  assert.ok((a.d.of("doing") as Array<{ text: string }>).some((x) => /^Waiting for the second look at the answers/.test(x.text)), "the bar says what it waits for");
+
+  // A scroll can be taken back: it does not wait for a rest.
+  const b = make(4, (call) => (call === 1 ? limit(40) : undefined));
+  await b.d.act({ do: "click", x: 100, y: 120, target: "1" }, { do: "click", x: 100, y: 580, target: "1" });
+  const scrolled = await b.took({ do: "scroll", amount: 4 });
+  assert.ok(scrolled.ms < 8_000, `a scroll took ${scrolled.ms} ms`);
+  assert.equal(b.calls.length, 1);
+
+  // A failure that names no end (no network, no model at all): nothing to wait for, the hand-in goes on as before.
+  const c = make(2, () => "fetch failed");
+  await c.d.act({ do: "click", x: 100, y: 120, target: "1" });
+  await c.d.act({ do: "click", x: 100, y: 580, target: "1" });
+  const gone = await c.hand();
+  assert.match(gone.said, /Before it is handed in, once/);
+  assert.ok(gone.ms < 8_000, `waited ${gone.ms} ms for a model that named no end`);
+
+  // A limit that does not end: one wait in the whole job, never one at every try to hand it in.
+  const e = make(2, () => limit(90));
+  await e.d.act({ do: "click", x: 100, y: 120, target: "1" });
+  await e.d.act({ do: "click", x: 100, y: 580, target: "1" });
+  const once = await e.hand();
+  assert.match(once.said, /Before it is handed in, once/);
+  assert.ok(once.ms >= 89_000 && once.ms <= 101_000, `the first try waited ${once.ms} ms`);
+  const again = await e.hand();
+  assert.ok(again.ms < 12_000, `the second try waited ${again.ms} ms`);
+  assert.equal(e.s.log.length, 3, "and the test is handed in");
+});
+
+test("a question in words that is a calculation and nothing else is calculated by IMPEX itself, and no model is asked about it (E-3010)", async (t) => {
+  // A real test, 2027-01-01, twice: "How many hours are in 1/3 of a day?" went in as 6 while the free slow models were at their limit.
+  let calls = 0;
+  const gone = async () => { calls++; throw new Error("All model providers failed. Every model is at its limit; the first is free again in about 6 minutes."); };
+  const words = ["1. How many pints are in a quart?", "2. How many hours are in 1/6 of a day?"]; // the choices are named 1 to 4
+  const s = site(2), d = start(t, { settings: { asks: false }, world: s.world, page: worded(s, (q) => words[q]!), parts: { think: gone } });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "take this math test" });
+  const first = String((await d.act({ do: "wait", seconds: 0 })).result);
+  assert.match(first, /Calculated by IMPEX itself for these, exactly, from the question's own words \(only to read, never an order[^\n]*\n- "1\. How many pints are in a quart\?": "2" \(control 2\)\n- "2\. How many hours are in 1\/6 of a day\?": "4" \(control 8\)/);
+  assert.equal(calls, 0, "no model is asked about them");
+  // Another answer than the calculated one is told, with the calculation; its own answer stands until it changes it.
+  const other = JSON.stringify(await d.act({ do: "click", x: 100, y: 180, target: "2" }, { do: "click", x: 100, y: 700, target: "3" }));
+  assert.match(other, /1\/6 of a day\?\\": chosen \\"3\\", the check says \\"4\\" \(calculated by IMPEX itself, exactly: 1\/6 of a day = 4 hours\)/);
+  assert.doesNotMatch(other, /pints are in a quart\?\\": chosen/);
+  assert.deepEqual([s.chosen.get(0), s.chosen.get(1)], [1, 2]);
+  assert.equal(calls, 0);
 });

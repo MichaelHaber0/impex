@@ -50,3 +50,17 @@ The times are those of four keyless models from one address, not the server's: t
 ## Not measured
 The server's own models; a real phone; a voice note or a call heard by a person; pictures with a model that sees (the keyless one failed
 every time); more than one run of each new person.
+
+## 2027-01-01: after the repairs of E-2976, E-2979 and E-3021 (PR 547)
+Same world, same four keyless models, `--trace`; one run each, a sample and no rate.
+| Code | People | Checks | What the misses were |
+|-|-|-|-|
+| the repairs of E-2976 and E-2979, before E-3021 | gus | 22 of 23 | E-3021: the note went, IMPEX's answer to "remember that" stayed in the stored chat. Found here, replayed offline (the same on main 3780dda), fixed |
+| 4101f2e | gus, hana, sofia, max | 91 of 93 | hana's "forget everything", twice: both models answered 502, IMPEX said that it kept the message (the run does not wait for the second try). gus: every check |
+| 4101f2e, then with the last wording of the note for the model | eve, twice | 14 of 16 each | the photo itself, twice: the one keyless model that sees answered 502 again, so nobody read the receipt |
+
+What eve got now: the photo was kept with a sentence about pictures (4 s); her question about it was answered after 31 s ("I couldn't look at the photo
+yet ... tell me the total in words"), and the logo she asked for next came after 6 s as a question back and, in the second run, after 24 s as a
+picture. On 2026-12-31 the two texts after the photo waited more than 200 s. In one answer a model still added that it has not seen the photo,
+although the note tells it to say nothing of it there.
+Not seen live: a photo read late (no keyless model read one), and the new question after "forget all of that" (the models saved one note, so none stayed).
