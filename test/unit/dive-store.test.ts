@@ -47,3 +47,12 @@ test("it types like a person unless the user wants it quick, and both helpers kn
   assert.equal(createDiveStore(dir).settings().typing, "slow");
   for (const f of ["src/dive/windows/Hands.cs", "src/dive/mac/Hands.swift"]) assert.match(fs.readFileSync(f, "utf8"), /"typing"\) == "slow"/, f);
 });
+
+test("the setting for a 10th grader's voice is gone: a choice saved earlier is dropped and costs no other setting (owner, 2027-01-01)", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-dive-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, "dive.json"), JSON.stringify({ settings: { human: true, humanStyle: "student", typing: "slow" } }));
+  const store = createDiveStore(dir), s = store.change({ memory: false });
+  assert.deepEqual([s.human, s.typing, s.memory, "humanStyle" in s], [true, "slow", false, false]);
+  assert.doesNotMatch(fs.readFileSync(path.join(dir, "dive.json"), "utf8"), /humanStyle/);
+});
