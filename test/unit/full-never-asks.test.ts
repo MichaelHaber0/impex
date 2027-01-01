@@ -5,6 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { z } from "zod";
 import { checkTool } from "../../src/governor.ts";
+import { forPowerShell } from "../../src/shell/for-powershell.ts";
 import type { PcExec } from "../../src/tools/builtin/pc.ts";
 import type { Tool } from "../../src/tools/registry.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
@@ -21,7 +22,8 @@ test("full access: the connection check from the screenshot runs after outside t
   const asked: string[] = [];
   const r = await t.app.orchestrator.handle(t.app.orchestrator.createSession(), "check the aws connection", { approve: async (req) => (asked.push(req.tool), false) });
   assert.deepEqual(asked, []);
-  assert.deepEqual(ran, [BOTO]);
+  // On Windows the line goes as the PowerShell it means (ADR-0525): 5.1 knows no "||".
+  assert.deepEqual(ran, [process.platform === "win32" ? forPowerShell(BOTO).script : BOTO]);
   assert.equal(r.steps[1]?.denied, undefined);
   assert.equal(t.app.recentTasks(1)[0]?.tainted, true);
 });
