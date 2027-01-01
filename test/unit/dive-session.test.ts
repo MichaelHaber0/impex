@@ -3339,6 +3339,24 @@ test("where a test's page ends, the button that hands it in is named with its nu
   assert.doesNotMatch(quiet, /Score My/);
 });
 
+test("a test opened below its top: a 'reached' at its end still sends Dive to the top, where the questions it never saw stand (E-3002, review)", async (t) => {
+  for (const from of [0, 230]) {
+    const s = site(3), d = start(t, { settings: { asks: false }, world: s.world, page: worded(s) });
+    s.push(from); // 230: question 1 stands above the window when Dive begins
+    d.brains[0]!.ev.ready();
+    d.session.from({ t: "text", text: "take this math test" });
+    for (let i = 0; i < 14; i++) {
+      const open = s.items().filter((x) => "q" in x && x.y > 50 && x.y < 480 && !s.chosen.has((x as { q: number }).q)) as unknown as Array<{ q: number; name: string; y: number }>;
+      const one = open.find((x) => x.name === String(Math.min(4, x.q + 1)));
+      await d.act(one ? { do: "click", x: 100, y: one.y * 2, target: one.name } : { do: "scroll", amount: 4 });
+    }
+    const said = String((await d.brains[0]!.ev.call({ id: "g", name: "goal", args: { state: "reached", why: "done" } })).result);
+    assert.equal(s.chosen.has(0), !from, "question 1 is answered only where it was seen");
+    if (from) assert.match(said, /probably not the end\. Go back to the top of the page and down again in small steps/);
+    else assert.match(said, /Every question IMPEX saw on the way down has its answer \(3 of 3\), and the page ended there: do not go through them again\./);
+  }
+});
+
 test("a word in the middle of a test says where the test stands, and a slow model at its limit is left alone as long as it says (E-3006)", async (t) => {
   let now = 1_000_000, n = 0;
   t.mock.timers.enable({ apis: ["setInterval"] });

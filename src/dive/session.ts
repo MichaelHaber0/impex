@@ -274,7 +274,9 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       return `Not yet: ${n === 1 ? "one part" : `${n} parts`} of the page went by with questions that had no answer. Go back to the top and down in small steps (scroll, amount 4), and answer in each part what has no answer yet. Then call goal with reached again.`;
     },
     sent: () => deeds.list.filter((k) => k === "send").length,
-    seenAll: () => (asksForAnswers() && atEnd && sheet.found > 0 && !sheet.open().length && !skipped ? `Every question IMPEX saw on the way down has its answer (${sheet.answered} of ${sheet.found}), and the page ended there: do not go through them again.${onwardNow.length ? ` In view when last looked: ${onwardNow.join(", ")}.` : ""}` : undefined),
+    // Not where the first question seen in this job carries a number above 1: the page was opened below its top, and what stands
+    // above was never seen, so "from the top again" is right there (review). Questions without numbers cannot be told so.
+    seenAll: () => (asksForAnswers() && atEnd && Number(/^\s*(?:question\s*)?(\d{1,3})\s*[.):]/i.exec([...answersSo][0]?.asked ?? "")?.[1] ?? 1) <= 1 && sheet.found > 0 && !sheet.open().length && !skipped ? `Every question IMPEX saw on the way down has its answer (${sheet.answered} of ${sheet.found}), and the page ended there: do not go through them again.${onwardNow.length ? ` In view when last looked: ${onwardNow.join(", ")}.` : ""}` : undefined),
     ended(how, why, o) {
       tellJob();
       if (!o.small) quiet.open();
