@@ -13,6 +13,8 @@ const { barAt, covers, isFileIn, movedTo, shortcutIn, writeCode } = require("./p
 const FONT = path.join(__dirname, "..", "..", "..", "http", "web", "font.woff2");
 /** Windows can leave a window out of a picture since build 19041; before that it would paint the whole pane black. */
 const LEAVES_OUT = process.platform !== "win32" || Number(os.release().split(".")[2]) >= 19041;
+/** What Dive's own pages may have: the microphone ("media") and the film of the screen. */
+const SEES = ["media", "display-capture"];
 const MAC = process.platform === "darwin", SYSTEM = MAC ? "macOS" : "Windows"; // on a Mac: ADR-0463
 const MIC_SETTINGS = { win32: "ms-settings:privacy-microphone", darwin: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone" };
 /** The switches a Mac wants before anything sees the screen or uses the mouse. */
@@ -42,8 +44,9 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
   function partition() {
     const own = session.fromPartition("impex-dive"); // in memory only
     const ours = (url) => isFileIn(__dirname, url);
-    own.setPermissionRequestHandler((wc, perm, ok) => ok(ours(wc.getURL()) && perm === "media"));
-    own.setPermissionCheckHandler((wc, perm) => ours(wc?.getURL()) && perm === "media");
+    // The film of the screen is asked for as "media" by Electron 33 and as "display-capture" by the 45 that every download carries (E-2985).
+    own.setPermissionRequestHandler((wc, perm, ok) => ok(ours(wc.getURL()) && SEES.includes(perm)));
+    own.setPermissionCheckHandler((wc, perm) => ours(wc?.getURL()) && SEES.includes(perm));
     own.webRequest.onBeforeRequest((d, go) => go({ cancel: !(ours(d.url) || isFileIn(FONT, d.url) || /^(?:blob|data|devtools):/.test(d.url)) })); // these pages have no business on the net
     return own;
   }

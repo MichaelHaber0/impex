@@ -8,6 +8,7 @@
     "node": ">=24"
   },
   "scripts": {
+    "postinstall": "node -e \"try{require.resolve('electron/install.js')}catch{process.exit(0)};require('electron/install.js')\"",
     "start": "node src/cli/index.ts",
     "agent": "node src/cli/agent.ts",
     "engineering": "node src/cli/engineering.ts",
@@ -74,7 +75,7 @@
   },
   "devDependencies": {
     "@types/node": "^24.19.2",
-    "electron": "^33.4.11",
+    "electron": "45.8.2",
     "typescript": "^7.0.2"
   }
 }

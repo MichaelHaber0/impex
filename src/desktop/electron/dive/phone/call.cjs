@@ -39,8 +39,9 @@ function createCall({ how, link, offer, on, page = APPLE }) {
   });
   const wc = w.webContents;
   const dark = session.fromPartition(`impex-film-${began}`), isFilm = (url) => isFileIn(__dirname, url);
-  // The film of the screen asks without a kind; "video" and "audio" are the real camera and microphone, which nobody here gets.
-  dark.setPermissionRequestHandler((from, perm, ok, d) => ok(perm === "media" && d.isMainFrame && !d.mediaTypes?.length && isFilm(from.getURL())));
+  // The film of the screen asks as "media" without a kind (Electron 33) or as "display-capture" (Electron 45, E-2985); "media" with "video" or
+  // "audio" is the real camera and microphone, which nobody here gets.
+  dark.setPermissionRequestHandler((from, perm, ok, d) => ok((perm === "display-capture" || (perm === "media" && !d.mediaTypes?.length)) && d.isMainFrame && isFilm(from.getURL())));
   dark.webRequest.onBeforeRequest((d, go) => go({ cancel: !(isFileIn(__dirname, d.url) || /^(?:blob|data|devtools):/.test(d.url)) }));
   const film = new BrowserWindow({
     show: false, width: 200, height: 200, skipTaskbar: true, focusable: false, title: "IMPEX on your iPhone",
