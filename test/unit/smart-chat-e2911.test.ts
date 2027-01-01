@@ -10,6 +10,7 @@ import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { createMemoryStore } from "../../src/memory/store.ts";
 import { createPreferenceLearner, readPreferences, unitBreach, unitNudge } from "../../src/memory/learn.ts";
+import { memoryTools } from "../../src/memory/tools.ts";
 import { Accounts } from "../../src/public/accounts.ts";
 import { hashPasswordSync } from "../../src/public/passwords.ts";
 import { TenantStore } from "../../src/public/tenant-store.ts";
@@ -297,6 +298,79 @@ test("E-2911 end to end: a unit asked for in one conversation is held there, and
   const other = await t.app.orchestrator.handle(t.app.orchestrator.createSession(), "What's the boiling point of methanol?");
   assert.equal(other.text, "Methanol boils at 148 °F."); // no standing wish came of it
   assert.equal(t.gemini.calls.length, 3);
+});
+
+const REWORDED = "Michael wants temperatures in Celsius only, never Fahrenheit. Convert any Fahrenheit value to Celsius and show only Celsius.";
+const notesOf = (t: { dataDir: string }) => (JSON.parse(fs.readFileSync(path.join(t.dataDir, "memory.json"), "utf8")) as { items: { id: string; text: string; dim?: string; value?: string; source?: string; supersededBy?: string }[] }).items;
+
+test("E-2916 a wish IMPEX read from his own words is not the model's to reword: what it writes is a note of its own", async () => {
+  const { memory, learner } = rig();
+  const answer = "Paper autoignites at about 233 °C (451 °F).", asked = "At what temperature does paper catch fire?";
+  learner.hear("s", "From now on always give me temperatures in Celsius only, never Fahrenheit.");
+  const wish = memory.current()[0]!;
+  assert.equal(wish.dim, "units");
+  const remember = memoryTools(memory).find((tool) => tool.name === "remember")!;
+  const ctx = { now: () => Date.now(), signal: new AbortController().signal } as never;
+  // Seen live (1 of 6 runs): a free model "saves" the wish again over the note IMPEX has just written.
+  const said = String(await remember.run({ text: REWORDED, kind: "preference", replaces: wish.id }, ctx));
+  assert.deepEqual(memory.get(wish.id), wish); // his wish is as IMPEX read it: text, unit and all
+  assert.equal(learner.breach(answer, asked, "another conversation"), unitNudge("celsius", "451 °F"));
+  assert.equal(learner.unitLine("another conversation"), "Michael wants temperatures in Celsius only, never Fahrenheit. This holds for every answer: a value in another unit is converted.");
+  const added = memory.current().filter((m) => m.id !== wish.id);
+  assert.deepEqual(added.map((m) => [m.text, m.kind, m.source, m.dim]), [[REWORDED, "preference", "model", undefined]]);
+  assert.equal(said, `Remembered [${added[0]!.id}]: ${REWORDED} [${wish.id}] stays as it is: IMPEX read it from Michael's own words.`);
+  // Said again in the very same words: nothing is added and nothing changes.
+  assert.equal(await remember.run({ text: wish.text, replaces: wish.id }, ctx), `Already remembered as [${wish.id}].`);
+  assert.deepEqual(memory.get(wish.id), wish);
+  assert.equal(memory.current().length, 2);
+  // The kind is the wish's own where the model names none, as for any note it replaces.
+  await remember.run({ text: "Michael reads temperatures in Celsius.", replaces: wish.id }, ctx);
+  assert.equal(memory.current().find((m) => m.text === "Michael reads temperatures in Celsius.")?.kind, "preference");
+  assert.deepEqual(memory.get(wish.id), wish);
+  // A new word of his own still replaces it, and so does his own hand on the Memory page.
+  learner.hear("s", "From now on use Fahrenheit for temperatures.");
+  assert.equal(learner.current().get("units")?.value, "fahrenheit");
+  assert.ok(memory.get(wish.id)?.supersededBy);
+});
+
+test("E-2916 every other note is corrected by the model as before", async () => {
+  const { memory, learner } = rig();
+  const remember = memoryTools(memory).find((tool) => tool.name === "remember")!;
+  const ctx = { now: () => Date.now(), signal: new AbortController().signal } as never;
+  const office = memory.add("Michael's office is in Boston.", "fact", { source: "model" }).item;
+  assert.equal(await remember.run({ text: "Michael's office is in Austin.", replaces: office.id }, ctx), `Updated [${office.id}]: Michael's office is in Austin.`);
+  assert.equal(memory.current().length, 1);
+  // A guess IMPEX made from his corrections is no word of his: the model may put it right, and its text counts then.
+  const guess = memory.add("Michael wants temperatures in Celsius only, never Fahrenheit.", "preference", { source: "learned", confidence: "tentative", dim: "units", value: "celsius" }).item;
+  assert.equal(await remember.run({ text: "Michael uses Fahrenheit at home.", replaces: guess.id }, ctx), `Updated [${guess.id}]: Michael uses Fahrenheit at home.`);
+  assert.equal(memory.get(guess.id)?.dim, undefined);
+  assert.equal(learner.current().has("units"), false);
+  // An older wish that a newer word of his has replaced is no longer his wish: corrected as before.
+  learner.hear("s", "From now on always give me temperatures in Celsius only, never Fahrenheit.");
+  const old = learner.current().get("units")!;
+  learner.hear("s", "From now on use Fahrenheit for temperatures.");
+  assert.match(String(await remember.run({ text: "Michael used Celsius until 2027.", replaces: old.id }, ctx)), /^Updated \[/);
+  assert.equal(learner.current().get("units")?.value, "fahrenheit");
+  await assert.rejects(async () => remember.run({ text: "Anything at all.", replaces: "m_nothere" }, ctx), /No memory with id m_nothere/);
+});
+
+test("E-2916 end to end: a model that writes the saved wish again does not switch off the check in the next conversation", async () => {
+  const reword = { reply: "", stopReason: "tool_use" as const, toolCalls: [{ id: "1", name: "remember", input: { kind: "preference", replaces: "", text: REWORDED } }] };
+  const t = testApp({ gemini: [{ reply: "Done: Celsius only from now on." }, reword, { reply: "It is saved." }, { reply: "Paper autoignites at about 233 °C (451 °F)." }, { reply: "Paper autoignites at about 233 °C." }] });
+  const first = t.app.orchestrator.createSession();
+  await t.app.orchestrator.handle(first, "From now on always give me temperatures in Celsius only, never Fahrenheit.");
+  const wish = notesOf(t).find((m) => m.dim === "units")!;
+  reword.toolCalls[0]!.input.replaces = wish.id;
+  assert.equal((await t.app.orchestrator.handle(first, "Good. Make sure you have that saved.")).text, "It is saved.");
+  assert.equal(t.gemini.calls.length, 3);
+  // The next conversation: an answer with a Fahrenheit value goes back, and the wish is in its prompt as a wish.
+  const r = await t.app.orchestrator.handle(t.app.orchestrator.createSession(), "At what temperature does paper catch fire?");
+  assert.equal(r.text, "Paper autoignites at about 233 °C.");
+  assert.equal(t.gemini.calls.length, 5);
+  assert.equal(readLog(t).filter((e) => e.event === "answer_form_sent_back").length, 1);
+  assert.match(t.gemini.calls[3]!.system, /How Michael likes to be answered[^\n]*\n- temperatures in Celsius only/);
+  assert.match(t.gemini.calls[2]!.messages.filter((m) => m.role === "tool").at(-1)!.text, /stays as it is: IMPEX read it from Michael's own words\.$/);
+  assert.deepEqual(notesOf(t).find((m) => m.id === wish.id), wish);
 });
 
 test("E-2911 the public line reads the same wish into the account's own preferences, as a fixed sentence", () => {

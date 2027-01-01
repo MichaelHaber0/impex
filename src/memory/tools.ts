@@ -34,14 +34,21 @@ export function memoryTools(store: MemoryStore, semantic?: (query: string, items
     input: rememberInput,
     async run({ text, kind, replaces, topic, expires_in_days }, ctx) {
       const expiresAt = expires_in_days ? new Date(ctx.now() + expires_in_days * 86_400_000).toISOString() : undefined;
-      if (replaces) {
+      // E-2916: a wish IMPEX read from Michael's own words (he said it outright, and the note says what it was read as:
+      // `dim`, `value`) is his, not the model's to reword. A rewritten note is only its text (store.update), so a free
+      // model that "saved" the wish again over it switched off the check of every later answer against it, without a
+      // word. What the model writes about such a wish is a note of its own; he changes the wish by saying so.
+      const target = replaces ? store.get(replaces) : undefined;
+      const his = target?.dim && target.value && !target.supersededBy && target.source === "owner" && (target.confidence ?? "confirmed") === "confirmed" ? target : undefined;
+      if (replaces && !his) {
         const item = store.update(replaces, text, kind, keptPrivate(text).private === true, expiresAt || topic ? { ...(expiresAt ? { expiresAt } : {}), ...(topic ? { topic } : {}) } : undefined);
         if (!item) throw new Error(`No memory with id ${replaces}.`);
         return `Updated [${item.id}]: ${item.text}`;
       }
-      const { item, created, replaced } = store.add(text, kind ?? "fact", { source: "model", ...keptPrivate(text), ...(expiresAt ? { expiresAt } : {}), ...(topic ? { topic } : {}) });
+      const { item, created, replaced } = store.add(text, kind ?? his?.kind ?? "fact", { source: "model", ...keptPrivate(text), ...(expiresAt ? { expiresAt } : {}), ...(topic ? { topic } : {}) });
       const retired = replaced.length ? ` It replaces the older note${replaced.length > 1 ? "s" : ""} ${replaced.map((m) => `[${m.id}] "${m.text}"`).join(", ")}, now marked outdated; if both are true, save the older one again.` : "";
-      return created ? `Remembered [${item.id}]: ${item.text}${retired}` : `Already remembered as [${item.id}].`;
+      const stays = his && !replaced.some((m) => m.id === his.id) ? ` [${his.id}] stays as it is: IMPEX read it from Michael's own words.` : "";
+      return created ? `Remembered [${item.id}]: ${item.text}${retired}${stays}` : `Already remembered as [${item.id}].`;
     },
   };
 
