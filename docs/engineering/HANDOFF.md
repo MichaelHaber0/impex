@@ -21,6 +21,7 @@ Format:
 - Verified: `coding-jobs-adr0543.test.ts` (its E-3050 and E-3051 tests fail without the change), the goal, mission, settings and prompt tests, typecheck; scripted models only. Independent review by a second Claude: its findings on turns, places and coding words are fixed.
 - Not verified: a real model, his PC, how much time the fuller rounds save; the whole `npm run check` ran on GitHub only.
 - Open: asking a second free model when the first is slow (ADR-0543, "Not done"); `edit_code`'s description still says one edit at a time.
+- Release (PR 557, branch claude/project-thread-cyu8p1): joined with main f4cb529d without a conflict; outside `docs/` and `deploy/` the join equals 2a1cd5b1 byte for byte, typecheck clean here. On the PC's checkout with this merge, on GitHub's green `check` of 2a1cd5b1 and the review's yes; the server's owner agent and the download follow with a release that names a commit of main once main's own `check` and Windows runs are green on it. Seen before: PR 556 merged 20:09 UTC (f4cb529d), the PC moved 20:11 UTC (health 200 after 19 s); PR 553's line move live 19:58 UTC, the owner's agent 19:51 UTC, no restart, no error line.
 
 ## 2027-01-01: Dive's setting "Humanized text sounds like" is gone (Claude Code, branch claude/project-thread-gfcewf; E-2695)
 - Changed: taken out of `bar.html`, `src/dive/{store,human,session}.ts`, `src/humanize/humanize.ts` (the 10th grade style and its typos), `src/app.ts`, with their tests. "Only humanized text" stays and writes in the plain voice.
