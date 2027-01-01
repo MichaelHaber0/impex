@@ -19,6 +19,7 @@ import { seedSkills } from "../../src/memory/skills.ts";
 import { testApp } from "./helpers.ts";
 
 const units = (message: string) => readPreferences(message).filter((r) => r.dim === "units").map((r) => `${r.value}/${r.scope}`);
+const readLog = (t: { dataDir: string }) => fs.readFileSync(path.join(t.dataDir, "log.jsonl"), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { event: string });
 function rig() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-units-"));
   const memory = createMemoryStore(path.join(dir, "memory.json"));
@@ -118,7 +119,7 @@ test("E-2911 the unit is saved once, every conversation sees it, and a new word 
   const told = learner.hear("s1", "From now on always give me temperatures in Celsius only, never Fahrenheit.");
   assert.match(told ?? "", /temperatures in Celsius only.*saved as his preference/);
   assert.deepEqual(memory.current().map((m) => [m.text, m.kind, m.dim, m.value, m.confidence]), [["Michael wants temperatures in Celsius only, never Fahrenheit.", "preference", "units", "celsius", "confirmed"]]);
-  assert.match(learner.styleBlock("a conversation a week later"), /- temperatures in Celsius only: convert what a source gives, and add no Fahrenheit value/);
+  assert.match(learner.styleBlock("a conversation a week later"), /- temperatures in Celsius only: a Fahrenheit value is converted, and none is added$/m);
   // It is a how-to-answer setting: shown in the style block, not a second time among the notes picked by the request's words.
   assert.equal(memory.relevantBlock("how hot does a pizza oven get", 10), "");
   learner.hear("s2", "I moved to the US: always use Fahrenheit now.");
@@ -178,14 +179,21 @@ test("E-2911 only what he said outright is held against an answer", () => {
   const { memory, learner } = rig();
   const answer = "Paper autoignites at about 233 °C (451 °F).", asked = "At what temperature does paper catch fire?";
   assert.equal(learner.breach(answer, asked), undefined); // no wish
+  assert.equal(learner.unitLine("s"), "");
   learner.hear("s", "What's the boiling point of ethanol? Celsius only."); // this conversation's only
   assert.equal(learner.breach(answer, asked), undefined);
+  assert.equal(learner.breach(answer, asked, "other"), undefined);
+  assert.equal(learner.breach(answer, asked, "s"), unitNudge("celsius", "451 °F")); // held in the conversation he said it in
+  assert.equal(learner.unitLine("other"), "");
+  assert.equal(learner.unitLine("s"), "Michael wants temperatures in Celsius only, never Fahrenheit. This holds for every answer: a value in another unit is converted.");
   learner.hear("s", "From now on always give me temperatures in Celsius only, never Fahrenheit.");
   const nudge = learner.breach(answer, asked);
   assert.equal(nudge, unitNudge("celsius", "451 °F"));
   assert.match(nudge ?? "", /^\[IMPEX verifier - automatic check, not a message from Michael\] He asked for temperatures in Celsius only, and your answer gives "451 °F"\./);
-  assert.match(nudge ?? "", /The name of a book, a film, a song or a product stays as it is, and so does a value his message itself asks for in that unit\./);
+  assert.match(nudge ?? "", /A title that holds such a word stays as it is \(a book, a film, a song\), and so does a value his message itself asks for in that unit; any other value is converted or left out\./);
   assert.equal(learner.breach("About 233 °C.", asked), undefined);
+  assert.equal(learner.unitLine(), "Michael wants temperatures in Celsius only, never Fahrenheit. This holds for every answer: a value in another unit is converted.");
+  assert.equal(learner.unitLine("other"), learner.unitLine()); // a saved wish stands in every conversation
   // A value somebody else put into the memory as a guess is shown as one, and is no ground to send an answer back.
   memory.update(memory.current()[0]!.id, "Michael wants temperatures in Celsius only, never Fahrenheit.");
   const guess = rig();
@@ -221,6 +229,72 @@ test("E-2911 end to end: it goes back once only, and an answer without such a va
   const fine = await t.app.orchestrator.handle(t.app.orchestrator.createSession(), "At what temperature does water boil?");
   assert.equal(fine.text, "Water boils at 100 °C.");
   assert.equal(t.gemini.calls.length, 4);
+});
+
+test("E-2911 end to end: the unit goes back in a turn of its own, also when another check has spent the shared one", async () => {
+  // What a live run showed (2027-01-01): the first answer was sent back for a source nobody had read, the next one said
+  // Bradbury's "451 °F", and it went out, because one turn about the answer was all a task had.
+  const t = testApp({ gemini: [
+    { reply: "Done: Celsius only from now on." },
+    { reply: "Paper catches fire at about 233 °C. I looked it up on Tuesday, 4 January 2027." }, // that day is a Monday
+    { reply: "Paper catches fire at about 233 °C, which is Ray Bradbury's \"451 °F\"." },
+    { reply: "Paper catches fire at about 233 °C, the point Ray Bradbury's title names." },
+  ] });
+  await t.app.orchestrator.handle(t.app.orchestrator.createSession(), "From now on always give me temperatures in Celsius only, never Fahrenheit.");
+  const session = t.app.orchestrator.createSession();
+  const r = await t.app.orchestrator.handle(session, "At what temperature does paper catch fire?");
+  assert.equal(t.gemini.calls.length, 4);
+  assert.match(t.gemini.calls[2]!.messages.at(-1)!.text, /A weekday in your answer does not fit its date/);
+  assert.match(t.gemini.calls[3]!.messages.at(-1)!.text, /He asked for temperatures in Celsius only, and your answer gives "451 °F"/);
+  assert.equal(r.text, "Paper catches fire at about 233 °C, the point Ray Bradbury's title names.");
+  // The answer with the Fahrenheit value is no part of what he sees of the conversation.
+  assert.ok(session.messages.some((m) => m.internal && /451 °F/.test(m.text)));
+  assert.ok(!session.messages.some((m) => m.role === "assistant" && !m.internal && /451 °F/.test(m.text)));
+  assert.equal(readLog(t).filter((e) => e.event === "answer_form_sent_back").length, 1);
+});
+
+test("E-2911 end to end: two checks at once cost two turns at most, and the unit is asked for once", async () => {
+  const t = testApp({ gemini: [
+    { reply: "Noted." },
+    { reply: "About 451 °F. I looked it up on Tuesday, 4 January 2027." }, // both: the weekday goes back first
+    { reply: "About 451 °F, looked up on Monday, 4 January 2027." }, // the unit goes back now
+    { reply: "About 451 °F, as I said." }, // and is not asked for a second time
+  ] });
+  await t.app.orchestrator.handle(t.app.orchestrator.createSession(), "Always use Celsius for temperatures, please.");
+  const r = await t.app.orchestrator.handle(t.app.orchestrator.createSession(), "At what temperature does paper catch fire?");
+  assert.equal(r.text, "About 451 °F, as I said.");
+  assert.equal(t.gemini.calls.length, 4);
+  assert.match(t.gemini.calls[2]!.messages.at(-1)!.text, /A weekday in your answer does not fit its date/);
+  assert.match(t.gemini.calls[3]!.messages.at(-1)!.text, /your answer gives "451 °F"/);
+});
+
+test("E-2911 the small prompt says the unit too, in one line, and nothing of it without such a wish", async () => {
+  const t = testApp({ gemini: [{ reply: "Hello." }, { reply: "Done." }, { reply: "Hello again." }, { reply: "And again." }] });
+  // A model that takes 15,000 characters a request (free Groq) is sent the small form (ADR-0282).
+  const small = (on: boolean) => { (t.gemini as { maxRequestChars?: number }).maxRequestChars = on ? 15_000 : undefined; };
+  small(true);
+  await t.app.orchestrator.handle(t.app.orchestrator.createSession(), "hello there");
+  assert.doesNotMatch(t.gemini.calls[0]!.system, /Celsius|Fahrenheit|This holds for every answer|Personality: JARVIS/);
+  await t.app.orchestrator.handle(t.app.orchestrator.createSession(), "From now on always give me temperatures in Celsius only, never Fahrenheit.");
+  await t.app.orchestrator.handle(t.app.orchestrator.createSession(), "hello again");
+  const prompt = t.gemini.calls[2]!.system;
+  assert.match(prompt, /(?:^|\n)Michael wants temperatures in Celsius only, never Fahrenheit\. This holds for every answer: a value in another unit is converted\.(?:\n|$)/);
+  assert.doesNotMatch(prompt, /How Michael likes to be answered|Personality: JARVIS/); // the rest of the style block stays out of the small prompt
+  small(false);
+  await t.app.orchestrator.handle(t.app.orchestrator.createSession(), "and again");
+  assert.match(t.gemini.calls[3]!.system, /How Michael likes to be answered[^\n]*\n- temperatures in Celsius only/);
+  assert.doesNotMatch(t.gemini.calls[3]!.system, /This holds for every answer/); // the full prompt says it once, in the style block
+});
+
+test("E-2911 end to end: a unit asked for in one conversation is held there, and nowhere else", async () => {
+  const t = testApp({ gemini: [{ reply: "Ethanol boils at 78.4 °C (173 °F)." }, { reply: "Ethanol boils at 78.4 °C." }, { reply: "Methanol boils at 148 °F." }] });
+  const session = t.app.orchestrator.createSession();
+  const r = await t.app.orchestrator.handle(session, "What's the boiling point of ethanol? Celsius only.");
+  assert.equal(r.text, "Ethanol boils at 78.4 °C.");
+  assert.match(t.gemini.calls[1]!.messages.at(-1)!.text, /He asked for temperatures in Celsius only, and your answer gives "173 °F"/);
+  const other = await t.app.orchestrator.handle(t.app.orchestrator.createSession(), "What's the boiling point of methanol?");
+  assert.equal(other.text, "Methanol boils at 148 °F."); // no standing wish came of it
+  assert.equal(t.gemini.calls.length, 3);
 });
 
 test("E-2911 the public line reads the same wish into the account's own preferences, as a fixed sentence", () => {

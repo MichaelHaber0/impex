@@ -2122,11 +2122,12 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     firstCall: ({ sessionId, ...m }) => songCall(songs, sessionId, m, now()) ?? (asksToBring(m.text) ? { name: "memory_request", input: {}, otherwise: "" } : undefined),
     checkAnswer: ({ sessionId, ...m }) => {
       const sung = songCheck(songs, sessionId, m, now());
-      // E-2911: an answer that gives a unit he asked never to get goes back once. The song check comes first: it may change the text.
-      if (sung.nudge || sung.look) return sung;
+      if (sung.look) return sung; // the runtime looks first, and the answer is checked again
+      // E-2911: an answer that gives a unit he asked never to get goes back once, in a turn of its own (`form`): the one shared
+      // turn about the answer is often spent by then. The song check comes first: it may change the text.
       let unit: string | undefined;
-      try { unit = learner.breach(sung.text, m.asked); } catch (e) { logger.warn("unit_check_failed", { detail: logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) }); }
-      return unit ? { ...sung, nudge: unit } : sung;
+      try { unit = learner.breach(sung.text, m.asked, sessionId); } catch (e) { logger.warn("unit_check_failed", { detail: logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) }); }
+      return unit ? { ...sung, form: unit } : sung;
     },
     preload: (objective) => {
       // "dog" is an answer while a quiz waits for one (ADR-0437).
@@ -2153,7 +2154,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     prepare: async (request, signal) => { if (tools.get("email_draft")) await writingStyle.prepare(request, signal); },
     memoryBlock: (objective, sessionId, request = objective, asked) => [clockLine(now()), workspaceFor(request), orNothing(() => recentElsewhere(sessions, asked?.talk ?? sessionId, now(), request, asked?.messages, talk.forgotten)), learner.styleBlock(sessionId), memory.relevantBlock(objective, MEMORY_IN_PROMPT, undefined, { includePrivate: sessionHoldsPrivate(sessionId) }), styleFor(request, sessionId), directives.promptBlock(sessionHoldsPrivate(sessionId)), businessOs.constitution.promptBlock(sessionHoldsPrivate(sessionId))].filter(Boolean).join("\n\n"),
     // The small-window form (ADR-0282): the clock, fewer notes in less room, and every standing rule and constitution line.
-    compactMemoryBlock: (objective, sessionId, request = objective) => [clockLine(now()), workspaceFor(request), memory.relevantBlock(objective, COMPACT_MEMORY_NOTES, COMPACT_MEMORY_CHARS, { includePrivate: sessionHoldsPrivate(sessionId) }), styleFor(request, sessionId), directives.promptBlock(sessionHoldsPrivate(sessionId)), businessOs.constitution.promptBlock(sessionHoldsPrivate(sessionId))].filter(Boolean).join("\n\n"),
+    // Of how he likes to be answered only the unit he asked for is kept, as one line (E-2911): a wrong unit is a wrong answer to him.
+    compactMemoryBlock: (objective, sessionId, request = objective) => [clockLine(now()), workspaceFor(request), orNothing(() => learner.unitLine(sessionId)), memory.relevantBlock(objective, COMPACT_MEMORY_NOTES, COMPACT_MEMORY_CHARS, { includePrivate: sessionHoldsPrivate(sessionId) }), styleFor(request, sessionId), directives.promptBlock(sessionHoldsPrivate(sessionId)), businessOs.constitution.promptBlock(sessionHoldsPrivate(sessionId))].filter(Boolean).join("\n\n"),
     // Private talk is quoted only where the conversation goes to providers that keep it private, or when he switched that rule off.
     earlierTalk: (asked, _sessionId, shown) => orNothing(() => talk.block(asked.said, {
       messages: asked.messages, ...(asked.pointsAt ? { pointsAt: asked.pointsAt } : {}), shown,

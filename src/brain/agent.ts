@@ -355,8 +355,10 @@ export interface FirstCall {
 /**
  * `look`: a read-only call the runtime makes, then the answer is checked again; `nudge`: what is sent back to the model, once; `note`: what he is told
  * when the answer still says it. Asked about "" (no model answered), `text` is what a tool's finished reply says to him already, or "".
+ * `form`: sent back once of its own, for an answer that breaks a wish of his about its form (a unit, E-2911): the one shared turn about
+ * the answer is often spent on something else by then (a claim, a weekday), and the wish would go unheld.
  */
-export interface CheckedAnswer { text: string; look?: { name: string; input: Record<string, unknown> }; nudge?: string; note?: string }
+export interface CheckedAnswer { text: string; look?: { name: string; input: Record<string, unknown> }; nudge?: string; note?: string; form?: string }
 /** Model calls such a task may take when the first call did not settle it. */
 const FIRST_CALL_TRIES = 3;
 /** The record earlier sessions of the same work left behind: what their tools changed and which pages they opened. */
@@ -1086,6 +1088,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   let goAheadNudges = 0; // verifier turns because the answer waited for a go-ahead (E-1101)
   let lookedAgain = false; // an answer that said "I can't" without a try went back once (ADR-0399)
   let planNudges = 0; // verifier turns about open plan steps (E-128)
+  let formNudged = false; // an answer went back once for the form he asked for (E-2911)
   let progressAtPlanNudge: string | undefined; // successful tool steps and closed plan steps at the last of them
   let deepNudges = 0; // deep code's finish gate sent the model back this many times
   let uiNudges = 0; // the app check (uiGate) sent the model back this many times
@@ -2022,7 +2025,9 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           : opts.tools.get("remember") && notRemembered(words, record.steps) ? REMEMBER_NUDGE // E-1608
           : canRunCommands && handsBack(answer) ? HANDBACK_NUDGE
           : !declined.size && hesitant(besideTheText(answer, hisWords)) ? HESITATION_NUDGE // his "no" is no hesitation of the model (GitHub 294)
-          : undefined);
+          : undefined)
+          // E-2911: nothing else is sent back this round, and the answer would go out in a unit he asked never to get.
+          ?? (keep && r.stopReason === "end" && !formNudged && !limitReached() ? quoted?.form : undefined);
         const found = keep && !unfinished ? opts.finding?.(answer) : false;
         if (found === "settled" || (found && !planNudge)) {
           newMessages.push(pieces.length ? { role: "assistant", text: answer } : assistant);
@@ -2140,12 +2145,16 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (nudgeWith) {
           // A rejected answer, or a question that never reached Michael (E-80), is not shown in his conversation.
           const held = nudgeWith === HESITATION_NUDGE ? (hesitantAnswer = { ...assistant, internal: true }) : undefined;
-          newMessages.push(candidateProblem || nudgeWith === quoted?.nudge ? { ...assistant, internal: true } : held ?? assistant);
+          const forForm = !planNudge && nudgeWith === quoted?.form;
+          newMessages.push(candidateProblem || nudgeWith === quoted?.nudge || forForm ? { ...assistant, internal: true } : held ?? assistant);
           hold();
           pieces.length = 0;
           if (planNudge) {
             planNudges += 1;
             progressAtPlanNudge = progress;
+          } else if (forForm) {
+            formNudged = true;
+            opts.logger.info("answer_form_sent_back", { taskId: record.id });
           } else nudges += 1;
           checking = planNudge ? "my plan" : "my answer";
           record.nudged = true;

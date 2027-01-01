@@ -213,12 +213,15 @@ export function scenariosOf(list: Question[], autonomy: Autonomy): Scenario[] {
       const app = await rig({ autonomy });
       try {
         const replies: Reply[] = [];
-        const session = q.same ? app.orchestrator.createSession() : undefined;
-        for (const t of q.turns) replies.push(await ask(app, t, session ? { session } : {}));
+        const same = q.same ? app.orchestrator.createSession() : undefined;
+        const sessions = q.turns.map(() => same ?? app.orchestrator.createSession());
+        for (const [i, t] of q.turns.entries()) replies.push(await ask(app, t, { session: sessions[i]! }));
+        // What a check sent back to the model (he never sees it): which check spoke, not only that one did.
+        const sentBack = [...new Set(sessions)].flatMap((s) => s.messages.filter((m) => m.internal && m.role === "user").map((m) => `sent back to the model: ${clip(m.text, 150)}`));
         const reply = replies.at(-1)!;
         const seen: Seen = { replies, text: reply.text, all: replies.map((r) => r.text).join("\n"), steps: replies.flatMap((r) => r.steps) };
         const status = replies.filter((r) => r.status !== "done").map((r) => r.status);
-        return { reply, notes: replies.length > 1 ? replies.slice(0, -1).map((r, i) => `answer ${i + 1} (${r.provider}/${r.model}): ${clip(r.text, 200)}`) : [], problems: [...q.check(seen), ...plainly(q, seen), ...want(status.length === 0, `IMPEX's task status was ${status.join(", ")}, not done`)] };
+        return { reply, notes: [...(replies.length > 1 ? replies.slice(0, -1).map((r, i) => `answer ${i + 1} (${r.provider}/${r.model}): ${clip(r.text, 200)}`) : []), ...sentBack], problems: [...q.check(seen), ...plainly(q, seen), ...want(status.length === 0, `IMPEX's task status was ${status.join(", ")}, not done`)] };
       } finally {
         app.close();
       }

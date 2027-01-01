@@ -32,7 +32,9 @@ export interface PreferenceLearner {
    * ("451 °F" after "always Celsius"). Only a unit he stated outright is held against an answer, never a guess;
    * `asked` is his message, whose own numbers and units are his.
    */
-  breach(answer: string, asked: string): string | undefined;
+  breach(answer: string, asked: string, sessionId?: string): string | undefined;
+  /** The unit he asked for as one line, for the small prompt that has no room for the whole style block; "" without one. */
+  unitLine(sessionId?: string): string;
 }
 
 const SESSION_MS = 12 * 3_600_000;
@@ -67,6 +69,13 @@ export function createPreferenceLearner(o: {
     }
     return temps.get(id);
   };
+  /** The unit he asked for outright: in this conversation, else for good. A guess from corrections is no wish to hold an answer against. */
+  const unitWish = (sessionId: string | undefined): string | undefined => {
+    const here = sessionTemps(sessionId)?.get("units")?.value;
+    if (here) return here;
+    const note = current().get("units");
+    return note?.value && (note.confidence ?? "confirmed") === "confirmed" ? note.value : undefined;
+  };
   const setTemp = (id: string | undefined, dim: PreferenceDim, value: string) => {
     if (!id) return;
     const m = temps.get(id) ?? new Map<PreferenceDim, Temp>();
@@ -83,11 +92,14 @@ export function createPreferenceLearner(o: {
 
   return {
     current,
-    breach(answer, asked) {
-      const note = current().get("units");
-      if (!note?.value || (note.confidence ?? "confirmed") !== "confirmed") return undefined;
-      const found = unitBreach(note.value, answer, asked);
-      return found === undefined ? undefined : unitNudge(note.value, found, who);
+    breach(answer, asked, sessionId) {
+      const value = unitWish(sessionId);
+      const found = value === undefined ? undefined : unitBreach(value, answer, asked);
+      return value === undefined || found === undefined ? undefined : unitNudge(value, found, who);
+    },
+    unitLine(sessionId) {
+      const value = unitWish(sessionId);
+      return value === undefined ? "" : `${VALUES.units[value]!.note(who)} This holds for every answer: a value in another unit is converted.`;
     },
     hear(sessionId, message) {
       if (mode() === "off") return undefined;

@@ -36,10 +36,10 @@ export const VALUES: Record<PreferenceDim, Record<string, { note: (who: string) 
   },
   // E-2911: which units he reads. One value: who wants Celsius and miles says so in a note of his own.
   units: {
-    metric: { note: (w) => `${w} wants metric units only (km, m, kg, °C), never miles, feet, pounds or Fahrenheit.`, style: "metric units only (km, m, kg, °C): convert what a source gives, and add no miles, feet, pounds or Fahrenheit" },
-    imperial: { note: (w) => `${w} wants US units only (miles, feet, pounds, °F), never metric ones.`, style: "US units only (miles, feet, pounds, °F): convert what a source gives, and add no metric value" },
-    celsius: { note: (w) => `${w} wants temperatures in Celsius only, never Fahrenheit.`, style: "temperatures in Celsius only: convert what a source gives, and add no Fahrenheit value" },
-    fahrenheit: { note: (w) => `${w} wants temperatures in Fahrenheit only, never Celsius.`, style: "temperatures in Fahrenheit only: convert what a source gives, and add no Celsius value" },
+    metric: { note: (w) => `${w} wants metric units only (km, m, kg, °C), never miles, feet, pounds or Fahrenheit.`, style: "metric units only (km, m, kg, °C): a value in another unit is converted, and no miles, feet, pounds or Fahrenheit are added" },
+    imperial: { note: (w) => `${w} wants US units only (miles, feet, pounds, °F), never metric ones.`, style: "US units only (miles, feet, pounds, °F): a metric value is converted, and none is added" },
+    celsius: { note: (w) => `${w} wants temperatures in Celsius only, never Fahrenheit.`, style: "temperatures in Celsius only: a Fahrenheit value is converted, and none is added" },
+    fahrenheit: { note: (w) => `${w} wants temperatures in Fahrenheit only, never Celsius.`, style: "temperatures in Fahrenheit only: a Celsius value is converted, and none is added" },
   },
 };
 
@@ -320,5 +320,5 @@ export function unitBreach(value: string, answer: string, asked: string): string
 export function unitNudge(value: string, found: string, who = "Michael"): string {
   const g = GIVEN[value]!;
   return `[IMPEX verifier - automatic check, not a message from ${who}] He asked for ${g.want}, and your answer gives "${found}". Give the whole answer again with every such value converted, and with no ${g.other} value beside it. ` +
-    "The name of a book, a film, a song or a product stays as it is, and so does a value his message itself asks for in that unit. He has not seen that answer and will read only your next one: write it as the first and only answer, with no word about this check or about that answer and its faults.";
+    "A title that holds such a word stays as it is (a book, a film, a song), and so does a value his message itself asks for in that unit; any other value is converted or left out. He has not seen that answer and will read only your next one: write it as the first and only answer, with no word about this check or about that answer and its faults.";
 }
