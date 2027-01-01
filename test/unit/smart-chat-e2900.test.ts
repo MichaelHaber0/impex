@@ -6,7 +6,6 @@ import { test } from "node:test";
 import { requestedDeliverables } from "../../src/brain/deliverables.ts";
 import { readFile } from "node:fs/promises";
 import { UNSEEN_DRAFT, asFirstAnswer } from "../../src/brain/unseen-draft.ts";
-import { COMPACT_SYSTEM_PROMPT, SYSTEM_PROMPT } from "../../src/orchestrator.ts";
 import { TOLD_ONLY, onlyTells } from "../../src/shared/common-sense.ts";
 import { SongDesk, songCheck } from "../../src/tools/builtin/song.ts";
 
@@ -95,16 +94,10 @@ test("E-2902: the check that sends an answer back says that he has not seen it",
 });
 
 // E-2903. "I'm planning a trip: I fly out on May 14 ..." was told, not asked: the model looked the hotel up twice, planned a
-// "trip brief" and asked for directions (21 model calls). What the prompt says is here; what a model does with it is measured live
-// (`npm run eval:smart:live memory`), not by this test.
-test("E-2903: both forms of the prompt say that something told is no job", () => {
-  assert.match(SYSTEM_PROMPT, /a message that only tells you something \(a plan, a fact about him\) is no job\. Answer it briefly and remember what lasts\./);
-  assert.match(COMPACT_SYSTEM_PROMPT, /what he only tells you is no job/);
-});
-
-// E-2903, the part code can settle: which message only tells something. The line in the long prompt alone did not keep a free
-// model from searching for "the Marlowe hotel" (2 of 2 runs), and the search then held the note back ("remember ... after
-// untrusted content was read"). Such a message now comes with one sentence of its own, as a turned-down answer does (ADR-0379).
+// "trip brief" and asked for directions (21 model calls). A line in the long prompt did not stop it in 2 of 2 live runs (and the
+// prompt has no room: `learning.test.ts` holds it under 3,400 characters), so code tells such a message apart and it comes with
+// one sentence of its own, as a turned-down answer does (ADR-0379). What a model does with it is measured live
+// (`npm run eval:smart:live memory`), not here.
 test("E-2903: a message that states something and asks for nothing is told apart", () => {
   for (const told of [
     "I'm planning a trip: I fly out on May 14 and fly back on May 23, staying at the Marlowe hotel.",

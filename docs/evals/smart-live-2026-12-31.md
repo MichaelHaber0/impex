@@ -34,8 +34,9 @@ research 6 and 6 of 6, memory 2 and 2 of 5, code 5 and 8 of 8 (one of the three 
   unfinished because the birthday list is held when no model that keeps data private can answer (no key here; the owner's PC has
   keys). `trip-nights` answered "9 nights" and "45" right, but in the measured run a model still searched for the told hotel, and
   that search held back the note it should have kept ("remember ... after untrusted content was read"). The message now comes
-  with a sentence of its own (`onlyTells`, second commit): in the one run since, nothing was looked up, and the question still
-  failed because a very small model had to answer and its reply was led by IMPEX's step record, as ADR-0094 wants.
+  with a sentence of its own (`onlyTells`): in the run with that sentence alone (2027-01-01, the told trip, flight, job, move
+  and licence plate) all five were right and nothing was looked up; in a run before it, the question failed because a very
+  small model had to answer and its reply was led by IMPEX's step record, as ADR-0094 wants.
   `celsius` is a real miss, twice: the answer is in °C and adds "Bradbury's 451 °F" after "never Fahrenheit".
 - **One made-up fact in three tries**: "In which year did Portugal win the FIFA World Cup?" got "2016 ... Euro 2016" once and
   "never" twice. Five more such questions were right in 10 of 10 tries, so nothing was changed for it (E-2905, open).

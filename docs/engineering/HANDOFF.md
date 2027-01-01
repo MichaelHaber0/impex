@@ -21,7 +21,7 @@ Format:
 - Changed: new `evals/smart-live.ts` (`npm run eval:smart:live`, 80 chat questions whose answers code checks); `src/brain/deliverables.ts` (a question about a scene in
   which something is made orders nothing), `src/shared/song-named.ts` + `song.ts` (bold text is a song's name only with a singer or a word of music), new
   `src/brain/unseen-draft.ts` + the checks' wording in `agent.ts` (no "Correction:" about a try nobody saw), `src/orchestrator.ts` + `common-sense.ts` (a message that
-  only tells something comes with a sentence saying so; one line in both prompts, budgets 5,410 and 2,740).
+  only tells something comes with a sentence saying so; the prompts themselves are unchanged).
 - Verified: `smart-chat-e2900.test.ts` 10 pass (each case failed before; no model). LIVE on keyless free models in a container, one run each: the 55 first questions
   45 right and clean before (main c0be844), 52 after; 20 written after the fixes 19; numbers and every question in `docs/evals/smart-live-2026-12-31.md`.
 - Not verified: the owner's PC with his keys (memory questions need a model that keeps data private; the container has none), Windows, the public number.

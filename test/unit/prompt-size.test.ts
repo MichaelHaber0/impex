@@ -28,8 +28,7 @@ test("a plain question's tool specs carry no long regex patterns and stay inside
   // Measured with the longest date there is: the same prompt was 5,264 characters in the morning and 5,271 before midnight.
   const longest = req.system.replace(/(?<=\nRight now it is )\w+, \w+ \d+, \d+ at [\d:]+ [AP]M/, "Wednesday, September 23, 2026 at 11:50 PM");
   assert.match(longest, /Right now it is Wednesday, September 23, 2026 at 11:50 PM \(/);
-  // Up 140 for E-2903: a message that only tells something is no job (a told trip became 21 model calls and a "trip brief").
-  assert.ok(longest.length <= 5_410, `the system prompt is ${longest.length} characters`);
+  assert.ok(longest.length <= 5_270, `the system prompt is ${longest.length} characters`);
   assert.match(req.system, /Before "I can't", load the group that fits, try another way/, "a no comes last (E-1845)");
 });
 
@@ -102,7 +101,7 @@ test("the small-window form of a plain question and of a mail step stays far und
   assert.ok(weight(plain) <= 8_500, `plain question: ${weight(plain)} characters`);
   const mail = await smallWindowRequest("Check my inbox and draft a reply to the newest email from a customer", GMAIL);
   assert.ok(weight(mail) <= 13_500, `mail step: ${weight(mail)} characters (the plan's target: under 6,000 tokens)`);
-  assert.ok(mail.system.length <= 2_740, `prompt of ${mail.system.length} characters`); // up 40 for E-2903's half sentence
+  assert.ok(mail.system.length <= 2_700, `prompt of ${mail.system.length} characters`);
   const names = new Set((mail.tools ?? []).map((t) => t.name));
   for (const name of ["email_search", "email_read", "email_draft", "email_send", "load_tools", "update_plan"]) assert.ok(names.has(name), `${name} is sent`);
   // Notes go, names, types and limits stay.
