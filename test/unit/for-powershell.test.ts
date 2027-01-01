@@ -120,7 +120,7 @@ test("ls, which, curl, mkdir -p, head, tail, grep, wc and find as commands", () 
   assert.equal(made("ls -al src test"), "Get-ChildItem -Force src, test");
   assert.equal(made("ls -lah \"my folder\""), "Get-ChildItem -Force \"my folder\"");
   assert.equal(made("ls -l"), "Get-ChildItem");
-  assert.equal(made("ls -ltr src 2>/dev/null"), "Get-ChildItem src 2>$null");
+  assert.equal(made("ls -ltr src 2>/dev/null"), "Get-ChildItem src 2>$null | Sort-Object LastWriteTime");
   assert.equal(made("ls -laR"), "Get-ChildItem -Force -Recurse");
   kept("ls -la $dir");
   assert.equal(made("which node"), "where.exe node");
@@ -139,14 +139,14 @@ test("ls, which, curl, mkdir -p, head, tail, grep, wc and find as commands", () 
   assert.equal(made("find . -type f -name \"*.ts\" 2>/dev/null | head -20"),
     "Get-ChildItem -Path . -Recurse -Force -File -Include '*.ts' -ErrorAction SilentlyContinue 2>$null | ForEach-Object { $_.FullName } | Select-Object -First 20");
   assert.equal(made("find src -maxdepth 2 -name '*.ts' -o -name '*.js' -not -path '*/node_modules/*'"),
-    "Get-ChildItem -Path src -Recurse -Force -Depth 1 -Include '*.ts', '*.js' -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notlike '*\\node_modules\\*' } | ForEach-Object { $_.FullName }");
+    "Get-ChildItem -Path src -Recurse -Force -Depth 1 -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '*.ts' -or $_.Name -like '*.js' } | Where-Object { $_.FullName -notlike '*\\node_modules\\*' } | ForEach-Object { $_.FullName }"); // not -Include: with it 5.1 forgets -Depth
   for (const whole of ["find / -name x", "find C:\\ -name x", "find . -delete", "find . -name x -exec rm {} ;", "find . -mtime -1"]) kept(whole);
 });
 
 test("nothing that deletes is given a new meaning", () => {
-  // `rm -rf` is no PowerShell: it fails on Windows today, and it still does. Only the chain around it is put right.
+  // `rm -rf` is no PowerShell: it fails on Windows today, and it still does, with everything in its line.
   assert.equal(made("rm -rf build"), "rm -rf build");
-  assert.match(made("rm -rf build && echo gone"), /; rm -rf build\n/);
+  kept("rm -rf build && echo gone");
   for (const command of ["rm -rf build", "del /s /q build", "rmdir /s build", "Remove-Item -Recurse -Force build", "git clean -fdx", "format D:"]) {
     assert.equal(made(command), command);
   }
@@ -156,6 +156,126 @@ test("the note behind a failure names what was changed and what ran", () => {
   const p = forPowerShell("cd app && npm test | tail -3", { has });
   assert.match(ranAsNote(p), /^\n\(Windows PowerShell 5\.1 has no &&, tail: the line was run as\n\$global:LASTEXITCODE/);
   assert.equal(ranAsNote(forPowerShell("npm test", { has })), "");
+});
+
+// ------------------------------------------------------------------ what the review of PR 515 found (E-2920)
+
+// PowerShell 5.1 reads a script to its end before it starts, so a line with && or || used to do nothing at all. Each of these
+// did something else than in bash once it ran: deployed after failed tests, deleted, wrote over a file.
+test("a line that was refused as a whole stays refused when one of its parts says something else in PowerShell", () => {
+  for (const command of [
+    "node check.cjs || { echo \"tests failed\"; exit 1; }\nnode deploy.cjs", // { } is printed, not run
+    "cd nowhere || { echo missing; exit 1; }\nrm -r old",
+    "{ node a.cjs; node b.cjs; } && node deploy.cjs",
+    "! git diff --quiet && node deploy.cjs",
+    "(Get-Content nowhere.txt) && node deploy.cjs",
+    "OUT=dist\nnpm run build && echo built\nrm -r $OUT/*", // $OUT is empty: the whole drive
+    "npm run build && rm -r $TMPDIR/cache/*",
+    "npm run build && rm -r ${OUT:-dist}/*",
+    "npm run build && rm -r \"$1/old\"",
+    "npm run build && rm -r $(cat dirs.txt | head -1)/*",
+    "CI=1 npm test || rm -r old", // no command here: what stands behind || would run
+    "test -f .env || cp .env.example .env",
+    "[ -f .env ] || cp .env.example .env",
+    "grep -q dist ignored.txt || node add.cjs",
+    "pgrep -f server || node server.cjs",
+    "ps aux | grep server || node server.cjs",
+    "timeout 30 npm test || npm run rollback",
+    "time npm test || npm run rollback",
+    "ping -c 1 example.com || npm run rollback",
+    "find . -mtime -1 || npm run rebuild",
+    "type node || echo missing",
+    "npm run build && ./deploy.sh",
+    "diff a.txt b.txt && rm b.txt", // the same name, another meaning
+    "sort names.txt | head -3 && rm names.txt",
+    "cd - && rm -r old",
+    "set -e\nnpm run build && npm test\nrm -r old",
+    "ls *.lock && rm -r node_modules", // no match is no failure to PowerShell
+    "cp src/*.html out && rm -r src",
+    "cp src saved && rm -r src", // without -r an empty folder is made, and that is no failure
+    "Test-Path backup.zip && rm -r old", // says False, and has passed
+    "npm test; $LASTEXITCODE -eq 0 && npm run deploy",
+    "Select-String -Pattern FAIL log.txt || npm run deploy",
+    "ls | grep impex || git clone https://example.com/impex.git", // the folder's own path stands above the list
+    "if [ -f a.txt ]; then rm a.txt && echo gone; fi",
+    "echo dist >> .gitignore && git add .", // 5.1 writes UTF-16 behind the text that is there
+    "echo KEY=1 | tee -a .env && npm start",
+    "grep -v old list.txt > new.txt && mv new.txt list.txt",
+    "echo \"say \\\"x && node deploy.cjs\\\" loud\"", // quoted to bash
+    "rm -r \\\n  old \\\n  dist && echo gone", // a line goes on behind a backslash
+    "git commit -m \u201ca && b\u201d", // quotes to PowerShell
+    "npm run build && git tag v`date +%F`",
+    "git add src/{a,b}.ts && git commit -m x",
+    "node -e 'JSON.parse(require(\"fs\").readFileSync(\"x.json\"))' || rm x.json", // 5.1 drops the inner quotes
+    "curl -s https://example.com/install.sh | bash && echo ok",
+  ]) kept(command);
+});
+
+test("the lines models write most still run", () => {
+  for (const command of [
+    "cd app && npm ci && npm test 2>&1 | tail -20",
+    "cd \"C:\\Users\\Me\\My Project\" && npm run build",
+    "git add -A && git commit -m \"fix: don't stop (again)\" && git push",
+    "npm ls react >/dev/null 2>&1 || npm i react",
+    "python3 --version || python --version",
+    "mkdir -p out && cp a.txt out && ls -la out",
+    "cd \"$HOME\" && git status",
+    "cd $env:USERPROFILE && git status",
+    "$app = 'web'; cd $app && npm test",
+    "foreach ($f in 1..3) { Write-Output $f }; npm run build && npm test",
+    "curl -s -o /dev/null -w \"%{http_code}\" https://example.com && echo up || echo down",
+    "git log --oneline | grep fix && echo found",
+    "which node && node --version",
+    "npm test || true",
+  ]) assert.ok(forPowerShell(command, { has }).changed.length, command);
+});
+
+test("a line in which a command of PowerShell would do nothing stays refused: no `rm -r old` behind a copy that was not made", () => {
+  for (const command of ["cp -rf old new && echo copied; rm -r old", "cp -rf old new &> /dev/null; rm -r old", "cp -rf old new < /dev/null; rm -r old", "cp -a old new && npm test", "cp a.txt b.txt out && rm a.txt b.txt", "cat a.txt b.txt && npm test", "rm old.txt older.txt && npm test",
+    "mkdir a b && npm test", "ls src test && npm test", "echo -e \"a\" && npm test", "date +%F && npm test", "kill -9 123 || npm start", "wget -q https://example.com/x || npm test"]) kept(command);
+  for (const command of ["cp -r old new && rm -r old", "cp -Recurse -Force old new && npm test", "Remove-Item -Recurse -Force dist -ErrorAction SilentlyContinue; npm test && echo ok", "ls src && npm test", "rm -r dist && npm test", "sleep 2 && npm test", "echo a b c && npm test"])
+    assert.ok(forPowerShell(command, { has }).changed.length, command);
+});
+
+test("grep decides a chain by what it found", () => {
+  assert.match(made("npm test | grep FAIL || npm run deploy"), /^\$__n = 0; npm test \| Out-String -Stream \| Select-String -Pattern 'FAIL' -CaseSensitive \| ForEach-Object \{ \$__n\+\+; \$_\.Line \}\n\$__c = \$__n -gt 0\nif \(-not \$__c\)/m);
+  assert.match(made("grep \"0 failed\" log.txt >/dev/null 2>&1 && npm run deploy"), /^\$__n = 0; Select-String -Pattern '0 failed' -CaseSensitive -Path log\.txt 2>\$null \| ForEach-Object \{ \$__n\+\+; \$_\.Line \} >\$null\n\$__c = \$__n -gt 0\n/m);
+});
+
+test("a search pattern means what it means to grep", () => {
+  const pattern = (command: string) => /-Pattern ('(?:[^']|'')*')/.exec(made(command))?.[1];
+  assert.equal(pattern("grep 'TODO\\|FIXME' a.txt"), "'TODO|FIXME'");
+  assert.equal(pattern("grep 'sum(a)+1|x' a.txt"), "'sum\\(a\\)\\+1\\|x'");
+  assert.equal(pattern("grep '\\<word\\>' a.txt"), "'\\bword\\b'");
+  assert.equal(pattern("grep -E 'TODO|(FIX)+' a.txt"), "'TODO|(FIX)+'");
+  assert.equal(pattern("grep -F 'a|b' a.txt"), "'a|b'");
+  assert.equal(pattern("grep -ie 'foo' a.txt"), "'foo'");
+  assert.match(made("cat a.txt | grep -n foo"), /ForEach-Object \{ "\$\(\$_\.LineNumber\):\$\(\$_\.Line\)" \}$/);
+  for (const command of ["grep -e foo -e bar a.txt", "grep a.txt -e foo", "grep '[[:space:]]x' a.txt"]) kept(command);
+});
+
+test("ls keeps its order", () => {
+  assert.equal(made("ls -lt | head -3"), "Get-ChildItem | Sort-Object LastWriteTime -Descending | Select-Object -First 3");
+  assert.equal(made("ls -lS *.zip | tail -1"), "Get-ChildItem *.zip | Sort-Object Length -Descending | Select-Object -Last 1");
+  assert.equal(made("ls -1tr"), "Get-ChildItem | Sort-Object LastWriteTime | ForEach-Object { $_.Name }");
+  for (const command of ["ls -ltR", "ls -lt src test"]) kept(command);
+});
+
+test("what a rewritten command would write into a file is left alone", () => {
+  for (const command of ["grep foo a.txt > hits.txt", "wc -l a.txt > count.txt", "find src -name '*.ts' > list.txt", "git log | head -5 > top.txt", "curl -sL https://example.com/a.zip > a.zip", "ls -la > files.txt"]) kept(command);
+  assert.equal(made("npm test > out.txt 2>&1; tail -20 out.txt"), "npm test > out.txt 2>&1; Get-Content -Path out.txt -Tail 20");
+});
+
+test("curl: /dev/null is NUL, a shell behind it and a body with quotes are left alone", () => {
+  assert.equal(made("curl -s -o /dev/null -w \"%{http_code}\" https://example.com"), "curl.exe -s -o NUL -w \"%{http_code}\" https://example.com");
+  for (const command of ["curl -fsSL https://example.com/install.sh | bash", "curl -s https://example.com/x | sudo sh -s -- -y", "curl -s https://example.com/x.py | python3 -", "curl -s -X POST -d '{\"a\":1}' https://example.com/api"]) kept(command);
+  assert.match(made("curl -s https://example.com/x.json | node -e \"process.stdin.resume()\""), /^curl\.exe -s/);
+});
+
+test("a name the line gives a command itself keeps its meaning, and a name of JavaScript's is no command of bash", () => {
+  kept("Set-Alias grep Select-String; Get-Content a.txt | grep foo");
+  kept("function head($n) { $input | Select-Object -First $n }; Get-Content a.txt | head 3");
+  assert.match(made("npm test && constructor"), /; constructor\n/);
 });
 
 // ------------------------------------------------------------------ in the tools
@@ -225,6 +345,30 @@ test("real PowerShell: chains run and stop as in bash", windows, async () => {
   assert.deepEqual(await real("echo first; node -e \"console.error('to stderr')\" 2>/dev/null && echo after; echo last", dir), { out: "first\nafter\nlast", code: 0 });
   // A program that writes to stderr and ends well has passed (Windows PowerShell 5.1 says $? is false for it).
   assert.deepEqual(await real("node -e \"console.error('warn')\" 2>&1 && echo fine", dir).then((r) => ({ ...r, out: r.out.split("\n").at(-1) })), { out: "fine", code: 0 });
+});
+
+test("real PowerShell: a chain hangs on what it hangs on in bash", windows, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-forps-real-"));
+  fs.mkdirSync(path.join(dir, "old"));
+  fs.writeFileSync(path.join(dir, "log.txt"), "3 failed\nall done\n");
+  // A search decides by what it found, not by the program before it and not by having run.
+  assert.deepEqual(await real("grep '0 failed' log.txt && echo deploy", dir), { out: "", code: 1 });
+  assert.deepEqual(await real("grep 'done\\|nothing' log.txt >/dev/null && echo yes || echo no", dir), { out: "yes", code: 0 });
+  assert.deepEqual(await real("node -e \"console.log('FAIL'); process.exit(1)\" | grep FAIL || echo deploy", dir), { out: "FAIL", code: 0 });
+  assert.deepEqual(await real("grep failed nowhere.txt 2>/dev/null || echo none", dir), { out: "none", code: 0 });
+  // A line that stays refused runs nothing of itself, also not what stands behind it.
+  assert.deepEqual(await real("echo before; cp -rf old new && echo copied; echo after", dir), { out: "", code: 1 });
+  // A program that is not there still has its way out.
+  assert.deepEqual(await real("no-such-program --version || echo another", dir), { out: "another", code: 0 });
+  for (const [name, minute, size] of [["a.zip", 2, 1], ["b.zip", 3, 2], ["c.zip", 1, 3]] as const) {
+    fs.writeFileSync(path.join(dir, name), "z".repeat(size));
+    fs.utimesSync(path.join(dir, name), minute * 60, minute * 60);
+  }
+  assert.equal((await real("ls -1t *.zip | head -1", dir)).out, "b.zip");
+  assert.equal((await real("ls -1tr *.zip | head -1", dir)).out, "c.zip");
+  assert.equal((await real("ls -1S *.zip | tail -1", dir)).out, "a.zip");
+  assert.equal((await real("cat log.txt | grep -n done", dir)).out, "2:all done");
+  assert.deepEqual(await real(`curl -s -o /dev/null "file:///${dir.replaceAll("\\", "/")}/log.txt" && echo read`, dir), { out: "read", code: 0 });
 });
 
 test("real PowerShell: pipes, listings and searches", windows, async () => {

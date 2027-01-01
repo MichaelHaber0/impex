@@ -23,6 +23,11 @@ test("a test run, a build or an install may take ten minutes; anything else keep
   }
 });
 
+test("a command that never ends by itself does not hold a job for ten minutes, whatever stands before it", () => {
+  for (const command of ["npx tsc -w", "npx vitest --watch", "npm run build:watch", "npm test -- --watchAll", "npm ci && npm start", "npm run build && npm run dev", "yarn install; yarn serve"]) assert.equal(timeLimit(command, undefined, 60), 60, command);
+  for (const command of ["npm test -- --watch=false", "npm test -- --no-watch", "npm test -w packages/app", "npm run build -- --watchAll=false"]) assert.equal(timeLimit(command, undefined, 60), LONG_RUN_S, command);
+});
+
 test("a command stopped at its limit says which limit and how far it can go; any other failure is left as it is", () => {
   const stopped = (s: number) => new Error(`timed out after ${s}s; last output:\n42 tests so far`);
   assert.match((outOfTime(stopped(60), 60, undefined, 600) as Error).message, /^timed out after 60s; last output:\n42 tests so far\n\[Stopped at 60 s, the limit when timeout_s is not given\. timeout_s can be up to 600\.\]$/);

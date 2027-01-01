@@ -28,7 +28,7 @@ holds against the job.
 1. **`src/shell/for-powershell.ts` rewrites a command line before it runs, on Windows only**, in `run_command` (`pc.ts`) and
    `shell` (`code.ts`). Not for IMPEX's own scripts, which are PowerShell already.
 2. **Only what cannot work is rewritten.** Every form above is a parse error, a missing program or a parameter that does not
-   exist in Windows PowerShell 5.1, so a rewrite can only turn a failure into what was meant. `ls -l src`, `ls -R`, `ls -h`,
+   exist in Windows PowerShell 5.1. `ls -l src`, `ls -R`, `ls -h`,
    `curl https://...` and `curl -Uri ...` are PowerShell's own and stay. One exception is said in the code: `mkdir -p x` works
    in PowerShell until the folder exists; it becomes `New-Item -Force`, which is what `-p` means.
 3. **The line is read as PowerShell reads it** (quotes, backticks, comments, brackets, `$( )`). What stands inside a quote is
@@ -41,17 +41,28 @@ holds against the job.
 6. **Chains keep bash's meaning.** Each part runs or not by how the chain stands, left to right; a part passed when its program
    ended with 0, or, where it ran none, when PowerShell says so (`$?`). A program that wrote to stderr and ended with 0 has
    passed (5.1 says otherwise). A chain that failed ends the script with code 1.
+   Behind a pipe into `grep` the hits decide, as in bash: `npm test | grep FAIL || npm run deploy`.
 7. **Nothing that deletes gets a new meaning.** `rm -rf build` is no PowerShell and fails on Windows today. It still does.
 8. **The guards judge what the model wrote.** `runGuarded`, `commandIsThirdParty`, the governor and the step record see the
    original line. The rewrite adds no ability: every result could have been written as PowerShell in the first place.
 9. **A failure says what ran.** Behind a failed rewritten line stands one note with the script as it was run, so the model
    reads the error against the right text. A line that worked says nothing more than before.
+10. **A line that was refused as a whole runs only when each of its parts says the same in both shells** (review of PR 515).
+   PowerShell 5.1 reads a script to its end before it starts, so one `&&` kept everything in the line from running, the
+   statements before and behind the chain too. Brought to life part by part, 43 of 44 tried lines did something bash does not:
+   `test -f .env || cp .env.example .env` wrote over the file (no `test` on Windows), `OUT=dist` left `$OUT` empty for the
+   delete behind it, `{ echo failed; exit 1; }` was printed and the deploy followed, `diff a b && rm b` always deleted, `>>`
+   put UTF-16 behind UTF-8 text. `same` looks at every statement of such a line: a command Windows lacks or has under the same
+   name with another meaning, an option or a number of things PowerShell's command does not take (`cp -rf`, `cat a b`), an
+   unset variable, a group, `$( )`, a file written by `>`, quotes behind `\`, and, where another part hangs on it, what passes
+   either way (`ls *.zip`, `Test-Path`, a folder copied without `-r`). One of them, and the line stays refused, as before.
 
 ## Consequences
 - A model that writes bash on the PC gets its result at the first try for the forms above.
 - Not covered, and still failing as before: heredocs (`cat <<EOF`), `VAR=x command`, a chain broken over two lines, `rm -rf`,
-  `sed`, `awk`, `xargs`, nested `node -e` quoting, timeouts and wrong paths (the other 280 failures, which are not syntax).
-- `grep` behind a pipe finds lines as `Select-String` does: with no match the step passes with no output, where bash ends with 1.
+  a line that writes into a file behind a chain or a rewritten command, `curl ... | bash`, `sed`, `awk`, `xargs`, nested `node -e` quoting, timeouts and wrong paths (the other 280 failures, which are not syntax).
+- Outside a chain `grep` finds lines as `Select-String` does: with no match the step passes with no output, where bash ends with 1.
+- `rm *.tmp && npm test` goes on when nothing matched, where bash stops: nothing is lost by it.
   `find` prints full paths, not relative ones.
 - A `grep` over several files prints text, "path from here:line number:line". As an object PowerShell would lay each hit out
   for a window 120 wide and break a longer line in two.

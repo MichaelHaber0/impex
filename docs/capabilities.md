@@ -190,10 +190,10 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - A Linux-style command line on Windows (ADR-0525, E-2920, `src/shell/for-powershell.ts`): `run_command` and `shell` run `a && b`, `a || b`,
   `2>/dev/null`, `| head`, `| tail`, `| grep`, `| wc -l`, `ls -la`, `find -name`, `curl -s`, `mkdir -p`, `which` as the PowerShell they mean. Only forms
   that cannot work in Windows PowerShell 5.1 are rewritten; quoted text (an `ssh` line), valid PowerShell, anything unsure and anything that
-  deletes stay as written, and the guards judge the model's own line. A failure says what ran. Text tests everywhere; chains, pipes, listings and searches in the real
+  deletes stay as written, a line that 5.1 refused as a whole runs only when each part of it says the same in both shells, and the guards judge the model's own line. A failure says what ran. Text tests everywhere; chains, pipes, listings and searches in the real
   PowerShell 5.1 on GitHub's Windows machine; not yet counted on the owner's PC, where a quarter of all commands had failed.
 - Time for a command (E-2927, `src/shell/time-limit.ts`): a test run, a build or an install that names no limit gets ten minutes in `run_command` and
-  `shell` instead of one or two; a command stopped at its limit says which limit it was and how far `timeout_s` can go. Stand-in shell and real bash.
+  `shell` instead of one or two, a server or a watcher does not; a command stopped at its limit says which limit it was and how far `timeout_s` can go. Stand-in shell and real bash.
 - Work of several parts, live (`npm run eval:work:live`, E-2920..E-2926): ten jobs on real free models, each on a fresh IMPEX: a report from
   a sales file, an invoice, a dead link, three things at once, a business pack, a trip plan, a program, a correction, a decision from an
   earlier conversation, a scheduled job that then runs; a website, a web app and a win-back mail run only by name. Main c0be844: 7 of these

@@ -205,7 +205,7 @@ test("E-2923: a check of its own work that the model planned and then skipped is
     decideCompletion({ ...facts, objective, plan: { steps: [{ title: "Set up the weekday job", status: "done", note: "job made" }, { title, status: "skipped", note: "not needed", ...more }] } }).reasons;
   const open = ["steps_failed_or_skipped"];
   // Seen live: the job was made and ran, and the task still ended "not finished" over these two.
-  for (const title of ["Test the weather-and-umbrella message format", "Verify the schedule runs on the next weekday at 7am", "3. Double-check the cron line", "Make sure the job is saved", "Check that the message names the umbrella", "Test and verify the first run"]) assert.deepEqual(skipping(title), [], title);
+  for (const title of ["Test the weather-and-umbrella message format", "Verify the schedule runs on the next weekday at 7am", "3. Double-check the cron line", "Verify the reminder is saved", "Test and verify the first run"]) assert.deepEqual(skipping(title), [], title);
   // He asked for the check: skipping it leaves his request undone.
   for (const objective of [`${WEATHER} Test it once.`, `${WEATHER} Make sure it works.`, "Fix the total in invoice.py and run its tests.", `${WEATHER} Verify the schedule.`, `${WEATHER} Then check the first message.`]) {
     assert.deepEqual(skipping("Verify the schedule runs on the next weekday at 7am", {}, objective), open, objective);
@@ -216,7 +216,22 @@ test("E-2923: a check of its own work that the model planned and then skipped is
   assert.deepEqual(decideCompletion({ ...facts, plan: { steps: [{ title: "Verify the schedule", status: "skipped", note: "n" }] } }).reasons, open);
   // A step that does more than check, a look-up, and a word to somebody are work.
   for (const title of ["Verify the page and publish it", "Test the form, then send the link to Dana", "Check the weather in Boston", "Check the inbox", "Check in with the landlord", "Verify the address with the supplier",
-    "Confirm the booking with the hotel", "Review the contract", "Send the test message", "Tell him the weather", "Ensure the report is right and file it"]) assert.deepEqual(skipping(title), open, title);
+    "Confirm the booking with the hotel", "Review the contract", "Send the test message", "Tell him the weather", "Ensure the report is right and file it", "Make sure the job is saved", "Check that the message names the umbrella", "Verify the schedule and tell Anna it runs", "Test the reminder with Anna"]) assert.deepEqual(skipping(title), open, title);
+  // What is verified in the world, a look-up, a demand on the result and a condition are his errand, whatever the word in front (found in the review of PR 515: each of these ended "done").
+  for (const [objective, title] of [
+    ["Add my site harborlane.example to Google Search Console.", "Verify ownership of the domain"],
+    ["Sign me up for the Trailhead newsletter.", "Verify the email address by clicking the link"],
+    ["Create an account for me at Pinecrest Library.", "Verify the account by email"],
+    ["Renew the parking permit for the blue car.", "Validate the permit at the kiosk code page"],
+    ["Tell me whether I need an umbrella tomorrow and set an alarm for 7.", "Check if it will rain tomorrow"],
+    ["Is the pharmacy on Elm Street open on Sunday? Put it in my notes.", "Check whether the pharmacy on Elm Street is open on Sunday"],
+    ["Make me a flyer for the yard sale, with the address and the date on it.", "Ensure the address and date are on the flyer"],
+    ["Make my homepage load faster and keep the phone number visible.", "Make sure the phone number stays visible"],
+    ["Back up my Photos folder to the D drive.", "Ensure all subfolders are copied"],
+    ["Is this invoice from Halden right?", "Verify the invoice total"],
+    ["Book the 9 am slot only if my sister is free.", "Verify her schedule"],
+    ["Set an alarm for 6 unless I have the day off.", "Verify the schedule"],
+  ] as const) assert.deepEqual(skipping(title, {}, objective), open, title);
 });
 
 test("E-2923: a check planned for a case that did not come up, by its own title, is not work left undone", () => {
@@ -230,7 +245,8 @@ test("E-2923: a check planned for a case that did not come up, by its own title,
   for (const title of ["Verify codebase health with self_check", "Verify and restart", "Verify (again) and restart"]) assert.deepEqual(skipping(title), open, title);
   assert.deepEqual(skipping("Verify and restart (if code changed)", { status: "failed" }), open);
   assert.deepEqual(skipping("Verify and restart (if code changed)", { req: ["R3"] }), open);
-  for (const title of ["Send the report (if he is awake)", "Restart (if code changed)", "Publish the site (if the check passes)"]) assert.deepEqual(skipping(title), open, title);
+  for (const title of ["Send the report (if he is awake)", "Restart (if code changed)", "Publish the site (if the check passes)", "Verify the numbers and send the report to Anna (if they match)", "Test and deploy (if the tests pass)",
+    "Verify the fix and deploy it (unless something breaks)", "Test and deploy (if code changed)"]) assert.deepEqual(skipping(title), open, title);
   // Where code did change, the record says so whatever the plan says: without a passed check after it the task is not done.
   const evidence = taskEvidence([{ tool: "edit_code", input: { path: "src/total.ts", old_string: "a + b", new_string: "a + b + tax" }, ok: true, output: "Edited src/total.ts", latencyMs: 1 }]);
   assert.equal(evidence.ok, false);

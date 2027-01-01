@@ -45,19 +45,22 @@ export interface CompletionFacts {
 /** Planned for a case that may not come up: "Fix the remaining errors, if any", "Update the README (optional)". */
 const ONLY_IF = /\b(?:if|where|when) (?:needed|necessary|required|any|applicable)\b|\bas (?:needed|necessary)\b|\(optional\)|^\W*(?:\d+[.)]\s*)?optional(?:ly)?\b|\boptional(?:ly)?\W*$/i;
 /**
- * A step that only checks IMPEX's own work (E-2923): "Verify the schedule runs at 7am", "Test and verify the first run". Models
+ * A step that only looks at IMPEX's own work once more (E-2923): "Verify the schedule runs at 7am", "Test the message format". Models
  * plan one by habit and then skip it; where his request asked for no check, nothing he asked for is missing, and whether the
  * work is proven stays the evidence's question (a changed program without a passed check is unfinished whatever the plan
- * says). Not a look-up ("Check the weather"), a word to somebody ("Verify the address with the supplier") or a step that
- * also does something ("Verify the page and publish it").
+ * says). The thing looked at stands right behind the word and is one that only IMPEX makes: a schedule, a reminder, a message's
+ * format. An account, an address, a domain, opening hours or an invoice are verified in the world: that is his errand, and so is
+ * what the result must be ("Make sure the phone number stays visible"). Nor a word to somebody or a step that also does something.
  */
-const CHECK = "verify|validate|test|double[- ]check|re-?check|check (?:that|whether|if)|make sure|ensure";
+const CHECK = "verify|validate|test|double[- ]check|re-?check";
+const OWN_WORK = new RegExp(`^\\W*(?:\\d+[.)]\\s*)?(?:(?:${CHECK})\\s+(?:and\\s+)?)+(?:that\\s+)?(?:(?:the|its|this|new|weekday|daily|weekly|hourly|monthly)\\s+){0,2}` +
+  "(?:schedule|cron|reminder|alarm|(?:scheduled|recurring|weekday|daily|weekly|hourly|monthly)\\s+(?:job|task|message|run)|(?:first|next|test|dry)\\s+run|(?:[\\w-]+\\s+)?(?:message|answer|output)\\s+format)\\b", "i");
 const BEGINS_WITH_CHECK = new RegExp(`^\\W*(?:\\d+[.)]\\s*)?(?:${CHECK})\\b`, "i");
-const DOES_MORE = new RegExp(`\\bwith\\b|(?:\\s(?:and|then|plus)\\s|[,;&+]\\s*)(?!(?:and\\s+)?(?:${CHECK}|that|whether|if)\\b)`, "i");
-/** His request speaks of a check in any way: then a skipped one is his request left undone. Read widely on purpose. */
-const SPEAKS_OF_CHECK = /\b(?:tests?|tested|testing|verif\w*|check\w*|confirm\w*|validat\w*|make sure|ensur\w*|prov(?:e|es|en|ing)|proof|review\w*|inspect\w*|try (?:it|them|this|that)|works?|working)\b/i;
-/** The step's own title names the case it was planned for: "Verify and restart (if code changed)". */
-const IN_A_CASE = /\((?:[^()]*\s)?(?:if|unless|only when)\s[^()]*\)/i;
+const DOES_MORE = new RegExp(`\\b(?:with|by|via)\\b|(?:\\s(?:and|then|plus)\\s|[,;&+]\\s*)(?!(?:and\\s+)?(?:${CHECK}|that|whether|if)\\b)`, "i");
+/** His request speaks of a check in any way, or hangs on a condition: then a skipped one is his request left undone. Read widely on purpose. */
+const SPEAKS_OF_CHECK = /\b(?:tests?|tested|testing|verif\w*|check\w*|confirm\w*|validat\w*|make sure|ensur\w*|prov(?:e|es|en|ing)|proof|review\w*|inspect\w*|try (?:it|them|this|that)|works?|working|if|unless|only when|as long as|provided|otherwise)\b/i;
+/** The step's own title names the case it was planned for, a change to the code or a file: "Verify and restart (if code changed)". */
+const IN_A_CASE = /\((?:[^()]*\s)?(?:if|unless|only when)\s(?:[^()]*\s)?(?:changed|edited|modified)\b[^()]*\)/i;
 /**
  * Keeping the work in version control, which coding models plan by habit: every part of the title is about that and about nothing
  * else (E-1774). "Push the changes live", "Create a PR list of local journalists" and "Open a branch account" are work.
@@ -124,7 +127,8 @@ export function givenUp(plan: Plan | undefined, objective: string | undefined, d
   };
   const notNeeded = (s: PlanStep) => !s.req?.length && looksUp(s.title) && (dictatedDone || (placesDone && ownPick(s.title)));
   const unasked = (title: string) => objective !== undefined && !NAMES_GIT.test(objective) && keepsInGit(title) && !(/\b(?:push|pull request|pr)\b/i.test(title) && ONLINE.test(objective));
-  const ownCheck = (title: string) => BEGINS_WITH_CHECK.test(title) && (IN_A_CASE.test(title) || (objective !== undefined && !SPEAKS_OF_CHECK.test(objective) && !DOES_MORE.test(title)));
+  const inItsCase = (title: string) => BEGINS_WITH_CHECK.test(title) && IN_A_CASE.test(title) && !DOES_MORE.test(title.replace(/\([^()]*\)/g, "").replace(/\band restart\b|\bwith self_check\b/i, ""));
+  const ownCheck = (title: string) => inItsCase(title) || (OWN_WORK.test(title) && objective !== undefined && !SPEAKS_OF_CHECK.test(objective) && !DOES_MORE.test(title));
   const nothingLost = (s: PlanStep) => !s.req?.length && (ONLY_IF.test(s.title) || unasked(s.title) || ownCheck(s.title));
   return (plan?.steps ?? []).filter((s) => (s.status === "failed" || (s.status === "skipped" && !nothingLost(s))) && !notNeeded(s));
 }

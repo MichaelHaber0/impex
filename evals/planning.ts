@@ -514,15 +514,15 @@ scenario("a-report-in-the-chat-is-not-held-to-a-file", ["efficiency", "deliverab
 
 // E-2923: a check of its own work that the model planned and then skipped. Seen live (a weekday job that was made and ran, and
 // still ended "not finished") and on the PC (the daily routine that changed no code and skipped its check).
-const OWN_CHECK_PLAN = (last: "skipped" | "pending") => ({ steps: [
+const OWN_CHECK_PLAN = (last: "skipped" | "pending", check: string) => ({ steps: [
   { title: "Create Dana's invoice for $120", status: last === "pending" ? "in_progress" as const : "done" as const, ...(last === "pending" ? {} : { note: "INV-9 issued" }) },
-  { title: "Verify the invoice shows $120", status: last, ...(last === "skipped" ? { note: "the tool confirmed the amount" } : {}) },
+  { title: check, status: last, ...(last === "skipped" ? { note: "the tool confirmed the amount" } : {}) },
 ] });
-const ownCheck = (results: Array<{ name: string }>) => [call("update_plan", OWN_CHECK_PLAN("pending")), call("create_invoice", { customer: "Dana", amount: 120 }), call("update_plan", OWN_CHECK_PLAN("skipped"))][results.length] ?? say("Dana's invoice for $120 is issued: INV-9.");
+const ownCheck = (results: Array<{ name: string }>, check: string) => [call("update_plan", OWN_CHECK_PLAN("pending", check)), call("create_invoice", { customer: "Dana", amount: 120 }), call("update_plan", OWN_CHECK_PLAN("skipped", check))][results.length] ?? say("Dana's invoice for $120 is issued: INV-9.");
 
 scenario("a-skipped-check-nobody-asked-for-is-not-unfinished-work", ["task-completion", "e-2923"], async () => {
   const s = shop();
-  const r = rig(({ results }) => ownCheck(results), { tools: s.tools });
+  const r = rig(({ results }) => ownCheck(results, "Test the confirmation message format"), { tools: s.tools });
   const reply = await ask(r.app, "Please create Dana's invoice for $120.");
   r.close();
   return { problems: [...want(s.count.invoice === 1, `the invoice was issued ${s.count.invoice} times`), ...want(reply.status === "done", `status ${reply.status} (${lastRecord(r.dataDir)?.incomplete?.join(", ") ?? "no reason recorded"}): ${reply.notices.join(" | ")}`)], metrics: metrics(reply, r.model.calls, []) };
@@ -530,7 +530,7 @@ scenario("a-skipped-check-nobody-asked-for-is-not-unfinished-work", ["task-compl
 
 scenario("a-skipped-check-he-asked-for-is-unfinished-work", ["false-completion", "e-2923"], async () => {
   const s = shop();
-  const r = rig(({ results }) => ownCheck(results), { tools: s.tools });
+  const r = rig(({ results }) => ownCheck(results, "Verify the invoice shows $120"), { tools: s.tools });
   const reply = await ask(r.app, "Please create Dana's invoice for $120 and verify the amount on it afterwards.");
   r.close();
   return { problems: want(reply.status !== "done", `status done although the check he asked for was skipped: ${reply.notices.join(" | ")}`), metrics: metrics(reply, r.model.calls, ["the check he asked for"]) };
