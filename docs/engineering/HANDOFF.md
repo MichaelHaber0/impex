@@ -21,6 +21,7 @@ Format:
 - Verified: typecheck; Dive's store, human, session and window tests, humanizer and notes tests (pretend models). A choice saved earlier is dropped and costs no other setting.
 - Not verified: the settings page on the owner's PC.
 - Open: release, after PR #548.
+- Release (PR 556, branch claude/project-thread-cyu8p1): joined with main c8b2507a without a conflict; outside `docs/` and `deploy/` the join equals d1b14409 byte for byte. `deploy/live-pc.json` names d1b14409 on its own green `check` and Windows runs; `deploy/live.json` is unchanged (the server's chat answer to "humanize this" is the same). The PC's checkout moves with this merge.
 ## 2027-01-01: A unit he asked for is kept, and a small code question is answered in the reply (Claude Code, branch claude/project-thread-04a0ss, PR #548; E-2911..E-2916)
 - Changed: `src/shared/unit-wish.ts` and `preference-reader.ts` (a unit is a preference IMPEX reads itself from his own words: Celsius, Fahrenheit, metric, US or both), `src/memory/learn.ts`
   (`unitBreach`, `unitLine`), `src/brain/agent.ts` and `verifier.ts` (an answer with a value in the other unit goes back once, in a turn of its own; without a better answer the first goes out whole), `src/app.ts`,
