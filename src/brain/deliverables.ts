@@ -8,6 +8,7 @@ import type { StepRecord } from "./agent.ts";
 import { CHANGES_CODE } from "./code-modes.ts";
 import { changesSite, codeGate, filesMadeBy, workspaceOf } from "./evidence.ts";
 import { asksForShortcut } from "../shortcuts/asked.ts";
+import { DOES as ACTS } from "../shared/asks.ts";
 
 export type DeliverableKind = "document" | "spreadsheet" | "presentation" | "website" | "app" | "shortcut";
 
@@ -258,7 +259,8 @@ function kindsNamed(kind: DeliverableKind, text: string): DeliverableKind[] {
 const STORE = "(?:save|export|store|put|turn(?!\\s+(?:[\\w'’-]+\\s+){0,5}?(?:on|off|up|down|over|around)\\b)|collect|gather|compile|organi[sz]e|record)";
 /** "Convert the menu to PowerPoint"; "convert pdf to word" may be typed to find a program for it. */
 const CONVERT = "convert(?=\\s+(?:this|that|the|my|our|his|her|their|these|those|it|them|all|both)\\b)";
-const LEAD = "^\\W*(?:(?:hi|hey|hello|ok(?:ay)?|impex|pl(?:ea?|ae?)?[sz]+e?|also|then|now|next|finally|just|(?:can|could|would|will) (?:you|u)|i (?:want|need) you to|i['’]d like you to|help me(?: to)?)\\W+)*";
+const LEADS = "hi|hey|hello|ok(?:ay)?|impex|pl(?:ea?|ae?)?[sz]+e?|also|then|now|next|finally|just|(?:can|could|would|will) (?:you|u)|i (?:want|need) you to|i['’]d like you to|help me(?: to)?";
+const LEAD = `^\\W*(?:(?:${LEADS})\\W+)*`;
 const ORDER = new RegExp(`${LEAD}(?:(?:${MAKE}|${STORE}|${CONVERT}|track|translate|summari[sz]e|rewrite|type up|plan|list|compare|calculate)\\b|(?:i\\s+)?${NEED}\\s+(?:(?:me|us)\\s+)?(?:an?|some)\\s)`, "i");
 /** "We need the opening hours as a PDF", "I'd like the menu as a Word doc" (E-1878); "I need the offer letter in Word" may say where it is. */
 const WANTS_AS = new RegExp(`${LEAD}(?:(?:i|we)\\s+)?${NEED}\\s+(?:(?:my|our|the|this|these|those|that|\\w+\\s+list)\\s|(?:(?!(?:help|with|about|for|of|on|to|from)\\b)[\\w'’-]+\\s+){0,3}(?:${WRITTEN}|${TABLED}|${SHOWN})s?$)`, "i");
@@ -441,10 +443,29 @@ const NOT_WANTED = new RegExp(`(?:\\b(?:do not|does not|not|never|no need|withou
  * of making stands in the scene. "Can you build me one?" asks for the thing itself and is none of these.
  */
 const ENDS_ASKING = /(?:^|[.!?;:,\n]\s*|\b(?:then|so|and|but)\s+)(?:how|what|why|which|when|where|who|whose|is|are|was|were|does|do|did|should|(?:would|will|can|could)(?!\s+(?:you|u)\b))\b(?:[^.!?\n]|(?<=\d)\.(?=\d))*\?[\s"'”’)\]]*$/i;
-/** In front of an order to IMPEX stands nothing, or only what leads up to one: "please", "can you", "I need you to". */
-const ORDER_LEAD = /(?:^|[.!?;:\n]\s*|,\s*(?:(?:and|then|so)\s+)?)(?:(?:please|pls|plz|ok(?:ay)?|hey|hi|hello|impex|now|then|also|and|so|just|go ahead and|(?:can|could|would|will) (?:you|u)|(?:i|we) (?:want|need|would like|['’]d like) (?:you|u) to|you (?:should|must|need to|have to))[\s,]+)*$/i;
+/** Said to IMPEX wherever it stands: "can you", "I'd love for you to", "I was wondering if you could", "let's". */
+const TO_IMPEX = "(?:(?:can|could|would|will) (?:you|u)(?: be able to)?|(?:i|we)(?:['’]d| would)?(?: (?:really|just|also))? (?:want|need|like|love)(?: for)? (?:you|u) to|(?:wondering|hoping|chance)(?: (?:if|whether|that))? (?:you|u) (?:can|could|would|might)|let['’]?s|let us)";
+/** And what may stand between that, or the start of the sentence, and the verb. "My friend will help me build it" starts with somebody else. No two
+ *  words here may read the same text ("go and" beside "and"): each of a hundred would double the tries, and one message could stop the server. */
+const LEADS_UP = `(?:(?:${LEADS}|yo|dude|bro|bruh|man|mate|kindly|possibly|perhaps|want (?:you|u) to|and|so|but|yes|yeah|yep|sure|great|perfect|cool|thanks|al ?right|well|first|quick(?:ly)?|maybe|go(?: ahead)?|try (?:to|and)|help us(?: to)?)[\\s,]+)*`;
+/** Another order in front of it: "Research my competitors and", "Take my notes, then". "Research shows that" and "take a team of five and" are none. */
+const WORKS_FIRST = `(?:(?:${ACTS}|research|analy[sz]e|review|read|look|check|compare|summari[sz]e|find|search|get|take(?! an?\\b)|use|go|open|pick|choose|list|plan|extract|translate|study|sort|write|draft)` +
+  "\\s+(?:me|us|my|our|the|this|that|these|those|it|them|at|up|out|for|through|into|over|all|some|an?|what|how|which|two|three|\\d+)\\b[^.!?;:\\n]*?[\\s,](?:and|then)[\\s,]+)";
+/** "For my sister's shop build ...", "With plain JavaScript make ...": no "s" and no "can" before the verb, else somebody in a scene makes it ("In 12 days three students build"). */
+const FOR_WHAT = "(?:(?:for|with|using|in|on|by|from)\\s+(?:(?:my|our|these|those|this)\\s+[\\w'’-]+|(?:(?!and\\b)[\\w'’-]+\\s+){0,5}(?!(?:to|can|could|will|would|may|might|should|must|not|they|he|she|it|we|i|who|that|which|people|men|women|children)\\b|[\\w-]+s\\b(?!['’]))[\\w'’-]+)\\s+)";
+const ORDER_LEAD = new RegExp(`(?:(?:^|[.!?;:\\n])\\s*${LEADS_UP}(?:${WORKS_FIRST}|${FOR_WHAT})?|,\\s*|\\bso\\s+|\\b${TO_IMPEX}[\\s,]+)${LEADS_UP}$`, "i");
+/** "Build me ..." is said to IMPEX behind anything that names nobody who does it: "something like Stripe build me", but "a guy will build me", "they want $900 to build me". */
+const TO_ME = /^\S+(?:\s(?:up|together))?\s+(?:me|us)\b/i, SOMEBODY = /\b(?:to|can|could|will|would|may|might|should|must|not|never|i|we|they|you|u|who|people|(?:any|some|every|no)(?:one|body))(?:['’]\w+)?(?:\s+(?:just|also|really|maybe|probably|easily|quickly|even|always|then|now))*\s*$/i;
+/** "You can build me ...": only with "me". "You can build a website with WordPress" says what anybody can. */
+const YOU_CAN = new RegExp(`(?:^|[.!?;:,\\n]|\\b(?:and|so|but))\\s*(?:you|u) (?:can|could|may|should|must|need to|have to)\\s+${LEADS_UP}$`, "i");
+/** He asks what IMPEX needs for it: then "I want to build a website" hands the work over. "Where do I start?" and "What do you think?" want advice. */
+const HANDS_OVER = /\b(?:do|will|would) (?:you|u) (?:(?:still|also|first) )?(?:need|require|want)\b/i;
+const HIS_PLAN = new RegExp(`(?:^|[.!?;:,\\n])\\s*${LEADS_UP}(?:(?:can|could|shall) )?(?:i|we)\\b[^.!?;:\\n]*$`, "i");
 /** The verb of making at `at` is said to IMPEX, not about somebody in a scene. */
-const ordersIt = (text: string, at: number): boolean => ORDER_LEAD.test(text.slice(0, at));
+function ordersIt(text: string, at: number): boolean {
+  const before = text.slice(0, at), from = text.slice(at);
+  return ORDER_LEAD.test(before) || (TO_ME.test(from) && (YOU_CAN.test(before) || !SOMEBODY.test(before))) || (HANDS_OVER.test(from) && HIS_PLAN.test(before));
+}
 
 /** What the objective asks to be made. Empty for a question, a lookup, an action on something that exists, or a simple chat. */
 export function requestedDeliverables(objective: string): Deliverable[] {

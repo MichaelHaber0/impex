@@ -106,7 +106,6 @@ test("E-2903: a message that states something and asks for nothing is told apart
     "We're moving to Denver in June, by the way.",
     "btw my car's in the shop until Thursday",
     "I had sushi for lunch.",
-    "Oh, and the dentist moved my appointment to the 12th.",
   ]) assert.equal(onlyTells(told), true, told);
   for (const asks of [
     "How many nights is my trip?",
@@ -117,6 +116,7 @@ test("E-2903: a message that states something and asks for nothing is told apart
     "I want to learn Spanish.",
     "I'd like a table for two on Friday.",
     "My site is down, can you look?",
+    "Oh, and the dentist moved my appointment to the 12th.", // the calendar holds it: such a word is his order to move it (E-2907)
     "Book the Marlowe for May 14.",
     "I wonder what the weather is like in Lisbon.",
     "I fly out on May 14, so remind me the day before.",

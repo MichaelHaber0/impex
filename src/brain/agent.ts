@@ -1982,7 +1982,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const keep = r.stopReason !== "refusal" && !isEmpty(r);
         const partial = ownLinks(pieces.join("") + (keep ? r.text : ""));
         // E-2902: he never saw the answer a check sent back, so the next one does not open with a word about it.
-        const first = record.nudged ? asFirstAnswer(partial, userText) : partial;
+        const first = record.nudged ? asFirstAnswer(partial, userText, { answered: history.some((m) => m.role === "assistant" && !m.internal && m.text.trim() !== "") }) : partial;
         const wrote = unfinished && first.trim() ? UNFINISHED + first : first;
         let quoted = keep ? opts.checkAnswer?.(wrote) : undefined;
         if (quoted?.look && !looked && !limitReached()) {

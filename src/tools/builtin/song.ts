@@ -689,12 +689,15 @@ export function songCheck(desk: SongDesk, conversation: string, m: { asked: stri
 function checkAnswer(desk: SongDesk, conversation: string, m: Parameters<typeof songCheck>[2], now: number): SongCheck {
   const last = desk.get(conversation, now), found = last && last.at >= m.since ? last : undefined, answered = m.answered ?? "";
   // On the owner's line a "continue" stands under the message it goes on with.
-  const rows = m.asked.trim().split("\n"), row = rows.at(-1)!, then = songFollowUp(row), goesOn = then !== undefined && takesForSong(answered), wasLine = goesOn && saysWhichSong(answered);
+  const rows = m.asked.trim().split("\n"), row = rows.at(-1)!, then = songFollowUp(row), mine = then === undefined ? m.asked : rows.slice(0, -1).join("\n");
+  // A bare line, no question and no order: to that, a name in bold is a song (E-2909). `before`: the same of the message a "next line" goes on with.
+  const bare = couldBeSung(mine, 3), before = couldBeSung(then !== undefined && mine ? mine : m.said?.at(-1) ?? "", 3);
+  const goesOn = then !== undefined && takesForSong(answered, before), wasLine = goesOn && saysWhichSong(answered, before);
   if (!m.answer.trim()) return { text: found?.answer && (then || couldBeSung(m.asked, 3, true) || songAsk(row, m.said)) ? found.answer : "" };
-  const mine = then === undefined ? m.asked : rows.slice(0, -1).join("\n"), names = songSaid(m.answer), claims = saysWhichSong(m.answer);
-  const typed = enough(mine) && !(names && saidItThemselves(mine, names)) && (couldBeSung(mine, 3) ? claims || names !== undefined : claims && couldBeSung(mine, 3, true));
+  const names = songSaid(m.answer, bare), claims = saysWhichSong(m.answer, bare);
+  const typed = enough(mine) && !(names && saidItThemselves(mine, names)) && (bare ? claims || names !== undefined : claims && couldBeSung(mine, 3, true));
   const line = goesOn ? (then === "next_line" ? songAsk("next lyrics", m.said, wasLine)?.words : undefined) : typed ? mine : undefined;
-  const says = line === undefined ? undefined : names ?? (goesOn ? songSaid(answered) : undefined);
+  const says = line === undefined ? undefined : names ?? (goesOn ? songSaid(answered, before) : undefined);
   if (line !== undefined && desk.kept(conversation, now)?.words !== line) desk.keep(conversation, now, line, "typed");
   const kept = line === undefined || found ? undefined : desk.kept(conversation, now)?.not, not = kept && says && sameTitle(kept.title, says.title) ? kept : undefined;
   // "“1984” by George Orwell" is no song of that name: only a singer who has it, or an answer that speaks of a song, was wrong about one.

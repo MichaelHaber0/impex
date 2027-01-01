@@ -215,6 +215,15 @@ test("an answer claiming a change no tool made gets one verifier nudge", async (
   assert.equal(r.record.nudged, true);
 });
 
+test("after a check, an answer he read earlier in the talk may still be set right (E-2908)", async () => {
+  const wrong = "My earlier answer was wrong. Nothing is saved yet, so tell me again what to keep.";
+  const talk: ChatMessage[] = [{ role: "user", text: "what do you keep?" }, { role: "assistant", text: "I keep all you say." }];
+  for (const [history, text] of [[[], "Nothing is saved yet, so tell me again what to keep."], [talk, wrong]] as const) {
+    const { opts } = setup([{ reply: "Got it. I've saved your preference." }, { reply: wrong }]);
+    assert.equal((await runTask(opts, [...history], "auto-continue from now on")).text, text);
+  }
+});
+
 test("no claim nudge when a tool that changes things succeeded", async () => {
   const { opts, anthropic } = setup([toolTurn("a", "note", { text: "pref" }), { reply: "I've saved your preference." }]);
   const r = await runTask(opts, [], "remember it");
