@@ -1,5 +1,6 @@
 // E-2911: a unit he asks for from now on (Celsius, Fahrenheit, metric, US) is read from his own words, kept as a
-// preference every conversation sees, and held against each answer. All mocked: FakeProvider and temp files; nothing
+// preference every conversation sees, and held against each answer. E-2912 (below): a message that brings its own
+// code, or asks for a small piece of it, is answered in the reply. All mocked: FakeProvider and temp files; nothing
 // here reaches a model or the network. What real free models make of it is measured by `npm run eval:smart:live`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -13,6 +14,8 @@ import { Accounts } from "../../src/public/accounts.ts";
 import { hashPasswordSync } from "../../src/public/passwords.ts";
 import { TenantStore } from "../../src/public/tenant-store.ts";
 import { learnStyle } from "../../src/public/conversation.ts";
+import { CODE_IN_REPLY, NO_PROJECT_FOR_IT, wantsCodeInReply } from "../../src/shared/code-in-reply.ts";
+import { seedSkills } from "../../src/memory/skills.ts";
 import { testApp } from "./helpers.ts";
 
 const units = (message: string) => readPreferences(message).filter((r) => r.dim === "units").map((r) => `${r.value}/${r.scope}`);
@@ -213,4 +216,88 @@ test("E-2911 the public line reads the same wish into the account's own preferen
   assert.deepEqual(A.recall("hello").rules.map((m) => m.text), ["The user wants metric units only (km, m, kg, °C), never miles, feet, pounds or Fahrenheit."]);
   learnStyle(A, "Always give me temperatures in Fahrenheit, never Celsius.");
   assert.deepEqual(A.recall("hello").rules.map((m) => m.text), ["The user wants temperatures in Fahrenheit only, never Celsius."]);
+});
+
+// ---------------------------------------------------------------- E-2912: a small code question is answered in the reply
+const SNIPPETS = [
+  "Why does this return NaN? Fix it.\n\nfunction sum(a){let t;for(const x of a)t+=x;return t}",
+  "Write a JavaScript function debounce(fn, ms). Just the code.",
+  "Write a JavaScript function fizzbuzz(n) that returns an array with the FizzBuzz values from 1 to n as strings. Code only.",
+  "Make this shorter without changing what it does:\n\nfunction isEven(n){ if (n % 2 === 0) { return true } else { return false } }",
+  "What does this print?\n\nprint([i*i for i in range(4)][::-1])",
+  "This should return the median of an array of numbers but is wrong. Fix it and reply with only the code in one code block.\n\nfunction median(a){a.sort();return a[Math.floor(a.length/2)];}",
+  "Write a JavaScript function mergeIntervals(intervals) that merges overlapping [start, end] intervals and returns them sorted by start. Reply with only the code in one code block.",
+  "What does this print and why?\n\nfor (var i = 0; i < 3; i++) setTimeout(() => console.log(i), 0);",
+  "can you write me a python function to merge two dicts", "Give me a regex that matches 24-hour times like 23:59",
+  "Write a SQL query that returns the top 5 customers by total amount from a table orders(customer_id, amount)",
+  "explain this\n```python\ndef f(x):\n    return x * 2\n```", "Is this correct?\n\nconst total = items.reduce((a, b) => a + b.price, 0);",
+  "Convert this to TypeScript:\n\nfunction add(a, b) { return a + b }", "why is this slow\n\nfor i in range(len(a)):\n    for j in range(len(a)):\n        if a[i] == a[j]: count += 1",
+  "Write a function that reads a file and returns the number of lines, in Go", "show me code to reverse a string in rust", "I need a one-liner to flatten a nested list in Python",
+  "Fix this:\n\nSELECT name, COUNT(*) FROM users WHERE COUNT(*) > 1 GROUP BY name",
+];
+const WORK = [
+  "Fix the bug in src/app.ts where the login fails", "Write a function that validates emails and add it to utils.ts", "Build me a todo app in React",
+  "Write a Python script that renames my photos and run it on my Pictures folder", "Write a function to compute the totals and email it to Bob", "Refactor my auth module and reply with only the code",
+  "Add a dark mode to my website", "Deploy this:\n\nconsole.log('hi')", "Save this to my desktop:\n\nprint('hello')", "Here's the fix, commit it:\n\nfunction a(){ return 1 }",
+  "Why does my app crash when I click login?", "Create a new project with a function that adds two numbers", "Write a function and put it in the repo", "What is a closure?", "How do I learn Python?",
+  "Write a poem about JavaScript", "Write an email to my boss about the bug", "Set up a script that backs up my files every night", "Can you review the pull request?", "Run the tests in my project",
+  "Install express and write a server", "Write a function in the file helpers.py that parses dates", "Make a game where a snake eats apples", "write a class for my app that handles payments",
+  "Remember this snippet for later:\n\nconst x = 1;", "Fix the function in https://github.com/foo/bar/blob/main/a.js", "I got the senior manager job at Brightwell today!", "What's 18% of 250?",
+  "Schedule this to run daily:\n\nprint('hi')", "Write unit tests for my project", "function", "",
+];
+
+test("E-2912 a message that brings its own code, or asks for a small piece of it, wants its answer in the reply", () => {
+  for (const message of SNIPPETS) assert.equal(wantsCodeInReply(message), true, message);
+});
+
+test("E-2912 a file, a project of his or anything to do with the code afterwards makes it work: nothing is said about it", () => {
+  for (const message of WORK) assert.equal(wantsCodeInReply(message), false, message);
+});
+
+test("E-2912 a long hostile text does not slow the detector", () => {
+  const started = performance.now();
+  for (const text of [`write ${"a very ".repeat(1200)}function`, `${"function f(){ ".repeat(500)}\nfix`, `fix\n${"x = y;\n".repeat(1000)}`, `${"save ".repeat(1500)}it`, `give me ${"the my ".repeat(1000)}file`, `${"<a ".repeat(2500)}>`, `${"SELECT a ".repeat(800)}FROM`]) {
+    wantsCodeInReply(text.slice(0, 8000));
+  }
+  assert.ok(performance.now() - started < 1500, `took ${Math.round(performance.now() - started)} ms`);
+});
+
+const MEDIAN = "This should return the median of an array of numbers but is wrong. Fix it and reply with only the code in one code block.\n\nfunction median(a){a.sort();return a[Math.floor(a.length/2)];}";
+
+test("E-2912 such a message starts without the coding method and without a saved skill, with one sentence for it; a coding order starts as before", async () => {
+  const t = testApp({ gemini: [{ reply: "```js\nfunction median(a){}\n```" }, { reply: "Which login?" }] });
+  seedSkills(t.app.skills);
+  await t.app.orchestrator.handle(t.app.orchestrator.createSession(), MEDIAN);
+  const small = t.gemini.calls[0]!;
+  assert.ok(small.system.includes(CODE_IN_REPLY));
+  assert.doesNotMatch(small.system, /Coding work\. You are an expert software engineer/);
+  assert.doesNotMatch(small.system, /fix-a-bug|Load the steps with use_skill/);
+  await t.app.orchestrator.handle(t.app.orchestrator.createSession(), "Fix the bug in src/app.ts where the login fails");
+  const order = t.gemini.calls[1]!;
+  assert.ok(!order.system.includes(CODE_IN_REPLY));
+  assert.match(order.system, /Coding work\. You are an expert software engineer/);
+  assert.match(order.system, /fix-a-bug/);
+  // Less to read for every such question: the coding method and its tools are not sent.
+  const size = (c: typeof small) => c.system.length + JSON.stringify(c.tools ?? []).length;
+  assert.ok(size(small) < size(order) - 3000, `${size(small)} against ${size(order)}`);
+});
+
+test("E-2912 the project tools are not loaded at the first try for such a message, and are at the second", async () => {
+  const load = (id: string, group: string) => ({ reply: "", stopReason: "tool_use" as const, toolCalls: [{ id, name: "load_tools", input: { group } }] });
+  const t = testApp({ gemini: [load("1", "code"), load("2", "code"), { reply: "```js\nfunction median(a){}\n```" }] });
+  const r = await t.app.orchestrator.handle(t.app.orchestrator.createSession(), MEDIAN);
+  assert.equal(r.text, "```js\nfunction median(a){}\n```");
+  const results = t.gemini.calls[2]!.messages.filter((m) => m.role === "tool").map((m) => m.text);
+  assert.equal(results.length, 2);
+  assert.equal(results[0], `Not loaded: ${NO_PROJECT_FOR_IT}`);
+  assert.match(results[1]!, /^Loaded code/);
+});
+
+test("E-2912 a conversation that works on code already, and a task that goes on, stay as they were", async () => {
+  const read = { reply: "", stopReason: "tool_use" as const, toolCalls: [{ id: "1", name: "load_tools", input: { group: "code" } }] };
+  const t = testApp({ gemini: [read, { reply: "Loaded. Which file?" }, { reply: "ok" }] });
+  const session = t.app.orchestrator.createSession();
+  await t.app.orchestrator.handle(session, "Let's work on the parser in my project.");
+  await t.app.orchestrator.handle(session, "Why does this return NaN? Fix it.\n\nfunction sum(a){let t;for(const x of a)t+=x;return t}");
+  assert.ok(!t.gemini.calls.at(-1)!.system.includes(CODE_IN_REPLY));
 });
