@@ -669,6 +669,12 @@ const FAULT_UNKNOWN = "Outcome unknown: IMPEX had a fault of its own right after
 const FAULT_READ = "Its answer was lost to a fault of IMPEX's own, and it changed nothing. Do not send it again in this form: write it more simply, or use another tool.";
 const FAULT_AFTER = "This ran and succeeded, but its answer was lost to a fault inside IMPEX. Do not run it again; read the state it left when you need it.";
 const FAULT_FAILED = "This ran and failed; its message was lost to a fault inside IMPEX.";
+/**
+ * On a note that IMPEX wrote itself as a tool's result: the plan as it stands, the tools a group brought, the clock. Earlier
+ * talk counts a tool result without a mark as text from outside (memory/talk.ts), so without it a `recall` of the running
+ * conversation made the job one that had read outside text, and its next file asked for approval (E-2921).
+ */
+const OWN_NOTE = { untrusted: false } as const;
 const FAULT_NOTE = "[IMPEX - automatic note, not a message from Michael] IMPEX had a fault of its own just now; nothing you did caused it. Everything above still counts. Go on with the work where it stands.";
 /**
  * He gets the last answer only. Told to "say in one sentence what stands in the way", real models sent that sentence and the report that was ready was lost
@@ -1843,7 +1849,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       opts.logger.info("tool_call", { tool: call.name, ok: step.ok, latencyMs: step.latencyMs });
       newMessages.push(
         { role: "assistant", text: "", toolCalls: [call], internal: true },
-        { role: "tool", text: result.text, toolCallId: call.id, ...(result.isError ? { isError: true } : {}) },
+        { role: "tool", text: result.text, toolCallId: call.id, ...OWN_NOTE, ...(result.isError ? { isError: true } : {}) },
       );
       if (step.ok && /^(?:day|weekday)/i.test(localClock[1]!)) {
         clockWeekday = result.text.match(WEEKDAY)?.[0]?.toLowerCase();
@@ -2307,7 +2313,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
             stockAt = TAKE_STOCK_EVERY;
           }
           opts.logger.info("plan_update", { ok: u.ok, steps: u.ok ? u.plan.steps.length : undefined });
-          newMessages.push({ role: "tool", text: u.ok ? u.text : opts.finding ? u.error + NO_PLAN_NEEDED : again ? `${u.error}\n[The same plan was just refused. Leave the plan as it is now and go on with the work: make the next tool call.]` : u.error, toolCallId: call.id, ...(u.ok ? {} : { isError: true }) });
+          newMessages.push({ role: "tool", text: u.ok ? u.text : opts.finding ? u.error + NO_PLAN_NEEDED : again ? `${u.error}\n[The same plan was just refused. Leave the plan as it is now and go on with the work: make the next tool call.]` : u.error, toolCallId: call.id, ...OWN_NOTE, ...(u.ok ? {} : { isError: true }) });
           continue;
         }
         if (call.name === LOAD_TOOLS && (call.input as { group?: unknown } | null)?.group === BASICS_GROUP && !opts.tools.groups().some((x) => x.name === BASICS_GROUP)) {
@@ -2318,7 +2324,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           const step: StepRecord = { tool: LOAD_TOOLS, input: call.input, ok: true, output: "", latencyMs: 0 };
           addStep(step);
           opts.onStep?.(step);
-          newMessages.push({ role: "tool", text: `Loaded ${BASICS_GROUP}. You can now call: ${names.join(", ")}.`, toolCallId: call.id });
+          newMessages.push({ role: "tool", text: `Loaded ${BASICS_GROUP}. You can now call: ${names.join(", ")}.`, toolCallId: call.id, ...OWN_NOTE });
           continue;
         }
         if (call.name === LOAD_TOOLS) {
@@ -2330,7 +2336,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
             const step: StepRecord = { tool: LOAD_TOOLS, input: call.input, ok: true, output: "", latencyMs: 0 };
             addStep(step);
             opts.onStep?.(step);
-            newMessages.push({ role: "tool", text: `Not loaded: ${misfit}`, toolCallId: call.id });
+            newMessages.push({ role: "tool", text: `Not loaded: ${misfit}`, toolCallId: call.id, ...OWN_NOTE });
             continue;
           }
           if (group && activate(call)) specs = buildSpecs();
@@ -2339,8 +2345,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           addStep(step);
           opts.onStep?.(step);
           newMessages.push(group
-            ? { role: "tool", text: `Loaded ${group.name}. You can now call: ${group.tools.join(", ")}.`, toolCallId: call.id }
-            : { role: "tool", text: none, toolCallId: call.id, isError: true });
+            ? { role: "tool", text: `Loaded ${group.name}. You can now call: ${group.tools.join(", ")}.`, toolCallId: call.id, ...OWN_NOTE }
+            : { role: "tool", text: none, toolCallId: call.id, ...OWN_NOTE, isError: true });
           continue;
         }
         if (activate(call)) specs = buildSpecs(); // called from memory of an earlier turn: keep its group loaded

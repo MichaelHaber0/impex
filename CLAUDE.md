@@ -87,7 +87,7 @@ experimental, blocked, planned; a test checks its paths and checks): edit the en
 - Commands: `npm start`, `agent`, `mcp`, `app`, `setup:desktop`, `npm test`, `typecheck`. `npm run check` (typecheck, tests, the
   seven offline evals `eval:engineering`, `business`, `reliability`, `playbooks`, `questions`, `planning`, `adaptive`) runs before
   any work is called done; `scripts/codex-setup.sh` prepares a Linux container. Add a case for real failures. Real APIs:
-  `npm run eval -- --live-groq`, `test:live`, `eval:everyday:live`; the weighted score: `npm run benchmark`.
+  `npm run eval -- --live-groq`, `test:live`, `eval:everyday:live`, `eval:work:live`; the weighted score: `npm run benchmark`.
 - TDD with `node:test`. Unit tests never touch the network: use `FakeProvider` (`src/models/providers/fake.ts`) or a stub
   `fetch` passed to the SDK.
 - Layering: interfaces (`src/cli/`, `src/http/`, `src/telegram/`, `src/whatsapp/`, `src/email/channel.ts`; chat interfaces
