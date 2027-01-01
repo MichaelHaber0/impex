@@ -42,6 +42,7 @@ that keeps the text's facts. What others found: rewrites that got past GPTZero a
 (detectiondrama.com, "Do AI humanizer skills beat AI detectors"); prompts alone fail against trained detectors (arXiv 2605.19516).
 
 ## A tenth grader's grammar and rare typos, 2026-12-31
+This style was taken out again on 2027-01-01 (the owner); the numbers stay as a record.
 The owner asked that Dive's "Only humanized text" write under 10% AI, with rare typos and 10th grade grammar. **It does not get there either.**
 Six made-up school texts written by an AI (essay, book report, history, science, opinion, e-mail to a teacher; about 150 words each), rewritten by the finished code with two real free
 models without a key, once in the plain style and once in the new one (`student`: the instructions ask for a tenth grader's grammar, and code adds about one slip of the hand in 110 words).

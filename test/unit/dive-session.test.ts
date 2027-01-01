@@ -2352,15 +2352,6 @@ test("only humanized text: what Dive writes is humanized before anything judges 
     assert.equal(/on purpose: leave it/.test(JSON.stringify(r)), on);
   }
   assert.deepEqual(got, [[own, false]]);
-  // The setting "A 10th grader, with rare typos" reaches the humanizer; without it nothing of the kind is asked for (owner, 2026-12-31).
-  for (const style of ["plain", "student"] as const) {
-    const asked: Array<boolean | undefined> = [];
-    const d = start(t, { settings: { asks: false, human: true, humanStyle: style }, world: field, parts: { humanize: async (_t, _s, _p, _k, student) => { asked.push(student); return { text: human, lost: [], added: [] }; } } });
-    d.brains[0]!.ev.ready();
-    d.session.from({ t: "text", text: "write a note about the new schedule" });
-    await d.act({ do: "type", text: own });
-    assert.deepEqual(asked, [style === "student"]);
-  }
 });
 
 test("only humanized text: nothing is typed into another window than the one it was written for, and nothing from a password field goes out (ADR-0487)", async (t) => {

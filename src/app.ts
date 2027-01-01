@@ -2412,7 +2412,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     about: aboutFrom(memory),
     think: createThinker((req) => router.complete(req)),
     picture: createPictureMaker({ fetch: overrides.fetch ?? fetch }),
-    humanize: (text, signal, secret, keep, student) => humanize(humanAsk("dive", secret), text, { signal, keep, ...(student ? { student } : {}) }),
+    humanize: (text, signal, secret, keep) => humanize(humanAsk("dive", secret), text, { signal, keep }),
     hands: (onEvent) => noHands ?? startHands({ onEvent }),
     // Computer control off is about the mouse and keyboard; whether passwords are on the screen has to be known all the same.
     ...(diveHere ? { eyes: (onEvent: (e: HandsEvent) => void) => startHands({ onEvent, eyesOnly: true }) } : {}),
