@@ -28,7 +28,12 @@ Two things were wrong with that (E-2985):
 3. **The screen under either name.** Dive's session allows its own pages `media` (the microphone) and `display-capture` (the
    screen); the film page of a call takes `display-capture`, or `media` without a kind as before. The page of the call itself
    still gets nothing, and `media` with "video" or "audio" (a real camera or microphone) stays refused for the film.
-4. **A new version is seen on all three systems.** `mac.yml` and `linux.yml` now run when `package-lock.json` changes, as
+4. **A picture does not wait for a window list that is not coming.** On Linux Dive asks for the titles of all windows before a
+   picture. A desktop that keeps no such list (no window manager does it: GitHub's check machine, a bare X session) answers
+   Electron 45 only after three seconds, 33 at once. The question is asked once at a time and waited for 0.4 s (`inTime` in
+   `places.cjs`); a real desktop answers in 10 ms. A picture whose list is late goes without one, and IMPEX then counts the
+   windows as unknown, never as none.
+5. **A new version is seen on all three systems.** `mac.yml` and `linux.yml` now run when `package-lock.json` changes, as
    `windows.yml` and `pc-app.yml` already did.
 
 Installed Windows copies take the new engine by themselves: the engine part is named by a checksum over `package-lock.json`,
@@ -44,5 +49,7 @@ so the next start fetches it once, as after any change of the lock.
 - Before the permission change: `window-check.ts "--only=Dive:"` red at "Live: it hears and sees within moments" (no stream);
   `check-phone.ts` red at "the phone sees the screen of the PC". Both green on 33.4.11 on the same machine.
 - After: Dive's 14 steps green, `check-phone.ts` 14 of 14 steps "ok".
+- The window list without a window manager: 3,002 ms on 45.8.2, 1 ms on 33.4.11; with openbox 10 ms on both. Dive's first picture:
+  6.0 s before the bounded wait, 1.5 s after; the goal step 31 s before, 21 s after (it ran out of time once on GitHub's Linux).
 - `npm audit`: 2 high before, 0 after. 61 packages fewer in the lock.
 - Not seen: a person's Mac, the owner's PC with Panda (the launcher `IMPEX-Setup.exe` is untouched, its bytes stay the same).

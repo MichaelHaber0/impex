@@ -8,13 +8,15 @@ const os = require("node:os");
 const path = require("node:path");
 const { createLink, waiting } = require("./link.cjs");
 const { createKeyStep } = require("./key.cjs");
-const { barAt, covers, isFileIn, movedTo, shortcutIn, writeCode } = require("./places.cjs");
+const { barAt, covers, inTime, isFileIn, movedTo, shortcutIn, writeCode } = require("./places.cjs");
 
 const FONT = path.join(__dirname, "..", "..", "..", "http", "web", "font.woff2");
 /** Windows can leave a window out of a picture since build 19041; before that it would paint the whole pane black. */
 const LEAVES_OUT = process.platform !== "win32" || Number(os.release().split(".")[2]) >= 19041;
 /** What Dive's own pages may have: the microphone ("media") and the film of the screen. */
 const SEES = ["media", "display-capture"];
+/** How long a picture waits for the list of the windows. */
+const LIST_WAIT_MS = 400;
 const MAC = process.platform === "darwin", SYSTEM = MAC ? "macOS" : "Windows"; // on a Mac: ADR-0463
 const MIC_SETTINGS = { win32: "ms-settings:privacy-microphone", darwin: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone" };
 /** The switches a Mac wants before anything sees the screen or uses the mouse. */
@@ -93,7 +95,7 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
     lists = [];
     if (phone) void showPhone();
     if (!live || settings.watch === false) return toBar({ t: "watch" });
-    if (LISTS) { await listWindows(); clearInterval(listTimer); listTimer = setInterval(() => void listWindows(), 700); }
+    if (LISTS) { await listedNow(); clearInterval(listTimer); listTimer = setInterval(() => void listedNow(), 700); }
     try {
       toBar({ t: "watch", ...await sourceOf(shown), ...(look === undefined ? {} : { look }) });
     } catch { toBar({ t: "watch-failed", ...(mayLook() ? {} : { quiet: true }) }); }
@@ -123,11 +125,15 @@ function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
     try { names = (await desktopCapturer.getSources({ types: ["window"], thumbnailSize: { width: 0, height: 0 } })).map((s) => s.name.slice(0, 1000)); } catch { /* none */ }
     lists = names.length ? [...lists, { at: Date.now(), names }].slice(-40) : []; // the bar itself is one, so an empty list says that this computer gives none
   }
+  // The list as it is now, if the desktop says it in time (a real one takes 10 ms). A desktop that keeps none (no window manager does it)
+  // answers Electron 45 only after three seconds, 33 at once: no picture waits for that (E-2985). A picture whose list is late goes
+  // without any, and IMPEX then counts the windows as unknown.
+  const listedNow = inTime(listWindows, LIST_WAIT_MS);
   async function picture(m) {
     const to = link;
-    if (LISTS) await listWindows();
+    const listed = LISTS && await listedNow();
     // Every list since a moment before it was taken: a sheet of the last seconds shows more than what is there now.
-    const since = m.from - 2100, seen = lists.length > 1 && lists[0].at <= m.from ? lists.filter((l) => l.at >= since).flatMap((l) => l.names) : [];
+    const since = m.from - 2100, seen = listed && lists.length > 1 && lists[0].at <= m.from ? lists.filter((l) => l.at >= since).flatMap((l) => l.names) : [];
     to?.send({ t: "frame", d: Buffer.from(m.d).toString("base64"), at: m.at, ...(m.all ? { all: true } : {}), ...(m.sheet ? { sheet: true } : {}), ...(m.look === undefined ? {} : { look: m.look }), ...(LISTS && seen.length ? { windows: [...new Set(seen)].slice(0, 1000) } : {}) });
   }
   /** One picture of all screens, side by side as they stand and with their numbers; the bar puts it together. Then the sharp one of the watched screen. */

@@ -27,7 +27,7 @@ Format:
   Real `serve.ts`: `/health` after about 2 s with a silent tool server; 317 to 186 MB after 36 s of rest. `npm audit` 0 (was 2 high).
 - Not verified: a person's Mac; the gain on the server (1 GB, smaller young room) and on the owner's PC until the release is on them; the updater's race for real.
 - Traps: Electron's package has no install step any more (`require("electron")` fetches the program on first use): keep the root `postinstall`.
-  Under Electron 45 the film of the screen is the permission `display-capture`, not `media`. `--max-semi-space-size` set after the start does nothing.
+  Under Electron 45 the film of the screen is the permission `display-capture`, not `media`, and the window list of a desktop without a window manager takes 3 s. `--max-semi-space-size` set after the start does nothing.
 - Open: nothing in code. The server keeps 11 GB of old copies from before each deploy in the service user's `impex-backups`; deleting them is the owner's word.
 
 ## 2026-12-31: Dive is right more often at the quick pace (Claude Code, branch claude/project-thread-93wz15; E-2804..E-2806)

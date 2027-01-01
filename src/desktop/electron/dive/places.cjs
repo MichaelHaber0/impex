@@ -55,4 +55,17 @@ function movedTo(area, b) {
 /** Does the bar cover the place (in the same points) the hands are about to press? A little room around it counts too. */
 const covers = (b, p, room = 12) => p.x >= b.x - room && p.x <= b.x + b.width + room && p.y >= b.y - room && p.y <= b.y + b.height + room;
 
-module.exports = { DEFAULT_SHORTCUT, SHORTCUT, shortcutIn, writeCode, isFileIn, barAt, movedTo, covers };
+/**
+ * A question that is asked once at a time, and whether its answer came within `ms`. For the list of the windows: a real desktop says
+ * it in 10 ms, one that keeps none lets Electron 45 wait three seconds, and a new question every 700 ms would pile up behind it (E-2985).
+ */
+function inTime(ask, ms) {
+  let asking = null;
+  return () => new Promise((resolve) => {
+    asking ??= Promise.resolve().then(ask).catch(() => {}).finally(() => { asking = null; });
+    const late = setTimeout(() => resolve(false), ms);
+    void asking.then(() => { clearTimeout(late); resolve(true); });
+  });
+}
+
+module.exports = { DEFAULT_SHORTCUT, SHORTCUT, shortcutIn, writeCode, isFileIn, barAt, movedTo, covers, inTime };
