@@ -21,11 +21,11 @@ Format:
   fields, buttons that ask); `src/dive/session.ts` (`pageOver`, `lookOver`: IMPEX's own look into the window a hand-in went into; the act's answer and the
   watcher's reminder say what it saw; two plain looks five seconds apart end a plain job without the model); `src/dive/goal.ts` (`severalPieces` counts homework,
   `onlyTheWork` is a short list of what is allowed, `plain`, `seen`, and `over` for the model's single "reached").
-- Verified: typecheck, all 388 Dive tests, 15 of 15 Dive steps of the window check, and the review's three scripts (7 of 7, 12 of 12, 24 of 24 wordings): pretend models,
+- Verified: typecheck, all 388 Dive tests, 15 of 15 Dive steps of the window check, and the review's four scripts (7 of 7, 12 of 12, 24 of 24 wordings, 21 of 21 pages): pretend models,
   pretend hands, a made-up clock. The whole `npm run check` ran on the head afterwards: its numbers are on the pull request. Real, owner's PC, Google's live
-  model, simulated hands, tests.com's 80 questions: "done" 6.5 s after the hand-in by IMPEX's own two looks (run 76b, before the review's four cures) and about 1 s after it by the model's single "reached", believed on IMPEX's look (run 76c, this code); no reminder in either; 133 and 144 s in the two runs before.
-- Not verified: IMPEX's own end with the review's cures in, in a real run (in 76c the model's call came first; the real page alone was read with them: nothing holds it back);
-  a real school's site; the real mouse; a page that asks in a box before it hands in (the quick end does not come there); more than one run of this code.
+  model, simulated hands, tests.com's 80 questions: "done" 6.5 s after the hand-in by IMPEX's own two looks (run 76b, before the review's four cures) and about 1 s after it by the model's single "reached", believed on IMPEX's look (runs 76c and 76d, this code before the review's last word lists); no reminder in any; 133 and 144 s in the two runs before. A real run of the final word lists: on the pull request.
+- Not verified: IMPEX's own end with the review's cures in, in a real run (in 76c and 76d the model's call came first; the real page alone was read with the final rules: nothing holds it back);
+  a real school's site; the real mouse; a page that asks in a box before it hands in (the quick end does not come there). What speaks against on a page is a list of words: a page that tells of more work in other words is not caught.
 - Open: words that ask for more than the work ("... and tell me my score"), homework and pages that say nothing still wait for the model's own "reached", which is
   late when it talks instead. E-3008 (the window check's own flake) as before.
 ## 2027-01-01: Dive calculates questions in words itself and waits for a resting second look (Claude Code, branch claude/project-thread-93wz15; E-3009, E-3010, E-3011)
