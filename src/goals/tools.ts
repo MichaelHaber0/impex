@@ -56,7 +56,7 @@ export function addGoal(store: GoalStore, g: { title: string; objective: string;
   }
   // He may give as many as he likes: they wait for their turn (ADR-0543). Goals that are IMPEX's own idea, or begun after outside text, stay few.
   if ((notHis || g.outside || whoseIdea("goal").by === "impex") && store.list().filter((x) => x.status === "active").length >= 5) {
-    throw new Error("Five goals are already running, and this one is not one he asked for himself. Finish or cancel one first (list_goals).");
+    throw new Error("Five goals are already running, and only a job he gives himself to be carried on until it is done may be added to them. Finish or cancel one first (list_goals).");
   }
   const goal = store.add(g);
   return `Started goal [${goal.id}] "${goal.title}". ${own(ALONE)}`;
@@ -101,7 +101,7 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number; maxHour
       const objective = brief(asked);
       const maxRounds = max_sessions ?? limits.maxRounds, marks = marksFrom(ctx); // after outside text, its text is not his: what he wrote goes with it (E-1696)
       // A coding job he gave goes on until it is done, unless an end was set for it (ADR-0543).
-      const coding = !marks.outside && !max_sessions && !max_hours && isCodingJob(ctx?.said) && whoseIdea("goal").by === "michael";
+      const coding = !marks.outside && !max_sessions && !max_hours && isCodingJob(ctx?.said) && isCodingJob(`${title}\n${objective}`) && whoseIdea("goal").by === "michael";
       const full = wantsFull(ctx?.said) || coding ? { full: true as const } : {};
       // The brief is all the goal and its final check ever see of the request. What it leaves out of his message is named, once: the model knows what belongs to the goal (E-1998).
       const his = marks.outside ? "" : ctx?.said ?? "", key = `${ctx?.sessionId ?? ""} ${his}`;

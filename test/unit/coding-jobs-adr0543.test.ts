@@ -2,8 +2,9 @@
 // coding jobs where its non stop working"). Scripted models; the real store, worker and tools.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import os from "node:os";
 import { isCodingJob } from "../../src/goals/full.ts";
-import { goalsAtOnce, placesIn, samePlace } from "../../src/goals/side-by-side.ts";
+import { claimOf, goalsAtOnce, mustTakeTurns, placesIn } from "../../src/goals/side-by-side.ts";
 import { addGoal } from "../../src/goals/tools.ts";
 import { runGoals } from "../../src/goals/worker.ts";
 import { manageAction } from "../../src/manage.ts";
@@ -36,7 +37,7 @@ test("E-3050: goals begun after outside text, or that are not his own idea, stay
 
 const start = (input: Record<string, unknown>): FakeStep => ({ reply: "", stopReason: "tool_use", toolCalls: [{ id: "c1", name: "start_goal", input }] } as FakeStep);
 async function begun(said: string, input: Record<string, unknown> = {}) {
-  const { app } = testApp({ gemini: [start({ title: "The job", objective: "Do the job he described, whole and tested", ...input }), { reply: "Started." }] });
+  const { app } = testApp({ gemini: [start({ title: "The job", objective: said, ...input }), { reply: "Started." }] });
   await app.orchestrator.handle(app.orchestrator.createSession(), said, { signal, approve: async () => true });
   const g = app.goals.list()[0];
   app.close();
@@ -49,8 +50,8 @@ test("E-3051: a coding job he gives for the background goes on until it is done;
   assert.ok(ended); assert.ok(!ended.full);
   const other = await begun("Work in the background: research the best espresso machines");
   assert.ok(other); assert.ok(!other.full);
-  for (const s of ["fix the bug in my checkout", "refactor the parser", "make me a landing page", "write a python script that renames photos"]) assert.ok(isCodingJob(s), s);
-  for (const s of ["research espresso machines", "write a letter to my landlord", "find the promo code for the shoe shop", undefined]) assert.ok(!isCodingJob(s), String(s));
+  for (const s of ["fix the bug in my checkout", "refactor the parser", "make me a landing page", "write a python script that renames photos", "Fix the login error in my shop"]) assert.ok(isCodingJob(s), s);
+  for (const s of ["research espresso machines", "write a letter to my landlord", "find the promo code for the shoe shop", "Write a report about the best mobile apps", "Make a list of websites that sell shoes", "create a plan to improve sales on my website", "Email Bob about the github invoice", "Write a blog post about software", "python care guide for my pet", "make a schedule of games", undefined]) assert.ok(!isCodingJob(s), String(s));
 });
 
 test("E-3052: as many side by side as the computer's memory carries", () => {
@@ -58,35 +59,50 @@ test("E-3052: as many side by side as the computer's memory carries", () => {
   assert.deepEqual([1, 4, 7.7, 15.7, 64].map((n) => goalsAtOnce(n * gb)), [1, 1, 2, 3, 3]);
 });
 
+const claim = (objective: string, did?: unknown) => claimOf({ title: "A job", objective, ...(did ? { did } : {}) } as never);
+const samePlace = (a: string, b: string) => mustTakeTurns(claim(a), claim(b));
+
 test("E-3052: which goals are about the same place", () => {
   assert.ok(samePlace("Fix the tests in C:\\Work\\shop", "Add a cart to c:/work/shop/src."));
-  assert.ok(samePlace("Repair https://github.com/a/shop.git", "Docs for https://github.com/A/shop"));
-  assert.ok(samePlace("Improve your own code", "Clean up the impex source"));
+  assert.ok(samePlace("Repair https://github.com/a/shop.git", "Docs for www.github.com/A/shop"));
+  assert.ok(samePlace("Repair git@github.com:a/shop.git", "Docs for github.com/a/shop"));
+  assert.ok(samePlace("Improve your own code", "Fix the bug in IMPEX"));
+  assert.ok(samePlace(`Fix ${os.homedir()}/work/app`, "Add a page to ~/work/app"));
+  assert.ok(samePlace('Fix "C:\\Users\\me\\My App"', 'Test "C:\\Users\\me\\My App\\web"'));
+  assert.ok(!samePlace('Fix "C:\\Users\\me\\My App"', 'Fix "C:\\Users\\me\\My Site"'));
   assert.ok(!samePlace("Fix C:\\Work\\shop", "Fix C:\\Work\\shop2"));
   assert.ok(!samePlace("Fix ~/one/app", "Fix ~/two/app"));
-  assert.ok(!samePlace("Build a chess game and/or a quiz", "Build a to-do app, 24/7 and/or weekly"));
-  assert.deepEqual(placesIn("A page of 1/2 width"), []);
+  for (const [a, b] of [["a site with /api and /about", "a shop with /api/users and /about"], ["./src/index.ts of the game", "./src/index.ts of the shop"], ["save in /tmp/x", "save in /tmp"]] as const) assert.ok(!samePlace(a, b), a);
+  assert.deepEqual(placesIn("Build a to-do app, 24/7 and/or weekly, 1/2 width"), []);
+  const t0 = Date.now(); placesIn(`c:/a/${")".repeat(12_000)}x `.repeat(3)); assert.ok(Date.now() - t0 < 500);
+});
+
+test("E-3052: when IMPEX chose how many, only coding jobs run beside each other or beside one other goal", () => {
+  const app = claim("Build a chess game"), site = claim("Build a website for a bakery"), a = claim("Order the photos on my desktop"), b = claim("Research espresso machines");
+  assert.ok(!mustTakeTurns(app, site, true)); assert.ok(!mustTakeTurns(app, a, true));
+  assert.ok(mustTakeTurns(a, b, true)); assert.ok(!mustTakeTurns(a, b), "he set the number himself");
 });
 
 /** Runs the worker until `calls` sessions began; says which goals were inside a session at the same moment. */
-async function together(objectives: string[], atOnce: number | undefined, calls: number) {
+async function together(objectives: string[], atOnce: number | undefined, calls: number, restMs = 60_000) {
   let inside = 0, most = 0, seen = 0;
+  const order: string[] = [];
   const { app } = testApp({});
   const handle = app.orchestrator.handle.bind(app.orchestrator);
   app.orchestrator.handle = (async (...a: Parameters<typeof handle>) => {
-    seen++; inside++; most = Math.max(most, inside);
+    seen++; inside++; order.push(objectives.find((o) => String(a[1]).includes(o)) ?? "?"); most = Math.max(most, inside);
     await new Promise((r) => setTimeout(r, 60));
     inside--;
     return handle(...a);
   }) as typeof app.orchestrator.handle;
   objectives.forEach((objective, i) => app.goals.add({ title: THINGS[i]!, objective, maxRounds: 3 }));
   const ac = new AbortController(), t0 = Date.now();
-  const worker = runGoals(app, { signal: ac.signal, everyMs: 10, restMs: 60_000, ...(atOnce ? { atOnce } : {}) });
+  const worker = runGoals(app, { signal: ac.signal, everyMs: 10, restMs, ...(atOnce ? { atOnce } : {}) });
   while (seen < calls && Date.now() - t0 < 8000) await new Promise((r) => setTimeout(r, 10));
   ac.abort();
   await worker;
   app.close();
-  return { most, seen };
+  return { most, seen, order };
 }
 
 test("E-3052: three jobs work at the same moment, the fourth when one of them ends", async () => {
@@ -97,4 +113,10 @@ test("E-3052: three jobs work at the same moment, the fourth when one of them en
 test("E-3052: two jobs on the same folder take turns", async () => {
   const r = await together(["Fix the failing tests in /srv/shop", "Add a cart page to /srv/shop/web"], 3, 2);
   assert.equal(r.most, 1); assert.ok(r.seen >= 2);
+});
+
+test("E-3052: a job on the whole folder gets its turn between jobs on parts of it", async () => {
+  const whole = "Fix the tests of /srv/shop";
+  const r = await together(["Fix the bugs in /srv/shop/web", "Fix the bugs in /srv/shop/api", whole], 2, 9, 1);
+  assert.ok(r.order.slice(0, 4).includes(whole), r.order.join(" | "));
 });

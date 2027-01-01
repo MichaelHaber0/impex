@@ -18,7 +18,7 @@ import { renderPlan } from "../brain/plan.ts";
 import { quotesOnRecord, type QuotesLooked } from "../brain/quotes.ts";
 import { fetchedBefore } from "../brain/verifier.ts";
 import { leftOut, piecesOf } from "./asked.ts";
-import { samePlace } from "./side-by-side.ts";
+import { type Claim, claimOf, mustTakeTurns } from "./side-by-side.ts";
 import { CLOSING_TRUE, fullRules, MAX_STUCK, otherWay, STANDARD, tryAnotherWay } from "./full.ts";
 import { acceptanceVerdict, type Asked, auditGoesOn, auditPrompt, auditVerdict, briefFiles, confirmedAfter, discoverDocs, disputesAfter, diskReaders, type GateWorkspace, inWorkspaceOf, MAX_AUDITS, MAX_PROGRAM_REFUSALS, mergeDocs, namedDocs, PROGRAM_UNEXERCISED, programState, type Refuted, reopen, sameKey, settlesAll, stillToCheck, TESTS_PASS, verdictIn, writtenDocs, secondLookPrompt, standsAfter } from "./acceptance.ts";
 import { lastTaskStart } from "../brain/compact.ts";
@@ -850,7 +850,8 @@ export async function runGoals(app: App, opts: GoalRunOptions & { everyMs?: numb
   await recoverGoals(app);
   const cap = Math.max(1, app.config.goals.concurrency || (opts.atOnce ?? 1));
   const inFlight = new Map<string, Promise<void>>();
-  const at = new Map<string, string>(); // what each running goal is about: two on the same folder take turns (ADR-0543)
+  const at = new Map<string, Claim>(); // what each running goal works on: two on the same folder take turns (ADR-0543)
+  const auto = !app.config.goals.concurrency;
   const halted = () => Boolean(app.halt?.refusal("background"));
   const beat = setInterval(() => { if (!halted()) app.goals.beat(); }, 60_000);
   beat.unref?.();
@@ -858,16 +859,17 @@ export async function runGoals(app: App, opts: GoalRunOptions & { everyMs?: numb
     // Halted by Michael: nothing starts; due goals wait where they are and go on after the resume (ADR-0200).
     if (!halted()) {
       app.goals.beat(); // first: what they lost by a stop, a restart or a sleeping computer is off before one is held to its hours (E-1796)
+      const waiting: Claim[] = []; // one held back for its place keeps that place before the goals after it, or it would never get in
       for (const goal of app.goals.due()) {
         if (inFlight.size >= cap) break;
         if (inFlight.has(goal.id)) continue;
-        const about = `${goal.title}\n${goal.objective}`;
-        if ([...at.values()].some((other) => samePlace(other, about))) continue;
+        const claim = claimOf(goal);
+        if (at.size && [...at.values(), ...waiting].some((other) => mustTakeTurns(other, claim, auto))) { waiting.push(claim); continue; }
         const run = runGoalRound(app, goal, opts).catch((e) => {
           app.logger.error("goal_worker_failed", { goal: goal.id, detail: e instanceof Error ? e.message : String(e) });
           app.goals.update(goal.id, { running: undefined, nextRunAt: new Date((opts.now ?? Date.now)() + 5 * 60_000).toISOString() });
         }).finally(() => { inFlight.delete(goal.id); at.delete(goal.id); });
-        at.set(goal.id, about);
+        at.set(goal.id, claim);
         inFlight.set(goal.id, run);
       }
     }
