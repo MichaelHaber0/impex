@@ -433,8 +433,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   (ADR-0012); IMPEX as an MCP server, `npm run mcp` (ADR-0016).
 - Desktop app (`npm run app`: chat window at `GET /` with in-page approvals, ADR-0018); the chat website (`src/http/web/`);
   the window is glass over the wallpaper in warm paper and clay (ADR-0027); dictation auto-send; scrolling pages.
-- The window as an app (ADR-0528..0530, `src/desktop/electron/comfort.cjs`, `src/http/web/`; headless Chrome and a real Electron window on Linux, not Windows or a
-  Mac by hand, no real screen reader): the desktop window opens where and as large as it was left, a right click offers Copy, Paste, spelling and a link's
+- The window as an app (ADR-0528..0530, `src/desktop/electron/comfort.cjs`, `src/http/web/`; headless Chrome and a real Electron window on Linux, once by eye in the
+  real window on the owner's Windows PC on 2027-01-01; not a Mac by hand, no real screen reader): the desktop window opens where and as large as it was left, a right click offers Copy, Paste, spelling and a link's
   address, Ctrl or Cmd with plus, minus and 0 change the text size. Ctrl or Cmd with K goes to any page or chat, Ctrl with / lists the keys, the Settings tabs
   take the arrow keys. Answers draw tables (any rule line, scrolling in their own box), lists inside lists, check boxes and a code block's language. A copy
   nobody has used shows where things are. An axe-core scan of 11 screens went from 19 failures to 0 (E-2947); a scan is not a person with a screen reader.
@@ -790,7 +790,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   archive for every other Linux, x64 and Arm, from the same release with the same proof, trial start and way back; IMPEX lies in `~/.local/share/IMPEX`.
   IMPEX Dive has its hands there on desktops that run X11 (ADR-0501), none on Wayland. Tested in a container and on GitHub's Ubuntu
   (`scripts/check-linux-app.ts`, 16 steps), without a model; never on a person's computer.
-- The download page (ADR-0530, `src/public/web/messages-landing.*`; headless Chrome only, live once the public line's unit is moved): the visitor's own system
+- The download page (ADR-0530, `src/public/web/messages-landing.*`; headless Chrome, and the live address once from the owner's PC on 2027-01-01, drawn in Edge; a new file of the page needs its address in the
+  server's Caddy list by hand, E-2954): the visitor's own system
   is offered first (an Intel Mac and an Arm Linux where the browser tells the chip), the other systems and the install help fold away, a phone is told that
   IMPEX is for a computer, and a real picture of the window stands over six statements that are true of a downloaded copy. Without its script: three downloads.
 - An IMPEX account in the desktop app (ADR-0424, `src/account/`, `src/public/saved.ts`): log in with a name and password, and settings, notes, contacts, lists, model

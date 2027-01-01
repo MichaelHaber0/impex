@@ -2474,7 +2474,7 @@
     "E-2947",
     "E-2948"
    ],
-   "gaps": "Headless Chrome and a real Electron window on Linux. Not seen: Windows and a Mac by hand, a real screen reader, spelling suggestions, a maximized window coming back. The accessibility scan (axe-core, 19 failures to 0) is not part of npm run check."
+   "gaps": "Headless Chrome and a real Electron window on Linux; once by eye in the real window on the owner's Windows PC (2027-01-01: the palette, the shortcut list, the text size by its keys, the right-click menu, the saved place following a move). Not seen: a Mac by hand, a real screen reader, spelling suggestions, a maximized window coming back, a quit and start on Windows. The accessibility scan (axe-core, 19 failures to 0) is not part of npm run check."
   },
   {
    "id": "download-page",
@@ -2493,9 +2493,10 @@
     ]
    },
    "issues": [
-    "E-2950"
+    "E-2950",
+    "E-2954"
    ],
-   "gaps": "Headless Chrome with the site's real server code. Not seen: Safari, Firefox, a real phone, the live address."
+   "gaps": "Headless Chrome with the site's real server code; the live address once from the owner's PC (2027-01-01: every file has main's bytes, Edge on Windows draws the page with its picture). Not seen: Safari, Firefox, a real phone. A new file of the page needs its address in the server's Caddy list by hand (E-2954)."
   },
   {
    "id": "linux-commands-on-windows",
