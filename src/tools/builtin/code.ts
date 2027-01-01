@@ -13,6 +13,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { askExits, exitsNote } from "../../shared/exit-codes.ts";
+import { forPowerShell, ranAsNote } from "../../shell/for-powershell.ts";
+import { outOfTime, timeLimit } from "../../shell/time-limit.ts";
 import { isPrivateFile } from "../../models/private-files.ts";
 import { NotAttempted } from "../outcome.ts";
 import type { Risk, Tool, ToolContext } from "../registry.ts";
@@ -710,7 +712,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
   const shellInput = z.object({
     command: z.string().min(1).max(8000).describe(`A ${shellName} command.`),
     cwd: z.string().max(500).optional().describe("Folder to run in."),
-    timeout_s: z.number().int().min(1).max(900).optional().describe("Default 120."),
+    timeout_s: z.number().int().min(1).max(900).optional().describe("Default 120; 600 for a test run, a build or an install."),
   }).strict();
   const shell: Tool<z.infer<typeof shellInput>> = {
     name: "shell",
@@ -724,12 +726,16 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     async run(i, ctx) {
       // Safety code and permission state are never changed by a command (ADR-0281).
       return runGuarded(i.command, i.cwd, guarded, () => keepingScratch(i.command, i.cwd, ctx, async () => {
-        const asked = askExits(i.command, platform === "win32");
-        const r = await exec(asked.script, { signal: ctx.signal, timeoutMs: (i.timeout_s ?? 120) * 1000, ...(i.cwd ? { cwd: path.resolve(i.cwd) } : {}) });
+        // Models write bash whatever this tool says of itself: such a line is run as the PowerShell it means (ADR-0525).
+        const meant = platform === "win32" ? forPowerShell(i.command) : undefined;
+        const asked = askExits(meant?.script ?? i.command, platform === "win32");
+        const seconds = timeLimit(i.command, i.timeout_s, 120);
+        const r = await exec(asked.script, { signal: ctx.signal, timeoutMs: seconds * 1000, ...(i.cwd ? { cwd: path.resolve(i.cwd) } : {}) }).catch((e: unknown) => { throw outOfTime(e, seconds, i.timeout_s, 900); });
         const { stdout, exits } = asked.read(r.stdout);
         const parts = [`exit code ${r.code}${exitsNote(r.code, exits)}`];
         if (stdout.trim()) parts.push(clip(plain(stdout).trim(), 7_000));
         if (r.stderr.trim()) parts.push(`stderr:\n${clip(plain(r.stderr).trim(), 3_000)}`);
+        if (meant && r.code !== 0) parts[parts.length - 1] += ranAsNote(meant);
         return { text: parts.join("\n"), failed: r.code !== 0, ...(exits ? { exits } : {}) };
       }, { platform }), { tainted: ctx.tainted });
     },
