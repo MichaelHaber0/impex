@@ -20,6 +20,7 @@
     const mode = status && status.mode;
     if (mode !== "public" && !(mode === "operator" && location.hash === "#operator-test")) return;
     $("availability").textContent = mode === "public" ? "IMPEX is in iMessage. Free pilot, limited seats." : "Operator test mode.";
+    $("availability").classList.add("is-open");
     box.hidden = false;
   }).catch(() => {});
 
@@ -57,4 +58,63 @@
       event.target.textContent = "Selected";
     }
   });
+})();
+
+// The download of the visitor's own system first (E-2950). Without this script all three stand as they are.
+(() => {
+  const box = document.getElementById("download");
+  if (!box) return;
+  const data = navigator.userAgentData;
+  /** Which download fits this visitor: "phone" (none), "windows", "mac", "linux", or "" when it cannot be told. */
+  function systemOf(ua, touchPoints, mobile) {
+    const touchMac = /Macintosh/.test(ua) && touchPoints > 1; // an iPad says it is a Mac
+    if (/iPhone|iPad|iPod|Android/i.test(ua) || touchMac || mobile) return "phone";
+    if (/CrOS/.test(ua)) return ""; // a Chromebook: none of the three fits by itself
+    return /Windows/i.test(ua) ? "windows" : /Macintosh|Mac OS X/i.test(ua) ? "mac" : /Linux|X11/i.test(ua) ? "linux" : "";
+  }
+  const found = systemOf(navigator.userAgent, navigator.maxTouchPoints || 0, Boolean(data && data.mobile));
+  const phone = found === "phone", os = phone ? "" : found;
+
+  if (phone) {
+    const note = document.getElementById("phone-note"), send = document.getElementById("send-link");
+    note.hidden = false;
+    send.addEventListener("click", async () => {
+      const url = location.origin + location.pathname;
+      try {
+        if (navigator.share) return await navigator.share({ title: "IMPEX", url });
+        await navigator.clipboard.writeText(url);
+        send.textContent = "Link copied";
+      } catch (error) { if (!error || error.name !== "AbortError") send.textContent = url; }
+    });
+  }
+  const yours = os && box.querySelector(`.get[data-os="${os}"]`);
+  if (!yours) return;
+  yours.classList.add("is-yours");
+  box.prepend(yours);
+  const rest = [...box.querySelectorAll(".get:not(.is-yours)")];
+  const others = document.createElement("details"), summary = document.createElement("summary");
+  others.className = "others";
+  summary.textContent = "Other systems: " + rest.map((el) => ({ windows: "Windows", mac: "Mac", linux: "Linux" })[el.dataset.os]).join(", ");
+  others.append(summary, ...rest);
+  box.append(others);
+  // Which chip: only Chromium says, and only when asked. Safari and Firefox keep the usual file, with the other one linked beside it.
+  if (data && data.getHighEntropyValues) data.getHighEntropyValues(["architecture"]).then(({ architecture }) => {
+    const link = yours.querySelector(".download-button"), other = yours.querySelector("[data-other]"), chip = yours.querySelector("[data-chip]");
+    const swap = os === "mac" ? architecture === "x86" : os === "linux" && architecture === "arm";
+    if (!swap || !other) return;
+    [link.href, other.href] = [other.href, link.href];
+    link.lastChild.textContent = link.dataset.swapped;
+    other.textContent = other.dataset.other;
+    if (chip) chip.textContent = chip.dataset.chip;
+  }).catch(() => {});
+})();
+
+// The picture of the app: where it cannot be had (the site's front door names every address it lets through, and may
+// not know this one yet), its frame goes and the page reads on. No broken picture (E-2954).
+(() => {
+  const img = document.querySelector(".window img");
+  if (!img) return;
+  const gone = () => { img.closest(".window").hidden = true; };
+  img.addEventListener("error", gone);
+  if (img.complete && img.currentSrc && !img.naturalWidth) gone();
 })();
