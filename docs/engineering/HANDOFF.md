@@ -16,6 +16,22 @@ Format:
 - Not verified / assumed: <anything not checked>
 - Open: <what the next agent or the owner should do>
 ```
+## 2027-01-01: One joined release instead of four: PRs 527, 514, 528, 529 and 513 go live together (Claude Code, branch claude/project-thread-cyu8p1; PR 530)
+- Changed: no code by this thread. The release commit 0199ddaa is main e35b4d86 with 5602e632 (PR 527), f2088ecc (PR 514 with PR 528's 16907f26 inside) and
+  eb505e39 (PR 529 with its reviewer's patch). Two files were changed by more than one part: `package.json` (one script line beside the others) and
+  `src/orchestrator.ts` (each part's change alone equals its own pull request, by patch-id). On top: the notes of PR 529 (a44b3953), Dive's own join 141474e9 (8d0185f0 with 0199ddaa; notes conflicts only) and
+  the go-live commit: `deploy/live.json` names 0199ddaa for updater, owner and line (web stays), `deploy/live-pc.json` names 141474e9.
+- Verified: every GitHub check green on 0199ddaa and on 141474e9 (check on Linux and Windows, window, Dive on four machines, phone, browser, the install tries).
+  Here on 0199ddaa: `npm test` with 8,397 tests (8,374 pass, 0 fail, 23 skipped), the seven offline evals of `npm run check` and the typecheck, all green. The three reviewers' yes for exactly these commits. Pretend models and phones, unless a part's own entry says otherwise.
+  Live by the builders on the joined commits, one run each: made-up users on the public line, 184 of 189 checks (0199ddaa, free models); Dive on the real practice test with Electron 45.8.2 on the owner's PC (141474e9): all 80 answered after 167 s, handed in by itself after 179 s, 79 of 80 counted from the chosen answers, simulated hands.
+- Not verified when this was written: the move itself (what was seen afterwards is in `STATUS.md` and on PR 530); the voice on a real phone; a person's Windows
+  or Mac window; Dive's gain over more than one run, and the real mouse.
+- Traps: push nothing on top of a release commit while its `check` runs: the run is cancelled (one per branch) and the updater waits for it for good. A joined
+  branch and the go-live commit go up in ONE push, so that the joined commit keeps the checks of its own pull request. The red `dive (macos-15-intel)` on
+  5602e632 was the check, not Dive (E-3008). After an Electron change the PC checkout needs `npm ci` once, with the window closed.
+- Open: E-3008 (that check); E-2979 ("forget all of that" on the public number can leave a note worded unlike the list, found with made-up users on the
+  joined commit). By hand after the line has moved: `/app-window.jpg` into the server's Caddy list (E-2954).
+
 ## 2026-12-31: Faster start, less memory at rest, one Electron, the updater's retry (Claude Code, branch claude/project-thread-b6h2yu; E-2980..E-2985, E-2876, ADR-0534)
 - Changed: `src/cli/boot.ts`, `src/app.ts` (`toolsComing`: the interfaces start before the tool servers answered; a job waits for them, 15 s at most);
   `src/shared/room.ts` (`givesBackWhenIdle`); `src/self/guard.ts` (no self-heal where the code is not IMPEX's to write); `deploy/updater/impex-updater.mjs`
@@ -49,6 +65,7 @@ Format:
 - Review (thread "Review changes before they go live", 48 lines run in bash and PowerShell 7.4): a line with `&&` ran nothing in 5.1 before, so translating it brought its other bash parts to life (`test -f .env || cp .env.example .env` wrote over `.env`); `ownCheck` let 14 of 15 skipped errands end "done". The reviewer's patch is in unchanged: a chain runs only when each part says the same in both shells (`same`), `ownCheck` covers only what IMPEX itself made, a server or watcher keeps the usual time limit, `find -maxdepth` beside names (5.1 ignores `-Depth` with `-Include`).
 - Not verified / assumed: the owner's PC with a real model writing bash; a week of his jobs after the change; whether `Select-Object -First` leaves a stopped program's exit code behind in 5.1.
 - Open: E-2924 (small jobs take 1 to 2 million characters of prompt), E-2925 (calls nobody asked for at a job's end), E-2926 (customer data needs a private model). Not translated on purpose: `rm -rf`, heredocs, `sed`, `awk`, `xargs`. Count the PC's failed commands again after a week: `data/tasks.jsonl`, steps of `run_command` and `shell`.
+
 ## 2026-12-31: Dive on tests: twice as fast, hands in, written answers and boxes (Claude Code, branch claude/project-thread-93wz15; E-2807, E-3000..E-3007)
 - Changed: `src/dive/session.ts` (`afterList`, `aheadSoon`, `workedOut`, `aheadFor`, `checkSoon`), `second.ts` (`saidOf`, `linesOf`, names `ITEMn`), `answers.ts`, `names.ts` (bets, autopay, "Score my test"), `goal.ts` (`quiet`), `prompt.ts`; probes `scripts/probe-dive-test.ts` (through the app's router, `--page=hard`, ten minutes on a real page) and `probe-dive-page.cjs` (an input button has its name).
 - Verified: all `dive-*.test.ts` (fake brain, no network). Real, owner's PC, Google's live model, simulated hands, https://www.tests.com/practice/math-test, one run each: all 80 answered after 528 s and not handed in before; after 273 s, handed in after 290 s, the page's own score 79 of 80. Made-up hard test (`--page=hard`, 16 questions with written answers and boxes): before (7986618e) 15 of 16 answered and right, one box question left empty, handed in after 269 s; with E-3003 alone (c6fe089b) 14 of 16 in 151 s; after (940e96c3) 16 of 16 answered, 15 right, handed in after 146 s; one run each, and the one miss came while every free model was at its limit (no worked-out answer for that question).
@@ -135,9 +152,3 @@ Format:
 - Verified: `accounts-youtube.test.ts` and the security review's `accounts-review-e2857.test.ts` (E-2857..E-2866, its patch applied unchanged) pass; about 700 more tests around connections, mail accounts, prompts, sizes, intent pass; typecheck clean. All against a stub `fetch`.
 - Not verified: anything with a real Google account or YouTube channel; the whole suite and the evals here (left to GitHub).
 - Open: security review before it goes live; the owner signs in once at Google (YouTube Data API v3 on in his Google project, project not in "Testing"); E-2854, E-2855.
-
-## 2026-12-31: Importing memory has a place in the app, and reads real-shaped answers (Claude Code, branch claude/project-thread-mmc7um; ADR-0503, E-2780..E-2783)
-- Changed: `src/shared/memory-import.ts` (a list without its first line, labels, capitals), new `src/memory/bring.ts` (one importer, undo on disk), `own-files.ts`, `app.ts` (`app.bring`), `server.ts` (`/v1/memory/import`), the web app (card on Memory & skills, Menu entry).
-- Verified: `memory-import-adr0503.test.ts` and `edit-files.test.ts`; the page in a headless Chrome (copy, paste, import, undo, phone width). The answers are written to the shape of real ones.
-- Not verified: an answer of a live ChatGPT or Claude; the installed app on the owner's PC.
-- Known limit: without the first line a line that is no sentence about the person can become a note; undo takes the whole import out.
