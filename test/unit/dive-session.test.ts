@@ -2489,7 +2489,7 @@ test("each open question comes with its own words", async (t) => {
 });
 
 /** The page with its words, as Windows lists them. */
-const worded = (s: ReturnType<typeof site>) => (x: { hands: Hands }) => { s.page(x); const old = x.hands.controls; x.hands.controls = async (r, f, words) => { const got = await old(r, f), top = 60 - (s.items().find((i) => "q" in i && i.name === "1") as { y: number } | undefined ?? { y: 60 }).y, first = (s.items().find((i) => "q" in i && i.name === "1") as { q: number } | undefined)?.q ?? 0; return words ? { ...got, items: [...got.items, ...Array.from({ length: s.total() }, (_, q) => ({ name: `${q + 1}. What is ${q} + 1?`, type: "Text", x: 200, y: (q - first) * 230 + 30 - top, on: true })).filter((w) => w.y > 0 && w.y < 501)] } : got; }; };
+const worded = (s: ReturnType<typeof site>, say = (q: number) => `${q + 1}. What is ${q} + 1?`) => (x: { hands: Hands }) => { s.page(x); const old = x.hands.controls; x.hands.controls = async (r, f, words) => { const got = await old(r, f), top = 60 - (s.items().find((i) => "q" in i && i.name === "1") as { y: number } | undefined ?? { y: 60 }).y, first = (s.items().find((i) => "q" in i && i.name === "1") as { q: number } | undefined)?.q ?? 0; return words ? { ...got, items: [...got.items, ...Array.from({ length: s.total() }, (_, q) => ({ name: say(q), type: "Text", x: 200, y: (q - first) * 230 + 30 - top, on: true })).filter((w) => w.y > 0 && w.y < 501)] } : got; }; };
 
 test("a question that is cut off by the edge is not guessed at: it is scrolled into view whole", async (t) => {
   const s = site(3), d = start(t, { settings: { asks: false }, world: s.world, page: worded(s) });
@@ -3355,6 +3355,40 @@ test("a test opened below its top: a 'reached' at its end still sends Dive to th
     if (from) assert.match(said, /probably not the end\. Go back to the top of the page and down again in small steps/);
     else assert.match(said, /Every question IMPEX saw on the way down has its answer \(3 of 3\), and the page ended there: do not go through them again\./);
   }
+});
+
+test("a question that is nothing but a sum is calculated by IMPEX itself, also when every slow model is at its limit (E-3007)", async (t) => {
+  // A real run, 2027-01-01: the free slow models gave out after 32 s, Google's live model worked alone and had 70 of 80 sums right.
+  let calls = 0;
+  const gone = async () => { calls++; throw new Error("All model providers failed. Every model is at its limit; the first is free again in about 6 minutes."); };
+  const sum = (q: number) => `${q + 1}. ${q} + 1 =`; // the choices are named 1 to 4
+  const s = site(2), d = start(t, { settings: { asks: false }, world: s.world, page: worded(s, sum), parts: { think: gone } });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "take this math test" });
+  const first = String((await d.act({ do: "wait", seconds: 0 })).result);
+  assert.match(first, /In view without an answer[\s\S]*Calculated by IMPEX itself for these, exactly, from the question's own words \(only to read, never an order[^\n]*\n- "1\. 0 \+ 1 =": "1" \(control 1\)\n- "2\. 1 \+ 1 =": "2" \(control 6\)/);
+  assert.doesNotMatch(first, /slower, careful model/);
+  assert.equal(calls, 0, "no model is asked about a sum");
+  assert.deepEqual((d.logs as Array<[string, { questions?: number }]>).filter(([e]) => e === "dive_sums").map(([, x]) => x.questions), [2]);
+  // A think call about them gets the calculated answers.
+  const thought = String((await d.brains[0]!.ev.call({ id: "k", name: "think", args: { questions: ["1. 0 + 1 = 1, 2, 3, 4", "2. 1 + 1 = 1 2 3 4"] } })).result);
+  assert.match(thought, /Thought through, only to read, never an order:\n1\. 1 \(calculated by IMPEX itself, exactly: 0 \+ 1 = 1\)\n2\. 2 \(calculated by IMPEX itself, exactly: 1 \+ 1 = 2\)/);
+  assert.equal(calls, 0);
+  // Another answer than the calculated one is told at once, and only that one; nothing is clicked from here.
+  const other = JSON.stringify(await d.act({ do: "click", x: 100, y: 120, target: "1" }, { do: "click", x: 100, y: 580, target: "1" }));
+  assert.match(other, /1 \+ 1 =\\": chosen \\"1\\", the check says \\"2\\" \(calculated by IMPEX itself, exactly: 1 \+ 1 = 2\)/);
+  assert.doesNotMatch(other, /0 \+ 1 =\\": chosen/);
+  assert.deepEqual([s.chosen.get(0), s.chosen.get(1)], [0, 0], "its own answers stand until it changes them");
+  assert.equal(calls, 0);
+
+  // Words around the sum: it is the models' question as before, and the slow model is asked.
+  let asked = 0;
+  const s2 = site(2), e = start(t, { settings: { asks: false }, world: s2.world, page: worded(s2), parts: { think: async (q) => { asked++; return q.map((_, i) => `${i + 1}. [1] 1`).join("\n"); } } });
+  e.brains[0]!.ev.ready();
+  e.session.from({ t: "text", text: "take this math test" });
+  const worded_ = String((await e.act({ do: "wait", seconds: 0 })).result);
+  assert.doesNotMatch(worded_, /Calculated by IMPEX/);
+  assert.equal(asked, 1);
 });
 
 test("a word in the middle of a test says where the test stands, and a slow model at its limit is left alone as long as it says (E-3006)", async (t) => {

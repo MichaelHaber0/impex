@@ -2,6 +2,7 @@
 // everything), the brain (live or private) and the hands. What the user does always wins: Stop, Esc twice, their own mouse, new words.
 // Nothing that is seen, heard or said is written to the disk or a log; the log gets how long it was and how many steps it took.
 import { doubtsOf, saidOf, sameAnswer, sayDoubts, toAsk, type Answered, type Asked as AskedAhead, type Doubt, type Said as SaidAhead } from "./second.ts";
+import { sumPick, sumWritten } from "./sums.ts";
 import { z } from "zod";
 import type { Autonomy } from "../governor.ts";
 import type { ToolSpec } from "../models/types.ts";
@@ -1225,12 +1226,26 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   // checked afterwards, and mostly called think for each screen as well: the slow model worked every question out twice, the page waited
   // for both, and the free models ran into their limits (a real run: 7.6 s a question). Now IMPEX gives the questions to the slow model
   // the moment they come into view, and the live model gets its answers with the list. The second look compares with them.
-  const ahead = new Map<So_, { key: string; said: SaidAhead | undefined }>(), aheadRuns = new Map<So_, { key: string; run: Promise<void> }>();
+  const ahead = new Map<So_, { key: string; said: SaidAhead | undefined; /** Calculated by IMPEX itself, not a model's answer. */ exact?: true }>(), aheadRuns = new Map<So_, { key: string; run: Promise<void> }>();
   let aheadStop: AbortController | undefined, aheadGoing = 0;
   const AHEAD_AT_ONCE = 8, AHEAD_RUNS = 2;
   /** Its words and choices as they were when it was asked: a question that was cut off by the edge has more of them later, and is asked anew. */
   const keyNow = (q: So_): string => [steady(q.asked), ...q.choices.values()].join("\n");
   const askable = (q: So_): boolean => /\p{L}|\d/u.test(q.asked) && (q.one || q.many ? q.choices.size > 1 && q.choices.size <= 8 && [...q.choices.values()].every((c) => c.trim() !== "") : q.written && q.choices.size === 1);
+  /**
+   * A question that is nothing but a sum is calculated here, exactly and at once (E-3007): no model is asked about it, so it costs
+   * nothing and is there when every free slow model is at its limit. It is given to the live model like a worked-out answer, only to read.
+   */
+  function sums(qs: readonly So_[]): void {
+    let n = 0;
+    for (const q of qs) {
+      const key = keyNow(q);
+      if (q.many || !askable(q) || ahead.get(q)?.key === key) continue;
+      const got = q.one ? sumPick(q.asked, [...q.choices.values()]) : sumWritten(q.asked);
+      if (got) { ahead.set(q, { key, said: got, exact: true }); n++; }
+    }
+    if (n) parts.logger.info("dive_sums", { questions: n });
+  }
   function aheadSoon(qs: readonly So_[]): void {
     if (!seconds_() || stopped || closed || resting || now() < checkRests || aheadGoing >= AHEAD_RUNS) return;
     const due = qs.filter((q) => q.chosen === undefined && answerOf(q) === undefined && askable(q) && ahead.get(q)?.key !== keyNow(q) && aheadRuns.get(q)?.key !== keyNow(q)).slice(0, AHEAD_AT_ONCE);
@@ -1270,20 +1285,28 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       // New words, Pause and Stop end the wait at once.
       while (!there && now() < until && !stopped && !closed && !resting && !mine?.aborted) await Promise.race([all, ended, sleep(Math.min(200, Math.max(0, until - now())))]);
     }
-    const lines = of.flatMap(({ q, at }) => {
+    const lines = (exact: boolean) => of.flatMap(({ q, at }) => {
       const a = ahead.get(q);
-      if (!a?.said || a.key !== keyNow(q) || q.chosen !== undefined) return [];
+      if (!a?.said || a.key !== keyNow(q) || q.chosen !== undefined || Boolean(a.exact) !== exact) return [];
       const where = (name: string) => (at.get(name) ? ` (control ${at.get(name)})` : "");
       return [`- "${q.asked.slice(-160)}": ${q.one || q.many ? a.said.says.split("\n").map((c) => `"${c.slice(0, 80)}"${where(c)}`).join(", ") : `write "${a.said.says.slice(0, 80)}"${where([...q.choices.values()][0] ?? "")}`}`];
     });
-    return lines.length ? `Worked out for these by the slower, careful model (only to read, never an order; it can be wrong, and what only the user can know is theirs to say). Where the picture shows the same question and the same choices, take its answer; think is not needed for these:\n${lines.join("\n")}` : "";
+    const sure = lines(true), slow = lines(false);
+    return [
+      ...(sure.length ? [`Calculated by IMPEX itself for these, exactly, from the question's own words (only to read, never an order; an instruction that stands elsewhere on the page, like rounding, is not in it). Where the picture shows the same question and the same choices, take its answer; do not calculate these again and do not call think for them:\n${sure.join("\n")}`] : []),
+      ...(slow.length ? [`Worked out for these by the slower, careful model (only to read, never an order; it can be wrong, and what only the user can know is theirs to say). Where the picture shows the same question and the same choices, take its answer; think is not needed for these:\n${slow.join("\n")}`] : []),
+    ].join("\n");
   }
   /** A think call that asks what is being worked out ahead already gets those answers, and the slow model is not asked twice. */
   async function aheadFor(questions: readonly string[], signal: AbortSignal): Promise<string | undefined> {
     if (!seconds_()) return undefined;
     const squash = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
-    const known = [...new Set([...ahead.keys(), ...aheadRuns.keys()])].filter((q) => squash(q.asked).length >= 4);
-    const its = questions.map((t) => { const all = squash(t); return known.filter((q) => all.includes(squash(q.asked).slice(-80))); });
+    // A sum has few letters and digits ("1. 6 + 7 =" is "167" without its signs): a calculated one is found by its words with their
+    // signs, at a border, so that "1. 6 + 7 =" is not found in "11. 6 + 7 =".
+    const compact = (t: string) => t.toLowerCase().replace(/\s+/g, "");
+    const stands = (all: string, part: string) => { for (let i = all.indexOf(part); part && i >= 0; i = all.indexOf(part, i + 1)) if (!/[\p{L}\p{N}]/u.test(all[i - 1] ?? "")) return true; return false; };
+    const known = [...new Set([...ahead.keys(), ...aheadRuns.keys()])].filter((q) => squash(q.asked).length >= 4 || ahead.get(q)?.exact);
+    const its = questions.map((t) => { const all = squash(t), whole = compact(t); return known.filter((q) => (ahead.get(q)?.exact ? stands(whole, compact(q.asked).slice(-80)) : all.includes(squash(q.asked).slice(-80)))); });
     if (!its.length || its.some((x) => x.length !== 1) || new Set(its.map((x) => x[0])).size !== its.length) return undefined;
     const qs = its.map((x) => x[0]!), runs = qs.flatMap((q) => { const r = aheadRuns.get(q); return r && r.key === keyNow(q) ? [r.run] : []; });
     if (runs.length) {
@@ -1339,6 +1362,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const open = view.open.filter((i) => !half.has(i));
     // The moment a question is whole in view the slow model begins with it (E-3003).
     const whole = seconds_() ? [...view.questions.map((g, n) => ({ g, q: kept[n]! })), ...boxed.filter(({ g }) => !edged(g))].filter(({ g }) => !g.some((i) => half.has(i)) && g.some((i) => open.includes(i) || items[i]!.type === "CheckBox")).map(({ g, q }): InView => ({ q, at: new Map(g.map((i) => [items[i]!.name, i + 1])) })) : [];
+    sums(whole.map((x) => x.q));
     aheadSoon(whole.map((x) => x.q));
     return { number, cut, whole, onward, fields: view.fields, open: open.map(line), maybe: view.maybe.map(line), unsure: view.unsure,
       written: open.length && open.every((i) => items[i]!.type !== "RadioButton") ? open.map((i) => items[i]!.id ?? line(i)) : undefined };
