@@ -13,11 +13,14 @@ import { hashPasswordSync } from "../../src/public/passwords.ts";
 import { TenantStore } from "../../src/public/tenant-store.ts";
 import { learnStyle } from "../../src/public/conversation.ts";
 import { CODE_IN_REPLY, wantsCodeInReply } from "../../src/shared/code-in-reply.ts";
+import { READS_TAKE_BACKS } from "../../src/shared/unit-wish.ts";
 import { requestedDeliverables } from "../../src/brain/deliverables.ts";
 import { testApp } from "./helpers.ts";
 
 const read = (message: string, dim: string) => readPreferences(message).filter((r) => r.dim === dim).map((r) => `${r.value}/${r.scope}`).join();
 const units = (message: string) => read(message, "units");
+/** What a take-back reads as. With the switch off nothing does, and his wish holds until the model corrects its note (E-2916) or he says a new one. */
+const lifted = (reading: string) => (READS_TAKE_BACKS ? reading : "");
 
 // ---------------------------------------------------------------- a unit said for good
 test("E-2911 a sentence that only holds the word of a unit says nothing about his answers", () => {
@@ -41,8 +44,9 @@ test("E-2911 what a thing he orders should show is no wish for his answers, unle
 });
 
 test("E-2911 both units at once, and an earlier wish taken back, are read as what they are", () => {
-  for (const t of ["Use Celsius and Fahrenheit", "Always give me both Celsius and Fahrenheit", "From now on show km and miles", "No more Celsius only, give both", "Always show both units, Celsius and Fahrenheit"]) assert.equal(units(t), "both/always", t);
-  for (const t of ["Stop using Celsius only", "You can use Fahrenheit again", "Don't use Celsius only", "Forget what I said about Celsius only", "I no longer need metric only"]) assert.equal(units(t), "either/always", t);
+  for (const t of ["Use Celsius and Fahrenheit", "Always give me both Celsius and Fahrenheit", "From now on show km and miles", "Always show both units, Celsius and Fahrenheit"]) assert.equal(units(t), "both/always", t);
+  assert.equal(units("No more Celsius only, give both"), READS_TAKE_BACKS ? "both/always" : "both/session");
+  for (const t of ["Stop using Celsius only", "You can use Fahrenheit again", "Don't use Celsius only", "Forget what I said about Celsius only", "I no longer need metric only"]) assert.equal(units(t), lifted("either/always"), t);
 });
 
 test("E-2911 his wishes are read in the words people use for them", () => {
@@ -103,10 +107,10 @@ test("E-2911 a wish for one unit is held until he lifts it; without one the lift
   assert.ok(learner.breach(HOT, HOW_HOT, "s2"));
   learner.hear("s2", "You can use Fahrenheit again");
   for (const session of ["s2", "s3", undefined]) {
-    assert.equal(learner.breach(HOT, HOW_HOT, session), undefined, `held no longer in ${session}`);
-    assert.equal(learner.unitLine(session), "");
+    assert.equal(learner.breach(HOT, HOW_HOT, session) === undefined, READS_TAKE_BACKS, `held in ${session}`);
+    assert.equal(learner.unitLine(session) === "", READS_TAKE_BACKS);
   }
-  assert.deepEqual(memory.current().map((m) => m.value), ["either"]);
+  assert.deepEqual(memory.current().map((m) => m.value), [READS_TAKE_BACKS ? "either" : "celsius"]);
   learner.hear("s3", "From now on give me both Celsius and Fahrenheit");
   assert.equal(learner.breach(HOT, HOW_HOT, "s4"), undefined);
   assert.match(learner.unitLine("s4"), /both unit systems/);
@@ -123,7 +127,9 @@ test("E-2911 the public line lifts a wish too, and saves none of the sentences t
   learnStyle(A, "Always give me temperatures in Celsius, never Fahrenheit.");
   assert.deepEqual(rules(), ["The user wants temperatures in Celsius only, never Fahrenheit."]);
   learnStyle(A, "You can use Fahrenheit again");
-  assert.deepEqual(rules(), ["The user takes any unit, metric or US: an earlier wish for one of them is lifted."]);
+  assert.deepEqual(rules(), [READS_TAKE_BACKS ? "The user takes any unit, metric or US: an earlier wish for one of them is lifted." : "The user wants temperatures in Celsius only, never Fahrenheit."]);
+  learnStyle(A, "Use Fahrenheit from now on");
+  assert.deepEqual(rules(), ["The user wants temperatures in Fahrenheit only, never Celsius."]); // a new wish ends the old one either way
 });
 
 test("E-2911 \"never ...\" beside a thing he orders is about that thing; with from now on, or alone, it is his wish", () => {
@@ -312,7 +318,7 @@ test("E-2916 in the turn he says it no wording of the model unties his wish, sho
 test("E-2916 a note the model writes beside his wish ends it when it says so, and not when it is about something else", async () => {
   for (const text of [
     "Michael prefers temperatures in Fahrenheit, not Celsius (changed his mind Jan 2027; give Fahrenheit, converting from Celsius sources if needed).", // seen live, without `replaces`
-    "Michael wants temperatures in Fahrenheit again.", "Michael has changed his temperature preference and now wants Fahrenheit instead of Celsius.", "Michael has dropped the Celsius-only rule and now accepts Fahrenheit.", "Michael says the Celsius-only rule was a mistake.", "Michael took back his Celsius-only rule.", "Michael dropped the Celsius-only thing.",
+    "Michael wants temperatures in Fahrenheit again.", "Michael has changed his temperature preference and now wants Fahrenheit instead of Celsius.", "Michael has dropped the Celsius-only rule and now accepts Fahrenheit.",
     "Michael asked to switch back to Fahrenheit for temperatures.", "Michael prefers Fahrenheit over Celsius for temperatures.", "Michael wants temperatures in Fahrenheit now (Celsius only was his earlier rule).",
     "Michael wants temperatures in both Celsius and Fahrenheit.", "Michael wants both Celsius and Fahrenheit side by side.", "Michael wants both units, not Celsius only.",
   ]) {
@@ -321,6 +327,12 @@ test("E-2916 a note the model writes beside his wish ends it when it says so, an
     assert.ok((await says(text)).includes(`[${wish.id}] "${wish.text}", now marked outdated`), text);
     assert.deepEqual(held(), [false, false], text);
     assert.equal(memory.get(wish.id)?.supersededBy, memory.current()[0]!.id); // kept for the record
+  }
+  // No new wish in it, only a take-back: with the switch off it is one more note, and the model has to correct or forget his.
+  for (const text of ["Michael says the Celsius-only rule was a mistake.", "Michael took back his Celsius-only rule.", "Michael dropped the Celsius-only thing."]) {
+    const { held, says } = wished();
+    assert.equal((await says(text)).includes("now marked outdated"), READS_TAKE_BACKS, text);
+    assert.deepEqual(held(), [!READS_TAKE_BACKS, !READS_TAKE_BACKS], text);
   }
   const again = wished("Show temperatures in Fahrenheit"), old = "Michael prefers Fahrenheit again since his move."; // a note older than the wish, and said once more
   await again.says(old);
@@ -379,8 +391,11 @@ test("E-2911 what a model wrote down of an earlier wish goes with it", async () 
   await says("Michael wants temperatures in Celsius only. Convert any Fahrenheit value.");
   await says("Michael's son Tom wants Celsius only.");
   await says("Michael wants Celsius only. He lives in Madrid.");
+  const before = memory.current().map((m) => m.text).sort(), kept = ["Michael wants Celsius only. He lives in Madrid.", "Michael's son Tom wants Celsius only."];
   learner.hear("later", "You can use Fahrenheit again");
-  assert.deepEqual(memory.current().map((m) => m.text).sort(), ["Michael takes any unit, metric or US: an earlier wish for one of them is lifted.", "Michael wants Celsius only. He lives in Madrid.", "Michael's son Tom wants Celsius only."].sort());
+  assert.deepEqual(memory.current().map((m) => m.text).sort(), READS_TAKE_BACKS ? ["Michael takes any unit, metric or US: an earlier wish for one of them is lifted.", ...kept].sort() : before);
+  learner.hear("later", "Use Fahrenheit from now on");
+  assert.deepEqual(memory.current().map((m) => m.text).sort(), ["Michael wants temperatures in Fahrenheit only, never Celsius.", ...kept].sort());
   const same = wished("From now on use metric units with me");
   await same.says("Michael wants temperatures in Celsius.");
   await same.says("Michael wants metric units in every answer.");
@@ -403,7 +418,10 @@ test("E-2911 on the public line their own sentence, kept beside the wish, goes w
   learnStyle(A, "Always Celsius please");
   assert.equal(notes().length, 3);
   learnStyle(A, "You can use Fahrenheit again.");
-  assert.deepEqual(notes(), ["I live in Madrid and want Celsius only", "The user takes any unit, metric or US: an earlier wish for one of them is lifted."]);
+  if (READS_TAKE_BACKS) assert.deepEqual(notes(), ["I live in Madrid and want Celsius only", "The user takes any unit, metric or US: an earlier wish for one of them is lifted."]);
+  else assert.equal(notes().length, 3);
+  learnStyle(A, "Use Fahrenheit from now on.");
+  assert.deepEqual(notes(), ["I live in Madrid and want Celsius only", "The user wants temperatures in Fahrenheit only, never Celsius."]);
 });
 
 test("E-2911 he takes a wish back in everyday words", () => {
@@ -420,8 +438,8 @@ test("E-2911 he takes a wish back in everyday words", () => {
     "Good morning! You can use imperial again.", "You can use Fahrenheit again. Have a great day!", "small thing: forget what I said about metric only", "drop the celsius rule, no reason, haha", "celsius only is over, finally", "use whichever unit fits best now, both are fine again", "You can use metric again. That was temporary.", "scratch that, you can use US units again", "drop the celsius rule, sorry for the trouble", "bring back fahrenheit", "I don't care which unit you use", "any unit is fine with me",
     // as people type on a phone: two halves, no comma
     "drop the celsius rule fahrenheit is fine again", "metric only is over use miles whenever you want", "celsius only was a dumb idea sorry", "fahrenheit only over use celsius again whenever better", "us units only was a mistake metric back on the table again sorry",
-  ]) assert.equal(units(t), "either/always", t);
-  for (const t of ["just for now, drop the celsius only thing", "can you switch the only-metric setting off for now?"]) assert.equal(units(t), "either/session", t);
+  ]) assert.equal(units(t), lifted("either/always"), t);
+  for (const t of ["just for now, drop the celsius only thing", "can you switch the only-metric setting off for now?"]) assert.equal(units(t), lifted("either/session"), t);
   assert.equal(units("I'd like Fahrenheit back."), "fahrenheit/always");
 });
 
@@ -432,10 +450,10 @@ test("E-2911 a take-back ends the wish for the unit it names, and no other", () 
     [CELSIUS_ONLY, "Celsius", "Fahrenheit"], ["From now on always give me temperatures in Fahrenheit only, never Celsius.", "Fahrenheit", "Celsius"], ["From now on use metric units only with me, never miles.", "metric", "imperial"],
   ] as const) {
     const after = (text: string) => { const w = wished(wish); w.learner.hear("later", text); return w.learner.current().get("units")?.value; };
-    const held = wished(wish).wish.value;
-    for (const t of ENDS) assert.deepEqual([after(t.replace("X", other)), after(t.replace("X", own))], [held, "either"], `${own}: ${t}`);
-    for (const t of ALLOWS) assert.deepEqual([after(t.replace("X", other)), after(t.replace("X", own))], ["either", held], `${own}: ${t}`);
-    for (const t of ["I take back what I said about X", "drop the no X rule", "lift the X restriction"]) assert.equal(after(t.replace("X", other)), "either", `${own}: ${t}`); // he had said "never X"
+    const held = wished(wish).wish.value, gone = READS_TAKE_BACKS ? "either" : held;
+    for (const t of ENDS) assert.deepEqual([after(t.replace("X", other)), after(t.replace("X", own))], [held, gone], `${own}: ${t}`);
+    for (const t of ALLOWS) assert.deepEqual([after(t.replace("X", other)), after(t.replace("X", own))], [gone, held], `${own}: ${t}`);
+    for (const t of ["I take back what I said about X", "drop the no X rule", "lift the X restriction"]) assert.equal(after(t.replace("X", other)), gone, `${own}: ${t}`); // he had said "never X"
     assert.equal(after(`Forget ${other}, use ${own}.`), held);
   }
   assert.equal(units("Forget Fahrenheit, use Celsius."), "celsius/always");
@@ -466,7 +484,7 @@ test("E-2911 on the public line a take-back ends the wish for the unit it names,
   const wish = notes();
   for (const t of ["Forget Fahrenheit, it's useless.", "the fahrenheit rule was a mistake", "I don't need Fahrenheit"]) { learnStyle(A, t); assert.deepEqual(notes(), wish, t); }
   learnStyle(A, "Forget Celsius.");
-  assert.deepEqual(notes(), ["The user takes any unit, metric or US: an earlier wish for one of them is lifted."]);
+  assert.deepEqual(notes(), READS_TAKE_BACKS ? ["The user takes any unit, metric or US: an earlier wish for one of them is lifted."] : wish);
 });
 
 test("E-2911 a complaint that a wish was not kept, or its repetition, takes nothing back", () => {

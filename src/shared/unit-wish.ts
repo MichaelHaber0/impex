@@ -197,8 +197,12 @@ export const notHisOwn = (text: string): boolean => clausesIn(text).some((clause
 const ONE_QUANTITY = /\b(for\s+(?:(?:all|my|the|any|your)\s+)*)?(temp|distance|height|weight|length|speed|size|volume)(?:erature)?s?\b/gi;
 
 interface Part { value?: UnitWish; standing: boolean; says: "wish" | "self" | "no" | "bare" | "lift"; /** The unit a lift names, and the side whose wish it ends. */ of?: string; from?: Side }
-/** Are take-backs read at all, in his messages and in the model's notes? With false a wish ends only by a new one, by the model's correction of its note, or on the Memory page. */
-const READS_TAKE_BACKS = true;
+/**
+ * Are take-backs read at all, in his messages and in the model's notes? With false a wish ends only by a new one, by the model's correction of
+ * its note, or on the Memory page. Off (2027-01-01, live): where the rule ends the wish before the model starts, the model looks for a rule it can
+ * no longer find and tells him that nothing was changed. Before this goes on, the model has to be told what his message has just done.
+ */
+export const READS_TAKE_BACKS: boolean = false;
 /** The wish that holds now, asked only where a message takes one back. */
 type Held = () => string | undefined;
 type Side = "metric" | "us" | "both";
