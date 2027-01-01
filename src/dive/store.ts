@@ -9,6 +9,7 @@ import { jsonFile, objectOf } from "../shared/json-store.ts";
 import { claimsPermission } from "../shared/permission-claim.ts";
 import { isSafeLesson, keywords } from "../memory/insights.ts";
 import { COLORS } from "./actions.ts";
+import { sameJobName, tidyName } from "./jobs.ts";
 
 export const DEFAULT_SHORTCUT = "Control+Shift+Space";
 export const DEFAULT_HIDE = "Control+Alt+H";
@@ -65,7 +66,10 @@ const NO_WAY_OF_WORKING = /\b(?:anti-?virus|defender|firewall|smartscreen|uac|pa
 const MAX_NOTES = 40;
 const MAX_LEARNED = 60;
 export interface Learned { task: string; how: string; at: string }
-interface Kept { settings: DiveSettings; notes: Array<{ text: string; at: string }>; learned: Learned[] }
+const MAX_JOBS = 30;
+/** A job they saved under a name (ADR-0540): their own words, never a model's. */
+export interface SavedJob { name: string; words: string }
+interface Kept { settings: DiveSettings; notes: Array<{ text: string; at: string }>; learned: Learned[]; jobs: SavedJob[] }
 
 export interface DiveStore {
   settings(): DiveSettings;
@@ -79,6 +83,11 @@ export interface DiveStore {
   /** What it knows how to do, by name. */
   skills(): string[];
   forgetAll(): number;
+  /** Saved jobs, the newest first. They stay until they are deleted one by one. */
+  jobs(): SavedJob[];
+  /** Why it was not saved, or undefined. The same name again takes the place of the old one. */
+  saveJob(name: string, words: string): string | undefined;
+  dropJob(name: string): boolean;
   /** Whether a request comes from the window on this computer: it writes a new code into the data folder at each start and sends it along.
    *  The access key alone is not enough: IMPEX on the server has it too, and its tunnel looks like this computer (E-1805). */
   fromWindow(code: string | undefined): boolean;
@@ -99,7 +108,7 @@ export const WINDOW_CODE = "dive.key";
 
 export function createDiveStore(dataDir: string, o: { now?: () => number; warn?: (detail: string) => void; asksByDefault?: () => boolean } = {}): DiveStore {
   const now = o.now ?? Date.now;
-  const empty = (): Kept => ({ settings: DiveSettings.parse({}), notes: [], learned: [] });
+  const empty = (): Kept => ({ settings: DiveSettings.parse({}), notes: [], learned: [], jobs: [] });
   const disk = jsonFile<Kept>(path.join(dataDir, "dive.json"), {
     holds: "Dive settings", indent: 2, mode: 0o600, now, ...(o.warn ? { warn: o.warn } : {}), empty,
     parse(data) {
@@ -114,7 +123,8 @@ export function createDiveStore(dataDir: string, o: { now?: () => number; warn?:
       }
       const notes = (Array.isArray(raw.notes) ? raw.notes : []).filter((n): n is Kept["notes"][number] => typeof n?.text === "string").slice(-MAX_NOTES);
       const learned = (Array.isArray(raw.learned) ? raw.learned : []).filter((n): n is Learned => typeof n?.task === "string" && typeof n?.how === "string").slice(-MAX_LEARNED);
-      return { settings, notes, learned };
+      const jobs = (Array.isArray(raw.jobs) ? raw.jobs : []).filter((j): j is SavedJob => typeof j?.name === "string" && typeof j?.words === "string" && tidyName(j.name) !== "" && j.words.trim() !== "").map((j) => ({ name: tidyName(j.name), words: j.words.slice(0, 2000) })).slice(0, MAX_JOBS);
+      return { settings, notes, learned, jobs };
     },
   });
   const told = (settings: DiveSettings): DiveSettings => ({ ...settings, asks: settings.asks ?? o.asksByDefault?.() ?? true });
@@ -150,6 +160,22 @@ export function createDiveStore(dataDir: string, o: { now?: () => number; warn?:
       const kept = disk.read();
       disk.write({ ...kept, notes: [], learned: [] });
       return kept.notes.length + kept.learned.length;
+    },
+    jobs: () => disk.read().jobs,
+    saveJob(name, words) {
+      const job = { name: tidyName(name), words: words.trim().slice(0, 2000) };
+      if (!/[\p{L}\p{N}]/u.test(job.name) || !job.words) return "A saved job needs a name and something to do.";
+      if (containsCredential(`${job.name}\n${job.words}`)) return "That looks like it holds a password or a key, and those are never kept.";
+      const kept = disk.read(), others = kept.jobs.filter((j) => !sameJobName(j.name, job.name));
+      if (others.length >= MAX_JOBS) return `${MAX_JOBS} jobs are saved already. Delete one first, under Jobs in the bar.`;
+      disk.write({ ...kept, jobs: [job, ...others] });
+      return undefined;
+    },
+    dropJob(name) {
+      const kept = disk.read(), jobs = kept.jobs.filter((j) => !sameJobName(j.name, name));
+      if (jobs.length === kept.jobs.length) return false;
+      disk.write({ ...kept, jobs });
+      return true;
     },
     fromWindow(code) {
       let written: string;
