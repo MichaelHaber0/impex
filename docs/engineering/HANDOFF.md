@@ -16,6 +16,12 @@ Format:
 - Not verified / assumed: <anything not checked>
 - Open: <what the next agent or the owner should do>
 ```
+## 2027-01-01: Dive's setting "Humanized text sounds like" is gone (Claude Code, branch claude/project-thread-gfcewf; E-2695)
+- Changed: taken out of `bar.html`, `src/dive/{store,human,session}.ts`, `src/humanize/humanize.ts` (the 10th grade style and its typos), `src/app.ts`, with their tests. "Only humanized text" stays and writes in the plain voice.
+- Verified: typecheck; Dive's store, human, session and window tests, humanizer and notes tests (pretend models). A choice saved earlier is dropped and costs no other setting.
+- Not verified: the settings page on the owner's PC.
+- Open: release, after PR #548.
+- Release (PR 556, branch claude/project-thread-cyu8p1): joined with main c8b2507a without a conflict; outside `docs/` and `deploy/` the join equals d1b14409 byte for byte. `deploy/live-pc.json` names d1b14409 on its own green `check` and Windows runs; `deploy/live.json` is unchanged (the server's chat answer to "humanize this" is the same). The PC's checkout moves with this merge.
 ## 2027-01-01: A unit he asked for is kept, and a small code question is answered in the reply (Claude Code, branch claude/project-thread-04a0ss, PR #548; E-2911..E-2916)
 - Changed: `src/shared/unit-wish.ts` and `preference-reader.ts` (a unit is a preference IMPEX reads itself from his own words: Celsius, Fahrenheit, metric, US or both), `src/memory/learn.ts`
   (`unitBreach`, `unitLine`), `src/brain/agent.ts` and `verifier.ts` (an answer with a value in the other unit goes back once, in a turn of its own; without a better answer the first goes out whole), `src/app.ts`,
@@ -171,10 +177,4 @@ Format:
 - Verified: `dive-session.test.ts`, `knowledge.test.ts`, all `dive*.test.ts` (fake brain, no network). Release 6f38d0b6 (PRs 457, 464, 465) is on the owner's PC as main 5e5af6aa since 11:08Z: health 200, `learn_video` read a real MIT OpenCourseWare lecture and a TED talk there.
 - Not verified / assumed: Dive's live model on a real screen keeping a lesson and IMPEX finding it; that needs the owner's window.
 - Open: E-2840 (YouTube gives no transcript). No search by meaning.
-
-## 2026-12-31: Dive looks which account is signed in when the user named one (Claude Code, branch claude/project-thread-93wz15; E-2803, for E-2854)
-- Changed: `src/dive/session.ts` (`beforeStep`: one hold for a wish, before the first step that sends, pays or deletes; `namedAccount`), `docs/dive.md`.
-- Verified: `dive-session.test.ts` "the user named an account ..." failed before, passes now; all Dive unit tests pass (mocked).
-- Not verified: any real model on this code, a real browser with two accounts. The count of 12 of 12 comes from the review of PR 465 (its own trial code), not from this code.
-- Open: nothing checks that Dive really read the account after the hold; the second press goes through. "send it with a@b.c" and "in the account of my school" are not noticed.
 

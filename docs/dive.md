@@ -38,9 +38,6 @@ When Dive is not sure of a fact it asks the web and gets a short answer back (`l
 When a job starts, Dive gets the notes of IMPEX's long-term memory that match it, with the answer to its first step, and it can ask the memory for more (tool `about_user`) instead of guessing or asking you again. Only notes that match the question are given, a note that names a password, a code or a key never, and nothing out of them goes into a web search. Notes written during a task with private data (mail, contacts, customers) go along only in Private mode, whose free models do not train on what they get; in Live mode what is given goes to Google like the picture of your screen. Settings, "Remember what I ask you to", switches all of it off.
 Notes you brought over from another assistant (memory import) count as ordinary notes: when one matches, it goes to Google's live model like any other. If you want none of your notes sent to Google, use Dive's Private mode.
 
-## Humanized text like a 10th grader
-Settings, "Humanized text sounds like": "A 10th grader, with rare typos" makes "Only humanized text" write in short common words with plain grammar, and adds about one typo in 110 words. A typo never lands in a name, a number or the word beside it, a link, a quote, or words you dictated. It is not a way past AI detectors: measured on two of them, the texts still showed as AI (docs/evals/humanizer-2026-12-30.md).
-
 ## It takes its time
 Nobody counts the time. Dive reads the screen and the list of what is on it before each step, waits when a page makes it wait (a countdown, answers that open after two seconds), and after each click on an answer it asks the window whether that answer is really chosen. A click that chose nothing counts as not done.
 It types like a person, about five letters a second. Settings, "Typing": "Slowly, like a person who stops to think" is about two letters a second with pauses between words; "As fast as it goes" switches the pace off.
