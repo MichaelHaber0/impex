@@ -1072,8 +1072,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       if (brain?.kind === "live" && !asksForAnswers() && !passwords && !none) { const acted = wanted.some((x) => x.do === "click" || x.do === "type" || x.do === "keys"); const news = await whatChanged(acted); if (news) lines.push(news); if (acted && out.done > 0 && moved) { effectAt = now(); effectFor = wished(); } }
       const view = asksForAnswers() && brain?.kind !== "private" ? await answerFields(true) : undefined;
       if (view) {
-        const worked = view.open.length ? await workedOut(view.whole, AHEAD_WAIT_MS) : "";
-        lines.push(view.open.length ? [openNow(view.open), ...(worked ? [worked] : []), ...view.cut.map((c) => c.text)].join("\n") : view.cut.length ? view.cut.map((c) => c.text).join("\n") : view.maybe.length ? maybeNow(view.maybe) : `Every field in view ${view.unsure ? "seems to have" : "has"} an answer. ${atEnd ? "The page goes no further here: if nothing below is still loading, press its button (Next, Submit), or call goal with reached when all is done." : "Check them in the picture, then scroll on (amount 4)."}`);
+        const worked = view.open.length || view.maybe.length ? await workedOut(view.whole, AHEAD_WAIT_MS) : "";
+        lines.push(view.open.length ? [openNow(view.open), ...(worked ? [worked] : []), ...view.cut.map((c) => c.text)].join("\n") : view.cut.length ? view.cut.map((c) => c.text).join("\n") : view.maybe.length ? `${maybeNow(view.maybe)}${worked ? `\n${worked}` : ""}` : `Every field in view ${view.unsure ? "seems to have" : "has"} an answer. ${atEnd ? "The page goes no further here: if nothing below is still loading, press its button (Next, Submit), or call goal with reached when all is done." : "Check them in the picture, then scroll on (amount 4)."}`);
         if (sheet.found) lines.push(`Questions so far: ${sheet.found} found, ${sheet.answered} answered.${sheet.open().length ? ` Without an answer when last seen: ${numbers(sheet.open())}, counted from the top.` : ""}`);
         tellJob();
         const doubted = doubtsNow();
@@ -1158,6 +1158,13 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       if (sameAnswer({ many: q.many, written: !q.one && !q.many }, mine, a.said.says) !== false) continue;
       differ++;
       doubts.push({ n: 0, asked: q.asked.slice(-600), chosen: mine, says: a.said.says, why: a.said.why, ...(q.many ? { many: true } : q.one ? {} : { written: true }) });
+    }
+    // Boxes nobody ticked, and the slow model names some: said once when the page is about to be left (a real run: scrolled past).
+    if (leaving) for (const [q, a] of ahead) {
+      if (!q.many || !a.said || a.key !== keyNow(q) || q.chosen !== undefined || answerOf(q) !== undefined || checkedAs.get(q)?.has("")) continue;
+      checkedAs.set(q, (checkedAs.get(q) ?? new Set()).add(""));
+      compared++; differ++;
+      doubts.push({ n: 0, asked: q.asked.slice(-600), chosen: "", says: a.said.says, why: a.said.why, many: true });
     }
     if (compared) parts.logger.info("dive_check", { questions: compared, differs: differ, seconds: 0, ok: true, ahead: true });
     if (checking || now() < checkRests) return;
@@ -1282,6 +1289,10 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     // Boxes to tick are only guessed to belong together; with the words before them they can be worked out a second time all the same.
     const boxed: Array<{ g: number[]; q: So_ }> = [];
     if (seconds_()) { const boxes = boxesIn(items).filter((g) => g.length <= 8 && !view.questions.some((q) => q.some((i) => g.includes(i)))), theirs = questionsOf(items, boxes, words_); for (const [n, g] of boxes.entries()) if (theirs[n]) boxed.push({ g: [...g], q: remember(g.map((i) => items[i]!), theirs[n]!) }); }
+    // Nothing says how many boxes a group has: while nothing stands below its last one, more may follow under the edge (a real run,
+    // 2026-12-31: three of four were asked about, two were ticked, the fourth was right too). Such a group waits for the next look.
+    const lowest = (g: readonly number[]) => Math.max(...g.map((i) => items[i]!.y));
+    const edged = (g: readonly number[]) => { const its = new Set(g.map((i) => items[i]!)); return !atEnd && !words_.some((c) => !its.has(c) && c.on && c.y > lowest(g) + 4); };
     const over = new Map(view.questions.map((g, n) => { const q = kept[n]!, out = q.asked ? [...q.choices.values()].filter((c) => !g.some((i) => items[i]!.name === c)) : []; return [Math.min(...g), `${q.asked}${out.length ? ` (also seen, out of view now: ${out.map((c) => `"${c.slice(0, 80)}"`).join(", ")})` : ""}`]; }));
     const line = (i: number) => { const c = items[i]!, p = toShare(c, screen); return `${over.get(i) ? `Asked: ${over.get(i)}\n` : ""}${i + 1}. ${c.type}${c.name ? ` "${c.name}"` : ""} (${p.x}, ${p.y})`; };
     const cut: Array<{ text: string; amount: number }> = [], half = new Set<number>();
@@ -1293,7 +1304,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     }
     const open = view.open.filter((i) => !half.has(i));
     // The moment a question is whole in view the slow model begins with it (E-3003).
-    const whole = seconds_() ? [...view.questions.map((g, n) => ({ g, q: kept[n]! })), ...boxed].filter(({ g }) => !g.some((i) => half.has(i)) && g.some((i) => open.includes(i) || items[i]!.type === "CheckBox")).map(({ g, q }): InView => ({ q, at: new Map(g.map((i) => [items[i]!.name, i + 1])) })) : [];
+    const whole = seconds_() ? [...view.questions.map((g, n) => ({ g, q: kept[n]! })), ...boxed.filter(({ g }) => !edged(g))].filter(({ g }) => !g.some((i) => half.has(i)) && g.some((i) => open.includes(i) || items[i]!.type === "CheckBox")).map(({ g, q }): InView => ({ q, at: new Map(g.map((i) => [items[i]!.name, i + 1])) })) : [];
     aheadSoon(whole.map((x) => x.q));
     return { number, cut, whole, fields: view.fields, open: open.map(line), maybe: view.maybe.map(line), unsure: view.unsure,
       written: open.length && open.every((i) => items[i]!.type !== "RadioButton") ? open.map((i) => items[i]!.id ?? line(i)) : undefined };

@@ -3231,6 +3231,48 @@ test("at the quick pace the slow model works the questions out as they come into
   assert.equal(asked4.length, 0);
 });
 
+test("boxes to tick are worked out ahead once nothing of them can be below the edge, and boxes nobody ticked are named before the page is left (E-3005)", async (t) => {
+  const make = (below: boolean) => {
+    const page = { ticks: new Set<number>(), pressed: 0 }, names = ["91", "97", "51", "89"], world: Partial<World> = { front: { app: "chrome", title: "Mixed test" } }, asked: string[][] = [];
+    const items = () => [...names.map((n, i) => ({ name: n, type: "CheckBox", x: 100, y: 200 + i * 30, on: true, set: page.ticks.has(i), id: `c${i}` })), ...(below ? [{ name: "Submit", type: "Button", x: 700, y: 400, on: true }] : [])];
+    const texts = [{ name: "Question 2. Which of these numbers are prime? Select all that apply.", type: "Text", x: 300, y: 170, on: true }];
+    const near = (p: { x: number; y: number }) => items().findIndex((f) => Math.abs(f.y - p.y) < 14 && Math.abs(f.x - p.x) < 60);
+    const d = start(t, { settings: { asks: false }, world, parts: { think: async (q: readonly string[]) => { asked.push([...q]); return q.map((_x, i) => `ITEM${i + 1}: [2] [4] 97 and 89; 91 = 7 × 13, 51 = 3 × 17`).join("\n"); } },
+      page: ({ hands: h }) => {
+        h.controls = async (_r, _f, words) => ({ front: world.front!, items: [...items(), ...(words ? texts : [])] });
+        h.at = async (p) => { const f = items()[near(p)]; return { name: f?.name ?? "", type: f?.type ?? "Document", ...p, front: world.front! }; };
+        h.click = async (p) => { const i = near(p), f = items()[i]; if (f?.type === "CheckBox") { if (page.ticks.has(i)) page.ticks.delete(i); else page.ticks.add(i); } if (f?.type === "Button") page.pressed++; };
+        h.grey = async (_p, w, hh) => { const g = new Uint8Array(w * hh).fill(240); for (const i of page.ticks) g[i] = 10; g[50] = page.pressed; return { w, h: hh, d: g }; };
+      } });
+    d.brains[0]!.ev.ready();
+    d.session.from({ t: "text", text: "take this math test" });
+    return { d, page, asked };
+  };
+  // Nothing stands below the last box: more of them may follow under the edge, so the slow model is not asked yet.
+  const edge = make(false);
+  assert.doesNotMatch(JSON.stringify(await edge.d.act({ do: "wait", seconds: 0 })), /Worked out/);
+  assert.equal(edge.asked.length, 0);
+
+  const whole = make(true);
+  const first = JSON.stringify(await whole.d.act({ do: "wait", seconds: 0 }));
+  assert.match(first, /Worked out for these[\s\S]*Select all that apply\.\\": \\"97\\" \(control 2\), \\"89\\" \(control 4\)/);
+  assert.equal(whole.asked.length, 1);
+  assert.match(whole.asked[0]![0]!, /Choices:\n\[1\] 91\n\[2\] 97\n\[3\] 51\n\[4\] 89\nSeveral can be right[^\n]*ITEM1:$/);
+  // It goes to hand in without a tick: told once what the slow model would tick, and nothing is pressed for it.
+  const hand = () => whole.d.act({ do: "click", x: 700, y: 800, target: "Submit" });
+  let held = JSON.stringify(await hand());
+  if (/Perhaps without an answer/.test(held)) held = JSON.stringify(await hand()); // the page's own hold for boxes comes first
+  assert.match(held, /NOT done\. Not pressed yet\. A second, slower check[\s\S]*Select all that apply\.\\": nothing is ticked, the check says \\"97\\", \\"89\\"/);
+  assert.equal(whole.page.pressed, 0);
+  assert.deepEqual([...whole.page.ticks], []);
+  // One tick of two: compared with what was worked out, not asked again.
+  await whole.d.act({ do: "click", x: 100, y: 460, target: "97" });
+  assert.match(JSON.stringify(await hand()), /Select all that apply\.\\": ticked \\"97\\", the check says \\"97\\", \\"89\\"/);
+  await whole.d.act({ do: "click", x: 100, y: 580, target: "89" });
+  assert.doesNotMatch(JSON.stringify(await hand()), /slower check/);
+  assert.equal(whole.asked.length, 1, "the slow model was asked once");
+});
+
 test("the second look also works out written answers and boxes to tick (E-3001)", async (t) => {
   // A field to write in and four boxes, as the window lists them; the words before them are the questions.
   const page = { typed: "", ticks: new Set<number>() }, names = ["91", "97", "51", "89"], world: Partial<World> = { front: { app: "chrome", title: "Mixed test" } };

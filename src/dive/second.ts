@@ -18,9 +18,13 @@ const ASKED = 600, CHOICE = 200, WHY = 200;
 const plain = (s: string): string => s.toLowerCase().replace(/\s+/g, " ").trim();
 
 /** A form asks for a name, a survey for an opinion: the slow model is not to make one up. Its "[?]" names no answer. */
-const OWN = " If only the person who is asked can know the answer (their name, their data, their opinion), answer [?].";
+const OWN_ = " If only the person who is asked can know the answer (their name, their data, their opinion), answer [?].";
+// A page numbers its own questions ("Question 3."), and a slow model answered by those numbers, not by the place in the request (a real
+// run, 2026-12-31: "3 87" for the second of three). A name no page uses tells the answers apart.
+const tagged = (n: number): string => ` Begin the line with your answer to this one with ITEM${n + 1}:`;
 /** The question as the slow model reads it: its choices numbered in square brackets, so that its answer can be told apart from its reasons. */
-export function toAsk(q: Asked): string {
+export function toAsk(q: Asked, n = 0): string {
+  const OWN = `${OWN_}${tagged(n)}`;
   if (q.written) return `${q.asked.slice(-ASKED)}\nThere are no choices. Give the answer alone in square brackets, as short as it can be: a number without unit and without thousands separator, or the word.${OWN}`;
   if (q.many) return `${q.asked.slice(-ASKED)}\nChoices:\n${q.choices.map((c, i) => `[${i + 1}] ${c.slice(0, CHOICE)}`).join("\n")}\nSeveral can be right. Answer with the numbers of all right choices, each in square brackets.${OWN}`;
   return `${q.asked.slice(-ASKED)}\nChoices:\n${q.choices.map((c, i) => `[${i + 1}] ${c.slice(0, CHOICE)}`).join("\n")}\nAnswer with the number of the right choice in square brackets, then its text and, for a calculation, the check that proves it.${OWN}`;
@@ -65,20 +69,44 @@ export function sameWritten(a: string, b: string): boolean | undefined {
   return p === q || ` ${p} `.includes(` ${q} `) || ` ${q} `.includes(` ${p} `);
 }
 
-/** The line of the answer that belongs to each question, by the question's number (from 1). */
-function linesOf(count: number, text: string): Map<number, string> {
-  const lines = new Map<number, string>();
-  // One question alone needs no number before its answer.
-  let now = count === 1 ? 1 : 0;
-  for (const raw of text.split(/\r?\n/)) {
-    const m = /^\s*(?:\*\*|#+\s*)?(?:question\s*)?(\d{1,3})\s*[.):\-]\s*(.+)$/i.exec(raw);
-    // The answer in its brackets can stand on a line of its own under the working of its question (a real run, 2026-12-31:
-    // "2. The distance one way is ... = 15 miles." and then "[3] c. 15", which went unread).
-    if (!m) { if (now && /\[[^\[\]]{1,80}\]/.test(raw)) lines.set(now, raw.trim()); continue; }
-    const n = Number(m[1]);
-    // The last line with a question's number is its final answer: the working stands before it.
-    if (n >= 1 && n <= count) { now = n; lines.set(n, m[2]!); } else now = 0;
+/** The number a page gave a question itself: "Question 3. ...", "12. 87 + 39 =". */
+const ownNumber = (asked: string): number | undefined => { const m = /^\s*(?:question\s*)?(\d{1,3})\s*[.):]/i.exec(asked); return m ? Number(m[1]) : undefined; };
+/** The line of the answer that belongs to each question, by the question's place in the request (from 1). */
+function linesOf(asked: readonly Asked[], text: string): Map<number, string> {
+  const count = asked.length, raws = text.split(/\r?\n/), lines = new Map<number, string>();
+  const TAG = /^\W{0,6}(?:\d{1,3}\s*[.):\-]\s*)?\W{0,3}ITEM\s*#?(\d{1,3})\b[\s:.)*\-–—]{0,6}(.*)$/i;
+  // The answer in its brackets can stand on a line of its own under the working of its question (a real run, 2026-12-31:
+  // "2. The distance one way is ... = 15 miles." and then "[3] c. 15", which went unread).
+  const under = (now: number, raw: string) => { if (now && /\[[^\[\]]{1,80}\]/.test(raw)) lines.set(now, raw.trim()); };
+  if (raws.some((r) => TAG.test(r))) {
+    let now = 0;
+    for (const raw of raws) {
+      const m = TAG.exec(raw);
+      if (!m) { under(now, raw); continue; }
+      const n = Number(m[1]);
+      // The last line with a question's name is its final answer: the working stands before it.
+      if (n >= 1 && n <= count) { now = n; lines.set(n, m[2]!); } else now = 0;
+    }
+    return lines;
   }
+  // Without the names: by number. One question alone needs none before its answer.
+  const byNumber = new Map<number, string>();
+  let now = count === 1 ? 1 : 0;
+  for (const raw of raws) {
+    const m = /^\s*(?:\*\*|#+\s*)?(?:question\s*)?(\d{1,3})(?:\s*[.):\-]\s*|\s+(?=\[))(.+)$/i.exec(raw);
+    if (!m) { if (now && /\[[^\[\]]{1,80}\]/.test(raw)) byNumber.set(now, raw.trim()); continue; }
+    now = Number(m[1]);
+    byNumber.set(now, m[2]!);
+  }
+  // Whose numbers are these: the places in the request, or the page's own? Where that cannot be told, nothing is read.
+  const own = asked.map((q) => ownNumber(q.asked)), used = [...byNumber.keys()];
+  const places = used.every((n) => n >= 1 && n <= count), pages = count > 1 && own.every((n) => n !== undefined) && new Set(own).size === count && used.every((n) => own.includes(n));
+  if (pages && (!places || used.some((n) => own[n - 1] !== n))) {
+    if (places) return lines; // both fit, and they say different things
+    for (const [n, line] of byNumber) lines.set(own.indexOf(n) + 1, line);
+    return lines;
+  }
+  for (const [n, line] of byNumber) if (n >= 1 && n <= count) lines.set(n, line);
   return lines;
 }
 
@@ -89,12 +117,13 @@ export interface Said { says: string; why: string }
  * question's number. Undefined where it gave none or where its line names no single answer: only a clear answer counts.
  */
 export function saidOf(asked: readonly Asked[], text: string): Array<Said | undefined> {
-  const lines = linesOf(asked.length, text);
+  const lines = linesOf(asked, text);
   return asked.map((q, i) => {
     const line = lines.get(i + 1);
     if (line === undefined) return undefined;
     if (q.written || q.many) {
-      const says = q.written ? /\[([^\[\]]{1,80})\]/.exec(line)?.[1]?.trim() : ticksOf(line, q.choices);
+      // A number at the very start counts as what to write when the brackets were forgotten ("20616 Multiplication gives 20616.").
+      const says = q.written ? (/\[([^\[\]]{1,80})\]/.exec(line)?.[1] ?? /^\s*(-?\$?\d[\d,]*(?:\.\d+)?%?)(?=$|[\s.:;,)])/.exec(line)?.[1])?.trim() : ticksOf(line, q.choices);
       return says && !/^(?:\?+|unknown|n\/a|none)$/i.test(says) ? { says, why: line.replace(/\[[^\[\]]{1,80}\]/g, "").replace(/\s+/g, " ").trim().slice(0, WHY) } : undefined;
     }
     const pick = pickOf(line, q.choices);
@@ -124,6 +153,6 @@ const named = (lines: string): string => lines.split("\n").map((c) => `"${c.slic
 /** What the live model is told about them. The reasons are a model's words about a page: only to read. */
 export function sayDoubts(doubts: readonly Doubt[]): string {
   return `A second, slower check worked these questions out again and comes to another answer than the one that is chosen (${doubts.length}). It is only to read and it can be wrong too:\n`
-    + doubts.map((d) => `- "${d.asked.slice(-240)}": ${d.many ? "ticked" : d.written ? "written" : "chosen"} ${named(d.chosen)}, the check says ${named(d.says)} (${d.why}).`).join("\n")
+    + doubts.map((d) => `- "${d.asked.slice(-240)}": ${d.many && !d.chosen ? "nothing is ticked" : `${d.many ? "ticked" : d.written ? "written" : "chosen"} ${named(d.chosen)}`}, the check says ${named(d.says)} (${d.why}).`).join("\n")
     + `\nWork each of these out once more, step by step, with the numbers as they stand in the picture. Where the check is right, go to the question and ${doubts.some((d) => d.many || d.written) ? "put it right (click the right answer; tick what is missing and take away a wrong tick; write a written answer anew in place of the old one)" : "click the right answer"}; where your answer is right, leave it. Then go on.`;
 }
