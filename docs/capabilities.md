@@ -722,6 +722,12 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - "I can't" without a try goes back to the model once with the tools that fit, and "I ordered it" needs a deed (ADR-0399, E-1845; both lines).
 
 ## Setup and operations
+- Start, rest and one Electron (2026-12-31, E-2980, E-2983, ADR-0534): IMPEX answers as soon as its own parts are up and no longer waits
+  for its tool servers (a job that begins meanwhile waits for them, 15 s at most; `toolsComing`, `src/app.ts`); 30 s after the last
+  work it gives back the memory its start took (`givesBackWhenIdle`, `src/shared/room.ts`: 317 to 186 MB on a 16 GB Linux machine,
+  the owner's PC and the server not measured yet); the Windows app, the Mac and Linux downloads and every real-window check run the
+  same exact Electron, 45.8.2 (`one-electron-e2985.test.ts`). Where IMPEX may not write its own code (a server release), self-heal
+  only counts starts and the updater is the way back (E-2981).
 - Runtime settings (`data/settings.json`, autonomy switch in the window, ADR-0020 to 0026); `npm run doctor` checks the
   whole setup (never prints a key).
 - Zero-config first run (ADR-0103, `docs/decisions/0103-zero-config-first-run.md`, `src/setup/`): no key is needed to start

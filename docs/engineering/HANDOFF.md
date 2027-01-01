@@ -17,6 +17,19 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-31: Faster start, less memory at rest, one Electron, the updater's retry (Claude Code, branch claude/project-thread-b6h2yu; E-2980..E-2985, E-2876, ADR-0534)
+- Changed: `src/cli/boot.ts`, `src/app.ts` (`toolsComing`: the interfaces start before the tool servers answered; a job waits for them, 15 s at most);
+  `src/shared/room.ts` (`givesBackWhenIdle`); `src/self/guard.ts` (no self-heal where the code is not IMPEX's to write); `deploy/updater/impex-updater.mjs`
+  (a merge GitHub does not list yet is "not yet" for 15 minutes, E-2876); `package.json` + lock (Electron 45.8.2 exact, root `postinstall`);
+  `src/desktop/electron/dive/dive.cjs`, `phone/call.cjs` (the screen under the permission name of Electron 45); `mac.yml`, `linux.yml` (run on a lock change).
+- Verified (before: PC 10.8 s median from `app_started` to `http_started` over 259 starts, server 15 s, 317 MB at rest here): the new tests fail without their change (`start-before-tools-e2980`, `room` E-2983, `self-heal` E-2981, `server-updater` E-2876, `one-electron-e2985`).
+  Real Electron 45.8.2 on Linux (xvfb): the whole `check:window`, Dive's 14 steps, `check-phone.ts` 14 of 14; before the change two of them were red.
+  Real `serve.ts`: `/health` after about 2 s with a silent tool server; 317 to 186 MB after 36 s of rest. `npm audit` 0 (was 2 high).
+- Not verified: a person's Mac; the gain on the server (1 GB, smaller young room) and on the owner's PC until the release is on them; the updater's race for real.
+- Traps: Electron's package has no install step any more (`require("electron")` fetches the program on first use): keep the root `postinstall`.
+  Under Electron 45 the film of the screen is the permission `display-capture`, not `media`. `--max-semi-space-size` set after the start does nothing.
+- Open: nothing in code. The server keeps 11 GB of old copies from before each deploy in the service user's `impex-backups`; deleting them is the owner's word.
+
 ## 2026-12-31: Dive is right more often at the quick pace (Claude Code, branch claude/project-thread-93wz15; E-2804..E-2806)
 - Changed: new `src/dive/second.ts`; `session.ts` (`checkSoon`, the wait before a scroll or a press that leaves the page), `actions.ts` and `prompt.ts` (`think` at the quick pace), `policy.ts` (an answer naming a price), probes `scripts/probe-dive-test.ts` (`--ask`, WRONG lines) and new `scripts/probe-dive-check.ts`.
 - Verified: all `dive-*.test.ts` (fake brain, no network). Real, owner's PC, Google's live model, simulated hands, https://www.tests.com/practice/math-test: 71 of 80 right before, 75 of 80 after, one run each. The check alone through the app's router: 9 of 9 wrong caught, 0 of 9 right doubted.
@@ -110,13 +123,3 @@ Format:
   and the real scheduler. `npm run check`: see the PR.
 - Not verified: any real phone, Photon itself, the server's egress fence with the new host, delivery receipts from Photon (stubbed), a long two-way talk on a free model.
 - Open: E-2881 (the owner links his phone and presses the test button). The sender is the IMPEX number; his own Apple account needs an always-on Mac (E-2882).
-
-## 2026-12-31: IMPEX for Linux, with Dive's hands (Claude Code, branch claude/project-thread-480yeq; E-2760..E-2765, ADR-0500, ADR-0501)
-- Changed: `src/desktop/mac/{main,updates}.cjs` know Linux (`kind`, `~/.local/share/IMPEX`, `/proc`, a menu entry); `electron/main.cjs` (the Linux app is its own
-  launcher, "Open when I sign in" as a file in `~/.config/autostart`), `installed.cjs`, `launch.ts`; new `scripts/{build,check}-linux-app.ts` (.deb and .tar.gz, x64 and Arm);
-  new `src/dive/linux/{hands.py,apps.ts}`, `hands.ts` (Linux branch, `linuxHandsEnv`), `app.ts`, `prompt.ts`; `scripts/dive-hands-check-linux.ts`, `scripts/linux/window.py`;
-  `pc-app.yml` (jobs `linux`, `linux-arm`, `try-linux`; `publish` needs `linux`), new `linux.yml`; the site's Linux button.
-- Verified in a Linux container: the app check 16 of 16 steps (real package, Electron, Node, IMPEX; as root, so Chromium's guard was off there), the hands check 22 of 22
-  (real X11 mouse and keyboard, GTK, a page in Chrome), `window-check "--only=Dive:"` 15 of 15, `linux-app.test.ts` and the Dive, pc-app and mac-app tests.
-- Not verified: a person's Linux computer or desktop, Wayland (no hands there by its design, ADR-0501), Google's real model on Linux, Firefox, Qt, the login in the Linux app.
-- Open: never name a commit from before this one in `deploy/live-pc.json` (nothing would be published). E-2765 (Wayland) only if the owner asks.
