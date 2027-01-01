@@ -3251,6 +3251,30 @@ test("a quiz that shows one question after the other in the same fields gets no 
     };
     return { st, world, page };
   };
+  // One question's words inside the other's number ("3 + 4" in "13 + 4") are another question; more whole words of it are the same one.
+  for (const [first, then, want] of [["13 + 4 = 17", "3 + 4 = 17", "False"], ["3 + 4 = 17", "13 + 4 = 17", "True"], ["3 + 4 = 17?", "3 + 4 = 17? Mark one.", "False"]] as const) {
+    const asked: string[] = [], z = quiz([first, then]);
+    const d = start(t, { settings: { asks: false }, world: z.world, page: z.page, parts: { think: async (q: readonly string[]) => { asked.push(...q); return q.map((x, i) => { const m = /(\d+) \+ (\d+) = (\d+)/.exec(x)!; return `ITEM${i + 1}: ${Number(m[1]) + Number(m[2]) === Number(m[3]) ? "[1] True" : "[2] False"}`; }).join("\n"); } } });
+    d.brains[0]!.ev.ready();
+    d.session.from({ t: "text", text: "take this math test" });
+    await d.act({ do: "wait", seconds: 0 });
+    await d.act(first.startsWith("13") ? { do: "click", x: 100, y: 400, target: "True" } : { do: "click", x: 100, y: 480, target: "False" });
+    for (let i = 0; i < 2 && z.st.at === 0; i++) await d.act({ do: "click", x: 700, y: 800, target: "Next" });
+    const told = /Worked out for[^]*?\\n- (.*?)\(control/.exec(JSON.stringify(await d.act({ do: "wait", seconds: 0 })))?.[1];
+    assert.ok(!told || told.includes(want), `"${first}" then "${then}": ${told}`);
+    assert.equal(asked.length, 2, `"${first}" then "${then}": with other or more words it is worked out anew`);
+  }
+  // A clock in words beside the question does not make a new question of each look (six requests to the slow model for one question).
+  {
+    let left = 60;
+    const asked: string[] = [], z = quiz(["Is 7 prime?"]);
+    const d = start(t, { settings: { asks: false }, world: z.world, page: (x) => { z.page(x); const list = x.hands.controls; x.hands.controls = async (r, f, w) => { const got = await list(r, f, w); return { ...got, items: got.items.map((i) => (i.type === "Text" ? { ...i, name: `Time left: ${left--} seconds. Is 7 prime?` } : i)) }; }; },
+      parts: { think: async (q: readonly string[]) => { asked.push(...q); return q.map((_x, i) => `ITEM${i + 1}: [1] True`).join("\n"); } } });
+    d.brains[0]!.ev.ready();
+    d.session.from({ t: "text", text: "take this math test" });
+    for (let i = 0; i < 6; i++) await d.act({ do: "wait", seconds: 0 });
+    assert.equal(asked.length, 1, "asked once");
+  }
   for (const qs of [["1. Is 7 a prime number?", "2. Is 9 a prime number?"], ["Is 7 prime?", "Is the number 9, which is three times three, a prime number?"]]) {
     const asked: string[] = [], z = quiz(qs);
     const d = start(t, { settings: { asks: false }, world: z.world, page: z.page, parts: { think: async (q: readonly string[]) => { asked.push(...q); return q.map((x, i) => `ITEM${i + 1}: ${/Is 7/.test(x) ? "[1] True" : "[2] False"}`).join("\n"); } } });

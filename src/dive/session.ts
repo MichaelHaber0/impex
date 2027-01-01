@@ -262,7 +262,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   const stands = (): string => { if (!asksForAnswers() || !sheet.found) return ""; const open = sheet.open(); return ` Questions so far: ${sheet.found} found, ${sheet.answered} answered. ${open.length ? `Without an answer when last seen: ${numbers(open)}, counted from the top: answer those.` : "Each of them has its answer: go on below them, not from the top again."}`; };
   const idle_ = (): boolean => !closed && !stopped && !acting && !studying && !thinking && !reviews.size && !writing && !taken && !resting && brain !== undefined && up;
   const goal = createGoal({
-    now, free: () => idle_() && perMinute() < TIGHT, quiet: () => idle_(),
+    now, free: () => idle_() && perMinute() < TIGHT,
     nudge: (text) => void look().then(() => { if (closed || stopped || !goal.on) return; quiet.works(); ownTry = true; nudgedAt ||= now(); brain?.tell(`${text}${stands()}`); }),
     did: () => done(),
     passed: () => {
@@ -1119,13 +1119,24 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     /** Boxes to tick, several can be right: the ones that are ticked, as last seen whole. */ many: boolean; ticked?: string[]; /** Fields to write in. */ written: boolean; /** What Dive wrote into its field. */ typed?: string }
   /** What a question is known by from one look to the next: its fields' own names, or its words without numbers (a clock above it counts down) and its choices. */
   const keyOf = (q: So_): string => (q.ids ? `id ${[...q.choices.keys()].sort().join("\n")}\n${steady(q.asked)}` : `${q.asked.replace(/\d+/g, "")}\n${[...q.choices.values()].sort().join("\n")}`);
-  /** The words of a question without what runs by itself (a clock beside it). */
-  const steady = (asked: string): string => asked.replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, "").replace(/\s+/g, " ").trim().toLowerCase();
   /**
-   * Whether these are the words of the same question: the same, or more or less of them (a question that was cut off at the edge). A quiz
+   * The words of a question without what runs by itself: a clock beside it, as digits ("04:59") or in words next to "left" or "remaining"
+   * ("Time left: 45 seconds", "2 min remaining"). A time in the question itself stays ("How many seconds are in 3 minutes?").
+   */
+  const SPAN = String.raw`\d+\s*(?:s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?)\b(?:\s*(?:and\s+)?\d+\s*(?:s|secs?|seconds?|m|mins?|minutes?)\b)?`;
+  const CLOCKS = new RegExp(String.raw`\b\d{1,2}:\d{2}(?::\d{2})?\b|\b(?:left|remaining)\s*:?\s*${SPAN}|\b${SPAN}\s*(?:left|remaining)\b`, "gi");
+  const steady = (asked: string): string => asked.replace(CLOCKS, "").replace(/\s+/g, " ").trim().toLowerCase();
+  /**
+   * Whether these are the words of the same question: the same, or more or less whole words of them (a question that was cut off at the edge). A quiz
    * can show one question after the other in the same fields with the same choices ("True", "False"): other words are another question.
    */
-  const sameAsked = (a: string, b: string): boolean => { const x = steady(a), y = steady(b); return !x || !y || x.includes(y) || y.includes(x); };
+  const sameAsked = (a: string, b: string): boolean => {
+    const x = steady(a), y = steady(b), [long, short] = x.length >= y.length ? [x, y] : [y, x];
+    if (!short) return true;
+    // The shorter one stands in the longer one at its own borders: "3 + 4 = 17" is not a part of "13 + 4 = 17".
+    for (let i = long.indexOf(short); i >= 0; i = long.indexOf(short, i + 1)) if (!/[\p{L}\p{N}]/u.test(long[i - 1] ?? "") && !/[\p{L}\p{N}]/u.test(long[i + short.length] ?? "")) return true;
+    return false;
+  };
   const answersSo = new Set<So_>(), soOf = new Map<string, So_>();
   function remember(g: readonly Listed[], asked: string): So_ {
     const key = (c: Listed) => c.id ?? `${asked}|${c.name}`;

@@ -112,6 +112,17 @@ function partsOf(asked: readonly Asked[], text: string): Map<number, Part> {
 }
 
 const MARKS = /^[\s>*_•·\-–—]{0,6}(?=\[)/;
+/** What stands behind a bracket, without its choice's own text. */
+function afterOwn(rest: string, choice: string): string {
+  const text = choice.trim(), own = text ? new RegExp(`^[\\s:=\\-–—"“'*]*${text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+")}["”'*]*(?![\\p{L}\\p{N}])`, "iu").exec(rest) : null;
+  return own ? rest.slice(own[0].length) : rest;
+}
+/** "no" behind the choice a line begins with, and more choices behind it ("[1] 10 no, [2] 11 no, [3] 12 yes"): a list of verdicts, not an answer. */
+function listed(line: string, choices: readonly string[]): boolean {
+  const l = line.replace(MARKS, ""), m = /^\[\s*(\d{1,2})\s*\]/.exec(l);
+  if (!m || new Set(numbersIn(l)).size < 2) return false;
+  return /^[\s:=\-–—]*(?:no|wrong|incorrect|false|✗|×)\s*(?:[,;.)]|$)/i.test(afterOwn(l.slice(m[0].length), choices[Number(m[1]) - 1] ?? "").split("[")[0]!);
+}
 /** Every choice number in square brackets, also several in one pair ("[2, 4]"). */
 const numbersIn = (s: string): number[] => [...s.matchAll(/\[\s*(\d{1,2}(?:\s*[,;&]\s*\d{1,2})*)\s*\]/g)].flatMap((m) => m[1]!.split(/[,;&]/).map(Number));
 /**
@@ -127,8 +138,7 @@ function leading(line: string, choices: readonly string[]): { nums: number[]; re
     const got = m[1]!.split(/[,;&]/).map(Number);
     nums.push(...got);
     rest = rest.slice(m[0].length);
-    const text = got.length === 1 ? (choices[got[0]! - 1] ?? "").trim() : "";
-    if (text) { const own = new RegExp(`^[\\s:=\\-–—"“'*]*${text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+")}["”'*]*(?![\\p{L}\\p{N}])`, "iu").exec(rest); if (own) rest = rest.slice(own[0].length); }
+    if (got.length === 1) rest = afterOwn(rest, choices[got[0]! - 1] ?? "");
     rest = rest.replace(/^[\s,;&+*_]*(?:and\s+(?=\[))?/i, "");
   }
   return { nums, rest: rest.trim() };
@@ -168,6 +178,7 @@ function ticked(p: Part, choices: readonly string[]): number[] | undefined {
 function picked(p: Part, choices: readonly string[]): { n: number; line: string } | undefined {
   const one = (lines: readonly string[]): { n: number; line: string } | undefined => {
     const firsts = lines.filter((l) => MARKS.test(l) || l.startsWith("[")), from_ = firsts.length ? firsts : lines;
+    if (firsts.some((l) => listed(l, choices))) return undefined;
     const named = from_.map((l) => ({ l, ns: firsts.length ? leading(l, choices).nums.slice(0, 1) : numbersIn(l) })), all = new Set(named.flatMap((x) => x.ns));
     const n = [...all][0];
     return all.size === 1 && valid([n!], choices) ? { n: n!, line: named.find((x) => x.ns.includes(n!))!.l } : undefined;

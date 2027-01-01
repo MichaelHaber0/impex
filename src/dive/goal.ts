@@ -95,8 +95,6 @@ export interface GoalParts {
   now(): number;
   /** Nothing runs, nobody is asked, the user is not in the middle of something, and the free allowance of this minute is not used up. */
   free(): boolean;
-  /** As free, whatever was used of this minute's allowance: for the one word after it stopped in the middle of its work (E-3004, E-3006). */
-  quiet?(): boolean;
   /** A new picture, and then these words to the model. */
   nudge(text: string): void;
   /** What was sent, deleted or paid for this already, in words; "": nothing. */
@@ -207,7 +205,9 @@ export function createGoal(p: GoalParts): Goal {
         // Once can be a hope: it has to say it again after a look, with nothing done in between. A few steps nobody called a goal, or a send on the record, are believed at once.
         if ((byItself && (steps < BELIEVED || p.sent?.())) || (claimed?.state === "reached" && claimed.steps === steps)) { const told = small(); end("reached", why); return { ends: true, say: told ? "Good. If you have not told the user yet, say in a few words that it is done; otherwise say nothing." : "Good. Tell the user in one short sentence what was reached." }; }
         claimed = { state, steps };
-        return { ends: false, say: `Look at the screen as it is now. If you really see that all of the goal is reached, and that it is done well, not just somehow, call goal with reached again and say what shows it. Otherwise improve it and go on with act.${end_.say ? ` ${end_.say}` : ""}` };
+        // Said to be done at once and without a word: a model that talks here ends its turn, and the next word to it waits until the
+        // minute's allowance is free (real tests, 2026-12-31 and 2027-01-01: "done" 61 to 66 s after the test was handed in, three times).
+        return { ends: false, say: `Not the end yet: it counts when you have looked once more. Say nothing to the user now. Look at the screen as it is now: if you really see that all of the goal is reached, and that it is done well, not just somehow, your very next call is goal with reached again, saying what shows it; only after that call speak to the user. Otherwise improve it and go on with act.${end_.say ? ` ${end_.say}` : ""}` };
       }
       claimed = undefined;
       stuckSteps = steps;
@@ -215,11 +215,9 @@ export function createGoal(p: GoalParts): Goal {
       return { ends: false, say: "Do not give up yet: look again and try another way (keys instead of the mouse, a menu, the controls list, another place, another program, the web, or learn how others do it). Only if no way is left, call goal with stuck again." };
     },
     tick() {
-      // It was at work and stopped with talk in the middle: the one word that sends it on does not wait until this minute's allowance is
-      // free again (real tests, 2026-12-31: handed in after 290 s and "done" after 355 s; 69 s of silence after "the answer to 20 is 87").
-      // Its steps use far more of the allowance than this word; once nudged without a step since, the allowance counts again.
-      const midJob = sinceNudge > 0 && !byItself;
-      if (!words || !(midJob && p.quiet ? p.quiet() : p.free()) || p.now() < until) return;
+      // A word to Google's live model while this minute's allowance is used up gets no sign (a real test, 2027-01-01: asked 4 s after its
+      // first "reached", it answered the next word a minute later), so the watcher waits for the allowance whatever stopped the model.
+      if (!words || !p.free() || p.now() < until) return;
       if (holds && p.now() - heldAt > HELD_END_MS) return end("given up", "no free model answered for half a day");
       const pause = sinceNudge && !byItself ? AT_ONCE_MS : idle < NO_STEPS ? Math.min(LONGEST_MS, FIRST_MS * 2 ** idle) : Math.min(PAUSE_MS, LONGEST_MS * 2 ** (idle - NO_STEPS + 1));
       if (p.now() - last < (moved && !byItself ? Math.min(pause, MOVED_MS) : pause)) return;

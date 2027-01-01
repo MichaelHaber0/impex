@@ -113,47 +113,32 @@ test("while it waits for a match, something that moves on the screen brings the 
   assert.ok(asked.at(-1)! - asked.at(-2)! >= 59_000, "a still screen is not asked about that often");
 });
 
-test("a model that stops in the middle of its work is sent on at once, also when the minute's allowance is used up; after a first 'reached' it is asked to look and say so again (E-3004, E-3006)", () => {
+test("after a first 'reached' it is told to say so again at once and without a word; a word from the watcher waits for the minute's allowance and is short then (E-3004)", () => {
   let at = 0, tight = true;
   const asked: Array<[number, string]> = [], over: string[] = [];
-  const g = createGoal({ now: () => at, free: () => !tight, quiet: () => true, sent: () => 1, nudge: (t) => asked.push([at, t]), ended: (how) => over.push(how) });
+  const g = createGoal({ now: () => at, free: () => !tight, sent: () => 1, nudge: (t) => asked.push([at, t]), ended: (how) => over.push(how) });
   g.set("take this math test");
   g.did(80);
-  assert.equal(g.claim("reached", "handed in").ends, false, "it has to look and say so again");
-  for (; at < 1000; at += 250) g.tick();
-  assert.equal(asked.length, 0, "a moment to say so by itself");
-  for (; at < 12_000; at += 250) g.tick();
+  const first = g.claim("reached", "handed in");
+  assert.equal(first.ends, false, "it has to look and say so again");
+  // A model that talks here ends its turn, and Google gives no sign to a new word while the allowance is used up (a minute, three real runs).
+  assert.match(first.say, /Say nothing to the user now\. Look at the screen as it is now: if you really see that all of the goal is reached[^.]*\, your very next call is goal with reached again/);
+  for (; at < 30_000; at += 500) g.tick();
+  assert.equal(asked.length, 0, "not while the minute's allowance is used up: such a word got no sign");
+  tight = false;
+  for (; at < 33_000; at += 500) g.tick();
   assert.equal(asked.length, 1);
-  assert.ok(asked[0]![0] <= 2000, String(asked[0]![0]));
   assert.match(asked[0]![1], /You said the goal is reached\. Look at the screen as it is now: if all of it is done, call goal with reached once more/);
-  for (; at < 50_000; at += 500) g.tick();
-  assert.equal(asked.length, 1, "asked once; without a step since, the allowance counts again");
   assert.equal(g.claim("reached", "the page shows the score").ends, true);
   assert.deepEqual(over, ["reached"]);
-  // In the middle of a test, with nothing claimed: the same one word at once, then the allowance counts.
+  // In the middle of a job the word is the long one.
   at = 0; asked.length = 0;
-  const h = createGoal({ now: () => at, free: () => !tight, quiet: () => true, nudge: (t) => asked.push([at, t]), ended() {} });
+  const h = createGoal({ now: () => at, free: () => true, nudge: (t) => asked.push([at, t]), ended() {} });
   h.set("take this math test");
   h.did(21);
-  for (; at < 40_000; at += 250) h.tick();
+  for (; at < 5000; at += 250) h.tick();
   assert.equal(asked.length, 1);
-  assert.ok(asked[0]![0] <= 2000, String(asked[0]![0]));
   assert.match(asked[0]![1], /Not finished yet\. What the user wants: "take this math test"/);
-  h.did(2);
-  for (; at < 44_000; at += 250) h.tick();
-  assert.equal(asked.length, 2, "after further steps, once more");
-  // A session that cannot be talked to (something runs, the user is busy) is left alone all the same.
-  at = 0; asked.length = 0;
-  const busy = createGoal({ now: () => at, free: () => false, quiet: () => false, nudge: (t) => asked.push([at, t]), ended() {} });
-  busy.set("take this math test"); busy.did(3);
-  for (; at < 30_000; at += 500) busy.tick();
-  assert.equal(asked.length, 0);
-  // Without the part nothing changes: the watcher waits for the allowance.
-  const k = createGoal({ now: () => at, free: () => !tight, nudge: (t) => asked.push([at, t]), ended() {} });
-  k.set("tidy my downloads"); k.did(3); k.claim("reached", "all sorted");
-  for (at = 0; at < 30_000; at += 500) k.tick();
-  assert.equal(asked.length, 0);
-  tight = false;
 });
 
 test("a test or its questions in his everyday words are schoolwork to finish (owner, 2026-12-29)", () => {

@@ -108,6 +108,9 @@ test("a note, a check or a reason under the slow model's answer never replaces i
   assert.deepEqual(says([Q], "ITEM1: 6 + 6 = 12\n[3] 12\nCheck: [1] is too small."), ["12"], "under a line without brackets: the line that begins with one");
   assert.deepEqual(says([Q], "ITEM1: not [1], it is [3]"), [undefined], "two choices named and none first");
   assert.deepEqual(says([Q], "ITEM1:\nEither [2] or [3]."), [undefined]);
+  assert.deepEqual(says([Q], "ITEM1: [1] 10 no, [2] 11 no, [3] 12 yes"), [undefined], "a verdict behind each choice is a list, not an answer");
+  assert.deepEqual(says([Q], "ITEM1: [3] 12, not [2]"), ["12"]);
+  assert.deepEqual(says([{ asked: "Is 9 prime?", choices: ["Yes", "No"] }], "ITEM1: [2] No, 9 = 3 x 3, so not [1]."), ["No"], "the choice's own text is no verdict");
   // Boxes: the brackets the line begins with, not the ones in its reasons.
   assert.deepEqual(says([P], "ITEM1: [2] [4] because [1] = 7 x 13 and [3] = 3 x 17"), ["97\n89"]);
   assert.deepEqual(says([P], "ITEM1: [2] [4]\n[1] 91 = 7 x 13, not prime\n[3] 51 = 3 x 17, not prime"), ["97\n89"]);
