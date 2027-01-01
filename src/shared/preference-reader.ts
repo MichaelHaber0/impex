@@ -199,7 +199,7 @@ const MAX_CHARS = 300;
 const MORE_WORDS = 8;
 
 /** The how-to-answer preferences one owner message states (empty for almost every message). */
-export function readPreferences(message: string): Reading[] {
+export function readPreferences(message: string, held?: () => string | undefined): Reading[] {
   if (message.length > MAX_CHARS || LETTER.test(message)) return [];
   // Quoted and code text is someone else's words (text to send, a pasted mail): never read as his preference.
   let text = message.replace(/```[\s\S]*?```|`[^`]*`|"[^"]*"|“[^”]*”|'[^'\n]{12,}'/g, " ");
@@ -239,7 +239,7 @@ export function readPreferences(message: string): Reading[] {
     if (!about && !NEUTRAL.test(clause) && !LEAD.test(clause) && !TAIL.test(clause)) elsewhere = true;
   }
   if (!elsewhere) for (const [r, said] of phrases) found(r, said);
-  const unit = unitWishIn(his);
+  const unit = unitWishIn(his, held);
   if (unit) out.set("units", { dim: "units", ...unit });
   return [...out.values()];
 }

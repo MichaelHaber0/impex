@@ -1646,7 +1646,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...muteTools(mutes, RULES_GROUP),
     ...businessTools(businessOs, { origin: () => (currentTaskOrigin()?.unattended ? "agent" : "owner") }),
     getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), ...ownerMakers({ dataDir: config.dataDir, said: hisWords }), humanizeTool({ ask: humanAsk("humanize"), said: hisWords, group: WRITING_GROUP }), ...bringMemoryTools({ bring, said: hisWords }), getWeather, createWebSearch({ agentSearch: true, encyclopedia: true, ...searchService }), fetchUrl,
-    ...memoryTools(memory, undefined, { crossProject: () => config.crossProjectLinks, talk, privateOpen: () => settings.get().privateRouting === "off" }).map((t) => pointsToKnowledge(t as Tool<{ text: string }>) as typeof t), ...contactTools(contacts), ...ownerPeopleTools(people, contacts).map(restrain),
+    ...memoryTools(memory, undefined, { crossProject: () => config.crossProjectLinks, talk, privateOpen: () => settings.get().privateRouting === "off", justSaid: (id) => learner.justSaid(id) }).map((t) => pointsToKnowledge(t as Tool<{ text: string }>) as typeof t), ...contactTools(contacts), ...ownerPeopleTools(people, contacts).map(restrain),
     ...contactFileTools({ store: contacts, people, workspace: path.resolve("workspace"), keep(f) {
       const name = artifactName(f.name), kept = storeArtifact(config.dataDir, { name, bytes: f.bytes, contentType: f.mime, tenant: "owner" });
       noteWritten(kept.path, f.outside);

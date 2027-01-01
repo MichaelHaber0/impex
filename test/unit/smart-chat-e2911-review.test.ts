@@ -7,6 +7,7 @@ import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { createMemoryStore } from "../../src/memory/store.ts";
 import { createPreferenceLearner, readPreferences } from "../../src/memory/learn.ts";
+import { memoryTools } from "../../src/memory/tools.ts";
 import { Accounts } from "../../src/public/accounts.ts";
 import { hashPasswordSync } from "../../src/public/passwords.ts";
 import { TenantStore } from "../../src/public/tenant-store.ts";
@@ -255,4 +256,222 @@ test("E-2911 a second try that answers is the one he reads, however short", asyn
   }
   // No word and no figure of the first is left where the whole answer was its value.
   assert.equal((await tried("When does water boil?", "At 212 °F.", { reply: "At 100 °C." })).r.text, "At 100 °C.");
+});
+
+// ---------------------------------------------------------------- his wish and what a model writes about it (E-2916)
+const CELSIUS_ONLY = "From now on always give me temperatures in Celsius only, never Fahrenheit.";
+/** He asked for Celsius in the conversation "first"; then a model calls `remember`. */
+function wished(message = CELSIUS_ONLY) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-wish-")), memory = createMemoryStore(path.join(dir, "memory.json"));
+  const learner = createPreferenceLearner({ memory: () => memory, file: path.join(dir, "learning.json") });
+  const tools = memoryTools(memory, undefined, { justSaid: (id: string) => learner.justSaid(id) }), ctx = { now: () => Date.now(), signal: new AbortController().signal } as never;
+  const run = async (name: string, input: unknown) => String(await tools.find((t) => t.name === name)!.run(input, ctx));
+  learner.hear("first", message);
+  const wish = learner.current().get("units")!, held = () => ["first", "another"].map((s) => learner.breach(HOT, HOW_HOT, s) !== undefined);
+  return { memory, learner, wish, held, forget: (id: string) => run("forget", { id }), says: (text: string, replaces?: string) => run("remember", { text, kind: "preference", ...(replaces ? { replaces } : {}) }) };
+}
+
+test("E-2916 a model's text over his wish leaves the wish only while it says the same wish", async () => {
+  for (const text of [ // all seen live or written by a free model
+    "Michael wants temperatures in Celsius only. Convert any Fahrenheit value to Celsius.", "Michael wants temperatures in Celsius only: any Fahrenheit value is converted, and no Fahrenheit value is put beside it.",
+    "Michael does not use Fahrenheit and wants only Celsius temperatures. Convert as needed and omit the Fahrenheit equivalent, even for common values.", "Michael's preference: always give temperatures in Celsius only; never show Fahrenheit values.",
+    "Michael wants temperatures in Celsius only; if a Fahrenheit value is given, convert it and show no second unit beside it.", "Michael wants any Fahrenheit temperature converted to Celsius, with no Fahrenheit shown beside it.",
+    "If a source quotes Fahrenheit, convert the number to Celsius before telling Michael.", "Michael has requested that no Fahrenheit values appear in answers to him.",
+  ]) {
+    const { memory, learner, wish, held, says } = wished();
+    learner.hear("first", "Good. Make sure you have that saved.");
+    assert.match(await says(text, wish.id), /stays as it is/, text);
+    assert.deepEqual([held(), memory.get(wish.id)], [[true, true], wish], text);
+  }
+  for (const text of [
+    "Michael regrets the Celsius-only rule; give him Fahrenheit.", "Michael prefers temperatures in Fahrenheit, not Celsius (changed his mind Jan 2027).", "Michael wants temperatures in Fahrenheit only, never Celsius.",
+    "Michael wants Celsius only for the weather, and Fahrenheit for cooking.", "Michael wants temperatures in both Celsius and Fahrenheit.", "Michael wants Celsius, but Fahrenheit is fine too.", "Michael wanted Celsius only until he moved back to Boston.",
+    "Michael wants fridge temperatures in Celsius.", "Michael no longer cares which unit is used.", "Michael wants temperatures in Celsius only, unless a recipe says otherwise.", "Michael wants temperatures in Celsius, converted to Fahrenheit.", "Michael wants Celsius; if a Celsius value is given, convert it to Fahrenheit.",
+    "Michael asked for Celsius only. Celsius is not wanted now.", "Michael wanted Celsius only; he has no problem with Fahrenheit now.", "Michael used Celsius before.", "Michael wants temperatures in Celsius only. Fahrenheit is not banned.",
+  ]) {
+    const { memory, learner, wish, held, says } = wished();
+    learner.hear("first", "honestly, my wife can't read it");
+    assert.match(await says(text, wish.id), /^Updated \[/, text);
+    assert.deepEqual(held(), [false, false], text); // neither later nor in the conversation in which he had asked for it
+    assert.deepEqual(memory.current().map((m) => m.text), [text]);
+  }
+});
+
+test("E-2916 in the turn he says it no wording of the model unties his wish, short of one that turns it round", async () => {
+  const words = "Michael asked for °C everywhere: kitchen, travel, science."; // names places, so later on it would be a correction
+  const now = wished();
+  assert.match(await now.says(words, now.wish.id), /stays as it is/);
+  assert.deepEqual(now.held(), [true, true]);
+  const round = wished();
+  assert.match(await round.says("Michael wants temperatures in Fahrenheit only.", round.wish.id), /^Updated \[/);
+  const later = wished();
+  later.learner.hear("first", "What's the weather like?");
+  assert.match(await later.says(words, later.wish.id), /^Updated \[/);
+});
+
+test("E-2916 a note the model writes beside his wish ends it when it says so, and not when it is about something else", async () => {
+  for (const text of [
+    "Michael prefers temperatures in Fahrenheit, not Celsius (changed his mind Jan 2027; give Fahrenheit, converting from Celsius sources if needed).", // seen live, without `replaces`
+    "Michael wants temperatures in Fahrenheit again.", "Michael has changed his temperature preference and now wants Fahrenheit instead of Celsius.", "Michael has dropped the Celsius-only rule and now accepts Fahrenheit.", "Michael says the Celsius-only rule was a mistake.",
+    "Michael asked to switch back to Fahrenheit for temperatures.", "Michael prefers Fahrenheit over Celsius for temperatures.", "Michael wants temperatures in Fahrenheit now (Celsius only was his earlier rule).",
+    "Michael wants temperatures in both Celsius and Fahrenheit.", "Michael wants both Celsius and Fahrenheit side by side.", "Michael wants both units, not Celsius only.",
+  ]) {
+    const { memory, learner, wish, held, says } = wished();
+    learner.hear("first", "you know what, F is easier for me after all");
+    assert.ok((await says(text)).includes(`[${wish.id}] "${wish.text}", now marked outdated`), text);
+    assert.deepEqual(held(), [false, false], text);
+    assert.equal(memory.get(wish.id)?.supersededBy, memory.current()[0]!.id); // kept for the record
+  }
+  const again = wished("Show temperatures in Fahrenheit"), old = "Michael prefers Fahrenheit again since his move."; // a note older than the wish, and said once more
+  await again.says(old);
+  again.learner.hear("first", CELSIUS_ONLY);
+  again.learner.hear("first", "my wife can't read it");
+  assert.match(await again.says(old), /^Already remembered as .*now marked outdated/);
+  assert.deepEqual(again.held(), [false, false]);
+  for (const text of [
+    "Michael's oven shows only Fahrenheit.", "Celsius-only thermometer order cancelled.", "Michael's son Tom changed his mind and wants Fahrenheit only.", "Michael read Fahrenheit 451 again and liked it.", "Michael's client Acme no longer wants metric only and now wants Fahrenheit.",
+    "Michael prefers Fahrenheit for baking.", "Michael cancelled his order for a Celsius-only thermometer.", "Michael's recipe site uses Fahrenheit; convert it for him.", "Michael wants the weather app he is building to show Fahrenheit.", "Michael changed his mind about the trip to Austin.",
+    "Michael does not want Fahrenheit; temperatures should be Celsius only. Convert values as needed.", "Michael says the Fahrenheit rule was a mistake.",
+  ]) {
+    const { held, says } = wished();
+    assert.doesNotMatch(await says(text), /outdated/, text);
+    assert.deepEqual(held(), [true, true], text);
+  }
+});
+
+test("E-2916 the model is told of the wish that still holds, where its note leaves that open or only a copy went", async () => {
+  const { memory, wish, held, says, forget } = wished();
+  const copy = "Michael wants temperatures in Celsius only. Convert any Fahrenheit value.", holds = `His own wish [${wish.id}] "${wish.text}" still holds for every answer; only if he took it back, forget that one too.`;
+  assert.doesNotMatch(await says(copy), /still holds/);
+  for (const text of ["Michael is fine with either unit.", "Michael prefers Fahrenheit for baking.", "Michael wants Fahrenheit next to Celsius in recipes."]) assert.ok((await says(text)).endsWith(holds), text);
+  assert.doesNotMatch(await says("Michael's office is in Boston."), /still holds/);
+  const idOf = (text: string) => memory.current().find((m) => m.text === text)!.id;
+  assert.ok((await forget(idOf(copy))).endsWith(holds)); // the one id a prompt shows is the copy's
+  assert.doesNotMatch(await forget(idOf("Michael's office is in Boston.")), /still holds/);
+  assert.deepEqual(held(), [true, true]);
+  assert.doesNotMatch(await forget(wish.id), /still holds/);
+  assert.deepEqual(held(), [false, false]);
+  // So does a correction of the copy: it ends the wish it was a copy of.
+  const second = wished();
+  await second.says(copy);
+  second.learner.hear("first", "hm");
+  const fixed = await second.says("Michael prefers temperatures in Fahrenheit now.", second.memory.current().find((m) => m.text === copy)!.id);
+  assert.match(fixed, /^Updated \[.*now marked outdated/);
+  assert.deepEqual([second.held(), second.memory.current().map((m) => m.text)], [[false, false], ["Michael prefers temperatures in Fahrenheit now."]]);
+});
+
+test("E-2916 a wish said for good is held in its own conversation no longer than its note", () => {
+  const forgotten = wished();
+  forgotten.memory.remove(forgotten.wish.id);
+  assert.deepEqual([forgotten.held(), forgotten.learner.unitLine("first"), forgotten.learner.styleBlock("first")], [[false, false], "", ""]);
+  const elsewhere = wished();
+  elsewhere.learner.hear("his phone", "From now on use Fahrenheit for temperatures.");
+  assert.match(elsewhere.learner.unitLine("first"), /Fahrenheit only/); // his newest word for good, wherever he said it
+  const here = wished("For now give me temperatures in Celsius");
+  assert.deepEqual([here.wish, here.held()], [undefined, [true, false]]); // said for now: no note, and held here as before
+});
+
+test("E-2911 what a model wrote down of an earlier wish goes with it", async () => {
+  const { memory, learner, says } = wished();
+  await says("Michael wants temperatures in Celsius only. Convert any Fahrenheit value.");
+  await says("Michael's son Tom wants Celsius only.");
+  await says("Michael wants Celsius only. He lives in Madrid.");
+  learner.hear("later", "You can use Fahrenheit again");
+  assert.deepEqual(memory.current().map((m) => m.text).sort(), ["Michael takes any unit, metric or US: an earlier wish for one of them is lifted.", "Michael wants Celsius only. He lives in Madrid.", "Michael's son Tom wants Celsius only."].sort());
+  const same = wished("From now on use metric units with me");
+  await same.says("Michael wants temperatures in Celsius.");
+  await same.says("Michael wants metric units in every answer.");
+  same.learner.hear("later", CELSIUS_ONLY);
+  for (const text of ["Michael wants temperatures in Celsius.", "Michael wants metric units in every answer."]) assert.ok(same.memory.current().some((m) => m.text === text), text); // the same side: nothing in it is over
+  const both = wished("Always give me both Celsius and Fahrenheit");
+  await both.says("Michael wants temperatures in both Celsius and Fahrenheit.");
+  both.learner.hear("later", CELSIUS_ONLY);
+  assert.deepEqual(both.memory.current().map((m) => m.text), ["Michael wants temperatures in Celsius only, never Fahrenheit."]);
+});
+
+test("E-2911 on the public line their own sentence, kept beside the wish, goes with it", () => {
+  const accounts = new Accounts(":memory:", randomBytes(32)), store = accounts.attach((db, key) => new TenantStore(db, key));
+  const a = accounts.createPasswordAccount("a@example.test", hashPasswordSync("correct horse battery"), Date.now())!;
+  store.provision(a);
+  const A = store.tenant(a), notes = () => A.memories({ limit: 500 }).map((m) => m.text).sort();
+  learnStyle(A, CELSIUS_ONLY);
+  A.remember({ layer: "preference", text: CELSIUS_ONLY, source: "user" }); // what the line's model did, live on 2027-01-01
+  A.remember({ layer: "fact", text: "I live in Madrid and want Celsius only", source: "user" });
+  learnStyle(A, "Always Celsius please");
+  assert.equal(notes().length, 3);
+  learnStyle(A, "You can use Fahrenheit again.");
+  assert.deepEqual(notes(), ["I live in Madrid and want Celsius only", "The user takes any unit, metric or US: an earlier wish for one of them is lifted."]);
+});
+
+test("E-2911 he takes a wish back in everyday words", () => {
+  for (const t of [
+    "the celsius rule was a mistake, my wife can't read it", "honestly I regret asking for celsius only", "I take back what I said about Celsius", "i was wrong about celsius, fahrenheit it is", "can you undo the only-metric setting? my recipes are a mess",
+    "hey can you turn the unit restriction off? i moved and it's not practical", "okay i give up on the single unit thing, use both as needed", "that one-unit rule was a bad idea. please make it flexible again", "i never should have asked for just one system, can you go back to normal",
+    "can you switch back? i asked for only celsius weeks ago but it's driving me nuts", "i know i said only metric, but please go back to mixed units", "can you stop forcing celsius? i'm reading recipes in fahrenheit again", "I changed my mind about the metric only setting",
+    "metric only is cancelled, US units are allowed again whenever you need them", "celcius ok again alongside farenheit", "please just use whatever unit makes sense", "we're back in the US so drop the metric stuff", "I don't want the metric rule anymore",
+    "Ignore my earlier request about Celsius.", "Let's go back to how it was before with temperatures.", "Scrap the celsius thing, it was a bad idea", "mix the units again like before", "you can mix units again", "the celsius only rule no longer stands", "celcius only? cancelled. farenheit welcome back lol", "I rescind the instruction to use only US units.", "can you stop avoiding fahrenheit, that only-celsius rule was for one trip",
+    "You may now use both Celsius and Fahrenheit. The earlier restriction no longer applies.", "ok both metric and imperial are fine again", "ok to mix units again, go for it", "go ahead and use miles and kilometers if you need", "the only-metric rule is off now", "hey you can use fahrenheit again if it fits better", "feel free to use us units again alongside metric", "You can go back to using both metric and US units now.", "please revert to allowing both Fahrenheit and Celsius", "i regret the celsius only thing. use fahrenheit, but celsius for my oven",
+  ]) assert.equal(units(t), "either/always", t);
+  for (const t of ["just for now, drop the celsius only thing", "can you switch the only-metric setting off for now?"]) assert.equal(units(t), "either/session", t);
+  assert.equal(units("I'd like Fahrenheit back."), "fahrenheit/always");
+});
+
+test("E-2911 a take-back ends the wish for the unit it names, and no other", () => {
+  const ENDS = ["Forget X.", "Forget about X.", "Drop X.", "Never mind X.", "You don't have to use X.", "You don't have to stick to X anymore.", "Forget X, it's useless.", "I don't need X", "the X rule was a mistake", "stop forcing X on me", "Stop converting everything to X.", "stop switching to X, one unit only"];
+  const ALLOWS = ["You can use X again", "I don't mind X", "X is fine with me", "you can use X again if it fits better", "hey, X is allowed again"]; // here the unit named is the one that had to stay away
+  for (const [wish, own, other] of [
+    [CELSIUS_ONLY, "Celsius", "Fahrenheit"], ["From now on always give me temperatures in Fahrenheit only, never Celsius.", "Fahrenheit", "Celsius"], ["From now on use metric units only with me, never miles.", "metric", "imperial"],
+  ] as const) {
+    const after = (text: string) => { const w = wished(wish); w.learner.hear("later", text); return w.learner.current().get("units")?.value; };
+    const held = wished(wish).wish.value;
+    for (const t of ENDS) assert.deepEqual([after(t.replace("X", other)), after(t.replace("X", own))], [held, "either"], `${own}: ${t}`);
+    for (const t of ALLOWS) assert.deepEqual([after(t.replace("X", other)), after(t.replace("X", own))], ["either", held], `${own}: ${t}`);
+    for (const t of ["I take back what I said about X", "drop the no X rule", "lift the X restriction"]) assert.equal(after(t.replace("X", other)), "either", `${own}: ${t}`); // he had said "never X"
+    assert.equal(after(`Forget ${other}, use ${own}.`), held);
+  }
+  assert.equal(units("Forget Fahrenheit, use Celsius."), "celsius/always");
+});
+
+test("E-2911 on the public line a take-back ends the wish for the unit it names, and no other", () => {
+  const accounts = new Accounts(":memory:", randomBytes(32)), store = accounts.attach((db, key) => new TenantStore(db, key));
+  const a = accounts.createPasswordAccount("b@example.test", hashPasswordSync("correct horse battery"), Date.now())!;
+  store.provision(a);
+  const A = store.tenant(a), notes = () => A.memories({ limit: 500 }).map((m) => m.text);
+  learnStyle(A, CELSIUS_ONLY);
+  const wish = notes();
+  for (const t of ["Forget Fahrenheit, it's useless.", "the fahrenheit rule was a mistake", "I don't need Fahrenheit"]) { learnStyle(A, t); assert.deepEqual(notes(), wish, t); }
+  learnStyle(A, "Forget Celsius.");
+  assert.deepEqual(notes(), ["The user takes any unit, metric or US: an earlier wish for one of them is lifted."]);
+});
+
+test("E-2911 a complaint that a wish was not kept, or its repetition, takes nothing back", () => {
+  for (const [t, wish] of [
+    ["stop giving me fahrenheit, celsius only", "celsius"], ["drop the fahrenheit, i only want celsius", "celsius"], ["forget fahrenheit, only celsius from now on", "celsius"], ["get rid of the inches, i said only metric", "metric"], ["forget the celsius rule, always use fahrenheit", "fahrenheit"],
+  ] as const) assert.ok(["", wish].includes(units(t).split("/")[0]!), `${t}: ${units(t)}`);
+  assert.equal(units("forget fahrenheit, only celsius from now on"), "celsius/always");
+  for (const t of [
+    "no more fahrenheit please. i asked for celsius and i meant it.", "I asked for Celsius only and you just gave me Fahrenheit again. Please fix it.", "why is there an F in this answer. i said metric only. still want metric.", "you keep mixing units. i said metric only, so no more inches.",
+    "Celsius only, please. I'm not taking back my instruction just because you ignored it.", "switch back to celsius, i said celsius only", "revert that to celsius, i asked for celsius only", "i said metric units, this is a mistake", "my teacher said only metric units, no exceptions",
+    "the instructions say metric only, so drop the miles and use kilometers.", "is it a bad idea to use only metric units in a US school?", "why did the US never switch back to metric", "i want to cancel my order for 2 single units", "can i return just one unit? i never wanted two", "we sold both units and the storage unit, drop the listing",
+    "Build me an app that shows only Celsius and remove the old units", "the old unit is broken, can i return only the unit and not the cable",
+    // he insists on it in the very words of a take-back
+    "don't forget the celsius only rule", "never drop the metric only rule", "you dropped the celsius only rule again", "I'm sick of saying it: celsius only", "i don't want both, only celsius", "i don't need both units, celsius only", "stop mixing units, no more both, i said only metric", "don't mix the units again", "you mix the units again, i said metric only", "stop switching to Fahrenheit, I said only Celsius", "stop resetting to both, one unit only", "it was a mistake to allow fahrenheit, celsius only please", "allowing both units was a mistake, only celsius",
+    "Can you convert 20 Celsius to Fahrenheit?", "you can see both Celsius and Fahrenheit on my thermometer", "Both Celsius and Fahrenheit were invented in the 18th century",
+    "I don't regret asking for Celsius only.", "Never take back what I said about Celsius.", "The rule about Celsius stays. The one about short answers was a mistake.",
+    // somebody else's word, one to pass on, one that may come, a book
+    "My teacher said the Celsius rule was a mistake.", "My wife says the celsius rule was a mistake, but I like it.", "Honestly I regret asking Bob for Celsius only.", "Tell Anna: I take back what I said about Celsius.", "If I ever take back the Celsius rule, remind me why I made it.", "until i drop the metric only rule, keep to it", "When I no longer want Celsius only, I'll say so.", "I was wrong about Fahrenheit 451, it was published in 1953.",
+  ]) assert.doesNotMatch(units(t), /either|both/, t);
+});
+
+test("E-2916 end to end: he takes it back in words nobody reads, the model corrects the note, and no later answer is turned round", async () => {
+  for (const same of [true, false]) {
+    const fix = { reply: "", stopReason: "tool_use" as const, toolCalls: [{ id: "1", name: "remember", input: { kind: "preference", replaces: "", text: "Michael is back in Boston and wants temperatures in Fahrenheit again." } }] };
+    const t = testApp({ gemini: [{ reply: "Done: Celsius only from now on." }, fix, { reply: "Fahrenheit it is." }, { reply: "It was 68 °F in Boston." }, { reply: "It was 20 °C in Boston." }] });
+    const first = t.app.orchestrator.createSession(), notes = () => (JSON.parse(fs.readFileSync(path.join(t.dataDir, "memory.json"), "utf8")) as { items: { id: string; dim?: string }[] }).items;
+    await t.app.orchestrator.handle(first, CELSIUS_ONLY);
+    fix.toolCalls[0]!.input.replaces = notes().find((m) => m.dim === "units")!.id;
+    assert.equal((await t.app.orchestrator.handle(first, "I moved home to Boston, nobody here knows what 20 means")).text, "Fahrenheit it is.");
+    const r = await t.app.orchestrator.handle(same ? first : t.app.orchestrator.createSession(), "How warm was it in Boston yesterday?");
+    assert.equal(r.text, "It was 68 °F in Boston.", same ? "the same conversation" : "a later one");
+  }
 });
