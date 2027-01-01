@@ -3,6 +3,14 @@
 Entries moved out of `docs/engineering/HANDOFF.md`, which keeps the newest 15. Newest first; history, not current state
 (some name files at the paths they had then).
 
+## 2026-12-30: T3 Code inside the IMPEX app, with low memory use (Claude Code, branch claude/project-thread-u9pt2h, PR #438; E-2700..E-2703, ADR-0491)
+- Changed: new `src/desktop/electron/t3code/` (`release.cjs`: the pinned version and SHA-256 of each archive; `server.cjs`: start, stop, when it is unused; `t3code.cjs`: the window),
+  `main.cjs` (tray menu "T3 Code", the link `impex://t3code`, its pages' own rules, no self-restart under it), a button in the app's page, `scripts/check-t3code.cjs`, `t3code.yml`.
+  IMPEX ships none of T3 Code (github.com/pingdotgg/t3code, T3 Tools Inc.): the first opening downloads its own release.
+- Verified: `t3code.test.ts` 19 pass (stand-ins). The real Electron with T3 Code's real release on GitHub's Windows, Mac (Apple chip) and Linux: 15 of 15 steps each
+  (download and checksum, signed-in page, own store, stays at its address, memory, closed page, stopped server, reopened). Numbers: `docs/evals/t3code-memory-2026-12-30.md`.
+- Not verified: a coding agent run through it (none was signed in), a person's PC or Mac, T3 Code's own desktop app for comparison, the app's tray menu and button by hand.
+- Open: nothing. A newer T3 Code: change the version and the five checksums in `release.cjs` from that release's SHA256SUMS, then run the workflow.
 ## 2026-12-31: Dive stands still when Google's live model goes silent (Claude Code, same branch, PR 439; E-2692)
 - Real runs on the owner's PC, Google's live model on the Free project, hidden window, simulated hands, https://www.tests.com/practice/math-test (80 questions): commit a3e7eb95 run A 2 answered in 5.5 min (silent 100 s after the second answer), run B 58 answered in 6 min (silent from 180 s on); commit 42b05d6 (push after 10 s, new talks after 12, 18, 27 s) 51 answered, 47 right, in 6 min, silent 120 s through three new talks. So faster pushes alone do not cure it.
 - Change: `DEAD_OWED_MS` 10 s, `DEAF_LIVE_MS` 12 s, growth by 1.5 up to `DEAF_STEADY_MS`; after `DEAF_HANDS_OVER` (2) fruitless new talks `think("private")` with `handedOver`, `takeOver()` tells the new model the job, `backSoon` brings Live back after a minute (not while a step runs; while the other model only thinks it does). Without a private model Live is kept and renewed as before.

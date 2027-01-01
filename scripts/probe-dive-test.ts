@@ -110,14 +110,16 @@ const never = (what: string) => async (): Promise<never> => { throw new Error(`$
 
 await up;
 const title = url ? String(await ask("load", { url })) : (await ask("load", { html }), NAME);
-type Group = { chosen: string | null; right: string | null };
+type Group = { chosen: string | null; right: string | null; q?: string };
 /** What the page holds now. A real page tells its groups of choices; nothing there says "handed in". */
 const state = async (): Promise<{ sent: boolean; top: number; answers: Array<string | null>; right?: number; end?: boolean }> => {
   if (!url) return await ask("state") as { sent: boolean; top: number; answers: Array<string | null> };
   const g = await ask("groups") as { top: number; height: number; groups: Group[] };
+  wrong = g.groups.filter((x) => x.chosen !== null && x.right !== null && x.chosen !== x.right).map((x) => `chose "${x.chosen}", right "${x.right}": ${x.q ?? ""}`);
   return { sent: false, top: g.top, answers: g.groups.map((x) => x.chosen), right: g.groups.filter((x) => x.chosen !== null && x.chosen === x.right).length, end: g.top + 1040 >= g.height - 4 };
 };
 const front = { app: "chrome", title, win: 1 }, control = async (x: number, y: number) => { const e = await ask("at", { x, y }); return { name: String(e?.name ?? "").trim(), type: e?.type === "radio" ? "RadioButton" : e?.type === "checkbox" ? "CheckBox" : e?.tag === "BUTTON" ? "Button" : e?.tag === "INPUT" || e?.tag === "TEXTAREA" ? "Edit" : "Text" }; };
+let wrong: string[] = [];
 let field: { name: string; type: string } | undefined, acts = 0, pictures = 0, why = "time is up", over = false;
 const hands = {
   guard() {}, stop() {}, watch() {}, close() {}, arm: async () => {}, secret: async () => "", files: async () => [], options: async () => undefined, box: async () => ({ texts: [], buttons: [] }),
@@ -150,7 +152,7 @@ let pretend: BrainEvents | undefined;
 const store = createDiveStore(tmp);
 store.change({ mode: "live", asks: false, modelSpeed: level, ...(essay ? { human: true } : {}) });
 const session = openDive("probe", { screen: { x: 0, y: 0, w: 1920, h: 1040 }, screens: 1, own: [] }, {
-  store, logger, autonomy: () => "full", halted: () => undefined, hands: () => hands, ...(level === "careful" && !dry ? { think } : {}), ...(essay && !dry ? { humanize: (text: string, signal: AbortSignal, _secret: boolean, keep: readonly string[]) => { print("first text", JSON.stringify(text)); return humanize(groqAsk, text, { signal, keep }); } } : {}),
+  store, logger, autonomy: () => "full", halted: () => undefined, hands: () => hands, ...(!dry && groq ? { think } : {}), ...(essay && !dry ? { humanize: (text: string, signal: AbortSignal, _secret: boolean, keep: readonly string[]) => { print("first text", JSON.stringify(text)); return humanize(groqAsk, text, { signal, keep }); } } : {}),
   live(setup, tools, ev) {
     if (dry) { pretend = ev; return { kind: "live", hear() {}, micOff() {}, see() {}, tell() {}, close() {} }; }
     const events: BrainEvents = { ...ev, call: async (c) => { if (++acts > 80) { why = "80 acts"; over = true; } const t = Date.now(), r = await ev.call(c); print(c.name, JSON.stringify(c.args).slice(0, 400), "->", JSON.stringify(r).slice(0, 200), `(${Date.now() - t} ms)`); return r; }, said: (text, done) => { if (text) print("said", text); ev.said(text, done); } };
@@ -188,7 +190,7 @@ if (dry) {
 } else {
   print("model", LIVE_MODELS[0], "pace", level, "minutes", minutes);
   await sleep(4000);
-  session.from({ t: "text", text: url ? "take this test" : WISH });
+  session.from({ t: "text", text: args.find((x) => x.startsWith("--ask="))?.slice(6) ?? (url ? "take this test" : WISH) }); // --ask=<words>: another wish, to hear what it says
   let last = "";
   while (!over && Date.now() - began < minutes * 60_000) {
     await sleep(1000);
@@ -199,6 +201,7 @@ if (dry) {
   }
   const s = await state();
   if (url) print(`RESULT ${level}, ${title}: ${s.answers.filter(Boolean).length} of ${s.answers.length} answered, ${s.right} right; ended: ${why}; ${acts} calls, ${pictures} pictures, ${thoughts} times thought`);
+  if (url) for (const w of wrong) print("WRONG", w);
   const right = url ? 0 : QUESTIONS.filter((q, i) => s.answers[i]?.trim().toLowerCase() === q.right.toLowerCase()).length;
   if (school || essay) print("answers", JSON.stringify(s.answers));
   if (essay) print(`rewriting asked a model ${rewrites} times`);
