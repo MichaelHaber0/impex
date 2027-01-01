@@ -16,6 +16,18 @@ Format:
 - Not verified / assumed: <anything not checked>
 - Open: <what the next agent or the owner should do>
 ```
+## 2027-01-01: The public iMessage number: a text no longer waits behind a photo, and a forget says what stayed (Claude Code, branch claude/project-thread-2ugps6, PR #547; E-2976, E-2979, E-3021)
+- Changed: `src/public/imessage-inbox.ts` (a chat's pictures and its other messages wait apart: `held`, `due`, `wake` by kind), `imessage-os.ts` (a new text is never joined to a waiting picture; after a
+  refusal for want of a model that sees only the pictures are kept; the late answer waits while a turn runs or a question of IMPEX's is unanswered, five minutes at most), `conversation.ts` (two notes for the
+  model: a picture it has not seen waits; this picture is from before the newer messages), `limits.ts`, `forget.ts` (after "forget all of that" the notes of the list that stayed are named, and asked about
+  once where a plain yes can be carried out to the letter; a message without words of its own right after an exchange that goes, goes with it and its answer).
+- Verified: `public-line-e2976.test.ts` (11 tests, 9 fail on 3780dda) and `public-line-e2979.test.ts` (27 tests; of the 24 "E-2979" 16 fail on 3780dda, the 3 "E-3021" all do), scripted models and a stub
+  Photon; the whole `npm test` and the typecheck on the head, numbers on PR 547. Live with made-up people on keyless free models: `docs/evals/public-talk-2026-12-31.md`, last section.
+- Independent review (another Claude thread): its findings and its yes stand in the text of PR 547.
+- Not verified / assumed: a picture read late by a real model that sees (no keyless model read one; on the server two Gemini models do); the new question on a real phone or with a live model.
+- Known limits: a second photo within ten minutes of the note "kept" gets no second note; videos and scanned PDFs are not pictures for the split; a bare "ok" is no yes to the new question; an answer of
+  IMPEX elsewhere in the chat that repeats less than 60% of a note's words in other words still stays. This file holds 16 entries until the release is joined (rule: touch only your own).
+
 ## 2027-01-01: One joined release instead of four: PRs 527, 514, 528, 529 and 513 go live together (Claude Code, branch claude/project-thread-cyu8p1; PR 530)
 - Changed: no code by this thread. The release commit 0199ddaa is main e35b4d86 with 5602e632 (PR 527), f2088ecc (PR 514 with PR 528's 16907f26 inside) and
   eb505e39 (PR 529 with its reviewer's patch). Two files were changed by more than one part: `package.json` (one script line beside the others) and
