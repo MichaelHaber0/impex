@@ -14,6 +14,8 @@ export interface Aim {
   type?: string;
   /** The same control as before the first step of the act, wherever it is now. */
   carried?: true;
+  /** Found in the list of the look before, not in one read for this step: the thing at the place has to carry this very name. */
+  kept?: true;
   box?: { x: number; y: number; w: number; h: number };
 }
 

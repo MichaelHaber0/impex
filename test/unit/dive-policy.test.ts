@@ -22,6 +22,16 @@ test("ordinary buttons, links and typing go through without a question", () => {
   assert.equal(at({ step: { do: "open", text: "Notepad" } }).do, "allow");
 });
 
+test("the button that ends a test hands it in, whatever the model calls the step (E-3002)", () => {
+  const quiz = { app: "chrome", title: "Free Math Practice Test - Google Chrome" };
+  // As the real page names it (tests.com): nothing in "Score My Practice Test" says submit.
+  for (const name of ["Score My Practice Test", "Grade my quiz", "Finish attempt", "Finish the exam", "Mark my answers"]) {
+    assert.deepEqual(click(name, { front: quiz, autonomy: "ask" }), { do: "review", kind: "send", what: `Press “${name}” in ${quiz.title}`, hold: true }, `${name}: shown first when nobody asked`);
+    assert.deepEqual(click(name, { front: quiz, words: "do this test and hand it in" }), { do: "review", kind: "send", what: `Press “${name}” in ${quiz.title}`, hold: false }, `${name}: the user asked for it, as with "Submit"`);
+  }
+  for (const name of ["Score", "High scores", "Finish", "End", "Mark as read", "Grade 5 tests", "Test my speed", "Complete profile"]) assert.equal(click(name, { front: quiz, autonomy: "ask" }).do, "allow", name);
+});
+
 test("sending is shown first; it goes on by itself only when the user's own words asked and IMPEX may act on its own", () => {
   assert.deepEqual(click("Send", { front: chrome, words: "send Sam an email that I'm late" }), { do: "review", kind: "send", what: "Press “Send” in Inbox - Gmail - Google Chrome", hold: false });
   assert.equal((click("Send", { words: "send Sam an email that I'm late", autonomy: "ask" }) as { hold: boolean }).hold, true);
@@ -794,5 +804,16 @@ test("an answer or option that names a price is chosen, not paid; a button with 
     // The review of PR 512: a priced choice that sits inside something that pays is still held.
     for (const inside of ["Pay now", "Place order", "Buy now", "Confirm and pay"]) for (const type of ["RadioButton", "CheckBox"])
       assert.notEqual(at({ front, autonomy, control: { name: "$12.00", type, around: [inside] }, step: { do: "click", x: 1, y: 1, target: "$12.00" } }).do, "allow", `$12.00 inside ${inside}`);
+  }
+});
+
+test("a bet and a switch that makes payments go by themselves are payments, also as a choice (E-2807)", () => {
+  const front = { app: "chrome", title: "Account" };
+  for (const autonomy of ["auto", "full"] as const) {
+    for (const type of ["RadioButton", "CheckBox", "Button"]) for (const name of ["Bet now", "Place bet", "Bet $20", "Wager 5 €", "Autopay", "Autopay $20", "Enable AutoPay", "Turn on automatic payments", "Auto-pay monthly"])
+      assert.notEqual(at({ front, autonomy, control: { name, type }, step: { do: "click", x: 1, y: 1, target: name } }).do, "allow", `${name} as ${type}`);
+    // Pages and words about it are no payment.
+    for (const [name, type] of [["Autopay settings", "Hyperlink"], ["Autopay history", "Button"], ["I bet you can", "Text"], ["Best bets", "Hyperlink"], ["Alphabet now", "Button"], ["Bet 20 on it? No.", "Text"], ["Stake holders", "Button"]] as const)
+      assert.equal(at({ front, autonomy, control: { name, type }, step: { do: "click", x: 1, y: 1, target: name } }).do, "allow", `${name} as ${type}`);
   }
 });

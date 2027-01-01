@@ -271,7 +271,14 @@ export function diveSteps(h: Harness): Step[] {
       h.expect(talk().pictures > pictures, "no new picture came with it");
       const first = await call("done?", "goal", { state: "reached", why: "all in folders" });
       h.expect(/Look at the screen/.test(first), first);
-      const second = await call("really?", "goal", { state: "reached", why: "all in folders" });
+      // New words from the user end a "reached" that was said once (review of PR 513): after them it is a first one again.
+      const again = await call("really?", "goal", { state: "reached", why: "all in folders" });
+      h.expect(/Look at the screen/.test(again), again);
+      // The second one counts when it comes without new words from the user, as the model's next call.
+      const before = answers().length;
+      talk().say({ toolCall: { functionCalls: [{ id: `c${before}`, name: "goal", args: { state: "reached", why: "all in folders" } }] } });
+      await h.until("an answer to the second reached", 60, () => answers().length > before);
+      const second = answers().at(-1)!;
       h.expect(/Tell the user/.test(second), second);
       await h.until("the bar says it", 5, async () => /^Done \(/.test(String(await inside("bar", 'return document.getElementById("note").textContent;'))));
       const n = asked();

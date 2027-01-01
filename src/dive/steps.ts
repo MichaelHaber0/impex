@@ -149,7 +149,7 @@ const SOLID = /^(?:RadioButton|CheckBox|Button|Edit|ComboBox)$/;
 /** Something else that is pressed by itself stands at the place where the window says the control is. */
 function covered(aim: Aim, there: Control): boolean {
   const a = aim.name.toLowerCase().trim(), b = there.name.toLowerCase().trim();
-  return aim.by === "window" && SOLID.test(aim.type ?? "") && SOLID.test(there.type) && a !== "" && b !== "" && !a.includes(b) && !b.includes(a);
+  return aim.by === "window" && SOLID.test(aim.type ?? "") && SOLID.test(there.type) && a !== "" && b !== "" && (aim.kept ? a !== b : !a.includes(b) && !b.includes(a));
 }
 const quoted = (s: string) => `"${s.replace(/\s+/g, " ").trim().slice(0, 60)}"`;
 const named = (step: Step, c?: Control) => (c?.name ? ` ${quoted(c.name)}` : step.target ? ` ${quoted(step.target)}` : "");

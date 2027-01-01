@@ -113,6 +113,57 @@ test("while it waits for a match, something that moves on the screen brings the 
   assert.ok(asked.at(-1)! - asked.at(-2)! >= 59_000, "a still screen is not asked about that often");
 });
 
+test("after a first 'reached' it is told to say so again at once and without a word; a word from the watcher waits for the minute's allowance and is short then (E-3004)", () => {
+  let at = 0, tight = true;
+  const asked: Array<[number, string]> = [], over: string[] = [];
+  const g = createGoal({ now: () => at, free: () => !tight, sent: () => 1, nudge: (t) => asked.push([at, t]), ended: (how) => over.push(how) });
+  g.set("take this math test");
+  g.did(80);
+  const first = g.claim("reached", "handed in");
+  assert.equal(first.ends, false, "it has to look and say so again");
+  // A model that talks here ends its turn, and Google gives no sign to a new word while the allowance is used up (a minute, three real runs).
+  assert.match(first.say, /Say nothing to the user now\. Look at the screen as it is now: if you really see that all of the goal is reached[^.]*\, your very next call is goal with reached again/);
+  for (; at < 30_000; at += 500) g.tick();
+  assert.equal(asked.length, 0, "not while the minute's allowance is used up: such a word got no sign");
+  tight = false;
+  for (; at < 33_000; at += 500) g.tick();
+  assert.equal(asked.length, 1);
+  assert.match(asked[0]![1], /You said the goal is reached\. Look at the screen as it is now: if all of it is done, call goal with reached once more/);
+  assert.equal(g.claim("reached", "the page shows the score").ends, true);
+  assert.deepEqual(over, ["reached"]);
+  // The short word keeps the record of what went out, and new words from the user end the claim: the whole word then, with what they said.
+  at = 0; asked.length = 0;
+  const m = createGoal({ now: () => at, free: () => true, did: () => " So far: One was sent. Do not do that again.", nudge: (t) => asked.push([at, t]), ended() {} });
+  m.set("send Sam the report and file it");
+  m.did(6);
+  m.claim("reached", "sent");
+  for (; at < 3000; at += 500) m.tick();
+  assert.match(asked.at(-1)![1], /^\(From IMPEX, not the user\.\) You said the goal is reached\..* go on with act\. So far: One was sent\. Do not do that again\.$/);
+  m.heard("no, file it under March");
+  for (at = 70_000; at < 72_000; at += 500) m.tick();
+  assert.match(asked.at(-1)![1], /Not finished yet\. What the user wants: "send Sam the report and file it"\..*One was sent.*Since then they said: "no, file it under March"/);
+  assert.equal(m.claim("reached", "filed").ends, false, "after new words it is said twice again");
+  at = 0; asked.length = 0;
+  // A test nothing went out of: from the top again, unless every question that was seen has its answer and the page's end was reached.
+  for (const seenAll of [undefined, "Every question IMPEX saw on the way down has its answer (80 of 80), and the page ended there: do not go through them again."]) {
+    const w = createGoal({ now: () => at, free: () => true, sent: () => 0, ...(seenAll ? { seenAll: () => seenAll } : {}), nudge() {}, ended() {} });
+    w.set("take this math test");
+    w.did(80);
+    const back = w.claim("reached", "all answered");
+    assert.equal(back.ends, false);
+    assert.match(back.say, seenAll ? /probably not the end\. Every question IMPEX saw[^]*do not go through them again\. What is missing is the button that hands it in or goes on: it can be named Submit, Finish, Score, Grade, Check or Next/ : /probably not the end\. Go back to the top of the page and down again in small steps/);
+    assert.equal(w.claim("reached", "there is no button").ends, false, "and then it is said twice, as ever");
+    assert.equal(w.claim("reached", "there is no button").ends, true);
+  }
+  // In the middle of a job the word is the long one.
+  const h = createGoal({ now: () => at, free: () => true, nudge: (t) => asked.push([at, t]), ended() {} });
+  h.set("take this math test");
+  h.did(21);
+  for (; at < 5000; at += 250) h.tick();
+  assert.equal(asked.length, 1);
+  assert.match(asked[0]![1], /Not finished yet\. What the user wants: "take this math test"/);
+});
+
 test("a test or its questions in his everyday words are schoolwork to finish (owner, 2026-12-29)", () => {
   for (const w of ["take this math test", "yo do this math test", "hey can you do the math test thats open right now", "help me with this math test", "solve these math problems", "go through this quiz", "start the test and answer the questions"]) { assert.equal(pursues(w), true, w); assert.equal(endOf(w).kind, "work", w); }
   // Questions can stand in an application form: all are answered, nothing orders to send them (review of PR 426).
