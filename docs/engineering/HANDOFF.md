@@ -17,7 +17,7 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2027-01-01: Chat questions are answered, not turned into jobs: a live test of 80 questions (Claude Code, branch claude/project-thread-04a0ss; E-2900..E-2905)
+## 2027-01-01: Chat questions are answered, not turned into jobs: a live test of 80 questions (Claude Code, branch claude/project-thread-04a0ss; E-2900..E-2912)
 - Changed: new `evals/smart-live.ts` (`npm run eval:smart:live`, 80 chat questions whose answers code checks); `src/brain/deliverables.ts` (a question about a scene in
   which something is made orders nothing), `src/shared/song-named.ts` + `song.ts` (bold text is a song's name only with a singer or a word of music), new
   `src/brain/unseen-draft.ts` + the checks' wording in `agent.ts` (no "Correction:" about a try nobody saw), `src/orchestrator.ts` + `common-sense.ts` (a message that
@@ -25,7 +25,14 @@ Format:
 - Verified: `smart-chat-e2900.test.ts` 10 pass (each case failed before; no model). LIVE on keyless free models in a container, one run each: the 55 first questions
   45 right and clean before (main c0be844), 52 after; 20 written after the fixes 19; numbers and every question in `docs/evals/smart-live-2026-12-31.md`.
 - Not verified: the owner's PC with his keys (memory questions need a model that keeps data private; the container has none), Windows, the public number.
-- Open: E-2904 (tool groups load by loose words), E-2905 (one made-up fact in three tries; a settled fact researched for 157 s). "Celsius only" still got "451 °F" twice.
+- Independent review (thread "Review changes before they go live", 3aad0a6f): five faults in these repairs, each with a test that failed, cured by the reviewer's
+  patch, applied unchanged (`smart-chat-review.test.ts`, 10 tests): orders with a question behind them were lost (E-2906), `onlyTells` took orders, wishes and trouble
+  for told (E-2907), `asFirstAnswer` cut the fact away with the opening (E-2908), bold song answers were no longer held against the song (E-2909). None was ever live.
+  The live numbers above were measured before the patch; for the 80 questions the patch changes one decision made without a model (`new-plate` is no longer "told").
+  LIVE again on the patched head, 13 of the questions, one run: 10 right and clean. The three misses are a model's doing: two told messages were looked up in spite
+  of the sentence, and one "only the code" question built a workspace (no decision of the code differs from main for it: its earlier pass was no repair, E-2912).
+- Open: E-2904 (tool groups load by loose words), E-2905 (one made-up fact in three tries; a settled fact researched for 157 s), E-2910 (an order whose question asks
+  for a date names nothing to make; the same on main), E-2911 ("Celsius only" still got "451 °F" twice), E-2912 ("only the code" sometimes builds a project first).
 ## 2026-12-31: Dive is right more often at the quick pace (Claude Code, branch claude/project-thread-93wz15; E-2804..E-2806)
 - Changed: new `src/dive/second.ts`; `session.ts` (`checkSoon`, the wait before a scroll or a press that leaves the page), `actions.ts` and `prompt.ts` (`think` at the quick pace), `policy.ts` (an answer naming a price), probes `scripts/probe-dive-test.ts` (`--ask`, WRONG lines) and new `scripts/probe-dive-check.ts`.
 - Verified: all `dive-*.test.ts` (fake brain, no network). Real, owner's PC, Google's live model, simulated hands, https://www.tests.com/practice/math-test: 71 of 80 right before, 75 of 80 after, one run each. The check alone through the app's router: 9 of 9 wrong caught, 0 of 9 right doubted.
