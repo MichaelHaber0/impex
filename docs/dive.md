@@ -83,6 +83,14 @@ can be several pieces, on a page that says nothing of the kind, or with another 
 turn-based and slow point-and-click games are what it is made for. Shooters, racing and anything that needs quick reactions are too fast for it. Games with a guard against
 cheating programs may block it or your account: do not use it in online games such as Fortnite; Dive does nothing to hide from such a guard. No game has been played through with it yet.
 
+## Jobs: saved, for later, and "tell me when"
+IMPEX keeps these itself (ADR-0540); the **Jobs** button in the bar shows them all.
+- **Save:** after a job say "save this job as morning setup". Later say or type "morning setup", or press Run in the list.
+- **Later:** "in 20 minutes, close Chrome", "at 5 pm open my email". At most 36 hours ahead. If the PC slept and it is more than half an hour late, it waits in the list for you.
+- **Tell me when:** "tell me when the download is done". It looks now and then, plays a sound and shows a notification. One thing at a time, for at most 12 hours.
+
+Dive has to stay open and the PC on and unlocked; it keeps the PC awake meanwhile. Closing Dive drops what was set for later; saved jobs stay. Paying still needs your click.
+
 ## On your iPhone
 See this PC on FaceTime and tell it what to do, from anywhere (ADR-0457). The PC has to be on, with IMPEX running.
 - **Once:** right-click IMPEX in the tray, "Use Dive from my iPhone" (also in Dive's settings). Scan the code with the iPhone's camera, connect with

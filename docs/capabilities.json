@@ -1864,6 +1864,7 @@
    "paths": [
     "src/dive/dive.ts",
     "src/dive/session.ts",
+    "src/dive/jobs.ts",
     "src/dive/goal.ts",
     "src/dive/quiet.ts",
     "src/dive/noticed.ts",

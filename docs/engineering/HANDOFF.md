@@ -16,6 +16,12 @@ Format:
 - Not verified / assumed: <anything not checked>
 - Open: <what the next agent or the owner should do>
 ```
+## 2027-01-01: Dive keeps jobs itself: saved jobs, jobs for later, "tell me when" (Claude Code, branch claude/project-thread-9tajca; ADR-0540)
+- Changed: `src/dive/jobs.ts` (new: reads the sentences, paces the looks), `session.ts`, `store.ts`, `actions.ts` (tool `watch`), `prompt.ts`, `words.ts`; the bar (`bar.html`, `bar.css`, `bar.js`: Jobs button, list, sound) and `dive.cjs` (notification, stays awake, keeps what is set over an IMPEX restart); one step in `scripts/dive-steps.ts`. Built on PR 552.
+- Verified: typecheck 0; `dive-session` 199 of 199, the other Dive tests 109 of 109, docs and capability tests 127 of 127; the real window on Linux, 15 Dive steps of 15 (two monitors not checked there). Whole suite and Windows: GitHub, on the pull request.
+- Not verified / assumed: Google's real model with `watch`, a real hour-long wait, a sleeping PC. Every test uses a pretend model.
+- Open: after a restart of the window jobs for later are lost (ADR-0540, Limits). Ids E-3030 to E-3049 unused.
+
 ## 2027-01-01: Dive's setting "Humanized text sounds like" is gone (Claude Code, branch claude/project-thread-gfcewf; E-2695)
 - Changed: taken out of `bar.html`, `src/dive/{store,human,session}.ts`, `src/humanize/humanize.ts` (the 10th grade style and its typos), `src/app.ts`, with their tests. "Only humanized text" stays and writes in the plain voice.
 - Verified: typecheck; Dive's store, human, session and window tests, humanizer and notes tests (pretend models). A choice saved earlier is dropped and costs no other setting.
@@ -168,10 +174,3 @@ Format:
 - Verified: `accounts-go-on.test.ts` 6 pass, `accounts-go-on-review.test.ts` 18 pass (all 18 fail on 8fda9296): the whole app, window and chat, with a pretend Google and a scripted model. The note alone with three free text models: right first call in 26 of 26 tries.
 - Not verified / assumed: a real Google account whose sign-in really ended; a real model inside the whole loop; Windows, a phone. Hosted connections do not take part: nothing says that their sign-in ended.
 - Open: other providers by their own APIs need an app registered by the owner at each; the real-account tests A to H wait for his three steps at Google.
-
-## 2026-12-31: Dive's lessons from the screen go into the shared knowledge store (Claude Code, branch claude/project-thread-0jrop3; E-2844)
-- Changed: `src/dive/session.ts` (optional part `found`, called after `learn` with `worked` was kept), `src/knowledge/shared.ts` (a note without a try; the teacher reads any note with steps), wiring in `src/app.ts`.
-- Verified: `dive-session.test.ts`, `knowledge.test.ts`, all `dive*.test.ts` (fake brain, no network). Release 6f38d0b6 (PRs 457, 464, 465) is on the owner's PC as main 5e5af6aa since 11:08Z: health 200, `learn_video` read a real MIT OpenCourseWare lecture and a TED talk there.
-- Not verified / assumed: Dive's live model on a real screen keeping a lesson and IMPEX finding it; that needs the owner's window.
-- Open: E-2840 (YouTube gives no transcript). No search by meaning.
-
