@@ -86,6 +86,8 @@ const BELIEVED = 5;
 const UNSTUCK = 5;
 /** After steps it is asked at once: whoever stops in the middle of a job is to go on, not to be waited for. */
 const AT_ONCE_MS = 1500, FIRST_MS = 4000, LONGEST_MS = 60_000;
+/** After its first "reached": how long it has to say so again by itself before it is asked. */
+const AGAIN_MS = 5000;
 /** While it waits (a queue, the other side's move) and the screen changes, it is asked again after this long. */
 const MOVED_MS = 15_000;
 /** Without any answer from a model: from a minute to a quarter of an hour between two tries, and the end after half a day. */
@@ -95,6 +97,8 @@ export interface GoalParts {
   now(): number;
   /** Nothing runs, nobody is asked, the user is not in the middle of something, and the free allowance of this minute is not used up. */
   free(): boolean;
+  /** As free, whatever was used of this minute's allowance: for the one short word that ends a job (E-3004). */
+  quiet?(): boolean;
   /** A new picture, and then these words to the model. */
   nudge(text: string): void;
   /** What was sent, deleted or paid for this already, in words; "": nothing. */
@@ -137,6 +141,7 @@ export function createGoal(p: GoalParts): Goal {
   let byItself = false;
   let words = "", began = 0, last = 0, steps = 0, nudges = 0, idle = 0, sinceNudge = 0;
   let since: string[] = [];
+  let asked = false; // about the "reached" it said once
   let holds = 0, heldAt = 0, heldEnd = 0, until = 0; // heldEnd: the last time nobody answered; that is no time without a step
   let moved = false, notSent = 0, doubted = false;
   let claimed: { state: string; steps: number } | undefined, stuckAt = 0, stuckSteps = 0, stepAt = 0, ends = 0;
@@ -205,6 +210,7 @@ export function createGoal(p: GoalParts): Goal {
         // Once can be a hope: it has to say it again after a look, with nothing done in between. A few steps nobody called a goal, or a send on the record, are believed at once.
         if ((byItself && (steps < BELIEVED || p.sent?.())) || (claimed?.state === "reached" && claimed.steps === steps)) { const told = small(); end("reached", why); return { ends: true, say: told ? "Good. If you have not told the user yet, say in a few words that it is done; otherwise say nothing." : "Good. Tell the user in one short sentence what was reached." }; }
         claimed = { state, steps };
+        asked = false;
         return { ends: false, say: `Look at the screen as it is now. If you really see that all of the goal is reached, and that it is done well, not just somehow, call goal with reached again and say what shows it. Otherwise improve it and go on with act.${end_.say ? ` ${end_.say}` : ""}` };
       }
       claimed = undefined;
@@ -213,6 +219,14 @@ export function createGoal(p: GoalParts): Goal {
       return { ends: false, say: "Do not give up yet: look again and try another way (keys instead of the mouse, a menu, the controls list, another place, another program, the web, or learn how others do it). Only if no way is left, call goal with stuck again." };
     },
     tick() {
+      // It said once that the goal is reached, was told to look and say so again, and did nothing since but talk: one short word now, and
+      // not a minute later when this minute's allowance is free again (a real test, 2026-12-31: handed in after 290 s, "done" after 355 s).
+      if (words && claimed?.state === "reached" && claimed.steps === steps && !asked && p.quiet?.() && p.now() >= until && p.now() - last >= AGAIN_MS) {
+        asked = true;
+        nudges++;
+        last = p.now();
+        return p.nudge("(From IMPEX, not the user.) You said the goal is reached. Look at the screen as it is now: if all of it is done, call goal with reached once more and say what shows it. If something is missing, go on with act.");
+      }
       if (!words || !p.free() || p.now() < until) return;
       if (holds && p.now() - heldAt > HELD_END_MS) return end("given up", "no free model answered for half a day");
       const pause = sinceNudge && !byItself ? AT_ONCE_MS : idle < NO_STEPS ? Math.min(LONGEST_MS, FIRST_MS * 2 ** idle) : Math.min(PAUSE_MS, LONGEST_MS * 2 ** (idle - NO_STEPS + 1));

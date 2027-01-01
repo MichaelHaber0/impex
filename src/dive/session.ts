@@ -257,8 +257,9 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   });
   let ownTry = false; // IMPEX, not the user, asked the model to go on
   let forWish = 0; // steps done since they last asked for something
+  const idle_ = (): boolean => !closed && !stopped && !acting && !studying && !thinking && !reviews.size && !writing && !taken && !resting && brain !== undefined && up;
   const goal = createGoal({
-    now, free: () => !closed && !stopped && !acting && !studying && !thinking && !reviews.size && !writing && !taken && !resting && brain !== undefined && up && perMinute() < TIGHT,
+    now, free: () => idle_() && perMinute() < TIGHT, quiet: () => idle_(),
     nudge: (text) => void look().then(() => { if (closed || stopped || !goal.on) return; quiet.works(); ownTry = true; nudgedAt ||= now(); brain?.tell(text); }),
     did: () => done(),
     passed: () => {

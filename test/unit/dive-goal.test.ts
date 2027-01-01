@@ -113,6 +113,40 @@ test("while it waits for a match, something that moves on the screen brings the 
   assert.ok(asked.at(-1)! - asked.at(-2)! >= 59_000, "a still screen is not asked about that often");
 });
 
+test("after a first 'reached' that is only followed by talk it is asked once, soon, also when the minute's allowance is used up (E-3004)", () => {
+  let at = 0, tight = true, sent = 1;
+  const asked: Array<[number, string]> = [], over: string[] = [];
+  const g = createGoal({ now: () => at, free: () => !tight, quiet: () => true, sent: () => sent, nudge: (t) => asked.push([at, t]), ended: (how) => over.push(how) });
+  g.set("take this math test");
+  g.did(80);
+  assert.equal(g.claim("reached", "handed in").ends, false, "it has to look and say so again");
+  for (; at < 4000; at += 500) g.tick();
+  assert.equal(asked.length, 0, "a few seconds to say so by itself");
+  for (; at < 12_000; at += 500) g.tick();
+  assert.equal(asked.length, 1);
+  assert.ok(asked[0]![0] <= 5500, String(asked[0]![0]));
+  assert.match(asked[0]![1], /You said the goal is reached\. Look at the screen as it is now: if all of it is done, call goal with reached once more/);
+  for (; at < 50_000; at += 500) g.tick();
+  assert.equal(asked.length, 1, "asked once, then the allowance counts again");
+  assert.equal(g.claim("reached", "the page shows the score").ends, true);
+  assert.deepEqual(over, ["reached"]);
+  // Steps since the claim: it is at work again, and nothing is asked out of turn.
+  sent = 0; at = 0; asked.length = 0;
+  const h = createGoal({ now: () => at, free: () => !tight, quiet: () => true, nudge: (t) => asked.push([at, t]), ended() {} });
+  h.set("tidy my downloads");
+  h.did(3);
+  h.claim("reached", "all sorted");
+  h.did(1);
+  for (; at < 30_000; at += 500) h.tick();
+  assert.equal(asked.length, 0);
+  // Without the part nothing changes (the watcher waits for the allowance).
+  const k = createGoal({ now: () => at, free: () => !tight, nudge: (t) => asked.push([at, t]), ended() {} });
+  k.set("tidy my downloads"); k.did(3); k.claim("reached", "all sorted");
+  for (at = 0; at < 30_000; at += 500) k.tick();
+  assert.equal(asked.length, 0);
+  tight = false;
+});
+
 test("a test or its questions in his everyday words are schoolwork to finish (owner, 2026-12-29)", () => {
   for (const w of ["take this math test", "yo do this math test", "hey can you do the math test thats open right now", "help me with this math test", "solve these math problems", "go through this quiz", "start the test and answer the questions"]) { assert.equal(pursues(w), true, w); assert.equal(endOf(w).kind, "work", w); }
   // Questions can stand in an application form: all are answered, nothing orders to send them (review of PR 426).
