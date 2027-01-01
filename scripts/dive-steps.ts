@@ -286,6 +286,30 @@ export function diveSteps(h: Harness): Step[] {
       h.expect(asked() === n, "it is still asked after the goal was reached");
       return `asked ${n} times, reached after a second look`;
     }],
+    ["jobs: one is saved under a name, one set for later stands in the list and is dropped, and a click runs the saved one (ADR-0540)", async () => {
+      const rows = () => inside("bar", 'return [...document.querySelectorAll("#job-rows > div > span")].map((e) => e.textContent).join(" | ");') as Promise<string>;
+      const wish = "point at the clock for me", told = () => h.live.talks.flatMap((t) => t.got).filter((m) => String(m.realtimeInput?.text ?? "").startsWith(wish)).length;
+      const press = (label: string) => inside("bar", `const b = document.querySelector('#job-rows [aria-label^="${label}"]'); b?.click(); return Boolean(b);`);
+      scripts.set(wish, (t) => t.say({ serverContent: { outputTranscription: { text: "It is down there." }, turnComplete: true } }));
+      await type(wish);
+      await h.until("the wish arrives", 20, () => told() === 1);
+      await h.until("the Jobs button", 20, () => inside("bar", 'const b = document.getElementById("list"); return b.offsetWidth > 0;') as Promise<boolean>);
+      await type("save this job as clock check");
+      await h.until("it stands in the list", 10, async () => (await rows()).includes("clock check"));
+      await type("in 20 minutes, close Chrome");
+      await h.until("the one for later stands there too", 10, async () => (await rows()).includes("close Chrome"));
+      await inside("bar", 'document.getElementById("list").click(); return 1;');
+      await sleep(400);
+      await shot("8-jobs");
+      h.expect(Boolean(await inside("bar", 'const c = document.getElementById("jobs"), r = c.getBoundingClientRect(); return !c.hidden && r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth;')), "the list is not whole in the window");
+      h.expect(Boolean(await press("Drop")), "nothing to drop it with");
+      await h.until("the one for later is gone", 10, async () => !(await rows()).includes("close Chrome"));
+      h.expect(Boolean(await press("Run")), "nothing to run it with");
+      await h.until("the saved job is done again", 20, () => told() === 2);
+      const kept = JSON.parse(fs.readFileSync(path.join(h.data, "dive.json"), "utf8")) as { jobs?: unknown };
+      h.expect(JSON.stringify(kept.jobs).includes("clock check"), `not kept: ${JSON.stringify(kept.jobs)}`);
+      return "saved, listed, dropped and run again by a click";
+    }],
     ["the settings change at once and are kept", async () => {
       await inside("bar", 'document.getElementById("gear").click(); return 1;');
       await sleep(300);

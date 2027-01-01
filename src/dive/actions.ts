@@ -185,6 +185,14 @@ const REMEMBER: ToolSpec = {
   description: "Keep for the next time what the user just asked you to remember. Their own sentence is kept, word for word.",
   inputSchema: { type: "object", properties: {} },
 };
+export const WATCH_STATES = ["set", "happened", "not_yet", "dropped"] as const;
+export const WatchCall = z.object({ state: z.enum(WATCH_STATES), why: some(z.string().transform((s) => s.slice(0, 300))) }).strip();
+const WATCH: ToolSpec = {
+  name: "watch",
+  description: "To wait for something on the screen that takes its time (a download, a render, a reply, a price): when the user wants to be told, or wants something done, once it has happened. set: at the start, then stop; IMPEX asks you again and again. "
+    + "When IMPEX asks: happened, only if you see it in the newest picture, or not_yet. dropped: they no longer want it. Not for a page that loads in a few seconds: use act with wait.",
+  inputSchema: { type: "object", required: ["state"], properties: { state: str("", WATCH_STATES), why: str("happened: what on the screen shows it") } },
+};
 const STYLE: ToolSpec = {
   name: "style",
   description: "Change how you look or move, when the user asks: the color of your words on the screen, how fast the mouse goes, whether you answer aloud.",
@@ -193,7 +201,7 @@ const STYLE: ToolSpec = {
 
 /** The tools for this session: without hands (not Windows, or computer control is off) it can look, draw and explain. */
 export function toolsFor(o: { hands: boolean; pictures: boolean; screens?: number; thinks?: boolean; /** The slow model can be asked to work something out, without the user having chosen careful work (E-2805). */ works?: boolean; /** The web can be asked. */ finds?: boolean; /** IMPEX's memory about the user can be asked. */ knows?: boolean }): ToolSpec[] {
-  return [...(o.hands ? [ACT, CONTROLS, GOAL, LEARN] : []), ...(o.thinks || o.works ? [THINK] : []), ...(o.finds ? [LOOK_UP] : []), ...(o.knows ? [ABOUT_USER] : []), SHOW, ...(o.pictures || (o.screens ?? 1) > 1 ? [LOOK] : []), REMEMBER, STYLE];
+  return [...(o.hands ? [ACT, CONTROLS, GOAL, LEARN] : []), ...(o.thinks || o.works ? [THINK] : []), ...(o.finds ? [LOOK_UP] : []), ...(o.knows ? [ABOUT_USER] : []), SHOW, ...(o.pictures || (o.screens ?? 1) > 1 ? [LOOK] : []), ...(o.hands || o.pictures ? [WATCH] : []), REMEMBER, STYLE];
 }
 
 /** The same tool list in the form Google's Live API takes: types in capitals. */

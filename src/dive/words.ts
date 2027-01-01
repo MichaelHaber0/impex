@@ -205,6 +205,8 @@ export const setsLimit = (words: string): boolean => HOLDS_BACK.test(words) || O
 const ASKS_YOU = /^(?:(?:can|could|will|would) you(?: please| maybe| just| quickly)?|i(?: want|(?:['’]d| would) like| need) you to|let['’]?s|go ahead and|try to)\s+(?=\p{L})/iu;
 /** Only a sentence that begins with something to do is a job. A verb that is missing here costs nothing: "I can't" is then said as it is. */
 const DOES = /^(?:add|answer|apply|archive|arrange|attach|back up|beat|book|bring|browse|build|buy|calculate|call|cancel|change|check|clean|clear|click|close|collect|combine|compare|compress|convert|copy|correct|create|crop|cut|delete|design|do(?! (?:i|you|we|they|these|those|people|any)\b)|download|draft|drag|draw|edit|empty|enable|disable|enter|export|fill|find|finish|fix|format|forward|get|go|improve|import|insert|install|join|launch|listen|log|look (?:for|up)|lower|mail|make|mark|merge|message|minimi[sz]e|maximi[sz]e|move|mute|open|order|organi[sz]e|paint|paste|pause|pay|pin|play|post|prepare|press|print|publish|put|raise|record|redo|remove|rename|reply|replace|research|resize|restart|restore|resume|rotate|run|save|scan|schedule|scroll|search|select|send|set|share|shut|sign|skip|sort|start|submit|subscribe|switch|take|translate|turn|type|undo|uninstall|unpin|unsubscribe|update|upload|use|watch|win|write|zip|zoom)\b/i;
+/** It begins with something to do, whatever else is said in it. */
+export const beginsWithWork = (words: string): boolean => { const t = words.replace(COURTESY, "").trim(); return DOES.test(t.replace(ASKS_YOU, "")); };
 /** Something to be done, not a question to be answered, a thank you, or "just look". */
 export function isJob(words: string): boolean {
   const t = words.replace(COURTESY, "").trim();

@@ -19,6 +19,7 @@ function show(next) {
   document.body.dataset.state = next;
   box.placeholder = next === "listening" ? (micIsOn() ? "Listening. Talk or type" : "Type what you need") : next === "working" && doing ? `${doing}…  Esc twice stops me` : next === "paused" && doing ? doing : SAYS[next] ?? "";
   $("stop").hidden = !["thinking", "working", "paused", "review"].includes(next) && !(held && next === "connecting");
+  $("list").hidden = !$("stop").hidden; // no room for both
   const rests = next === "paused" && Boolean(doing);
   $("pause").hidden = !(rests || ["thinking", "working"].includes(next));
   $("pause").dataset.rests = String(rests);
@@ -384,7 +385,32 @@ $(k.id).onkeydown = (e) => {
   $(k.id).blur();
 };
 }
-function gear(on) { $("settings").hidden = !on; $("gear").setAttribute("aria-expanded", String(on)); if (on) $("words").hidden = true; }
+// ---------- jobs (ADR-0540) ----------
+let lastWish = "";
+function jobs(m) {
+  const row = (name, more, ...buttons) => {
+    const r = document.createElement("div"), s = document.createElement("span"), d = document.createElement("small");
+    s.textContent = name; s.title = `${name} ${more}`.trim(); d.textContent = more ? `  ${more}` : ""; s.append(d); r.append(s);
+    for (const [text, label, press] of buttons) { const b = document.createElement("button"); b.type = "button"; b.textContent = text; b.title = label; b.setAttribute("aria-label", `${label}: ${name}`); b.onclick = press; r.append(b); }
+    return r;
+  };
+  const when = (p) => p.missed ? "missed" : new Date(p.at).toLocaleString([], { weekday: new Date(p.at).toDateString() === new Date().toDateString() ? undefined : "short", hour: "numeric", minute: "2-digit" });
+  $("job-rows").replaceChildren(
+    ...(m.watch ? [row(m.watch, "watching", ["✕", "Stop watching", () => send({ t: "jobs", unwatch: true })])] : []),
+    ...m.later.map((p) => row(p.words, when(p), ["Start now", "Start now", () => { list(false); send({ t: "jobs", now: p.id }); }], ["✕", "Drop", () => send({ t: "jobs", drop: p.id })])),
+    ...m.saved.map((j) => row(j.name, j.words, ["Run", "Run", () => { list(false); send({ t: "text", text: j.words }); }], ["✕", "Delete", () => send({ t: "jobs", forget: j.name })])),
+  );
+  $("list").dataset.waits = String(Boolean(m.watch || m.later.length));
+}
+function list(on) { $("jobs").hidden = !on; $("list").setAttribute("aria-expanded", String(on)); if (on) { gear(false); $("words").hidden = true; $("job-save").hidden = !lastWish; $("job-last").textContent = lastWish; $("job-last").title = lastWish; } }
+$("list").onclick = () => list($("jobs").hidden);
+$("job-save").onsubmit = (e) => { e.preventDefault(); const name = $("job-name").value.trim(); if (!name || !lastWish) return; send({ t: "jobs", save: { name, words: lastWish } }); $("job-name").value = ""; $("job-save").hidden = true; };
+/** Two soft notes: something they waited for. */
+function chime() {
+  voice ??= new AudioContext({ sampleRate: 24000 });
+  for (const [i, f] of [660, 880].entries()) { const o = voice.createOscillator(), g = voice.createGain(), at = voice.currentTime + i * 0.18; o.frequency.value = f; g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(0.15, at + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, at + 0.35); o.connect(g).connect(voice.destination); o.start(at); o.stop(at + 0.4); }
+}
+function gear(on) { if (on) list(false); $("settings").hidden = !on; $("gear").setAttribute("aria-expanded", String(on)); if (on) $("words").hidden = true; }
 $("gear").onclick = () => gear($("settings").hidden);
 $("phone").onclick = () => { gear(false); send({ t: "phone" }); };
 $("forget").onclick = () => send({ t: "forget" });
@@ -470,6 +496,7 @@ addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   if (asked) reviewed(false);
   else if (!$("settings").hidden) gear(false);
+  else if (!$("jobs").hidden) list(false);
   else if (!$("choose").hidden && modeNow()) $("choose").hidden = true; // opened from the settings: Escape closes it and stops nothing
   else if (!$("stop").hidden) halt();
 });
@@ -494,7 +521,9 @@ window.dive.on((m) => {
     case "state": if (m.state !== "connecting") held = false; show(m.state); break;
     case "sight": case "aim": case "did": case "mouse": sight.hear(m); break;
     case "doing": doing = m.text; if (state === "working" || state === "paused") show(state); break;
-    case "heard": if (!m.typed) send({ t: "spoken" }); words("said", ""); answered = true; words("heard", m.text); break;
+    case "jobs": jobs(m); break;
+    case "alert": if (!m.quiet) chime(); break;
+    case "heard": if (m.done && m.text.trim().split(/\s+/).length > 1) lastWish = m.text.trim(); if (!m.typed) send({ t: "spoken" }); words("said", ""); answered = true; words("heard", m.text); break;
     case "said": said(m); break;
     case "voice": speak(m.d); break;
     case "hush": hush(); break;

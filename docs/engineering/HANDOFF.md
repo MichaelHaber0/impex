@@ -16,6 +16,14 @@ Format:
 - Not verified / assumed: <anything not checked>
 - Open: <what the next agent or the owner should do>
 ```
+## 2027-01-01: Dive keeps jobs itself: saved jobs, jobs for later, "tell me when" (Claude Code, branch claude/project-thread-9tajca; ADR-0540)
+- Changed: `src/dive/jobs.ts` (new: reads the sentences, paces the looks), `session.ts`, `store.ts`, `actions.ts` (tool `watch`), `prompt.ts`, `words.ts`; the bar (`bar.html`, `bar.css`, `bar.js`: Jobs button, list, sound) and `dive.cjs` (notification, stays awake, keeps what is set over an IMPEX restart); one step in `scripts/dive-steps.ts`. Built on PR 552.
+- Verified: typecheck 0; `dive-session` 204 of 204, the other Dive tests and the docs budget 117 of 117, docs and capability tests 127 of 127; the real window on Linux, 15 Dive steps of 15 (two monitors not checked there). Whole suite and Windows: GitHub, on the pull request.
+- Review of 0bc6c192 (no: "don't send it" did not take back a job set for later; film times, "as a PDF" and past events read wrongly): cured with tests (`callsOff`; its `bl2.sh` 6 of 6).
+- Not verified / assumed: Google's real model with `watch`, a real hour-long wait, a sleeping PC. Every test uses a pretend model.
+- Open: after a restart of the window jobs for later are lost (ADR-0540, Limits). Ids E-3030 to E-3049 unused.
+- Release (PR 558, branch claude/project-thread-cyu8p1): joined with main 1fa3bb65 (conflicts in HANDOFF.md and TASKS.md only, both sides kept, the oldest entry moved to the archive; rows E-3030 and E-3031 of the review added to ISSUES.md); in `src/dive`, `src/desktop` and `scripts` the join equals 1cf31929 byte for byte, and it shares no source or test file with PR 555; typecheck clean here, `dive-jobs` and `coding-jobs-adr0543` pass on the join. On the PC's checkout with this merge, on the green checks of 1cf31929 and the review's yes; every test used a pretend model. The server does not need it; the download follows with a release that names a commit of main once main's own `check` and Windows runs are green on it. Seen before: PR 557 merged 20:23 UTC (1fa3bb65), the PC moved 20:26 UTC (health 200 after 25 s).
+
 ## 2027-01-01: Coding jobs without a limit on how many, side by side, each until it is done (Claude Code, branch claude/project-thread-1nb9te; ADR-0543, E-3050..E-3053)
 - Changed: `src/goals/` (`tools.ts` no cap on his own goals, `full.ts` `isCodingJob`, new `side-by-side.ts`, `worker.ts`), `src/manage.ts`, `src/cli/agent-runner.ts`, `IMPEX_GOAL_CONCURRENCY` 0 = by memory, one line in `CODING_PROMPT`.
 - Verified: `coding-jobs-adr0543.test.ts` (its E-3050 and E-3051 tests fail without the change), the goal, mission, settings and prompt tests, typecheck; scripted models only. Independent review by a second Claude: its findings on turns, places and coding words are fixed.
@@ -172,10 +180,3 @@ Format:
 - Verified: all `dive-*.test.ts` (fake brain, no network). Real, owner's PC, Google's live model, simulated hands, https://www.tests.com/practice/math-test: 71 of 80 right before, 75 of 80 after, one run each. The check alone through the app's router: 9 of 9 wrong caught, 0 of 9 right doubted.
 - Not verified / assumed: the gain over several runs; the real mouse; a real answer of `think` to a spoken calculation (Groq answered 429 to the probe twice); tests whose choices are not radio buttons.
 - Open: the probe calls Groq directly and meets its limit (9 of 28 checks lost); the app goes through the router. Window-check flakes (scroll "up,down" on Ubuntu, Intel Mac goal timing) and `public-records.test.ts:67` are still unrepaired.
-
-## 2026-12-31: Connected accounts, part 3: a job goes on by itself after he signed in again (Claude Code, branch claude/project-thread-9du7qx; ADR-0514, E-2870)
-- Changed: new `src/accounts/go-on.ts`; `registry.ts` (`endedAt`, `onBack`), `src/app.ts` (the task-end hook, closing), `accounts-waiting.json` in the two data-file lists. After the review (E-2871..E-2875): the job keeps its limits (`agent.ts` marks the finished record), takes its turn (`hub.ts`, the window's runner), yields to Stop and another account, and has a note of its own (`carry-on.ts`).
-- Verified: `accounts-go-on.test.ts` 6 pass, `accounts-go-on-review.test.ts` 18 pass (all 18 fail on 8fda9296): the whole app, window and chat, with a pretend Google and a scripted model. The note alone with three free text models: right first call in 26 of 26 tries.
-- Not verified / assumed: a real Google account whose sign-in really ended; a real model inside the whole loop; Windows, a phone. Hosted connections do not take part: nothing says that their sign-in ended.
-- Open: other providers by their own APIs need an app registered by the owner at each; the real-account tests A to H wait for his three steps at Google.
-

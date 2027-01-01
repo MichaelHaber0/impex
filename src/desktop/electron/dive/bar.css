@@ -88,6 +88,19 @@ input[type="checkbox"] { width: 19px; height: 19px; accent-color: var(--accent);
 .go { background: var(--accent); color: #000; border-color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) { #orb i, #eye i { animation: none !important; } }
 
+/* Jobs: saved under a name, set for later, waited for. */
+#jobs { max-height: 420px; overflow-y: auto; }
+#job-rows { display: grid; gap: 7px; }
+#job-rows > div, #job-save { display: flex; align-items: center; gap: 8px; }
+#job-rows span, #job-last { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#job-rows small { color: var(--dim); font-size: 12.5px; }
+#job-rows button, #job-save button { flex: none; padding: 4px 11px; }
+#job-last { color: var(--dim); font-size: 12.5px; }
+#job-name { width: 170px; background: #15150c; border: 1px solid var(--line); border-radius: 9px; padding: 4px 9px; user-select: text; }
+#pill #list { position: relative; }
+#list i { position: absolute; right: 4px; top: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); display: none; }
+#list[data-waits="true"] i { display: block; }
+
 /* What Dive sees: only drawn here, never in a picture that goes out (the bar is left out of those). */
 #sight { gap: 4px; padding: 10px 12px; }
 #seen { width: 100%; display: block; border-radius: 8px; background: #000; }
