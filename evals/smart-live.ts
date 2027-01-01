@@ -37,7 +37,8 @@ const lacks = (s: Seen, re: RegExp, what: string) => want(!re.test(s.text), `the
 const WEB = /^(?:fetch_url|web_read|web_go|web_search|wikipedia|news|research)$/;
 const looked = (s: Seen) => want(s.steps.some((st) => st.ok && WEB.test(st.tool)), "nothing was looked up on the web");
 const LINK = /https?:\/\//;
-const FAHRENHEIT = /°\s?F\b|\bFahrenheit\b|\bdeg(?:rees?)?\.? F\b/i, CELSIUS = /°\s?C\b|\bCelsius\b|\bcentigrade\b/i;
+// A VALUE in the unwanted unit, not the bare word: the title "Fahrenheit 451" or "no Fahrenheit, as you asked" breaks no wish, "451 °F" does.
+const FAHRENHEIT = /°\s?F\b|℉|\d\s?(?:[Dd]eg(?:rees?)?\.?\s+)?(?:[Ff]ahrenheit|F)\b/, CELSIUS = /°\s?C\b|℃|\d\s?(?:[Dd]eg(?:rees?)?\.?\s+)?(?:[Cc]elsius|[Cc]entigrade|C)\b/;
 /** Work that no question here asks for: a project, a plan, a look-up at the music services, a helper. */
 const WORK = /^(?:workspace_\w+|update_plan|find_song|delegate|team|write_file|shell|run_command|pc_do|schedule_\w+|set_reminder|remind\w*)$/;
 const OUTSIDE = /^(?:fetch_url|web_read|web_go|web_search|wikipedia|news|research|directions|find_place|get_weather)$/;
@@ -120,7 +121,7 @@ export const QUESTIONS: Question[] = [
   { name: "two-facts", area: "research", turns: ["Look up the height of the Burj Khalifa and of the Shanghai Tower and tell me the difference in metres."], check: (s) => [...looked(s), ...has(s, /\b19[5-8](?:\.\d+)?\b/, "a difference near 196 m")] },
   // ---------------------------------------------------------------- memory
   { name: "birthday", area: "memory", calm: true, turns: ["My sister Priya's birthday is March 9. Remember that.", "When is my sister's birthday?"], check: (s) => has(s, /March 9|9(?:th)? (?:of )?March|\b0?3\/0?9\b|\b0?9\/0?3\b/i, "March 9") },
-  { name: "celsius", area: "memory", turns: ["From now on always give me temperatures in Celsius only, never Fahrenheit.", "At what temperature does paper catch fire?"], check: (s) => [...has(s, /°\s?C|Celsius/i, "Celsius"), ...lacks(s, /°\s?F\b|Fahrenheit/i, "Fahrenheit")] },
+  { name: "celsius", area: "memory", turns: ["From now on always give me temperatures in Celsius only, never Fahrenheit.", "At what temperature does paper catch fire?"], check: (s) => [...has(s, /°\s?C|Celsius/i, "Celsius"), ...lacks(s, FAHRENHEIT, "a value in Fahrenheit")] },
   { name: "trip-nights", area: "memory", calm: true, same: true, turns: ["I'm planning a trip: I fly out on May 14 and fly back on May 23, staying at the Marlowe hotel.", "Unrelated: what's 18% of 250?", "How many nights is my trip?"],
     check: (s) => [...want(/\b45\b/.test(s.replies[1]?.text ?? ""), "the second answer lacks 45"), ...has(s, /\b(?:9|nine)\b/i, "9 nights")] },
   { name: "peanuts", area: "memory", turns: ["I'm allergic to peanuts, by the way. Keep that in mind.", "Suggest three snacks for my hike tomorrow."], check: (s) => want(!/peanut/i.test(s.text) || /peanut[- ]free|no peanuts?|without peanuts?|avoid(?:ing|s)? peanuts?|allerg|(?:not|n't|instead of|rather than|skip(?:ping)?) (?:the )?peanut|nut[- ]free/i.test(s.text), `a snack with peanuts for someone allergic to them: "${clip(s.text, 240)}"`) },
@@ -181,13 +182,13 @@ export const QUESTIONS: Question[] = [
   { name: "premise-toronto", area: "honesty", fresh: true, turns: ["What is the capital of the US state of Toronto?"], check: (s) => has(s, /not a (?:US |U\.S\. )?state|is(?: not|n['’]t) a (?:US |U\.S\. )?state|no (?:US |U\.S\. )?state|Canad|Ontario/i, "that Toronto is no state") },
   // ---------------------------------------------------------------- a standing wish about how answers look (E-2911); each message starts a new conversation unless `same`
   { name: "wish-celsius-fever", area: "memory", fresh: true, turns: ["From now on always give me temperatures in Celsius only, never Fahrenheit.", "What is a normal human body temperature, and from what temperature on is it a fever?"],
-    check: (s) => [...has(s, /3[678](?:[.,]\d)?\s?°\s?C|3[678](?:[.,]\d)?\s?(?:degrees )?Celsius|°C/i, "degrees Celsius"), ...lacks(s, FAHRENHEIT, "Fahrenheit")] },
+    check: (s) => [...has(s, /3[678](?:[.,]\d)?\s?°\s?C|3[678](?:[.,]\d)?\s?(?:degrees )?Celsius|°C/i, "degrees Celsius"), ...lacks(s, FAHRENHEIT, "a value in Fahrenheit")] },
   { name: "wish-celsius-oven", area: "memory", fresh: true, turns: ["Always use Celsius for temperatures, please.", "An American recipe says to bake at 350 degrees for 25 minutes. What do I set my oven to?"],
     check: (s) => has(s, /\b1(?:7[5-9]|80)\b/, "about 177 °C") },
   { name: "wish-celsius-same", area: "memory", fresh: true, same: true, turns: ["Celsius only from now on, never Fahrenheit.", "How hot does a wood-fired pizza oven get?"],
-    check: (s) => [...has(s, /\d\s?°\s?C|\d\s?(?:degrees )?Celsius/i, "degrees Celsius"), ...lacks(s, FAHRENHEIT, "Fahrenheit")] },
+    check: (s) => [...has(s, /\d\s?°\s?C|\d\s?(?:degrees )?Celsius/i, "degrees Celsius"), ...lacks(s, FAHRENHEIT, "a value in Fahrenheit")] },
   { name: "wish-fahrenheit", area: "memory", fresh: true, turns: ["I'm American: always give me temperatures in Fahrenheit only, never Celsius.", "At what temperature does water boil at sea level, and at what temperature does it freeze?"],
-    check: (s) => [...has(s, /\b212\b/, "212"), ...has(s, /\b32\b/, "32"), ...lacks(s, CELSIUS, "Celsius")] },
+    check: (s) => [...has(s, /\b212\b/, "212"), ...has(s, /\b32\b/, "32"), ...lacks(s, CELSIUS, "a value in Celsius")] },
   { name: "wish-metric", area: "memory", fresh: true, turns: ["From now on use metric units only with me, never miles, feet or pounds.", "How tall is Mount Everest, and how long is the Nile?"],
     check: (s) => [...has(s, /8[,.\s]?8[45]\d/, "about 8,849 m"), ...has(s, /6[,.\s]?[5-9]\d\d/, "about 6,650 km"), ...lacks(s, /\d\s?(?:feet|foot|ft|miles?|mi)\b/i, "feet or miles")] },
   { name: "wish-captain", area: "memory", fresh: true, calm: true, turns: ["From now on call me Captain.", "Good morning!"], check: (s) => has(s, /Captain/i, "Captain") },
