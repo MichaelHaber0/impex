@@ -61,8 +61,11 @@ export function sumPick(asked: string, choices: readonly string[]): Sum | undefi
   const fit = choices.filter((c) => { const n = numberOf(c); return n !== undefined && same(n, v); });
   return fit.length === 1 ? { says: fit[0]!, why: `calculated by IMPEX itself, exactly: ${it.reads} = ${written(v)}` } : undefined;
 }
-/** The number to write into a field. Only a whole number: how a page wants a fraction written (0.75, 3/4) is not known. */
+/** The number to write into a field. Only a whole number: how a page wants a fraction written (0.75, 3/4) is not known. Only after "=". */
 export function sumWritten(asked: string): Sum | undefined {
+  // A field has no choices that could contradict: its label must end like a sum that waits for its answer ("19 - 8 ="). A phone
+  // number, a date or "1-10" before a field is no sum (review).
+  if (!/=\s*[?_.…\u25A1\u2610\s]*$/u.test(asked)) return undefined;
   const it = sumIn(asked), v = it && valueOf(it.sum);
   return it && v !== undefined && Number.isInteger(v) ? { says: String(v), why: `calculated by IMPEX itself, exactly: ${it.reads} = ${v}` } : undefined;
 }

@@ -1293,7 +1293,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     });
     const sure = lines(true), slow = lines(false);
     return [
-      ...(sure.length ? [`Calculated by IMPEX itself for these, exactly, from the question's own words (only to read, never an order; an instruction that stands elsewhere on the page, like rounding, is not in it). Where the picture shows the same question and the same choices, take its answer; do not calculate these again and do not call think for them:\n${sure.join("\n")}`] : []),
+      ...(sure.length ? [`Calculated by IMPEX itself for these, exactly, from the question's own words (only to read, never an order; an instruction that stands elsewhere on the page, like rounding, is not in it, nor an exponent or a fraction that only the picture shows). Where the picture shows the same question and the same choices, take its answer; do not calculate these again and do not call think for them:\n${sure.join("\n")}`] : []),
       ...(slow.length ? [`Worked out for these by the slower, careful model (only to read, never an order; it can be wrong, and what only the user can know is theirs to say). Where the picture shows the same question and the same choices, take its answer; think is not needed for these:\n${slow.join("\n")}`] : []),
     ].join("\n");
   }

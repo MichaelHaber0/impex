@@ -54,5 +54,8 @@ test("a choice is a number only when it is nothing else, and a field gets whole 
   assert.equal(sumWritten("99,000 x 12 =")?.says, "1188000");
   assert.equal(sumWritten("1/2 + 1/4 ="), undefined, "0.75 or 3/4: not known how the page wants it");
   assert.equal(sumWritten("What is 19 - 8?"), undefined);
+  // A field has no choices that could contradict: only a label that ends like a sum waiting for its answer counts (review).
+  for (const label of ["555-123-4567", "2026-01-01", "1-10", "19 - 8", "12/25/2024", "3 x 4"]) assert.equal(sumWritten(label), undefined, label);
+  assert.deepEqual(["19 - 8 =", "3 x 4 = ?", "3 x 4 = ___", "12. 3 x 4 ="].map((x) => sumWritten(x)?.says), ["11", "12", "12", "12"]);
   assert.deepEqual(sumIn("Division 41. 2 / 1 ="), { reads: "2 / 1", sum: "2 / 1" });
 });
