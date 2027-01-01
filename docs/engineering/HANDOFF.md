@@ -22,6 +22,11 @@ Format:
 - Verified: `web-markdown.test.ts` 8, `window-comfort.test.ts` 9, `web-keys.test.ts` 4 and `public-landing.test.ts` 3 pass (the first and third fail on c0be8441); axe-core 4.14: 19 failures before, 0 after on 11 screens and 4 site pages; a real Electron window under xvfb: place kept, menus as written, zoom by key and from the page.
 - Not verified / assumed: Windows and a Mac by hand, a real screen reader, spelling suggestions, a maximized window coming back, Safari, Firefox and a phone on the download page (headless Chrome with their names).
 - Open: the download page is served by the public line's unit, so it shows only after that unit is moved. `mono.css` is a layer of `!important` rules: an override belongs in a later `@layer mono` block. The picture on the page is retaken with the practice model when the window's look changes.
+## 2026-12-31: Dive is right more often at the quick pace (Claude Code, branch claude/project-thread-93wz15; E-2804..E-2806)
+- Changed: new `src/dive/second.ts`; `session.ts` (`checkSoon`, the wait before a scroll or a press that leaves the page), `actions.ts` and `prompt.ts` (`think` at the quick pace), `policy.ts` (an answer naming a price), probes `scripts/probe-dive-test.ts` (`--ask`, WRONG lines) and new `scripts/probe-dive-check.ts`.
+- Verified: all `dive-*.test.ts` (fake brain, no network). Real, owner's PC, Google's live model, simulated hands, https://www.tests.com/practice/math-test: 71 of 80 right before, 75 of 80 after, one run each. The check alone through the app's router: 9 of 9 wrong caught, 0 of 9 right doubted.
+- Not verified / assumed: the gain over several runs; the real mouse; a real answer of `think` to a spoken calculation (Groq answered 429 to the probe twice); tests whose choices are not radio buttons.
+- Open: the probe calls Groq directly and meets its limit (9 of 28 checks lost); the app goes through the router. Window-check flakes (scroll "up,down" on Ubuntu, Intel Mac goal timing) and `public-records.test.ts:67` are still unrepaired.
 ## 2026-12-31: Connected accounts, part 3: a job goes on by itself after he signed in again (Claude Code, branch claude/project-thread-9du7qx; ADR-0514, E-2870)
 - Changed: new `src/accounts/go-on.ts`; `registry.ts` (`endedAt`, `onBack`), `src/app.ts` (the task-end hook, closing), `accounts-waiting.json` in the two data-file lists. After the review (E-2871..E-2875): the job keeps its limits (`agent.ts` marks the finished record), takes its turn (`hub.ts`, the window's runner), yields to Stop and another account, and has a note of its own (`carry-on.ts`).
 - Verified: `accounts-go-on.test.ts` 6 pass, `accounts-go-on-review.test.ts` 18 pass (all 18 fail on 8fda9296): the whole app, window and chat, with a pretend Google and a scripted model. The note alone with three free text models: right first call in 26 of 26 tries.
@@ -110,13 +115,3 @@ Format:
   and the real scheduler. `npm run check`: see the PR.
 - Not verified: any real phone, Photon itself, the server's egress fence with the new host, delivery receipts from Photon (stubbed), a long two-way talk on a free model.
 - Open: E-2881 (the owner links his phone and presses the test button). The sender is the IMPEX number; his own Apple account needs an always-on Mac (E-2882).
-
-## 2026-12-31: IMPEX for Linux, with Dive's hands (Claude Code, branch claude/project-thread-480yeq; E-2760..E-2765, ADR-0500, ADR-0501)
-- Changed: `src/desktop/mac/{main,updates}.cjs` know Linux (`kind`, `~/.local/share/IMPEX`, `/proc`, a menu entry); `electron/main.cjs` (the Linux app is its own
-  launcher, "Open when I sign in" as a file in `~/.config/autostart`), `installed.cjs`, `launch.ts`; new `scripts/{build,check}-linux-app.ts` (.deb and .tar.gz, x64 and Arm);
-  new `src/dive/linux/{hands.py,apps.ts}`, `hands.ts` (Linux branch, `linuxHandsEnv`), `app.ts`, `prompt.ts`; `scripts/dive-hands-check-linux.ts`, `scripts/linux/window.py`;
-  `pc-app.yml` (jobs `linux`, `linux-arm`, `try-linux`; `publish` needs `linux`), new `linux.yml`; the site's Linux button.
-- Verified in a Linux container: the app check 16 of 16 steps (real package, Electron, Node, IMPEX; as root, so Chromium's guard was off there), the hands check 22 of 22
-  (real X11 mouse and keyboard, GTK, a page in Chrome), `window-check "--only=Dive:"` 15 of 15, `linux-app.test.ts` and the Dive, pc-app and mac-app tests.
-- Not verified: a person's Linux computer or desktop, Wayland (no hands there by its design, ADR-0501), Google's real model on Linux, Firefox, Qt, the login in the Linux app.
-- Open: never name a commit from before this one in `deploy/live-pc.json` (nothing would be published). E-2765 (Wayland) only if the owner asks.
